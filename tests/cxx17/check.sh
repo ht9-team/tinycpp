@@ -1407,8 +1407,6 @@ done
 for code in 'class B{int n;}; struct D:B{using B::n;};' \
     'struct B{int n;}; struct D{using B::n;};' \
     'struct B{int n;}; struct D:B{using B::missing;};' \
-    'struct B{int n;}; struct D:B{using B::n; int n;};' \
-    'struct B{int n;}; struct D:B{int n; using B::n;};' \
     'struct B{int n;}; struct D:B{using B::n; using B::n;};' \
     'struct B{int n;}; class D:public B{using B::n;}; int f(D &d){return d.n;}' \
     'struct B{int n;}; struct D:private B{using B::n;}; B *f(D *d){return d;}' \
@@ -1417,6 +1415,24 @@ for code in 'class B{int n;}; struct D:B{using B::n;};' \
     'struct B{int f(int);private:int f(long);}; struct D:B{using B::f;};'; do
     echo "$code" >bad.cpp
     reject_source "$code"
+done
+# Clang accepts some field conflicts. Keep both orders mandatory for TinyCPP and GCC.
+for members in 'using B::n; int n;' 'int n; using B::n;'; do
+    echo "struct B{int n;}; struct D:B{$members};" >bad.cpp
+    for compiler in "$tcpp" g++ clang++; do
+        status=0
+        set -- -std=c++17 -fsyntax-only bad.cpp
+        if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
+        timeout 10 "$compiler" "$@" >out 2>log || status=$?
+        echo "Member field conflict [$members] $compiler exit $status"
+        case "$compiler:$status" in
+            clang++:0|*:1) ;;
+            *) cat log >&2; exit 1 ;;
+        esac
+        if test "$compiler" = "$tcpp"; then
+            grep -Eq '\[ERROR\].*(member conflicts with using declaration|using conflicts with member field)' log
+        fi
+    done
 done
 echo 'Member using-declarations, access changes, overload sets and base pack expansion OK'
 

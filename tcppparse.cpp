@@ -402,7 +402,7 @@ struct Parser {
     Node *lambda_call(Closure *closure, Node *object);
     Node *finish_call(Symbol *sym, Node *object, Node *raw, bool braces = false, bool converting = false, bool selected = false, MemberUsing *via = nullptr);
     Node *construct(Symbol *ctor, Node *object, bool copy, bool base = false, Node *input = nullptr);
-    bool operator_name(Token *name);
+    bool operator_name(Token *name, bool importing = false);
     bool free_operator_name(Token *name);
     bool operator_parameters(Token name, Type *owner, Parameter *params, int arity,
                              bool variadic, bool defaults, bool c_linkage, bool is_static);
@@ -3428,6 +3428,7 @@ bool Parser::introduce(Type *owner, int access) {
             return fail("expected base member name");
         Token name = tok;
         next();
+        if (!operator_name(&name, true)) return false;
         if (expand) {
             if (!expect("...", "unexpanded base pack in using declaration")) return false;
             for (PackItem *item = pack; item; item = item->next)
@@ -3741,7 +3742,7 @@ static bool operator_type(Type *type) {
     return type->kind == RECORD || type->kind == SCOPED_ENUM;
 }
 
-bool Parser::operator_name(Token *name) {
+bool Parser::operator_name(Token *name, bool importing) {
     if (!matches(*name, "operator")) return true;
     if (take("[")) {
         if (!expect("]", "expected ']' after operator[")) return false;
@@ -3750,6 +3751,7 @@ bool Parser::operator_name(Token *name) {
         if (!close()) return false;
         name->text = "@cl";
     } else {
+        if (importing) return fail("unsupported operator in using declaration");
         const char *code = nullptr;
         for (size_t i = 0; i < sizeof(operator_ids) / sizeof(*operator_ids); ++i)
             if (is(operator_ids[i].spelling)) code = operator_ids[i].code;
@@ -3758,7 +3760,7 @@ bool Parser::operator_name(Token *name) {
         next();
     }
     name->length = 3;
-    return is("(") || fail("expected operator parameter list");
+    return importing || is("(") || fail("expected operator parameter list");
 }
 
 bool Parser::free_operator_name(Token *name) {
@@ -5156,7 +5158,9 @@ Node *Parser::introduced_call(MemberUsing *entry, Node *object) {
     if (!head->is_static && !self) return bad("missing member object");
     Node *raw = nullptr;
     Parameter *hint = self ? head->params->next : head->params;
-    if (!expect("(", "expected member call") || !arguments(&raw, ")", head, hint)) return nullptr;
+    bool index = matches(entry->name, "@ix") && take("[");
+    if ((!index && !expect("(", "expected member call")) ||
+        !arguments(&raw, index ? "]" : ")", head, hint)) return nullptr;
     Symbol *best = nullptr;
     MemberUsing *via = nullptr;
     for (int pass = 0; pass < 2; ++pass) {
@@ -6457,7 +6461,8 @@ Node *Parser::unary() {
             if (!type) return nullptr;
             if (type->kind == RECORD && take("::") && identifier()) {
                 Type *owner = member_owner(type, tok);
-                if (owner && !lookup(tok, owner)) {
+                MemberUsing *entry = introduced(owner, tok);
+                if (owner && !lookup(tok, owner) && (!entry || entry->field)) {
                     Token name = tok;
                     next();
                     return member_address(type, name);

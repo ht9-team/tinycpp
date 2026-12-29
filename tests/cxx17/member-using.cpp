@@ -2,6 +2,7 @@ struct Prefix { long padding; };
 struct Core {
 protected:
     using Count = int;
+    inline static int shared = 3;
     static constexpr int factor = 2;
     static int scale(int n) { return n * factor; }
     int value;
@@ -14,17 +15,32 @@ class View : private Prefix, private Core {
 public:
     using Core::value, Core::location, Core::read;
     using Core::Count, Core::scale, Core::factor;
-    using Core::pick;
+    using Core::pick, Core::shared;
     int read() const { return value + 1; }
     int pick(long n) const { return (int)n + 2; }
 };
 struct More : View {
     void update(int n) { View::value = n; }
 };
-struct Integers { int choose(int) const { return 20; } };
-struct Reals { int choose(double) const { return 22; } };
+struct Integers {
+    int choose(int) const { return 20; }
+    int operator()(int i) const { return i + 1; }
+};
+struct Reals {
+    int choose(double) const { return 22; }
+    int operator()(double) const { return 22; }
+};
+struct Storage {
+protected:
+    int slots[2];
+    int &operator[](int i) { return slots[i]; }
+};
+struct Buffer : private Storage {
+    using Storage::operator[];
+};
 template<class... Base> struct Combine : private Base... {
     using Base::choose...;
+    using Base::operator()...;
 };
 template<class T> struct Expose : private T {
     using typename T::Count;
@@ -45,6 +61,14 @@ int main() {
     if (visit(item).read() != 41 || calls != 2) return 5;
     Combine<Integers, Reals> combined;
     if (combined.choose(0) + combined.choose(0.5) != 42) return 6;
+    if (combined(19) + combined(0.5) != 42) return 7;
+    Buffer buffer{};
+    buffer[1] = 42;
+    if (buffer[1] != 42) return 8;
+    auto scale = &View::scale;
+    int *shared = &View::shared;
+    *shared = 21;
+    if (scale(View::shared) != 42) return 9;
     Expose<Core> exposed;
     Expose<Core>::Count n = 42;
     exposed.value = n;
