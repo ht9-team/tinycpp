@@ -324,7 +324,9 @@ for code in 'auto f(int n){if(n)return 1;return 1L;}' \
     echo "$code" >bad.cpp
     for compiler in "$tcpp" g++ clang++; do
         status=0
-        timeout 5 "$compiler" -std=c++17 -fsyntax-only bad.cpp >out 2>log || status=$?
+        set -- -std=c++17 -fsyntax-only bad.cpp
+        if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
+        timeout 5 "$compiler" "$@" >out 2>log || status=$?
         if test "$status" -ne 1; then
             echo "unexpected exit $status by $compiler of $code" >&2
             exit 1
@@ -345,7 +347,9 @@ for body in 'auto f=[n]{n++;};' 'auto f=[]{return n;};' \
     echo "int main(){ int n=1; $body }" >bad.cpp
     for compiler in "$tcpp" g++ clang++; do
         status=0
-        timeout 5 "$compiler" -std=c++17 -fsyntax-only bad.cpp >out 2>log || status=$?
+        set -- -std=c++17 -fsyntax-only bad.cpp
+        if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
+        timeout 5 "$compiler" "$@" >out 2>log || status=$?
         if test "$status" -ne 1; then
             echo "unexpected exit $status by $compiler of $body" >&2
             exit 1
