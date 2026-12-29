@@ -106,3 +106,28 @@ do
     done
 done
 echo 'Static initializer_list lifetime, constexpr size, pointer relocations and two linkers OK'
+src="$root/tests/libcxx/sfinae.cpp"
+for compiler in "$bin" g++ clang++; do
+    set -- -std=c++17
+    if test "$compiler" = "$bin"; then set -- -I "$root/libcxx/include" "$@"
+    else set -- -pedantic-errors "$@"; fi
+    if ! "$compiler" "$@" "$src" -o sfinae; then
+        if test "$compiler" = "$bin"; then "$compiler" "$@" -E "$src" | nl -ba; fi
+        exit 1
+    fi
+    timeout 5 ./sfinae
+    for body in 'using Bad = std::enable_if_t<false>;' \
+        'using Bad = typename std::enable_if<false, int>::type;' \
+        'template<int N,class T> struct X{}; template<class T> struct X<1,T>{}; template<class U> struct X<1,U>{};' \
+        'template<int N,class T> struct X{}; X<1> x;' \
+        'template<class T, std::enable_if_t<std::is_integral_v<T>,int> = 0> int f(T){return 1;} int g(){return f(0.5);}' \
+        'template<class T,class=std::void_t<typename T::type>> void f(T){} void g(){f(1);}'
+    do
+        printf '#include <type_traits>\n%s\n' "$body" >bad-sfinae.cpp
+        status=0
+        timeout 10 "$compiler" "$@" -fsyntax-only bad-sfinae.cpp >out 2>err || status=$?
+        if test "$status" -ne 1; then cat err; echo "unexpected $compiler status $status for $body"; exit 1; fi
+        if test "$compiler" = "$bin"; then grep -Fq '[ERROR]' err; fi
+    done
+done
+echo 'Value-first templates, partial specializations, enable_if, void_t and arithmetic traits OK'

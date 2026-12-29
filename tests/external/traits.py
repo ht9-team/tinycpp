@@ -28,7 +28,11 @@ def cases(base):
             unreferenced = spelling(base, cv)
             for ref in ("", " &", " &&"):
                 original = unreferenced + ref
+                scalar = not ref and not depth
                 yield original, {
+                    "is_integral": scalar and base not in ("float", "double", "Record"),
+                    "is_floating_point": scalar and base in ("float", "double"),
+                    "is_arithmetic": scalar and base != "Record",
                     "is_function": False,
                     "is_const": not ref and cv[-1],
                     "is_pointer": not ref and depth > 0,
@@ -70,7 +74,8 @@ with tempfile.TemporaryDirectory() as directory:
         signature = f"{result}({parameters})" + (" noexcept" if safe else "")
         lines = ["#include <type_traits>", f"using Fn = {signature};"]
         for suffix in ("", " *", " *const", " &", " &&"):
-            expected = {"is_function": not suffix, "is_pointer": "*" in suffix,
+            expected = {"is_integral": False, "is_floating_point": False, "is_arithmetic": False,
+                        "is_function": not suffix, "is_pointer": "*" in suffix,
                         "is_reference": "&" in suffix, "is_const": suffix.endswith("const"),
                         "remove_pointer": "Fn" if "*" in suffix else "Fn" + suffix}
             records.append(dict(type="Fn" + suffix, signature=signature, expected=expected))
@@ -84,7 +89,8 @@ with tempfile.TemporaryDirectory() as directory:
                  f"using Member = {field} Owner::*;"]
         for suffix in ("", " const", " &", " &&", " *", " *const"):
             member = "*" not in suffix and "&" not in suffix
-            expected = {"is_member_pointer": member, "is_member_object_pointer": member,
+            expected = {"is_integral": False, "is_floating_point": False, "is_arithmetic": False,
+                        "is_member_pointer": member, "is_member_object_pointer": member,
                         "is_pointer": "*" in suffix, "is_reference": "&" in suffix,
                         "is_const": suffix.endswith("const"), "is_function": False,
                         "is_trivial": "&" not in suffix}
@@ -96,7 +102,7 @@ with tempfile.TemporaryDirectory() as directory:
             subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
 count = sum(len(record["expected"]) for record in records)
-if len(records) != 532 or count != 4076:
+if len(records) != 532 or count != 5672:
     raise RuntimeError("incomplete trait matrix")
 out = root / "build/comparison/traits.json"
 out.parent.mkdir(parents=True, exist_ok=True)

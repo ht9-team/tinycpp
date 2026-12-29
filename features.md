@@ -165,6 +165,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　[自由函数模板重载、独立自举与 GCC auto1.C](https://github.com/ht9-team/tinycpp/actions/runs/52578872927) 通过。新增值在前的混合模板、固定整数偏特化、依赖别名参数、enable_if 和 void_t，以及 532 种类型的 5,672 条断言。
 - 2026-12-30　[静态列表、常量下标和 242 份 GCC 调查](https://github.com/ht9-team/tinycpp/actions/runs/52576981006) 通过。扩展自由函数模板重载、部分形参偏序、默认模板实参替换失败、函数模板地址和跨翻译单元显式实例化。加入 GCC auto1.C 的四方编译和运行检查。
 - 2026-12-30　[首轮 GCC 列表对照](https://github.com/ht9-team/tinycpp/actions/runs/52575813219) 发现未实例化模板误接受普通形参作为常量初值，增加定义阶段诊断。空自动存储列表直接清零，补充 constexpr-initlist11.C 运行和 7、11a 反例。
 - 2026-12-30　[局部静态标量与 16 线程初始化](https://github.com/ht9-team/tinycpp/actions/runs/52574283216) 通过。增加静态列表存储、常量长度和索引、双链接器检查及 GCC constexpr-initlist 系列 12 份原例。四份依赖 <tuple> 的 decomp12、17、23、29 仍待实现，其中 12、29 还需要类模板实参推导。

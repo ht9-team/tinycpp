@@ -62,6 +62,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [自由函数模板重载](tests/cxx17/template-overload.cpp) 支持按参数数量、固定类型、指针、引用、重复类型和尾部包选择候选。普通函数和模板可以同名，转换同样好时优先普通函数。可用 `f<>(x)` 只考虑模板。默认类型参数中缺少依赖别名、默认非类型参数中函数地址有歧义时，可通过 SFINAE 淘汰候选。当前仅覆盖部分形参偏序和替换规则，尚未覆盖任意依赖表达式、复杂嵌套包和按目标类型选择重载函数地址。
 
+[条件重载示例](tests/libcxx/sfinae.cpp) 使用自研 `<type_traits>` 中的 `std::enable_if_t`、`std::void_t`、`is_integral`、`is_floating_point` 和 `is_arithmetic`。例如 `template<class T, std::enable_if_t<std::is_integral_v<T>, int> = 0> int f(T);` 可限制候选只接受整数。支持形如 `template<int N, class T = int>` 的类、别名和函数模板，并允许对固定整数值偏特化类模板。暂不支持任意多个混合参数及完整表达式 SFINAE。
+
 [函数内 Lambda 示例](tests/cxx17/lambda.cpp) 支持普通与泛型参数、无名形参和尾部无名参数包、局部值和引用捕获、嵌套 Lambda 再捕获、mutable、显式返回类型与立即调用。可在折叠中逐项创建 Lambda，例如 `([i]{ return T(i); }() + ...)`。支持 `[x = expression, &alias = object]`、单项圆括号与花括号初始化捕获。[成员函数中的 Lambda](tests/cxx17/lambda-this.cpp) 可用 `[this]` 访问原对象，或用 `[*this]` 保存平凡对象副本。前者要求对象在调用时仍然存活。后者默认只读，可以在非 const 成员中用 `[*this]() mutable` 修改副本。暂不支持非平凡对象复制和默认成员初值中的 Lambda。
 
 示例见 [控制流](tests/abi/flow.cpp) 和 [多文件调用](tests/abi/caller.cpp)。[结构体与指针](tests/abi/record-main.cpp) 展示自引用类型、数组参数和字段访问。支持含整数、浮点数和指针的平凡结构体按值传参和[按值返回](tests/cxx17/return-main.cpp)，包括返回值推导、结构化绑定与成员调用。暂不支持非平凡对象按值返回。可以传入多个源文件或先用 `-c` 分别生成目标文件。
@@ -217,6 +219,6 @@ GCC cpp0x 目录下的 30 份变参模板原始样例按 C++17 模式单独统�
 
 另有 22 份 GCC cpp1y 的 `lambda-init` 原始样例按 C++17 模式调查，逐例结果保存在 `captures.json`。其中 6 份由四种编译器配置分别运行，包括用独立驱动核对嵌套 Lambda 对外部函数的两次调用。另对 lambda-init20.C 单列参考编译器的 decltype 差异，两代 TinyCPP 都必须编译并运行原例。
 
-[类型特征对照](tests/external/traits.py) 枚举 336 个对象类型组合、160 个函数相关组合和 36 个成员指针相关组合。每个编译器分别核对 4,076 条静态断言，预期值和类型清单写入 `traits.json`。
+[类型特征对照](tests/external/traits.py) 枚举 336 个对象类型组合、160 个函数相关组合和 36 个成员指针相关组合。每个编译器分别核对 5,672 条静态断言，预期值和类型清单写入 `traits.json`。
 
 [浮点按位对照](tests/external/floating.py) 使用固定种子。对每种浮点宽度，G++、Clang++、普通 TinyCPP 和独立 TinyCPP 各核对 1,248 个字面量的原始位模式和 512 项运行时算术结果。舍入边界按相邻浮点数的精确十进制中点构造，汇总写入 `floating.json`。
