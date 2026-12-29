@@ -1,0 +1,9 @@
+#ifndef TCPP_UTILITY
+#define TCPP_UTILITY
+namespace std {
+template<class A, class B> struct pair {
+    A first;
+    B second;
+};
+}
+#endif

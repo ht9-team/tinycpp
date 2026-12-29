@@ -5,7 +5,7 @@ bin=${TCPP_PLAIN:-$root/build/plain/tcpp}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
-for example in lifetime main; do
+for example in lifetime array main; do
     src="$root/tests/libcxx/$example.cpp"
     if ! "$bin" -I "$root/include" -I "$root/libcxx/include" -c "$src" -o demo.o; then
         "$bin" -I "$root/include" -I "$root/libcxx/include" -E "$src" | nl -ba

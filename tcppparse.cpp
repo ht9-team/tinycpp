@@ -78,7 +78,8 @@ struct QualifiedRecord {
 };
 
 struct Generic {
-    Token name, parameter, first, area;
+    Token name, parameter, second, first, area;
+    bool extent;
     Lexer cursor;
     Generic *next;
 };
@@ -344,10 +345,17 @@ bool Parser::generic_definition() {
         return fail("expected a single type parameter");
     Token param = tok;
     next();
-    if (!take(">") || !(is("struct") || is("class")))
-        return fail("expected class template");
     Generic *g = (Generic *)unit->persistent.alloc(sizeof(Generic));
     if (!g) return fail("out of memory");
+    if (take(",")) {
+        g->extent = take("int");
+        if ((!g->extent && !take("class") && !take("typename")) || !identifier() || same(tok, param))
+            return fail("expected a second type or integer parameter");
+        g->second = tok;
+        next();
+    }
+    if (!take(">") || !(is("struct") || is("class")))
+        return fail("expected class template");
     g->parameter = param;
     g->first = tok;
     g->area = area;
@@ -384,7 +392,7 @@ Type *Parser::instantiate(Generic *g) {
     ++template_depth;
     Type *arg = base_type();
     --template_depth;
-    if (!arg || !arg->size || arg->read_only || arg->kind == POINTER || !take(">")) {
+    if (!arg || !arg->size || arg->read_only || arg->kind == POINTER || arg->kind == ARRAY) {
         fail("expected one complete unqualified value type");
         return nullptr;
     }
@@ -395,6 +403,40 @@ Type *Parser::instantiate(Generic *g) {
     }
     Token unique;
     if (!combine(&unique, g->name, name)) return nullptr;
+    Type *second = nullptr;
+    int32_t bound = 0;
+    if (g->second.length) {
+        if (!expect(",", "missing second template argument")) return nullptr;
+        Token suffix = tok;
+        if (g->extent) {
+            if (!number(&bound) || bound <= 0) {
+                fail("expected positive array extent");
+                return nullptr;
+            }
+        } else {
+            ++template_depth;
+            second = base_type();
+            --template_depth;
+            if (!second || !second->size || second->read_only ||
+                second->kind == POINTER || second->kind == ARRAY) {
+                fail("expected second complete value type");
+                return nullptr;
+            }
+            if (second->name) suffix = *second->name;
+            else {
+                suffix.text = &"0123456789"[(int)second->kind];
+                suffix.length = 1;
+            }
+        }
+        if (!combine(&unique, unique, suffix)) return nullptr;
+    }
+    if (is(">>")) {
+        ++tok.text;
+        --tok.length;
+        ++tok.at.column;
+    } else if (!expect(">", "expected '>' after template arguments")) {
+        return nullptr;
+    }
     Type *known = record(unique);
     if (known) return known;
     Parser child = {};
@@ -410,6 +452,9 @@ Type *Parser::instantiate(Generic *g) {
     child.template_depth = template_depth + 1;
     child.lexer = g->cursor;
     child.tok = g->first;
+    Enumerator count = {g->second, bound, enumerators};
+    if (g->extent) child.enumerators = &count;
+    if (second && !child.type_alias(g->second, second)) return nullptr;
     if (!child.type_alias(g->parameter, arg) || !child.top_level() || !child.finish_pending())
         return nullptr;
     known = record(unique);

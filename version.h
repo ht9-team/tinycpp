@@ -1,4 +1,4 @@
 #ifndef TCPP_VERSION_H
 #define TCPP_VERSION_H
-#define TCPP_VERSION "0.6.1"
+#define TCPP_VERSION "0.6.2"
 #endif

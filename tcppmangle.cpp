@@ -15,7 +15,7 @@ static char *write_name(char *p, const Token *name) {
 
 struct Substitution {
     Type *type;
-    bool qualified;
+    bool qualified, reference;
     unsigned index;
     Substitution *next;
 };
@@ -28,7 +28,7 @@ static bool same_unqualified(Type *a, Type *b) {
     return !a->base || same_type(a->base, b->base);
 }
 
-static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qualified) {
+static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qualified, bool reference) {
     if (!qualified && t->kind == USHORT_TYPE) {
         *p++ = 't';
         return p;
@@ -46,7 +46,7 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
         return p;
     }
     for (Substitution *s = *list; s; s = s->next) {
-        if (s->qualified != qualified || !same_unqualified(s->type, t))
+        if (s->qualified != qualified || s->reference != reference || !same_unqualified(s->type, t))
             continue;
         *p++ = 'S';
         if (s->index) {
@@ -64,10 +64,10 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
     }
     if (qualified) {
         *p++ = 'K';
-        p = write_type(a, p, t, list, false);
+        p = write_type(a, p, t, list, false, false);
     } else if (t->kind == POINTER) {
-        *p++ = 'P';
-        p = write_type(a, p, t->base, list, t->base->read_only);
+        *p++ = reference ? 'R' : 'P';
+        p = write_type(a, p, t->base, list, t->base->read_only, false);
     } else {
         p = write_name(p, t->name);
     }
@@ -76,7 +76,7 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
     Substitution *s = (Substitution *)a->alloc(sizeof(Substitution));
     if (!s)
         return nullptr;
-    *s = {t, qualified, *list ? (*list)->index + 1 : 0, *list};
+    *s = {t, qualified, reference, *list ? (*list)->index + 1 : 0, *list};
     *list = s;
     return p;
 }
@@ -130,7 +130,7 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle) {
     if (!explicit_params)
         *p++ = 'v';
     for (Parameter *param = explicit_params; param; param = param->next) {
-        p = write_type(a, p, param->type, &list, false);
+        p = write_type(a, p, param->type, &list, false, param->reference);
         if (!p)
             return nullptr;
     }

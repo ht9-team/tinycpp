@@ -1,0 +1,12 @@
+#ifndef TCPP_ARRAY
+#define TCPP_ARRAY
+#include <stddef.h>
+namespace std {
+template<class T, int N> struct array {
+    T elements[N];
+    size_t size() const { return N; }
+    T *data() { return elements; }
+    T &operator[](size_t i) { return elements[i]; }
+};
+}
+#endif

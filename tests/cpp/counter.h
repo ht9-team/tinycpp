@@ -9,3 +9,4 @@ private:
     void adjust(int amount) { value += amount; }
 };
 int diff(const Counter *a, Counter *b, const Counter *c);
+int update_ref(int &target, const int &source);
