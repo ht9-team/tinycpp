@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.16)
+project(tinycpp_example LANGUAGES CXX)
+add_compile_options(-std=c++17)
+add_library(wide STATIC wide.cpp)
+add_executable(demo main.cpp)
+target_link_libraries(demo PRIVATE wide)
+enable_testing()
+add_test(NAME integers COMMAND demo)

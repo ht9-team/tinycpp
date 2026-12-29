@@ -30,12 +30,12 @@ jobs:
           fi
           for bin in build/standalone/seed build/stage{3,2,1}/tcpp build/probe/tcpp; do
             if test -x "$bin"; then
-              gdb -q -batch -ex run -ex 'bt 16' -ex 'x/8i $pc' --args "$bin" -D__cplusplus=201703 -I include -c tcpp.cpp -o build/diagnose.o || true
+              gdb -q -batch -ex run -ex 'bt 16' -ex 'x/8i $pc' --args "$bin" -std=c++17 -I include -c tcpp.cpp -o build/diagnose.o || true
               break
             fi
           done
           if test -x build/plain/tcpp; then
-            build/plain/tcpp -D__cplusplus=201703 -I include -E tcpp.cpp | nl -ba
+            build/plain/tcpp -std=c++17 -I include -E tcpp.cpp | nl -ba
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()

@@ -42,3 +42,9 @@ if "$tcpp" -std=c++23 -fsyntax-only main.cpp 2>log; then exit 1; fi
 if "$tcpp" -fsyntax-only main.cpp -o demo 2>log; then exit 1; fi
 ./demo >reference
 cmp actual reference
+unset MAKEFLAGS MAKEOVERRIDES MFLAGS CXXFLAGS LDFLAGS
+cmake -G Ninja -S . -B ninja -DCMAKE_CXX_COMPILER="$tcpp"
+cmake --build ninja --verbose
+ctest --test-dir ninja --output-on-failure
+./ninja/demo >reference
+cmp actual reference

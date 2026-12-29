@@ -14,6 +14,9 @@
 
 struct Options {
     const char *inputs[64];
+    bool library[64];
+    const char *library_dirs[64];
+    size_t library_count;
     size_t count;
     bool no_runtime;
     bool link;
@@ -31,11 +34,13 @@ struct Options {
 static void help() {
     puts("TinyCPP " TCPP_VERSION "  (Linux x86-64 ELF)\n"
          "Usage: tcpp [options] FILE... [-o OUTPUT]\n"
-         "  FILE...              link source and ELF64 objects (default: a.out, max 64)\n"
+         "  FILE...              link sources, ELF64 objects and archives (default: a.out, max 64)\n"
          "  -std=c++17           select C++17 mode (default, partial language support)\n"
          "  -fsyntax-only        check sources without writing or linking (default: off)\n"
          "  -static              link a static executable (default)\n"
          "  -run FILE [ARGS...]  execute a trusted program, remaining arguments go to it\n"
+         "  -L DIR               static library search path (default: no directories)\n"
+         "  -l NAME              resolve libNAME.a in -L paths at this input position\n"
          "  -nostdlib            omit built-in runtime, require _start\n"
          "  -c FILE              compile one file, no linking\n"
          "  -E FILE              preprocess only (default: stdout)\n"
@@ -55,6 +60,7 @@ static void help() {
          "  tcpp -std=c++17 -fsyntax-only main.cpp library.cpp\n"
          "  tcpp -run main.cpp first second\n"
          "  tcpp -c main.cpp\n"
+         "  tcpp main.o -Llib -lwide -o demo\n"
          "  tcpp -c library.cpp -fpass=layout -fseed=1 -o layout.o\n"
          "  tcpp -E main.cpp -I include -DDEBUG=1 -o main.ii\n"
          "  tcpp -c main.cpp -I include -DDEBUG=1 -o main.o -d -color -fpass=stats");
@@ -94,6 +100,25 @@ static bool read_source(const char *path, Source *source) {
     data[size] = 0;
     *source = {data, (size_t)size};
     return true;
+}
+
+static const char *find_library(Options *opt, Arena *arena, const char *name) {
+    if (memchr(name, '/', strlen(name)))
+        return nullptr;
+    for (size_t i = 0; i < opt->library_count; ++i) {
+        const char *dir = opt->library_dirs[i];
+        char *path = (char *)arena->alloc(strlen(dir) + strlen(name) + sizeof("/lib.a"));
+        if (!path)
+            return nullptr;
+        strcpy(path, dir);
+        strcat(path, "/lib");
+        strcat(path, name);
+        strcat(path, ".a");
+        struct stat info;
+        if (!stat(path, &info) && S_ISREG(info.st_mode))
+            return path;
+    }
+    return nullptr;
 }
 
 static bool read_header(void *context, Arena *arena, const char *parent,
@@ -287,6 +312,19 @@ int main(int argc, char **argv) {
             opt.no_runtime = true;
         } else if (!strcmp(arg, "-E")) {
             pp_only = true;
+        } else if (!strncmp(arg, "-L", 2) || !strncmp(arg, "-l", 2)) {
+            const char *value = arg[2] ? arg + 2 : i + 1 < argc ? argv[++i] : nullptr;
+            if (!value || !*value || (arg[1] == 'L' ? opt.library_count : opt.count) == 64) {
+                log_line(&opt, "ERROR", "expected a value for -%c (limit 64)", arg[1]);
+                return 2;
+            }
+            explicit_link = true;
+            if (arg[1] == 'L') {
+                opt.library_dirs[opt.library_count++] = value;
+            } else {
+                opt.library[opt.count] = true;
+                opt.inputs[opt.count++] = value;
+            }
         } else if (!strncmp(arg, "-I", 2) || !strncmp(arg, "-D", 2)) {
             const char *value = arg[2] ? arg + 2 : i + 1 < argc ? argv[++i] : nullptr;
             if (!value || !*value || (arg[1] == 'I' ? opt.directory_count : opt.define_count) == 64) {
@@ -349,10 +387,21 @@ int main(int argc, char **argv) {
         return 2;
 #endif
     }
+    Arena paths = {};
     ObjectImage objects[64] = {};
     ObjectImage executable = {};
     for (size_t i = 0; i < opt.count; ++i) {
         const char *input = opt.inputs[i];
+        if (opt.library[i]) {
+            const char *path = find_library(&opt, &paths, input);
+            if (!path) {
+                log_line(&opt, "ERROR", "cannot find static library -l%s in -L paths", input);
+                return 1;
+            }
+            opt.inputs[i] = input = path;
+            if (opt.debug)
+                log_line(&opt, "DEBUG", "selected library %s", path);
+        }
         state.pp.input = input;
         Source source = {};
         if (!read_source(input, &source)) {
@@ -362,7 +411,9 @@ int main(int argc, char **argv) {
         if (opt.debug)
             log_line(&opt, "DEBUG", "target=x86_64-linux-gnu input_bytes=%zu", source.size);
         size_t length = strlen(input);
-        if (opt.link && ((length >= 2 && !strcmp(input + length - 2, ".o")) ||
+        if (opt.link && ((length >= 2 && (!strcmp(input + length - 2, ".o") ||
+                                           !strcmp(input + length - 2, ".a"))) ||
+                         (source.size >= 8 && !memcmp(source.data, "!<arch>\n", 8)) ||
                          (source.size >= 4 && !memcmp(source.data, "\177ELF", 4)))) {
             objects[i].data = (unsigned char *)source.data;
             objects[i].size = objects[i].capacity = source.size;

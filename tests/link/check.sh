@@ -112,3 +112,50 @@ reject -E -run ../argv.cpp
 printf 'int main(int x){return x;}\n' >invalid.cpp
 reject -run invalid.cpp
 echo 'Trusted child execution, argument forwarding and exit status OK'
+
+cd ..
+mkdir libs
+cat > app.cpp <<'CPP'
+int ignored();
+int twice();
+int unique_name() { return 4; }
+int main() { return twice() != 42; }
+CPP
+echo 'int base() { return 21; }' >base.cpp
+echo 'int base(); int twice() { return 2 * base(); }' >twice.cpp
+echo 'int ignored() { return 0; } int unique_name() { return 0; }' >ignored.cpp
+for mod in app twice ignored; do
+    "$tcpp" -c "$mod.cpp" -o "$mod.o"
+done
+g++ -std=c++17 -fno-asynchronous-unwind-tables -c base.cpp -o very_long_member_name.o
+ar rcs libs/libmath.a very_long_member_name.o ignored.o twice.o
+PATH=/nonexistent "$tcpp" app.o -Llibs -lmath -o linked
+check_image linked
+./linked
+"$tcpp" app.cpp -l math -L missing -L libs -o searched
+cmp linked searched
+"$tcpp" app.o libs/libmath.a -o direct
+cmp linked direct
+reject libs/libmath.a app.o -o linked
+grep -qF 'undefined symbol' err
+"$tcpp" libs/libmath.a app.o libs/libmath.a -o repeated
+cmp linked repeated
+ar rcs start.a start.o
+"$tcpp" -nostdlib start.a -o bare
+./bare
+ar rcs source.a app.o
+"$tcpp" source.a libs/libmath.a -o from_archive
+./from_archive
+reject app.o -lmath
+reject app.o -Llibs -lmath -o libs/libmath.a
+reject -c app.cpp -Llibs -lmath
+reject app.o -Llibs -l
+head -c 65 libs/libmath.a > truncated.a
+reject app.o truncated.a -o linked
+grep -qF 'archive' err
+head -c -1 libs/libmath.a > truncated.a
+reject app.o truncated.a -o linked
+ar rcsT thin.a twice.o
+reject app.o thin.a -o linked
+cmp linked direct
+echo 'Static archive extraction, order, entry points, lookup and error handling OK'

@@ -19,6 +19,7 @@ struct InputSection {
 };
 
 struct InputObject {
+    InputObject *next;
     const unsigned char *data;
     size_t size;
     InputSection *sections;
@@ -32,9 +33,9 @@ struct InputObject {
         return pos <= size && length <= size - pos;
     }
 
-    bool parse(const ObjectImage *image, Arena *arena) {
-        data = image->data;
-        size = image->size;
+    bool parse(const unsigned char *bytes, size_t length, Arena *arena) {
+        data = bytes;
+        size = length;
         Elf64_Ehdr h;
         if (!contains(0, sizeof(h)))
             return false;
@@ -120,10 +121,15 @@ struct Definition {
     Definition *next;
 };
 
+struct Reference {
+    const char *name;
+    Reference *next;
+};
+
 struct Linker {
     Arena arena;
-    InputObject *objects;
-    size_t count;
+    InputObject *objects, *last;
+    Reference *references;
     Definition *definitions;
     bool wants_puts, wants_write, wants_syscall;
     ObjectImage *out;
@@ -152,37 +158,147 @@ struct Linker {
         return true;
     }
 
-    bool add(const ObjectImage *image) {
-        InputObject *o = &objects[count++];
-        if (!o->parse(image, &arena))
-            return fail("invalid or unsupported ELF64 object");
+    bool needed(const char *name) {
+        if (find(name))
+            return false;
+        for (Reference *r = references; r; r = r->next)
+            if (!strcmp(name, r->name))
+                return true;
+        return false;
+    }
+
+    bool require_symbol(const char *name) {
+        if (find(name) || needed(name))
+            return true;
+        Reference *r = (Reference *)arena.alloc(sizeof(Reference));
+        if (!r)
+            return fail("out of memory");
+        *r = {name, references};
+        references = r;
+        if (!strcmp(name, "puts"))
+            wants_puts = true;
+        if (!strcmp(name, "write"))
+            wants_write = true;
+        if (!strcmp(name, "__tcpp_syscall"))
+            wants_syscall = true;
+        return true;
+    }
+
+    bool include_object(InputObject *o) {
+        if (last)
+            last->next = o;
+        else
+            objects = o;
+        last = o;
+        o->next = nullptr;
         for (size_t i = 1; i < o->symbol_count; ++i) {
             const Elf64_Sym *s = &o->symbols[i];
             if (ELF64_ST_BIND(s->st_info) == STB_LOCAL)
                 continue;
             if (ELF64_ST_BIND(s->st_info) != STB_GLOBAL)
                 return fail("unsupported symbol binding");
-            const char *name = o->strings + s->st_name;
-            if (s->st_shndx == SHN_UNDEF) {
-                if (!strcmp(name, "puts"))
-                    wants_puts = true;
-                if (!strcmp(name, "write"))
-                    wants_write = true;
-                if (!strcmp(name, "__tcpp_syscall"))
-                    wants_syscall = true;
-            } else if (s->st_shndx == SHN_ABS ||
-                       !(o->sections[s->st_shndx].header.sh_flags & SHF_ALLOC)) {
+            if (s->st_shndx == SHN_UNDEF)
+                continue;
+            if (s->st_shndx == SHN_ABS || !(o->sections[s->st_shndx].header.sh_flags & SHF_ALLOC))
                 return fail("unsupported symbol section");
-            } else if (!define(name, &o->sections[s->st_shndx], s->st_value)) {
+            if (!define(o->strings + s->st_name, &o->sections[s->st_shndx], s->st_value))
                 return false;
+        }
+        // A declaration alone must not pull a library member into the executable.
+        for (size_t i = 1; i < o->section_count; ++i) {
+            const Elf64_Shdr *r = &o->sections[i].header;
+            if (r->sh_type != SHT_RELA || !(o->sections[r->sh_info].header.sh_flags & SHF_ALLOC))
+                continue;
+            for (size_t off = 0; off < r->sh_size; off += sizeof(Elf64_Rela)) {
+                Elf64_Rela rel;
+                memcpy(&rel, o->data + r->sh_offset + off, sizeof(rel));
+                size_t index = ELF64_R_SYM(rel.r_info);
+                if (index >= o->symbol_count)
+                    return fail("invalid relocation symbol");
+                const Elf64_Sym *s = &o->symbols[index];
+                if (s->st_shndx == SHN_UNDEF && !require_symbol(o->strings + s->st_name))
+                    return false;
             }
         }
         return true;
     }
 
+    bool archive(const ObjectImage *image) {
+        InputObject *members = nullptr, *tail = nullptr;
+        size_t pos = 8;
+        while (pos < image->size) {
+            const unsigned char *h = image->data + pos;
+            if (image->size - pos < 60 || h[58] != 96 || h[59] != '\n')
+                return fail("invalid archive member header");
+            pos += 60;
+            size_t size = 0, i = 48;
+            while (i < 58 && h[i] >= '0' && h[i] <= '9') {
+                size = size * 10 + h[i] - '0';
+                ++i;
+            }
+            if (i == 48 || size > image->size - pos)
+                return fail("invalid archive member size");
+            while (i < 58)
+                if (h[i++] != ' ')
+                    return fail("invalid archive size field");
+            // GNU/LLVM index and filename table. Long names /123 are ordinary objects.
+            if (memcmp(h, "/ ", 2) && memcmp(h, "// ", 3) && memcmp(h, "/SYM64/ ", 8)) {
+                InputObject *o = (InputObject *)arena.alloc(sizeof(InputObject));
+                if (!o || !o->parse(image->data + pos, size, &arena))
+                    return fail("invalid or unsupported ELF64 archive member");
+                if (tail)
+                    tail->next = o;
+                else
+                    members = o;
+                tail = o;
+            }
+            pos += size;
+            if (size & 1) {
+                if (pos == image->size || image->data[pos] != '\n')
+                    return fail("invalid archive padding");
+                ++pos;
+            }
+        }
+        // Rescan this archive only. A member may depend on an earlier member.
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            InputObject **cursor = &members;
+            while (*cursor) {
+                InputObject *o = *cursor;
+                bool take = false;
+                for (size_t i = 1; i < o->symbol_count; ++i) {
+                    const Elf64_Sym *s = &o->symbols[i];
+                    if (s->st_shndx != SHN_UNDEF && ELF64_ST_BIND(s->st_info) == STB_GLOBAL &&
+                        needed(o->strings + s->st_name)) {
+                        take = true;
+                        break;
+                    }
+                }
+                if (take) {
+                    *cursor = o->next;
+                    if (!include_object(o))
+                        return false;
+                    changed = true;
+                } else {
+                    cursor = &o->next;
+                }
+            }
+        }
+        return true;
+    }
+
+    bool add(const ObjectImage *image) {
+        if (image->size >= 8 && !memcmp(image->data, "!<arch>\n", 8))
+            return archive(image);
+        InputObject *o = (InputObject *)arena.alloc(sizeof(InputObject));
+        if (!o || !o->parse(image->data, image->size, &arena))
+            return fail("invalid or unsupported ELF64 object");
+        return include_object(o);
+    }
+
     bool segment(Elf64_Phdr *ph, unsigned flags, size_t start) {
-        for (size_t j = 0; j < count; ++j) {
-            InputObject *o = &objects[j];
+        for (InputObject *o = objects; o; o = o->next) {
             for (size_t i = 1; i < o->section_count; ++i) {
                 InputSection *s = &o->sections[i];
                 Elf64_Shdr *h = &s->header;
@@ -266,9 +382,8 @@ bool link_linux(ObjectImage *objects, size_t count, bool no_runtime,
     Linker l = {};
     l.out = output;
     l.error = error;
-    l.objects = (InputObject *)l.arena.alloc((count + 1) * sizeof(InputObject));
-    if (!l.objects)
-        return l.fail("out of memory");
+    if (!l.require_symbol(no_runtime ? "_start" : "main"))
+        return false;
     for (size_t i = 0; i < count; ++i)
         if (!l.add(&objects[i]))
             return false;
@@ -316,8 +431,8 @@ bool link_linux(ObjectImage *objects, size_t count, bool no_runtime,
     for (Definition *d = l.definitions; d; d = d->next)
         if (d->section)
             d->value += base + d->section->offset;
-    for (size_t i = 0; i < l.count; ++i)
-        if (!l.relocate(&l.objects[i]))
+    for (InputObject *o = l.objects; o; o = o->next)
+        if (!l.relocate(o))
             return false;
     if (!no_runtime) {
         uint32_t displacement = (uint32_t)(entry->value - (base + start + 20));
