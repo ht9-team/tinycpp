@@ -153,7 +153,7 @@ required = {"decomp1.C", "decomp11.C", "decomp7.C", "cplusplus.C", "cplusplus_1z
             "constexpr-if29.C", "constexpr-if6.C", "constexpr-if7.C", "init-statement1.C",
             "fallthrough1.C", "fallthrough2.C", "init-statement5.C", "constexpr-if18.C",
             "init-statement3.C", "init-statement7.C"}
-runtime_cases = ["init-statement3.C", "init-statement7.C", "decomp1.C", "decomp5.C", "decomp7.C", "decomp8.C", "decomp19.C", "decomp47.C", "decomp48.C", "decomp49.C"] + [
+runtime_cases = ["constexpr-if1.C", "init-statement3.C", "init-statement7.C", "decomp1.C", "decomp5.C", "decomp7.C", "decomp8.C", "decomp19.C", "decomp47.C", "decomp48.C", "decomp49.C"] + [
     f"eval-order{i}.C" for i in range(4, 9)]
 required.update(runtime_cases)
 limited = {f"constexpr-if{i}.C" for i in (4, 5, 8, 9)}
@@ -171,7 +171,7 @@ for row in rows:
                             not all("jump enters constexpr if" in d for d in row["diagnostics"][2:])):
         raise SystemExit(f"missing control-flow diagnostic for {name}")
 
-# Execute unchanged dg-do run fixtures. A normal zero exit is required
+# Execute unchanged standalone fixtures, including compile-only cases with main. A normal zero exit is required
 # from every compiler, including the self-hosted standalone compiler.
 checkout = sources / "cpp1z"
 for name in runtime_cases + ["fold1.C"]:

@@ -429,6 +429,29 @@ for code in 'decltype(missing) x;' 'using R = int&; R *p;' \
 done
 echo 'Decltype, parenthesized names, declaration aliases and trailing results OK'
 
+cp "$root/tests/cxx17/template-defaults.cpp" .
+"$tcpp" -std=c++17 -I "$root/libcxx/include" template-defaults.cpp -o template-defaults
+timeout 5 ./template-defaults
+for compiler in g++ clang++; do
+    "$compiler" -std=c++17 -pedantic-errors template-defaults.cpp -o template-defaults
+    timeout 5 ./template-defaults
+done
+for code in 'template<class T=int, class U> struct S{};' \
+    'template<class T=int, class U> using A=T;' \
+    'template<class T=int> struct S; template<class X=int> struct S{};' \
+    'template<class... T=int> struct S{};' \
+    'template<class T, int... N=42> struct S{};' \
+    'template<class T> struct S{}; template<class T=int> struct S<T *>{};' \
+    'template<class T, class U=typename T::type> struct S{}; S<int> x;' \
+    'template<unsigned char N=256> struct S{}; S<> x;' \
+    'template<class T=int, int N=3> struct S{}; S<long,> x;' \
+    'template<class T> struct S{}; S<> x;' \
+    'template<class T, class... U> void f(T, U... t){f(t...);} void g(){f(1);}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Template defaults, dependent arguments, declaration merging and discarded pack calls OK'
+
 cp "$root/tests/cxx17/template-values.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 template-values.cpp -o template-values

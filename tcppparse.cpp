@@ -163,6 +163,13 @@ struct ClassArguments {
     ClassArguments *next;
 };
 
+struct Generic;
+struct TemplateDefault {
+    Lexer cursor;
+    const char *end;
+    Generic *declaration;
+};
+
 struct Generic {
     Token name, parameter, second, first, area;
     Token pack, pack_argument;
@@ -170,6 +177,7 @@ struct Generic {
     bool extent, function, value_parameter, automatic_value, forward;
     bool variable, dependent_value, alias_template;
     Type *value_type;
+    TemplateDefault *first_default, *second_default;
     Generic *equal_types, *nonempty;
     Generic *pointer_case, *const_pointer_case, *const_case, *lvalue_case, *rvalue_case;
     Lexer after_pattern;
@@ -236,11 +244,15 @@ struct Parser {
     bool namespace_body();
     Generic *generic(Token name, bool function = false);
     bool generic_definition();
+    bool save_default(TemplateDefault **out, Generic *g);
+    Type *default_argument(TemplateDefault *source, Type *first, bool first_ref, bool first_rv,
+                           bool *ref, bool *rv, int64_t *value = nullptr);
     bool function_template(Generic *g);
     bool nested_pattern(Generic *g, Pattern *p);
     bool template_condition(Generic *g, Lexer start);
     Node *template_call(Generic *g);
-    bool arguments(Node **out, const char *end, Symbol *sym = nullptr, Parameter *hint = nullptr);
+    bool arguments(Node **out, const char *end, Symbol *sym = nullptr, Parameter *hint = nullptr,
+                   bool *expanded = nullptr);
     bool pack_name(Token name);
     PackItem **read_pack(Generic *g, Type *first, bool ref, PackItem **tail, int *count);
     bool pack_key(Generic *g, PackItem *items, Token *unique);
@@ -694,6 +706,73 @@ Generic *Parser::generic(Token name, bool function) {
     return nullptr;
 }
 
+// A default belongs to its declaration, even after a later definition
+// changes the parameter names. Replay only defaults needed after deduction.
+bool Parser::save_default(TemplateDefault **out, Generic *g) {
+    if (!is("=")) return true;
+    if (g->pack.length) return fail("a template parameter pack cannot have a default");
+    TemplateDefault *d = (TemplateDefault *)unit->persistent.alloc(sizeof(TemplateDefault));
+    if (!d) return fail("out of memory");
+    d->declaration = g;
+    d->cursor = lexer;
+    next();
+    if (is(",") || is(">") || is(">>")) return fail("expected template default");
+    int angles = 0, nesting = 0;
+    for (;;) {
+        if (tok.kind == TK_END || is(";") || state->error.message)
+            return fail("incomplete template default");
+        if (!nesting) {
+            if (!angles && (is(",") || is(">"))) break;
+            if (is("<")) ++angles;
+            else if (is(">")) --angles;
+            else if (is(">>")) {
+                if (angles == 1) {
+                    ++tok.text;
+                    --tok.length;
+                    ++tok.at.column;
+                    break;
+                }
+                angles -= 2;
+            }
+            if (angles < 0) return fail("invalid template default");
+        }
+        if (is("(") || is("[") || is("{")) ++nesting;
+        if ((is(")") || is("]") || is("}")) && --nesting < 0)
+            return fail("unmatched delimiter in template default");
+        next();
+    }
+    d->end = tok.text;
+    *out = d;
+    return true;
+}
+
+Type *Parser::default_argument(TemplateDefault *source, Type *first, bool first_ref, bool first_rv,
+                               bool *ref, bool *rv, int64_t *value) {
+    if (!source || template_depth >= 16) {
+        fail("missing template argument or excessive nesting");
+        return nullptr;
+    }
+    Generic *g = source->declaration;
+    Parser child = {};
+    child.state = state;
+    child.unit = unit;
+    child.aliases = g->captured;
+    child.enumerators = g->captured_values;
+    child.names = names;
+    child.area = g->area;
+    child.generics = generics;
+    child.template_depth = template_depth + 1;
+    if (first && !child.type_alias(g->parameter, first, first_ref, first_rv)) return nullptr;
+    child.lexer = source->cursor;
+    child.next();
+    Type *result = value ? child.template_value(g, first, first_ref, value) : child.type_id(ref, rv);
+    if (!result || child.tok.text != source->end) {
+        fail("invalid template default");
+        return nullptr;
+    }
+    return result;
+}
+
 bool Parser::generic_definition() {
     if (!take("<")) return fail("expected template parameter list");
     Generic *g = (Generic *)unit->persistent.alloc(sizeof(Generic));
@@ -725,9 +804,10 @@ bool Parser::generic_definition() {
     g->first_pack = take("...");
     Token param = tok;
     if (identifier()) next();
-    else if (is(">") || is(",")) param = {TK_WORD, tok.at, "$first", 6};
+    else if (is(">") || is(",") || is("=")) param = {TK_WORD, tok.at, "$first", 6};
     else return fail("expected template parameter name");
     if (g->first_pack) g->pack = param;
+    if (!save_default(&g->first_default, g)) return false;
     if (take(",")) {
         if (g->first_pack) return fail("expected trailing template parameter pack");
         if (g->value_parameter) return fail("expected a single integral parameter");
@@ -748,13 +828,14 @@ bool Parser::generic_definition() {
         if (identifier() && !same(tok, param)) {
             g->second = tok;
             next();
-        } else if (is(">")) {
+        } else if (is(">") || is("=")) {
             g->second = {TK_WORD, tok.at, "$second", 7};
         } else return fail("invalid second template parameter");
         if (variadic) {
             g->pack = g->second;
             g->second = {};
         }
+        if (!save_default(&g->second_default, g)) return false;
     }
     if (!expect(">", "expected '>' after template parameters")) return false;
     g->parameter = param;
@@ -764,6 +845,8 @@ bool Parser::generic_definition() {
     g->area = area;
     g->cursor = lexer;
     if (take("using")) {
+        if (g->first_default && g->second.length && !g->second_default)
+            return fail("missing trailing template default");
         if (!identifier() || !qualify() || generic(tok) || alias(tok) || record(tok) || lookup(tok))
             return fail("invalid alias template name");
         g->alias_template = true;
@@ -790,6 +873,7 @@ bool Parser::generic_definition() {
     Generic *prior = generic(tok);
     next();
     if (take("<")) {
+        if (g->first_default || g->second_default) return fail("default on partial specialization");
         bool read_only = take("const");
         if (!prior || prior->alias_template || g->value_parameter || g->second.length || g->first_pack || !same(tok, param))
             return fail("unsupported class template specialization");
@@ -831,6 +915,10 @@ bool Parser::generic_definition() {
                 prior->first_pack != g->first_pack || !prior->pack.length != !g->pack.length ||
                 !prior->second.length != !g->second.length)
                 return fail("conflicting class template declaration");
+            if ((prior->first_default && g->first_default) || (prior->second_default && g->second_default))
+                return fail("repeated default template argument");
+            if (!g->first_default) g->first_default = prior->first_default;
+            if (!g->second_default) g->second_default = prior->second_default;
             g->equal_types = prior->equal_types;
             g->nonempty = prior->nonempty;
             g->pointer_case = prior->pointer_case;
@@ -839,6 +927,8 @@ bool Parser::generic_definition() {
             g->lvalue_case = prior->lvalue_case;
             g->rvalue_case = prior->rvalue_case;
         }
+        if (g->first_default && g->second.length && !g->second_default)
+            return fail("missing trailing template default");
         g->next = generics;
         generics = g;
         if (take(";")) {
@@ -966,6 +1056,8 @@ bool Parser::function_template(Generic *g) {
     g->name_end = lexer.offset;
     next();
     if (required && take("=")) {
+        if (g->first_default && g->second.length && !g->second_default)
+            return fail("missing trailing template default");
         g->variable = true;
         if (is(";")) return fail("expected variable template initializer");
         while (!is(";")) {
@@ -1303,7 +1395,7 @@ Node *Parser::template_call(Generic *g) {
     PackItem **append = &items;
     int count = 0;
     if (take("<")) {
-        if (!g->first_pack && !is(">") && !g->value_parameter) {
+        if (!g->first_pack && !is(">") && !is(">>") && !g->value_parameter) {
             type = type_id(&ref, &rv);
             if (!type) return nullptr;
         }
@@ -1312,7 +1404,7 @@ Node *Parser::template_call(Generic *g) {
             append = read_pack(g, type, ref, append, &count);
             --template_depth;
             if (!append) return nullptr;
-        } else if (!g->pack.length && (g->value_parameter || (g->second.length && take(",")))) {
+        } else if (!g->pack.length && ((g->value_parameter && !is(">") && !is(">>")) || (g->second.length && take(",")))) {
             if (g->value_parameter || g->extent) {
                 value_type = template_value(g, type, ref, &value);
                 if (!value_type) return nullptr;
@@ -1329,8 +1421,12 @@ Node *Parser::template_call(Generic *g) {
     } else if (g->variable) return bad("expected variable template arguments");
     bool explicit_type = type != nullptr, explicit_second = second != nullptr;
     Node *raw = nullptr;
-    if (!g->variable && (!expect("(", "expected template call") || !arguments(&raw, ")")))
-        return nullptr;
+    bool expanded = false;
+    if (!g->variable && (!expect("(", "expected template call") ||
+        !arguments(&raw, ")", nullptr, nullptr, &expanded))) return nullptr;
+    // Pack expansion makes the call dependent, even when substitution
+    // yields zero arguments. A discarded branch never instantiates it.
+    if (discarded && expanded && instantiating) return node(NUM);
     Pattern *p = g->parameters;
     PackItem *specified = items;
     for (Node *arg = raw; arg; arg = arg->next) {
@@ -1415,6 +1511,19 @@ Node *Parser::template_call(Generic *g) {
         p = p->next;
     }
     while (p && p->has_default) p = p->next;
+    if (!type && !g->value_parameter && g->first_default) {
+        type = default_argument(g->first_default, nullptr, false, false, &ref, &rv);
+        if (!type) return nullptr;
+    }
+    if (!second && !g->extent && g->second_default) {
+        second = default_argument(g->second_default, type, ref, rv, &second_ref, &second_rv);
+        if (!second) return nullptr;
+    }
+    TemplateDefault *fallback = g->value_parameter ? g->first_default : g->second_default;
+    if (!value_type && (g->value_parameter || g->extent) && fallback) {
+        value_type = default_argument(fallback, type, ref, rv, nullptr, nullptr, &value);
+        if (!value_type) return nullptr;
+    }
     if ((p && (!p->expansion || specified)) ||
         (!g->first_pack && ((!g->value_parameter && !type) ||
          ((g->value_parameter || (g->extent && !g->pack.length)) && !value_type))) ||
@@ -1497,13 +1606,15 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
     int count = 0;
     if (!g->value_parameter && !g->first_pack) {
         ++template_depth;
-        arg = type_id(&ref, &rv);
+        if (is(">") || is(">>")) arg = default_argument(g->first_default, nullptr, false, false, &ref, &rv);
+        else arg = type_id(&ref, &rv);
         reference_tag.text = rv ? "O" : "R";
         --template_depth;
         if (!arg || (ref && !combine(&unique, unique, reference_tag)) || !type_key(arg, &unique))
             return nullptr;
     }
-    if (g->second.length && !expect(",", "missing second template argument")) return nullptr;
+    bool omitted = is(">") || is(">>");
+    if (g->second.length && !omitted && !expect(",", "missing second template argument")) return nullptr;
     if (g->pack.length) {
         if (g->first_pack ? !is(">") && !is(">>") : take(",")) {
             ++template_depth;
@@ -1513,7 +1624,10 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         }
         if (!pack_key(g, items, &unique)) return nullptr;
     } else if (g->value_parameter || g->extent) {
-        value_type = template_value(g, arg, ref, &bound);
+        if (omitted) {
+            TemplateDefault *fallback = g->value_parameter ? g->first_default : g->second_default;
+            value_type = default_argument(fallback, arg, ref, rv, nullptr, nullptr, &bound);
+        } else value_type = template_value(g, arg, ref, &bound);
         if (!value_type) return nullptr;
         char digits[16];
         integer_key(bound, digits);
@@ -1521,7 +1635,8 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         if (!type_key(value_type, &unique) || !combine(&unique, unique, suffix)) return nullptr;
     } else if (g->second.length) {
         ++template_depth;
-        second = type_id(&second_ref, &second_rv);
+        if (omitted) second = default_argument(g->second_default, arg, ref, rv, &second_ref, &second_rv);
+        else second = type_id(&second_ref, &second_rv);
         reference_tag.text = second_rv ? "O" : "R";
         --template_depth;
         if (!second || (second_ref && !combine(&unique, unique, reference_tag)) ||
@@ -3079,7 +3194,7 @@ bool Parser::pack_name(Token name) {
 // Expand a trailing ellipsis in one argument before overload selection or
 // template deduction. Keep the argument nodes in source order, including
 // the zero-argument case, and leave nested calls to their own parser.
-bool Parser::arguments(Node **out, const char *end, Symbol *sym, Parameter *hint) {
+bool Parser::arguments(Node **out, const char *end, Symbol *sym, Parameter *hint, bool *expanded) {
     if (take(end)) return true;
     do {
         Token first = tok;
@@ -3095,6 +3210,7 @@ bool Parser::arguments(Node **out, const char *end, Symbol *sym, Parameter *hint
                 if (!nesting && matches(part, "...") && !size_query) {
                     if (!found) return fail("argument expansion requires a parameter pack");
                     expansion = true;
+                    if (expanded) *expanded = true;
                     break;
                 }
                 if (pack_name(part)) found = true;
