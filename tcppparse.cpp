@@ -174,7 +174,7 @@ struct ScopeName {
     Token area, spelling, qualified;
     ScopeName *next;
     bool is_namespace;
-    ScopeName *imported; // canonical declaration of a namespace using-declarator
+    ScopeName *imported; // canonical target of a using-declarator or namespace alias
 };
 
 struct Import {
@@ -500,6 +500,16 @@ struct Parser {
                 if (!memcmp(area.text, s->area.text, len)) nearest = s;
             }
             if (nearest) tok = nearest->imported ? nearest->imported->qualified : nearest->qualified;
+        }
+        // At global scope an alias has no enclosing namespace prefix.
+        for (ScopeName *s = names; s; s = s->next) {
+            if (s->is_namespace && s->imported && !s->area.length && same(s->spelling, tok)) {
+                Lexer ahead = lexer;
+                Token sep;
+                if (next_token(&ahead, &sep, &state->error) && matches(sep, "::"))
+                    tok = s->imported->qualified;
+                break;
+            }
         }
         // Commit each :: only when its right-hand side names a known
         // declaration. Leave class/member qualification for base_type.
@@ -957,6 +967,7 @@ bool Parser::namespace_body() {
             found = s;
             break;
         }
+        bool existing = found != nullptr;
         if (!found) {
             if (!area.length && (lookup(tok) || alias(tok) || record(tok) || generic(tok)))
                 return fail("namespace conflicts with declaration");
@@ -967,11 +978,37 @@ bool Parser::namespace_body() {
             found->spelling = tok;
             found->qualified = tok;
             if (area.length && !combine(&found->qualified, area, tok)) return false;
+        }
+        if (!next_token(&lexer, &tok, &state->error)) return false;
+        if (is("=")) {
+            if (annotated || area.length != parent.length)
+                return fail("invalid namespace alias declarator");
+            // Resolve the target before publishing the new spelling.
+            next();
+            if (is("::")) {
+                area = {};
+                next();
+                area = parent;
+            }
+            ScopeName *target = names;
+            while (target && !same(target->qualified, tok)) target = target->next;
+            if (!target || !target->is_namespace) return fail("expected namespace alias target");
+            if (target->imported) target = target->imported;
+            if (existing && found->imported != target) return fail("conflicting namespace alias");
+            if (!existing) {
+                found->imported = target;
+                found->next = names;
+                names = found;
+            }
+            next();
+            return semi();
+        }
+        if (found->imported) return fail("cannot reopen a namespace alias");
+        if (!existing) {
             found->next = names;
             names = found;
         }
         area = found->qualified;
-        if (!next_token(&lexer, &tok, &state->error)) return false;
         if (!is("::")) break;
         if (annotated) return fail("attribute on nested namespace definition");
         if (!next_token(&lexer, &tok, &state->error)) return false;

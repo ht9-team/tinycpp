@@ -168,6 +168,9 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　支持命名空间作用域的别名和连续别名。tests/cxx17/using-list.cpp 验证重新打开原命名空间后的新成员、重复声明和地址一致性。
+- 2026-12-30　[嵌套命名空间验收](https://github.com/ht9-team/tinycpp/actions/runs/52625666438) 通过七项检查，两代 TinyCPP 均运行通过 91 份 GCC 原例。
+- 2026-12-30　[using 声明列表验收](https://github.com/ht9-team/tinycpp/actions/runs/52626431317) 通过，361 份语法样例中 173 份共同接受、94 份共同拒绝、19 份参考分歧、75 份未支持。两代 TinyCPP 均通过 92 份运行用例。后续加入 using4.C 运行驱动。
 - 2026-12-30　加入命名空间与块内 using 声明列表，支持通过具名命名空间再次导出原声明。tests/cxx17/using-list.cpp 和 18 份 GCC 原例覆盖相关语法，汇总记录见 gcc-summary.json。
 - 2026-12-30　[静态绑定验收](https://github.com/ht9-team/tinycpp/actions/runs/52624958430) 七项通过，包括两代编译器的 90 份 GCC 运行用例。
 - 2026-12-30　支持嵌套命名空间与 C++17 连续限定定义。tests/cxx17/namespaces.cpp 和 namespaces-lib.cpp 验证跨编译器链接与多级限定查找。补充 GCC decomp34.C 的读写驱动，拒绝将 const auto&& 结构化绑定到左值。

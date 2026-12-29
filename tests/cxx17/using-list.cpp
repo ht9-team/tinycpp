@@ -6,8 +6,12 @@ namespace lib::detail {
     int pair[] = {1, 2};
     auto &[first, second] = pair;
 }
+namespace short_name = lib::detail;
+namespace access_path = short_name;
+namespace short_name = ::lib::detail;
 namespace facade {
-    using lib::detail::Count, lib::detail::value, lib::detail::sum;
+    namespace impl = ::access_path;
+    using impl::Count, impl::value, impl::sum;
     using lib::detail::first, lib::detail::second, lib::detail::first;
 }
 namespace facade {
@@ -15,6 +19,9 @@ namespace facade {
 }
 namespace adapter::api {
     using facade::first, facade::value, facade::Count;
+}
+namespace lib::detail {
+    int later() { return value + 23; }
 }
 namespace [[deprecated]] legacy { int unused; }
 using facade::total, facade::second;
@@ -29,5 +36,8 @@ int main() {
     }
     int first = 1;
     if (first != 1 || lib::detail::pair[0] + second != 42) return 4;
+    if (access_path::later() != 42 || facade::impl::later() != 42) return 5;
+    short_name::value = 20;
+    if (facade::impl::sum(22) != 42 || &short_name::value != &facade::value) return 6;
     return 0;
 }

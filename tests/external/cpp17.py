@@ -208,7 +208,7 @@ namespace_cases = ([f"nested-namespace-def{i}" for i in range(1, 4)] +
                    [f"using-variadic{i}" for i in ("1", "1a", "1b", "1c", "2", "3")])
 namespace_rows = survey("cpp1z", namespace_cases, "namespaces.json")
 for row in namespace_rows:
-    if row["name"] in {"nested-namespace-def2.C", "nested-namespace-def3.C", "using2.C"} and row["status"] != "accepted":
+    if row["name"] in {"nested-namespace-def2.C", "nested-namespace-def3.C", "using2.C", "using4.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost namespace or pack using declaration: {row}")
     if row["name"] in {"nested-namespace-def1.C", "using3.C", "using6.C", "using9.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid namespace or using declaration: {row}")
@@ -219,6 +219,12 @@ driver.write_text('#include "using2.C"\nint calls; void A::f(){++calls;} '
 for i in range(len(compilers)):
     exercise(i, "using2.C", checkout / f"using-pack-{i}", driver)
 print("GCC cpp1z runtime OK using2.C", flush=True)
+driver = checkout / "exercise-using4.cpp"
+driver.write_text('#include "using4.C"\nint main(){ C<B> c; c.f(); C<B>::type n=42; '
+                  'int *p=&n; return *p!=42; }\n')
+for i in range(len(compilers)):
+    exercise(i, "using4.C", checkout / f"using-type-{i}", driver)
+print("GCC cpp1z runtime OK using4.C", flush=True)
 
 deduction = survey("cpp1z", [f"class-deduction{i}" for i in range(1, 31)], "deduction.json")
 for i, row in enumerate(deduction, 1):
@@ -573,7 +579,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 92 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 93 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

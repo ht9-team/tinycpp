@@ -96,6 +96,12 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./using-list
 done
 for code in \
+    'namespace a = missing;' \
+    'namespace a = a;' \
+    'namespace a {int i;} namespace b = a::i;' \
+    'namespace a {} namespace b = a; namespace b {}' \
+    'namespace a {} namespace b = a; namespace c {} namespace b = c;' \
+    'namespace a {} namespace b {} namespace b = a;' \
     'namespace A{int x;} using A::x, A::missing;' \
     'namespace A{int x;} namespace B{int x;} using A::x, B::x;' \
     'namespace A{int x;} namespace B{int x; using A::x;}' \
