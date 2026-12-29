@@ -4,7 +4,7 @@
 struct Token;
 struct Field;
 struct Symbol;
-enum TypeKind { INT_TYPE, UINT_TYPE, CHAR_TYPE, UCHAR_TYPE, BOOL_TYPE, LONG_TYPE, ULONG_TYPE, VOID_TYPE, POINTER, ARRAY, RECORD };
+enum TypeKind { INT_TYPE, UINT_TYPE, CHAR_TYPE, UCHAR_TYPE, USHORT_TYPE, BOOL_TYPE, LONG_TYPE, ULONG_TYPE, VOID_TYPE, POINTER, ARRAY, RECORD };
 
 struct Type;
 struct Type {
@@ -21,6 +21,7 @@ struct Type {
 extern Type int_type;
 extern Type uint_type;
 extern Type uchar_type;
+extern Type ushort_type;
 extern Type char_type;
 extern Type bool_type;
 extern Type long_type;

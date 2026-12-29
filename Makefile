@@ -55,7 +55,7 @@ check: tcpp build/plain/tcpp build/passes/tcpp build/repeat build/embed
 	./build/repeat
 
 # Replace complete production modules, with no host fallbacks for their symbols.
-PROBE_SOURCES := tcpptype.cpp tcpplex.cpp tcppmem.cpp tcppmangle.cpp tcppelf.cpp x86_64-gen.cpp tcpppp.cpp libtcpp.cpp tcppparse.cpp
+PROBE_SOURCES := $(CORE) tcpplink.cpp
 PROBE_OBJECTS := $(PROBE_SOURCES:%.cpp=build/probe/%.o)
 HOST_REMAINDER := $(filter-out $(PROBE_SOURCES:%.cpp=build/plain/%.o),$(PLAIN))
 
@@ -70,7 +70,7 @@ bootstrap-probe: build/plain/tcpp build/passes/tcpp build/embed $(PROBE_OBJECTS)
 	$(CC) -std=c11 -I. -c tests/embed.c -o build/probe/embed.o
 	$(CXX) $(LDFLAGS) build/probe/embed.o $(PROBE_OBJECTS) $(HOST_REMAINDER) -o build/probe/embed
 	build/probe/embed > build/probe/embed-output.o
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) build/plain/tcpp.o build/plain/tcpplink.o $(PROBE_OBJECTS) $(HOST_REMAINDER) $(LDLIBS) -o build/probe/tcpp
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) build/plain/tcpp.o $(PROBE_OBJECTS) $(HOST_REMAINDER) $(LDLIBS) -o build/probe/tcpp
 	set -e; for file in $(PROBE_SOURCES); do \
 	    echo "Verifying $$file with hybrid compiler"; \
 	    build/probe/tcpp -D__cplusplus=201703 -I include -c $$file -o build/probe/second.o; \

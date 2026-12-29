@@ -211,6 +211,7 @@ struct Parser {
     Node *scoped_statement();
     Node *declaration(Type *base);
     Node *quoted();
+    bool strings(ObjectImage *out);
     Node *temporary_record(Type *type);
     Node *initializer(Type *type, int slot, Symbol *global, int offset, int level);
     Node *init_value(Type *type, int slot, Symbol *global, int offset, Node *n);
@@ -276,7 +277,7 @@ Type *Parser::array(Type *base) {
         take("=");
         if (base->kind == CHAR_TYPE && tok.kind == TK_QUOTED && tok.text[0] == '"') {
             ObjectImage bytes = {};
-            if (!decode(tok, &bytes) || bytes.size > 16777216) {
+            if (!strings(&bytes) || bytes.size > 16777216) {
                 fail("invalid character array initializer");
                 return nullptr;
             }
@@ -404,6 +405,10 @@ Type *Parser::base_type() {
             return &ulong_type;
         if (take("char"))
             return &uchar_type;
+        if (take("short")) {
+            take("int");
+            return &ushort_type;
+        }
         take("int");
         return &uint_type;
     }
@@ -568,7 +573,7 @@ static bool wide_integer(Type *t) {
 
 Node *Parser::convert(Type *to, Node *value) {
     if (!value || value->type == to || (!wide_integer(to) &&
-        to->kind != UINT_TYPE && to->kind != UCHAR_TYPE && to->kind != CHAR_TYPE))
+        to->kind != UINT_TYPE && to->kind != UCHAR_TYPE && to->kind != USHORT_TYPE && to->kind != CHAR_TYPE))
         return value;
     Node *c = node(CONVERT, value);
     if (c)
@@ -1933,11 +1938,25 @@ static bool decode(Token token, ObjectImage *bytes) {
     return true;
 }
 
+bool Parser::strings(ObjectImage *out) {
+    while (tok.kind == TK_QUOTED && tok.text[0] == '"') {
+        ObjectImage part = {};
+        if (!decode(tok, &part))
+            return fail("unsupported escape sequence");
+        size_t start = out->size ? out->size - 1 : 0;
+        if (!out->resize(start + part.size))
+            return fail("string literal too large");
+        memcpy(out->data + start, part.data, part.size);
+        next();
+    }
+    return out->size != 0;
+}
+
 Node *Parser::quoted() {
     ObjectImage bytes = {};
-    if (!decode(tok, &bytes))
-        return bad("unsupported escape sequence");
     if (tok.text[0] == '\'') {
+        if (!decode(tok, &bytes))
+            return bad("unsupported escape sequence");
         if (bytes.size != 2)
             return bad("expected a single character");
         Node *n = node(NUM);
@@ -1948,6 +1967,9 @@ Node *Parser::quoted() {
         next();
         return n;
     }
+    Token first = tok;
+    if (!strings(&bytes))
+        return nullptr;
     Symbol *s = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
     Type *type = (Type *)unit->persistent.alloc(sizeof(Type));
     size_t offset = unit->rodata.size;
@@ -1955,7 +1977,7 @@ Node *Parser::quoted() {
         return bad("cannot store string literal");
     memcpy(unit->rodata.data + offset, bytes.data, bytes.size);
     *type = {ARRAY, (int)bytes.size, 1, &const_char_type, {}, nullptr, nullptr, true, nullptr};
-    s->name = tok;
+    s->name = first;
     s->link_name = ".Lstring";
     s->arity = -1;
     s->literal = true;
@@ -1965,7 +1987,6 @@ Node *Parser::quoted() {
     s->offset = offset;
     s->next = unit->symbols;
     unit->symbols = s;
-    next();
     Node *n = node(VAR);
     if (n) {
         n->symbol = s;
@@ -2028,7 +2049,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
     }
     if (string) {
         ObjectImage bytes = {};
-        if (!decode(tok, &bytes) || bytes.size > (size_t)type->size)
+        if (!strings(&bytes) || bytes.size > (size_t)type->size)
             return bad("invalid or oversized character array initializer");
         for (size_t i = 0; i < bytes.size; ++i) {
             Node *value = node(NUM);
@@ -2040,7 +2061,6 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
                 return nullptr;
             tail = &(*tail)->next;
         }
-        next();
         return group;
     }
 

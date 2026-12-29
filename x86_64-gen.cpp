@@ -91,7 +91,10 @@ struct Generator {
     void load(Type *t) {
         if (t->kind == ARRAY || t->kind == RECORD)
             return;
-        if (t->size == 1) {
+        if (t->size == 2) {
+            pair(0x0f, 0xb7);
+            emit(0x00);
+        } else if (t->size == 1) {
             pair(0x0f, t->kind == CHAR_TYPE ? 0xbe : 0xb6);
             emit(0x00); // movsx eax, byte [rax]
         } else {
@@ -109,7 +112,13 @@ struct Generator {
             pair(0x85, 0xc0);
             boolean(0x95);
         }
+        if (t->size == 2)
+            emit(0x66);
         pair(t->size == 1 ? 0x88 : 0x89, 0x01);
+        if (t->size == 2) {
+            pair(0x0f, 0xb7);
+            emit(0xc0);
+        }
         if (t->kind == CHAR_TYPE || t->kind == UCHAR_TYPE) {
             pair(0x0f, t->kind == CHAR_TYPE ? 0xbe : 0xb6);
             emit(0xc0);
@@ -208,6 +217,9 @@ void Generator::expr(Node *n) {
         if (n->type->kind == BOOL_TYPE) {
             test(n->left->type);
             boolean(0x95);
+        } else if (n->type->size == 2) {
+            pair(0x0f, 0xb7);
+            emit(0xc0);
         } else if (n->type->size == 1) {
             pair(0x0f, n->type->kind == UCHAR_TYPE ? 0xb6 : 0xbe);
             emit(0xc0);
@@ -236,7 +248,10 @@ void Generator::expr(Node *n) {
         return;
     case CALL:
         call(n);
-        if (n->type->size == 1) {
+        if (n->type->size == 2) {
+            pair(0x0f, 0xb7);
+            emit(0xc0);
+        } else if (n->type->size == 1) {
             pair(0x0f, n->type->kind == CHAR_TYPE ? 0xbe : 0xb6);
             emit(0xc0);
         }
@@ -546,6 +561,8 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
                     rex |= 8;
                 if (slot >= 4 && slot < 6)
                     rex |= 4;
+                if (!record && type->size == 2)
+                    g.emit(0x66);
                 if (rex != 0x40 || (type->size == 1 && reg >= 4))
                     g.emit(rex);
                 g.pair(!record && type->size == 1 ? 0x88 : 0x89, 0x85 + reg * 8);

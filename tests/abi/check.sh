@@ -167,3 +167,6 @@ for app in values-main.o host-values-main.o; do
     done
 done
 echo 'Integer aggregate ABI, register rollback, stack and nested calls OK'
+"$tcpp" -I "$root/include" -run "$root/tests/abi/elf-layout.cpp"
+c++ "$root/tests/abi/elf-layout.cpp" -o host-layout
+./host-layout

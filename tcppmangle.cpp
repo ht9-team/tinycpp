@@ -29,6 +29,10 @@ static bool same_unqualified(Type *a, Type *b) {
 }
 
 static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qualified) {
+    if (!qualified && t->kind == USHORT_TYPE) {
+        *p++ = 't';
+        return p;
+    }
     if (!qualified && (t->kind == UINT_TYPE || t->kind == UCHAR_TYPE)) {
         *p++ = t->kind == UINT_TYPE ? 'j' : 'h';
         return p;
