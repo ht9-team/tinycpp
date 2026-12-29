@@ -133,7 +133,7 @@ def survey(suite, cases, report):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = {"namespaces.json": "cpp1z namespaces and using", "deduction.json": "cpp1z class deduction", "initlists.json": "cpp0x constexpr initializer lists", "folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture",
+    label = {"noexcept.json": "cpp1z exception specifications", "namespaces.json": "cpp1z namespaces and using", "deduction.json": "cpp1z class deduction", "initlists.json": "cpp0x constexpr initializer lists", "folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture",
              "nontype-auto.json": "cpp1z nontype-auto", "elision.json": "cpp1z copy elision"}.get(report, suite)
     print("GCC", label, len(rows), dict(counts))
     for status in sorted(counts):
@@ -233,6 +233,29 @@ driver.write_text('#include "using7.C"\nint total; void add(int n) noexcept {tot
 for i in range(len(compilers)):
     exercise(i, "using7.C", checkout / f"using-noexcept-{i}", driver)
 print("GCC cpp1z runtime OK using7.C", flush=True)
+
+# GCC has no #10 at this revision. #19 needs an auxiliary header.
+# Both #11 files are checked as C++17 inputs, without C++14 warning flags.
+exception_cases = [f"noexcept-type{i}" for i in range(1, 28) if i not in {10, 19}]
+exception_cases.append("noexcept-type11a")
+exception_rows = survey("cpp1z", exception_cases, "noexcept.json")
+for row in exception_rows:
+    if row["name"] in {"noexcept-type11.C", "noexcept-type11a.C", "noexcept-type16.C",
+                       "noexcept-type17.C", "noexcept-type22.C"} and row["status"] != "accepted":
+        raise SystemExit(f"lost exception specification: {row}")
+    if row["name"] in {"noexcept-type1.C", "noexcept-type3.C", "noexcept-type6.C",
+                       "noexcept-type7.C"} and row["status"] != "all-rejected":
+        raise SystemExit(f"invalid exception specification: {row}")
+for number in (16, 17, 22):
+    name = f"noexcept-type{number}.C"
+    source = checkout / name
+    if number == 22:
+        source = checkout / "exercise-noexcept-type22.cpp"
+        source.write_text('#include "noexcept-type22.C"\nint calls; void t() noexcept { ++calls; } '
+                          'int main(){static_assert(noexcept(t())); t(); return calls!=1;}\n')
+    for i in range(len(compilers)):
+        exercise(i, name, checkout / f"exception-{number}-{i}", source)
+    print("GCC cpp1z runtime OK", name, flush=True)
 
 deduction = survey("cpp1z", [f"class-deduction{i}" for i in range(1, 31)], "deduction.json")
 for i, row in enumerate(deduction, 1):
@@ -575,7 +598,7 @@ for number, source in [(2, checkout / "elide2.C"), (5, bases), (6, constructed),
         exercise(i, row["name"], checkout / f"elide-{number}-{i}", source, skip=gcc_rejects and i == 0)
     print("GCC cpp1z runtime", row["name"], runtime["cpp1z/" + row["name"]], flush=True)
 
-if len(syntax) != 361 or not runtime.keys() <= syntax.keys():
+if len(syntax) != 387 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 counts = dict(sorted(Counter(syntax.values()).items()))
 print("GCC syntax total", len(syntax), counts)
@@ -587,7 +610,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 94 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 97 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

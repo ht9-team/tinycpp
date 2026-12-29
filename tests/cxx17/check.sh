@@ -640,7 +640,7 @@ for code in 'int &f(); int *f();' 'int &f(){return 42;}' \
 done
 echo 'Reference returns, expression sequencing, indirect calls and unnamed parameters OK'
 
-cp "$root/tests/cxx17/noexcept.cpp" "$root/tests/cxx17/type-queries.cpp" .
+cp "$root/tests/cxx17/noexcept.cpp" "$root/tests/cxx17/type-queries.cpp" "$root/tests/cxx17/lambda-signatures.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 noexcept.cpp -o exception-spec
     timeout 5 ./exception-spec
@@ -651,6 +651,11 @@ for compiler in "$tcpp" g++ clang++; do
         exit 1
     fi
     timeout 5 ./type-queries
+    if ! "$compiler" -std=c++17 "$@" lambda-signatures.cpp -o lambda-signatures; then
+        if test "$compiler" = "$tcpp"; then "$compiler" "$@" -E lambda-signatures.cpp | nl -ba; fi
+        exit 1
+    fi
+    timeout 5 ./lambda-signatures
 done
 for code in \
     'struct S{int n;}; int f(){return S::n;}' \
@@ -670,7 +675,15 @@ do
 done
 echo 'Unevaluated fields, named prototypes and reference-returning callbacks OK'
 
-for code in 'int f() noexcept; int f();' 'int f(); int f() noexcept;' \
+for code in 'int f() throw(int);' 'int f() throw(); int f();' \
+    'void f(){auto a=[](int x) noexcept(x){};}' \
+    'void f(){auto a=[](auto x) noexcept(x){}; a(1);}' \
+    'void f(){auto a=[](auto x) throw(int){};}' \
+    'using F=void() noexcept; F f; void f();' \
+    'using F=void() const; F f;' 'using F=void() const; F *p;' \
+    'using F=void() &&; using R=F &;' 'using F=void(); F f {}' \
+    'int f(int x=1); decltype(f) g; int main(){return g();}' \
+    'int f() noexcept; int f();' 'int f(); int f() noexcept;' \
     'int n; int f() noexcept(n);' 'int f() noexcept(2);' \
     'int f(); static_assert(noexcept(f()));' \
     'int f(int); typedef int (*P)(int) noexcept; int main(){P p=f;}' \

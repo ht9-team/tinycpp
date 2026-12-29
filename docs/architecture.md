@@ -860,10 +860,16 @@ tests/cxx17/global-bindings.cpp 检查嵌套字段偏移、数组副本、初始
 
 ### GCC 语法调查汇总
 
-tests/external/cpp17.py 按上游目录与文件名去重，将 361 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
+tests/external/cpp17.py 按上游目录与文件名去重，将 387 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
 
 ## 未求值操作数与函数原型
 
 query_operand 在 decltype、sizeof 和 noexcept 查询中保留查找、访问控制、值类别和调用的异常信息，解析后恢复栈帧与清理链。没有接收对象时，implicit_member 只为非静态数据成员提供查询所需的左值。在非静态方法声明中，signature_object 按方法的 const 限定提供对象类型，供尾置返回类型和异常说明查询。
 
 signature_parameter 记录不占栈槽的原型形参。后续形参类型与 noexcept 可引用这些名字，结束原型时恢复外层作用域。函数指针、函数类型和类内 typedef 共用 callback_signature。返回引用单独保留在签名上，底层以地址传递，间接调用恢复左值或将亡值。tests/cxx17/type-queries.cpp 验证类型相等性、静态和局部回调、字段调用及引用写回。GCC using7.C 通过独立驱动验证模板成员别名的异常说明。复杂嵌套声明符与完整延迟异常说明仍有缺口。
+
+## Lambda 的异常说明与返回类型
+
+Closure 保存参数列表之后的词法位置、别名和命名空间环境。lambda_method 推导形参、展开参数包后，在子解析器的原型作用域中解析 noexcept 和尾置结果，再按最终结果分配 ABI 参数槽。返回大型对象时的隐藏地址排在闭包对象之前。普通 Lambda 立即检查，泛型 Lambda 按调用签名缓存。尚未实现所有未实例化模板的非依赖诊断。
+
+普通函数可以通过函数类型别名或 decltype(f) 声明。declarator 复制参数类型和引用类别，独立计算 ABI，不继承 f 的默认实参或形参名。函数类型比较和模板缓存区分 const、&、&& 和 noexcept，禁止为限定函数类型生成普通指针。GCC 的 26 份 noexcept-type 文件以 C++17 统一检查，11 和 11a 不检查旧标准告警，16 不检查上游汇编指令。运行与诊断回归见 tests/cxx17/lambda-signatures.cpp 和 tests/cxx17/check.sh。

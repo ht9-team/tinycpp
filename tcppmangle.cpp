@@ -94,6 +94,7 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
         p = write_type(a, p, t->base, list, t->base->read_only, false);
     } else if (t->kind == FUNCTION_TYPE) {
         Symbol *sig = t->signature;
+        if (sig->is_const) *p++ = 'K';
         if (sig->nonthrowing) {
             *p++ = 'D';
             *p++ = 'o';
@@ -108,6 +109,7 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
             if (!p) return nullptr;
         }
         if (sig->variadic) *p++ = 'z';
+        if (sig->ref_qualifier) *p++ = sig->ref_qualifier;
         *p++ = 'E';
     } else if (t->kind == ARRAY) {
         if (!t->base || !t->base->size) return nullptr;

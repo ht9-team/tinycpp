@@ -42,6 +42,7 @@ bool same_type(Type *a, Type *b) {
             Symbol *x = a->signature, *y = b->signature;
             if (!x || !y || x->arity != y->arity || x->variadic != y->variadic ||
                 x->returns_reference != y->returns_reference || x->returns_rvalue != y->returns_rvalue ||
+                x->is_const != y->is_const || x->ref_qualifier != y->ref_qualifier ||
                 x->nonthrowing != y->nonthrowing ||
                 !same_type(x->type, y->type))
                 return false;

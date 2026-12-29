@@ -157,7 +157,7 @@ struct Keyword {
 };
 
 static const Keyword reserved[] = {
-    {"reinterpret_cast"}, {"const_cast"}, {"mutable"},
+    {"reinterpret_cast"}, {"const_cast"}, {"mutable"}, {"throw"},
     {"int"}, {"return"}, {"if"}, {"else"}, {"while"}, {"for"}, {"break"}, {"continue"},
     {"extern"}, {"void"}, {"true"}, {"false"}, {"class"}, {"struct"}, {"switch"}, {"do"},
     {"goto"}, {"case"}, {"default"}, {"char"}, {"long"}, {"short"}, {"signed"}, {"unsigned"}, {"const"},
@@ -335,18 +335,19 @@ struct CaptureInit {
 };
 
 struct Closure {
-    Token name, body;
+    Token name, suffix, area;
+    Import *imports;
     Token pack_type, pack_argument;
     PackItem *pack, *expanding;
     Enumerator *enumerators;
     int pack_size;
     Lexer cursor;
-    Type *type, *result, *context;
+    Type *type, *context;
     Field *object;
     Alias *aliases;
     Local *statics;
     LambdaParameter *params;
-    bool mutable_body, generic, nonthrowing;
+    bool mutable_body, generic;
     Symbol *method;
     Closure *next;
 };
@@ -629,6 +630,8 @@ struct Parser {
         return true;
     }
     bool assertion();
+    bool skip_exception_spec();
+    bool skip_trailing_result();
     bool exception_spec(bool *nonthrowing);
     bool attributes(bool *fall = nullptr);
 
@@ -1966,29 +1969,10 @@ bool Parser::function_template(Generic *g) {
             next();
         }
     }
-    // A dependent exception specification is evaluated at instantiation.
-    if (take("noexcept") && take("(")) {
-        int parentheses = 1;
-        while (parentheses) {
-            if (tok.kind == TK_END || state->error.message) return fail("unterminated noexcept");
-            if (is("(")) ++parentheses;
-            if (is(")")) --parentheses;
-            next();
-        }
-    }
+    if (!skip_exception_spec()) return false;
     if (g->constructor && !skip_member_initializers()) return false;
-    if (take("->")) {
-        if (g->constructor) return fail("constructor cannot have a return type");
-        // The saved header is parsed with concrete parameter types later.
-        int parens = 0;
-        while (parens || !is("{")) {
-            if (tok.kind == TK_END || state->error.message || is(";") || is("}"))
-                return fail("unterminated trailing result");
-            if (is("(")) ++parens;
-            if (is(")") && --parens < 0) return fail("unexpected ')'");
-            next();
-        }
-    }
+    if (g->constructor && is("->")) return fail("constructor cannot have a return type");
+    if (!skip_trailing_result()) return false;
     if (g->outside) {
         class_scope = nullptr;
         for (Generic *m = unit->member_templates; m; m = m->next) {
@@ -2090,6 +2074,14 @@ bool Parser::type_key(Type *type, Token *key) {
         Symbol *sig = type->signature;
         part.text = sig->nonthrowing ? "Q" : "H";
         if (!combine(key, *key, part)) return false;
+        if (sig->is_const) {
+            part.text = "K";
+            if (!combine(key, *key, part)) return false;
+        }
+        if (sig->ref_qualifier) {
+            part.text = sig->ref_qualifier == 'R' ? "L" : "X";
+            if (!combine(key, *key, part)) return false;
+        }
         part.text = sig->returns_rvalue ? "O" : sig->returns_reference ? "R" : "V";
         if (!combine(key, *key, part) || !type_key(sig->type, key)) return false;
         for (Parameter *p = sig->params; p; p = p->next) {
@@ -3671,9 +3663,17 @@ bool Parser::type_expression() {
     return !matches(marker, "*") && !matches(marker, "&");
 }
 
+static bool qualified_function(Type *type) {
+    return type && type->kind == FUNCTION_TYPE &&
+           (type->signature->is_const || type->signature->ref_qualifier);
+}
+
 Type *Parser::pointer(Type *base) {
-    if (!base)
+    if (!base) return nullptr;
+    if (qualified_function(base)) {
+        fail("cannot form a pointer or reference to a qualified function type");
         return nullptr;
+    }
     Type *type = (Type *)unit->persistent.alloc(sizeof(Type));
     if (!type) {
         fail("out of memory");
@@ -3943,7 +3943,7 @@ Type *Parser::type_id(bool *reference, bool *rvalue) {
     }
     tok = first;
     lexer = save;
-    return callback_signature(result, true, false, result_ref, result_rv);
+    return callback_signature(result, true, true, result_ref, result_rv);
 }
 
 // A prototype has a name scope but never allocates real stack slots.
@@ -4145,6 +4145,10 @@ Type *Parser::declaration_type(bool *reference, bool *rvalue) {
         if (rvalue) *rvalue = false;
         *reference = true;
     }
+    if (*reference && qualified_function(type)) {
+        fail("reference to a qualified function type");
+        return nullptr;
+    }
     if (type && *reference && type->kind == VOID_TYPE) {
         fail("cannot form void reference");
         return nullptr;
@@ -4325,7 +4329,7 @@ Type *Parser::typedef_declarator(Type *type, Token *name, bool *reference, bool 
     *reference = false;
     *rvalue = false;
     return grouped ? callback(type, name, global, ref, rv) :
-                     callback_signature(type, true, false, ref, rv);
+                     callback_signature(type, true, true, ref, rv);
 }
 
 bool Parser::declare_member_alias(Type *owner, int access) {
@@ -6630,11 +6634,10 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
     }
     method->name = {TK_WORD, closure->name.at, "$invoke", 7};
     method->owner = closure->type;
-    method->type = closure->result ? closure->result : &void_type;
-    method->infer_return = !closure->result;
+    method->type = &void_type;
+    method->infer_return = true;
     method->internal = method->defined = true;
     method->is_const = !closure->mutable_body;
-    method->nonthrowing = closure->nonthrowing;
     self->type = pointer(closure->type);
     if (!self->type) return nullptr;
     self->name = {TK_WORD, closure->name.at, "this", 4};
@@ -6701,7 +6704,6 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
         }
         last->abi_slot = method->arity++;
     }
-    if (!parameter_slots(method)) return nullptr;
     method->link_name = linkage_name(arena, method, true);
     if (!method->link_name) {
         fail("cannot name lambda");
@@ -6734,8 +6736,33 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
     child.generics = generics;
     child.template_depth = template_depth + 1;
     child.lexer = closure->cursor;
-    child.tok = closure->body;
-    if (!child.definition(method)) return nullptr;
+    child.tok = closure->suffix;
+    child.area = closure->area;
+    child.imports = closure->imports;
+    child.locals = closure->statics;
+    child.fn.symbol = method;
+    // Replay only after deduction. Prototype bindings have no ABI slots,
+    // and an indirect result can shift the receiver and all arguments.
+    for (Parameter *p = self->next; p; p = p->next)
+        if (!child.signature_parameter(p)) return nullptr;
+    if (!child.exception_spec(&method->nonthrowing)) return nullptr;
+    if (child.take("->")) {
+        method->exact_return = child.exact_placeholder();
+        method->infer_return = method->exact_return || child.take("auto");
+        if (!method->infer_return) {
+            Type *result = child.declaration_type(&method->returns_reference, &method->returns_rvalue);
+            if (method->returns_reference) result = child.pointer(result);
+            if (!result || result->kind == ARRAY || result->kind == FUNCTION_TYPE) {
+                child.fail("invalid lambda return type");
+                return nullptr;
+            }
+            method->type = result;
+        }
+    }
+    if (!child.is("{") || !parameter_slots(method) || !child.definition(method)) {
+        if (!state->error.message) child.fail("expected lambda body");
+        return nullptr;
+    }
     if (!closure->generic) closure->method = method;
     return method;
 }
@@ -6827,7 +6854,8 @@ Node *Parser::lambda() {
         } while (take(","));
         if (!expect("]", "expected ']' after lambda captures")) return nullptr;
     }
-    if (take("(")) {
+    bool has_parameters = take("(");
+    if (has_parameters) {
         LambdaParameter **tail = &c->params;
         int count = 0;
         if (!take(")")) {
@@ -6860,14 +6888,12 @@ Node *Parser::lambda() {
             if (!close()) return nullptr;
         }
         c->mutable_body = take("mutable");
-        if (!exception_spec(&c->nonthrowing)) return nullptr;
-        if (take("->")) {
-            c->result = stars(base_type());
-            if (!c->result || (c->result->kind == RECORD && !c->result->size)) return bad("unsupported lambda result");
-        }
     }
-    c->body = tok;
+    c->area = area;
+    c->imports = imports;
+    c->suffix = tok;
     c->cursor = lexer;
+    if (has_parameters && (!skip_exception_spec() || !skip_trailing_result())) return nullptr;
     if (!expect("{", "expected lambda body")) return nullptr;
     int braces = 1;
     bool member_name = false;
@@ -7002,7 +7028,38 @@ static bool can_throw(Node *n) {
     return false;
 }
 
+// Templates and generic lambdas retain their original suffix tokens.
+bool Parser::skip_exception_spec() {
+    if (take("throw")) return expect("(", "expected throw()") && close();
+    if (!take("noexcept") || !take("(")) return true;
+    int parentheses = 1;
+    while (parentheses) {
+        if (tok.kind == TK_END || state->error.message) return fail("unterminated noexcept");
+        if (is("(")) ++parentheses;
+        if (is(")")) --parentheses;
+        next();
+    }
+    return true;
+}
+
+bool Parser::skip_trailing_result() {
+    if (!take("->")) return true;
+    int parens = 0;
+    while (parens || !is("{")) {
+        if (tok.kind == TK_END || state->error.message || is(";") || is("}"))
+            return fail("unterminated trailing result");
+        if (is("(")) ++parens;
+        if (is(")") && --parens < 0) return fail("unexpected ')'");
+        next();
+    }
+    return true;
+}
+
 bool Parser::exception_spec(bool *nonthrowing) {
+    if (take("throw")) {
+        *nonthrowing = true;
+        return expect("(", "expected throw()") && close();
+    }
     if (!take("noexcept")) return true;
     *nonthrowing = true;
     if (!take("(")) return true;
@@ -9291,6 +9348,8 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
             tail = &(*tail)->next;
             continue;
         }
+        if (type->kind == FUNCTION_TYPE && !group->left && !persistent && !required)
+            return prototype(type, name);
         if (is("(") && !group->left && !special(type, true) && !constructor_template(type)) {
             Lexer look = lexer;
             Token first;
@@ -10152,7 +10211,7 @@ bool Parser::top_level() {
     if (required && ((type->kind > VOID_TYPE && type->kind != MEMBER_POINTER &&
                      !literal_record(type)) || matches(name, "main")))
         return fail("expected constexpr integer declaration");
-    if (owner || (is("(") && !direct_global(type)))
+    if (owner || type->kind == FUNCTION_TYPE || (is("(") && !direct_global(type)))
         return declarator(type, name, owner, false, false, internal, external,
                           c_linkage, false, required, shared || required, false, reference, false, false, false, rvalue);
     if (reference) {
@@ -10255,7 +10314,26 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     bool saw_default = false, variadic = false;
     Token method_pack = {};
     Local *outer_params = locals;
-    if ((owner || local_decl || !direct_global(type)) && take("(")) {
+    Symbol *prototype_type = type->kind == FUNCTION_TYPE ? type->signature : nullptr;
+    if (prototype_type) {
+        if (owner || !is(";") || prototype_type->is_const || prototype_type->ref_qualifier)
+            return fail("invalid declaration using a function type");
+        type = prototype_type->type;
+        arity = prototype_type->arity;
+        variadic = prototype_type->variadic;
+        returns_reference = prototype_type->returns_reference;
+        returns_rvalue = prototype_type->returns_rvalue;
+        // Never mutate an alias or inherit names and defaults from decltype(f).
+        for (Parameter *src = prototype_type->params; src; src = src->next) {
+            Parameter *dest = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
+            if (!dest) return fail("out of memory");
+            dest->type = src->type;
+            dest->reference = src->reference;
+            dest->rvalue = src->rvalue;
+            *tail = dest;
+            tail = &dest->next;
+        }
+    } else if ((owner || local_decl || !direct_global(type)) && take("(")) {
         if (type->kind == ARRAY || type->kind == FUNCTION_TYPE)
             return fail("invalid function result type");
         arity = 0;
@@ -10371,8 +10449,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         next();
         if (is("&") || is("&&")) return fail("multiple ref-qualifiers");
     }
-    bool nonthrowing = destructor;
-    if (arity >= 0 && (is("noexcept") || is("->"))) {
+    bool nonthrowing = prototype_type ? prototype_type->nonthrowing : destructor;
+    if (arity >= 0 && (is("noexcept") || is("throw") || is("->"))) {
         Type *prior_object = signature_object, *prior_scope = class_scope;
         if (owner) class_scope = owner;
         signature_object = owner && !is_static ? qualified_type(owner, is_const) : nullptr;
