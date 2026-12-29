@@ -596,3 +596,19 @@ for code in 'template<class,class> struct S; template<class T> struct S<T,T>{}; 
     reject_source "$code"
 done
 echo 'Class forward declarations, repeated-type specialization and integral class arguments OK'
+
+cp "$root/tests/cxx17/constant-members.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 constant-members.cpp -o constant-members
+    timeout 5 ./constant-members
+done
+for code in 'struct P{int x;}; int n; constexpr P p{n};' \
+    'struct P{int x;}; void f(int n){constexpr P p{n};}' \
+    'struct P{int x;}; constexpr P p{p.x};' \
+    'struct P{int x; constexpr int read() const{return x;}}; P p{1}; static_assert(p.read()==1);' \
+    'struct P{int x; constexpr int read() const{return x;}}; int n; static_assert(P{n}.read()==1);' \
+    'struct P{int x;}; constexpr P p{1}; void f(){p.x=2;}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Constant aggregates, member evaluation, nested calls and runtime reads OK'

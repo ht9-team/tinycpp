@@ -17,6 +17,7 @@ struct Local {
     bool reference, barrier, structured, structured_reference;
     Symbol *prototype;
     int64_t *constant_value;
+    ConstantObject *constant_object;
 };
 
 // Keep immutable scope snapshots until all forward branches are resolved.
@@ -43,6 +44,32 @@ struct Enumerator {
     Type *type;
 };
 
+struct ConstantCell {
+    int slot;
+    int64_t value;
+    ConstantCell *next;
+};
+
+struct ConstantObject {
+    ConstantCell *fields;
+
+    bool store(Arena *storage, int offset, int64_t value) {
+        ConstantCell *field = (ConstantCell *)storage->alloc(sizeof(ConstantCell));
+        if (!field) return false;
+        *field = {offset, value, fields};
+        fields = field;
+        return true;
+    }
+};
+
+static bool integer_record(Type *type) {
+    if (!type || type->kind != RECORD || !type->size) return false;
+    for (Field *f = type->fields; f; f = f->next)
+        if (f->type->kind >= VOID_TYPE) return false;
+    return true;
+}
+
+static ConstantObject *constant_record(Arena *storage, Node *init, int slot);
 static int64_t narrowed(Type *type, int64_t value);
 static bool evaluate(Node *n, int64_t *result);
 static bool constant(Node *n, int32_t *result);
@@ -150,6 +177,7 @@ struct Parser {
     int scope, loops, depth;
     PendingBody *pending;
     Type *class_scope;
+    Symbol *initializing_record;
     Node *cleanups, *loop_base, *break_base;
     Node *current_switch;
     Local *switch_locals;
@@ -290,7 +318,7 @@ struct Parser {
         Local *l = (Local *)temporary.alloc(sizeof(Local));
         if (!l)
             return fail("out of memory");
-        *l = {name, type, fn.frame, scope, locals, false, false, false, false, nullptr, nullptr};
+        *l = {name, type, fn.frame, scope, locals, false, false, false, false, nullptr, nullptr, nullptr};
         locals = l;
         return true;
     }
@@ -1454,7 +1482,8 @@ Type *Parser::base_type(bool *reference) {
                 tok = name;
                 lexer = save;
             }
-            Type *base = base_type();
+            bool infer = take("auto");
+            Type *base = infer ? &void_type : base_type();
             if (!base)
                 return nullptr;
             bool method = false;
@@ -1498,10 +1527,14 @@ Type *Parser::base_type(bool *reference) {
                 }
                 if (is("(")) {
                     if (!declarator(field, name, t, true, restricted, false, false, false,
-                                    false, required, shared || required, false, reference, false, is_static))
+                                    false, required, shared || required, infer, reference, false, is_static))
                         return nullptr;
                     method = true;
                     break;
+                }
+                if (infer) {
+                    fail("auto data member is unsupported");
+                    return nullptr;
                 }
                 if (reference && (is_static || is("[") || !field->base || field->base->kind == VOID_TYPE)) {
                     fail("invalid or unsupported reference member");
@@ -2659,6 +2692,8 @@ Node *Parser::unary() {
             if (local && !local->type) return bad("variable used before deduction");
             n->type = local ? local->type : sym->type;
             n->constant_value = local ? local->constant_value : sym->constant_value;
+            n->constant_object = local ? local->constant_object :
+                                 sym == initializing_record ? nullptr : sym->constant_object;
             if (local)
                 n->value = local->slot;
             if (local && local->reference) {
@@ -2969,7 +3004,7 @@ Node *Parser::prototype(Type *type, Token name) {
         return nullptr;
     Local *entry = (Local *)temporary.alloc(sizeof(Local));
     if (!entry) return bad("out of memory");
-    *entry = {name, type, 0, scope, locals, false, false, false, false, lookup(name), nullptr};
+    *entry = {name, type, 0, scope, locals, false, false, false, false, lookup(name), nullptr, nullptr};
     locals = entry;
     return node(BLOCK);
 }
@@ -3255,7 +3290,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
             bool braces = !equal && take("{");
             bool parens = !equal && !braces && take("(");
             if (!equal && !braces && !parens) return bad("expected initializer");
-            Local pending_name = {name, nullptr, 0, scope, locals, false, false, false, false, nullptr, nullptr};
+            Local pending_name = {name, nullptr, 0, scope, locals, false, false, false, false, nullptr, nullptr, nullptr};
             locals = &pending_name;
             Node *value = expr();
             locals = pending_name.next;
@@ -3282,7 +3317,8 @@ Node *Parser::declaration(Node *loop, Node **decision) {
             continue;
         }
         if (required) {
-            if (type->kind >= VOID_TYPE) return bad("expected constexpr integer");
+            if (type->kind >= VOID_TYPE && (!integer_record(type) || nontrivial(type, 0)))
+                return bad("expected constexpr integer or trivial integer record");
             type = qualified_type(type, true);
             if (!type) return nullptr;
         }
@@ -3311,6 +3347,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
         if (nested_constructor(type, 0))
             return bad("unsupported nested constructor");
         Symbol *ctor = special(type, true);
+        Node **initial = tail;
         if (ctor) {
             if (take("=") && !is("{"))
                 return bad("unsupported constructor initializer");
@@ -3332,7 +3369,10 @@ Node *Parser::declaration(Node *loop, Node **decision) {
         } else if (type->read_only || reference_fields(type) || (fn.symbol && fn.symbol->is_constexpr)) {
             return bad("variable requires an initializer");
         }
-        if (required && !locals->constant_value) return bad("expected constant initializer");
+        if (required && type->kind == RECORD) {
+            locals->constant_object = constant_record(&temporary, *initial, locals->slot);
+            if (!locals->constant_object) return bad("expected constant aggregate initializer");
+        } else if (required && !locals->constant_value) return bad("expected constant initializer");
         if (!schedule(object, 0))
             return nullptr;
     } while (take(","));
@@ -4034,7 +4074,7 @@ bool Parser::top_level() {
         class_scope = nullptr;
         return ok && semi();
     }
-    if (required && (type->kind >= VOID_TYPE || matches(name, "main")))
+    if (required && ((type->kind >= VOID_TYPE && (!integer_record(type) || is("("))) || matches(name, "main")))
         return fail("expected constexpr integer declaration");
     if (owner || is("("))
         return declarator(type, name, owner, false, false, internal, external,
@@ -4042,12 +4082,13 @@ bool Parser::top_level() {
     if (reference) return fail("global references are unsupported");
     for (;;) {
         if (required) {
-            if (type->kind >= VOID_TYPE) return fail("expected constexpr integer");
+            if (type->kind >= VOID_TYPE && !integer_record(type)) return fail("expected constexpr integer or record");
             type = qualified_type(type, true);
             if (!type) return false;
         }
         bool local_linkage = internal || (type->read_only && !shared && !external && !lookup(name));
-        if (!declarator(type, name, nullptr, false, false, local_linkage, external, c_linkage, false, false, shared))
+        if (!declarator(type, name, nullptr, false, false, local_linkage, external, c_linkage,
+                        false, required && type->kind == RECORD, shared))
             return false;
         if (!take(",")) return semi();
         type = stars(base);
@@ -4221,7 +4262,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     }
     if (compile_time) {
         if (variadic) return fail("constexpr variadic function is unsupported");
-        for (Parameter *p = params; p; p = p->next)
+        for (Parameter *p = owner && !is_static ? params->next : params; p; p = p->next)
             if (p->type->kind >= VOID_TYPE) return fail("expected constexpr integer parameter");
     }
     Symbol *sym = head;
@@ -4330,8 +4371,15 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         if (!unit->data.resize(sym->offset + sym->size))
             return fail("data section too large");
         if (take("=") || is("{")) {
+            if (compile_time && type->kind == RECORD) {
+                if (!is("{")) return fail("expected braced constant record");
+                sym->constant_object = (ConstantObject *)unit->persistent.alloc(sizeof(ConstantObject));
+                if (!sym->constant_object) return fail("out of memory");
+                initializing_record = sym;
+            }
             if (!initializer(type, 0, sym, 0, 0))
                 return false;
+            initializing_record = nullptr;
         } else if (type->read_only || reference_fields(type)) {
             return fail("object requires an initializer");
         }
@@ -4543,15 +4591,10 @@ static int64_t narrowed(Type *type, int64_t value) {
     return value;
 }
 
-struct ConstantCell {
-    int slot;
-    int64_t value;
-    ConstantCell *next;
-};
-
 struct ConstantFrame {
     Arena storage;
     ConstantCell *cells;
+    ConstantObject *receiver;
 
     ConstantCell *cell(int slot, bool create) {
         for (ConstantCell *c = cells; c; c = c->next)
@@ -4572,6 +4615,8 @@ struct ConstantEvaluation {
     int budget, depth;
     bool expression(Node *n, int64_t *result);
     bool invoke(Node *n, int64_t *result);
+    bool initialize(ConstantObject *object, Arena *storage, Node *init, int slot);
+    ConstantObject *object(Node *n, Arena *storage);
     bool update(Node *n, int64_t *result);
     int execute(Node *n, int64_t *result);
 };
@@ -4579,6 +4624,40 @@ struct ConstantEvaluation {
 static bool evaluate(Node *n, int64_t *result) {
     ConstantEvaluation evaluation = {nullptr, 100000, 0};
     return evaluation.expression(n, result);
+}
+
+// Evaluate the emitted initializer in the caller's environment. Fields
+// omitted from a braced initializer retain the zero-fill value.
+bool ConstantEvaluation::initialize(ConstantObject *object, Arena *storage, Node *init, int slot) {
+    if (!init || --budget < 0) return false;
+    if (init->kind == ZERO_FILL) return true;
+    if (init->kind == BLOCK) {
+        for (Node *p = init->left; p; p = p->next)
+            if (!initialize(object, storage, p, slot)) return false;
+        return true;
+    }
+    if (init->kind != EXPR || init->left->kind != ASSIGN) return false;
+    Node *assignment = init->left;
+    Node *dest = assignment->left;
+    int64_t value;
+    if (dest->kind != VAR || dest->type->kind >= VOID_TYPE || dest->symbol ||
+        !expression(assignment->right, &value)) return false;
+    return object->store(storage, slot - dest->value, narrowed(dest->type, value));
+}
+
+static ConstantObject *constant_record(Arena *storage, Node *init, int slot) {
+    ConstantEvaluation evaluation = {nullptr, 100000, 0};
+    ConstantObject *o = (ConstantObject *)storage->alloc(sizeof(ConstantObject));
+    return o && evaluation.initialize(o, storage, init, slot) ? o : nullptr;
+}
+
+ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage) {
+    if (n->kind == VAR) return n->constant_object;
+    if (n->kind == DEREF && frame && n->left->kind == VAR && !n->left->symbol && n->left->value == 8)
+        return frame->receiver;
+    if (n->kind != TEMPORARY || !integer_record(n->type)) return nullptr;
+    ConstantObject *o = (ConstantObject *)storage->alloc(sizeof(ConstantObject));
+    return o && initialize(o, storage, n->left, n->value) ? o : nullptr;
 }
 
 bool ConstantEvaluation::invoke(Node *n, int64_t *result) {
@@ -4590,6 +4669,14 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result) {
         Parameter *p = sym->params;
         while (p && p->abi_slot != arg->abi_slot) p = p->next;
         if (!p) return false;
+        if (sym->owner && !sym->is_static && p == sym->params) {
+            if (arg->kind != ADDR) return false;
+            callee.receiver = object(arg->left, &callee.storage);
+            // Naming a live object need not read its value. A field read
+            // below still requires a known constant object.
+            if (!callee.receiver && arg->left->kind != VAR) return false;
+            continue;
+        }
         ConstantCell *cell = callee.cell(p->local_slot, true);
         if (!cell || !expression(arg, &cell->value)) return false;
         cell->value = narrowed(p->type, cell->value);
@@ -4684,6 +4771,18 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
 bool ConstantEvaluation::expression(Node *n, int64_t *result) {
     if (!n || --budget < 0) return false;
     if (n->kind == CALL) return invoke(n, result);
+    if (n->kind == MEMBER && n->type->kind < VOID_TYPE) {
+        Arena storage = {};
+        ConstantObject *o = object(n->left, &storage);
+        if (!o) return false;
+        for (ConstantCell *f = o->fields; f; f = f->next) {
+            if (f->slot != n->value) continue;
+            *result = f->value;
+            return true;
+        }
+        *result = 0;
+        return true;
+    }
     if (n->kind == SEQUENCE) {
         int64_t ignored;
         if (n->left->kind == EXPR) {
@@ -4927,6 +5026,9 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
             return bad("global initializer must be a constant integer or null");
         if (type->kind == BOOL_TYPE)
             value = value != 0;
+        if (global->constant_object &&
+            !global->constant_object->store(&unit->persistent, offset, narrowed(type, value)))
+            return bad("out of memory");
         for (int i = 0; i < type->size && i < 8; ++i)
             unit->data.data[global->offset + offset + i] =
                 (unsigned char)((uint64_t)(int64_t)value >> (i * 8));

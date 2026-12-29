@@ -24,6 +24,7 @@ struct Node {
     int abi_slot, result_slot;
     Label target;
     int64_t *constant_value;
+    ConstantObject *constant_object;
     bool null_literal, declared_reference;
     Type *declared_type; // only unparenthesized names and member access
 };

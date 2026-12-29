@@ -9,6 +9,7 @@
 
 struct Node;
 struct Closure;
+struct ConstantObject;
 
 struct Field {
     Token name;
@@ -41,6 +42,7 @@ struct Symbol {
     size_t offset, size, index;
     Symbol *next;
     int64_t *constant_value;
+    ConstantObject *constant_object;
     Symbol *overload;
     bool is_constexpr, is_inline, infer_return, return_known, nonthrowing, exact_return;
     Node *constant_body;

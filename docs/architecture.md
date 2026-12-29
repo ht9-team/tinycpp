@@ -373,3 +373,7 @@ GCC decomp52.C 要求同一声明区域的结构化绑定名与局部类名互�
 ### 常量变量模板
 
 形如 template<class T, T N> 的依赖非类型参数先绑定 T，再按目标整数宽度验证 N。类模板、函数模板和 constexpr 变量模板共用转换、边界检查和实例标识。变量模板的初始化器在首次使用时按定义环境求值，产生有地址的只读对象，inline 实例沿用弱定义。tests/cxx17/class-patterns.cpp 检查等值实参地址、不同实例隔离和窄化错误，tests/libcxx/traits.cpp 对照标准库的 integral_constant、is_same_v、is_class_v 与 is_trivial_v。暂不支持可变变量模板、指针非类型形参或完整的 integral_constant 转换接口。
+
+### 常量对象与成员求值
+
+仅含整数字段的平凡记录可用花括号初始化 constexpr 对象。全局初始化时把目标宽度的值按字段偏移保存在翻译单元中，局部对象从初始化语句中提取同样的值。临时对象的初始化表达式在调用方环境中解释，缺省字段读取零。实例方法的常量调用帧单独记录接收对象，嵌套调用在使用 this 时复用接收对象。无需读取字段的方法可在普通具名对象上常量求值。受现有调用深度和步数限制，暂不支持嵌套聚合、非常量对象字段读取或解释器内的成员写入。入口为 tests/cxx17/constant-members.cpp 和 GCC constexpr-if12.C。
