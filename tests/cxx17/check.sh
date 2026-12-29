@@ -382,3 +382,20 @@ for code in 'int f() noexcept; int f();' 'int f(); int f() noexcept;' \
     reject_source "$code"
 done
 echo 'Noexcept declarations, unevaluated operands and function pointer conversions OK'
+
+cp "$root/tests/cxx17/decltype.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 decltype.cpp -o declared
+    timeout 5 ./declared
+done
+for code in 'decltype(missing) x;' 'using R = int&; R *p;' \
+    'int main(){int n=1; decltype((n)) x=1;}' \
+    'int main(){const int n=1; decltype(n) x=1; ++x;}' \
+    'int main(){int x=1; decltype(auto) &ref=x;}' \
+    'int main(){decltype(auto) x=x;}' \
+    'decltype(auto) f(int &x){if(x) return (x);return 1;}' \
+    'auto f(int x) -> decltype(y) {return x;}' 'int f() -> int;'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Decltype, parenthesized names, declaration aliases and trailing results OK'
