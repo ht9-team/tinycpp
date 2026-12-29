@@ -6,7 +6,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [类模板参数包示例](tests/cxx17/class-packs.cpp) 展示类型包、整型包、`auto...`、`template<class T, T... N>` 和成员函数形参展开。可把一个包转发给另一个可变参数模板，例如 `Layout<T...>::bytes`。精简 `<utility>` 提供 `std::integer_sequence<T, N...>::size()`、`value_type`、`std::index_sequence`、`make_integer_sequence`、`make_index_sequence` 和 `index_sequence_for`。序列生成上限是 256 项。可从形如 `List<Head, Rest...>` 和 `std::index_sequence<I...>` 的函数实参推导尾部包。暂不支持多包同步展开和成员指针运算。
 
-[继承示例](tests/cxx17/inheritance-main.cpp) 使用公开、非虚的单继承与多重继承。支持平凡基类、模板基类、空基类布局、继承成员、按值切片、指针与引用转换、显式向下转换，以及所有数据成员来自同一类时的结构化绑定。精简 type_traits 提供 `is_base_of` 和 `is_base_of_v`。暂不支持非公开继承、虚基类、虚函数及带自定义构造或析构的基类。
+[继承示例](tests/cxx17/inheritance-main.cpp) 使用公开、非虚的单继承与多重继承。支持[基类构造与析构](tests/cxx17/base-life-main.cpp)、模板基类、空基类布局、继承成员、按值切片、指针与引用转换、显式向下转换，以及所有数据成员来自同一类时的结构化绑定。精简 type_traits 提供 `is_base_of` 和 `is_base_of_v`。基类按声明顺序构造、逆序析构。暂不支持非公开继承、虚基类、虚函数、一般非平凡成员构造及非平凡派生对象按值传递。
 
 ## 下载与选择
 
@@ -179,7 +179,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
-另有 125 个 GCC cpp1z 原始文件作为 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。其中 14 份原始样例还会逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
+另有 125 个 GCC cpp1z 原始文件作为 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。其中 15 份原始样例还会逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
 
 另从 GCC cpp0x 目录选取 23 份成员函数引用限定样例和 3 份右值样例，同样按 C++17 模式检查，结果单列于 `references.json`。自研 [Cell 示例](tests/cxx17/rvalue.h) 通过 TinyCPP、G++ 和 Clang++ 交叉编译调用端与实现端，验证符号兼容性与重载结果。
 

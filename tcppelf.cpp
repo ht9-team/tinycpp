@@ -28,6 +28,18 @@ static size_t align8(size_t pos) {
 static const char names[] = "\0.text\0.symtab\0.strtab\0.note.GNU-stack\0.data\0.rela.text\0.rodata";
 
 bool write_elf64(ObjectImage *out, Unit *unit) {
+    // Resolve base constructor/destructor aliases only after code placement.
+    for (Symbol *s = unit->symbols; s; s = s->next) {
+        if ((!s->constructor && !s->destructor) || (!s->defined && !s->base_variant)) continue;
+        Symbol *alias = base_entry(unit, s);
+        if (!alias) return false;
+        alias->defined = s->defined;
+        alias->is_inline = s->is_inline;
+        alias->offset = s->offset;
+        alias->size = s->size;
+        alias->next = unit->symbols;
+        unit->symbols = alias;
+    }
     size_t strings = sizeof(names);
     size_t count = 1;
     for (Symbol *s = unit->symbols; s; s = s->next) {

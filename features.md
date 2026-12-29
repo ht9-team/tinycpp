@@ -101,7 +101,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 - **浮点**　支持 float、double 字面量、标量运算、数值转换、常量求值、局部函数指针直接声明及 x86-64 SysV 标量传参返回。增加自然对齐聚合体和混合可变参数 ABI。独立运行时支持十进制浮点格式化，待完善 long double、十六进制输出和浮点环境。
 - **参数包**　函数及类模板支持尾部类型和整数包、同一包转发、成员形参展开和四种折叠，精简 utility 提供 integer_sequence::size()、value_type、index_sequence 和序列生成器。多包展开与通用偏特化待补。
 - **验证**　tests/cxx17、各代自举、539 组差分以及 [125 份 GCC cpp1z 专项输入](https://github.com/ht9-team/tinycpp/actions/runs/52496917330/job/162408772973)。[修复跳转限制](https://github.com/ht9-team/tinycpp/actions/runs/52497858906/job/162411928187) 后消除四个误接受。逐例要求共同接受与指定错误诊断，其余兼容性差距单列。
-- **继承**　公开非虚基类按声明顺序布局，支持多个平凡基类与派生对象切片。虚调用、非公开继承与非平凡基类生命周期待实现。
+- **继承**　公开非虚基类按声明顺序布局，支持多重继承、平凡对象切片、基类显式与默认构造、逆序析构和双入口符号。虚调用、非公开继承与一般成员生命周期待实现。
 - **待办**　持续补齐类型推导、引用、表达式、重载、模板、常量表达式、浮点、类与继承、异常和 RTTI、预处理、标准库及链接能力。分别检查语法、诊断、ABI、运行行为和项目构建。
 
 ## 技术原则
@@ -155,6 +155,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-29　[非虚继承及 GCC variadic6 至 variadic8](https://github.com/ht9-team/tinycpp/actions/runs/52543059594) 通过。增加基类构造与析构、C2/D2 符号和混合链接测试，将 decomp49.C 提升至运行回归。
 - 2026-12-29　[类型组合四方验证](https://github.com/ht9-team/tinycpp/actions/runs/52540006364) 通过。F13 增加公开非虚继承、基类子对象布局与地址调整、成员查找、结构化绑定和 is_base_of，加入跨编译器 ABI 与 GCC 变参模板回归。
 - 2026-12-29　[一元偏特化与精简类型特征](https://github.com/ht9-team/tinycpp/actions/runs/52539394821) 通过。新增 336 种类型的 type_traits 组合测试，独立检查每层 const、引用和指针移除后的类型。
 - 2026-12-29　[整型与 auto 尾包及浮点常量约束](https://github.com/ht9-team/tinycpp/actions/runs/52538139699) 通过。增加一元指针、引用、const 偏特化和 type_traits 判断、移除操作。

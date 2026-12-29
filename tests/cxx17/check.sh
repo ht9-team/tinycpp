@@ -858,3 +858,35 @@ for code in 'struct X; struct Y:X{};' 'struct X:X{};' \
     reject_source "$code"
 done
 echo 'Base subobjects, pointer adjustment, inherited members, decomposition and slicing OK'
+
+cp "$root"/tests/cxx17/base-life* .
+for file in base-life-main base-life-lib; do
+    "$tcpp" -std=c++17 -c "$file.cpp" -o "$file.o"
+    g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "gcc-$file.o"
+    clang++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "clang-$file.o"
+done
+for suffix in C1Ei C2Ei D1Ev D2Ev; do
+    readelf -sW base-life-lib.o | grep -F "_ZN9FirstBase$suffix"
+done
+readelf -rW base-life-main.o | grep -F '_ZN10SecondBaseC2Ei'
+readelf -rW base-life-main.o | grep -F '_ZN10SecondBaseD2Ev'
+for app in base-life-main.o gcc-base-life-main.o clang-base-life-main.o; do
+    for lib in base-life-lib.o gcc-base-life-lib.o clang-base-life-lib.o; do
+        echo "Checking base lifetime ABI $app $lib"
+        g++ "$app" "$lib" -o base-life
+        timeout 5 ./base-life
+    done
+done
+"$tcpp" base-life-main.o base-life-lib.o -o base-life
+timeout 5 ./base-life
+for code in 'struct A{A(int){}}; struct D:A{D(){}};' \
+    'struct A{A(int){}}; struct D:A{}; int main(){D d;}' \
+    'struct A{A(int){}}; struct D:A{}; int main(){D d{};}' \
+    'struct A{int n;}; struct D:A{D():n(1){}};' \
+    'struct A{A(int){}}; struct D:A{D():A(1),A(2){}};' \
+    'class A{A(){}}; struct D:A{D():A(){}};' \
+    'class A{~A(){}}; struct D:A{}; int main(){D d;}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Base initialization order, reverse destruction and C1/C2/D1/D2 entry points OK'

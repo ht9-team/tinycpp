@@ -47,7 +47,7 @@ struct Symbol {
     Symbol *next;
     int64_t *constant_value;
     ConstantObject *constant_object;
-    Symbol *overload;
+    Symbol *overload, *base_variant;
     bool is_constexpr, is_inline, infer_return, return_known, nonthrowing, exact_return;
     Node *constant_body;
 };
@@ -71,7 +71,8 @@ struct Unit {
     ObjectImage text, data, rodata;
 };
 
-char *linkage_name(Arena *a, Symbol *symbol, bool mangle);
+char *linkage_name(Arena *a, Symbol *symbol, bool mangle, bool subobject = false);
+Symbol *base_entry(Unit *unit, Symbol *symbol);
 bool write_elf64(ObjectImage *out, Unit *unit);
 
 #endif

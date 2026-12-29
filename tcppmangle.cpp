@@ -106,7 +106,7 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
     return p;
 }
 
-char *linkage_name(Arena *a, Symbol *symbol, bool mangle) {
+char *linkage_name(Arena *a, Symbol *symbol, bool mangle, bool subobject) {
     Token name = symbol->name;
     size_t cap = name.length + 24;
     Parameter *explicit_params = symbol->owner && !symbol->is_static ? symbol->params->next : symbol->params;
@@ -147,7 +147,7 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle) {
             *p++ = symbol->type->kind == BOOL_TYPE ? 'b' : 'i';
         } else if (symbol->constructor || symbol->destructor) {
             *p++ = symbol->constructor ? 'C' : 'D';
-            *p++ = '1';
+            *p++ = subobject ? '2' : '1';
         } else {
             p = write_name(p, &name);
         }
@@ -178,4 +178,17 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle) {
         *p++ = 'z';
     *p = 0;
     return text;
+}
+
+// Without virtual bases the complete and base entry points share a body.
+// Keep the alias out of overload lookup and function layout until ELF emission.
+Symbol *base_entry(Unit *unit, Symbol *symbol) {
+    if (symbol->base_variant) return symbol->base_variant;
+    Symbol *alias = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+    if (!alias) return nullptr;
+    *alias = *symbol;
+    alias->link_name = linkage_name(&unit->persistent, symbol, true, true);
+    if (!alias->link_name) return nullptr;
+    symbol->base_variant = alias;
+    return alias;
 }
