@@ -151,7 +151,7 @@ grep -F '@' forced-log | grep -F '.rsp'
 test -n "$(find forced -name '*.rsp' -print -quit)"
 ctest --test-dir forced --output-on-failure
 cmp ninja/demo forced/demo
-echo 'Forced Ninja response files and identical executable OK' 
+echo 'Forced Ninja response files and identical executable OK'
 
 mkdir 'with space'
 printf '#define N 42\n' >'with space/price$#.h'
@@ -460,3 +460,27 @@ for code in 'struct X { int *begin(); }; int f(X &x){for(auto v:x){} return 0;}'
     reject_source "$code"
 done
 echo 'Range receiver order, const pointer iterators, structured references and type traits OK'
+
+cp "$root/tests/cxx17/matrix.cpp" "$root/tests/cxx17/matrix-lib.cpp" .
+for file in matrix matrix-lib; do
+    "$tcpp" -c "$file.cpp" -o "$file.o"
+    g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "host-$file.o"
+done
+for lib in matrix-lib.o host-matrix-lib.o; do
+    for app in matrix.o host-matrix.o; do
+        g++ "$app" "$lib" -o grids
+        timeout 5 ./grids
+    done
+done
+"$tcpp" matrix.o matrix-lib.o -o grids
+timeout 5 ./grids
+for code in 'int a[2][] = {{1},{2}};' 'int a[2][2]={{1,2,3}};' \
+    'int x[2][2]={1,2,3,4,5};' 'char x[][2]={"abc"};' \
+    'void f(int a[][3]); int main(){ int x[2][4]; f(x); }' \
+    'int main(){ int a[2]; int (&r)[3]=a; }' \
+    'int main(){ int a[2][3]; int **p=a; }' \
+    'int main(){ const int a[2][3]={}; int (*p)[3]=a; }'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Multidimensional arrays, partial rows, row pointers, references and mixed ABI OK'

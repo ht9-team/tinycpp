@@ -80,9 +80,15 @@ bool compatible(Type *dst, Type *src) {
             return false;
         if (dst->base->kind == VOID_TYPE)
             return dst->base->read_only || !src->base->read_only;
-        return same_type(dst->base, src->base) ||
-            (dst->base->read_only && (!dst->base->base || dst->base->kind == SCOPED_ENUM) &&
-             dst->base->kind == src->base->kind && dst->base->name == src->base->name);
+        Type *a = dst->base, *b = src->base;
+        while (a->kind == ARRAY && b->kind == ARRAY) {
+            if (a->size != b->size || (b->read_only && !a->read_only)) return false;
+            a = a->base;
+            b = b->base;
+        }
+        return same_type(a, b) ||
+            (a->read_only && (!a->base || a->kind == SCOPED_ENUM) &&
+             a->kind == b->kind && a->name == b->name);
     }
     return !pointer_like(src);
 }

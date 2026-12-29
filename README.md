@@ -16,7 +16,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言范围
 
-当前内核从整数 C++ 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 int、unsigned int、short、unsigned short、long、unsigned long、long long、unsigned long long、char、signed char、unsigned char、bool、非限定枚举、[enum class 与 enum struct](tests/cxx17/enum.h)、typedef 和 using 别名、指针、一维定长数组、命名结构体、sizeof、alignof、多函数、递归、函数声明、逗号分隔的全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、逗号表达式、复合移位、块内函数原型、函数内 goto、分支、32/64 位整数 switch、while、do…while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。int 为 32 位，long 为 64 位，支持十进制、十六进制、八进制和二进制整数字面量、数字分隔符、U/L/LL 后缀，以及最多 64 位的整数常量计算。内置 Linux x86-64 静态链接器，可直接输出可执行文件。已通过独立自举，语言范围仍是受限 C++ 子集。
+当前内核从整数 C++ 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 int、unsigned int、short、unsigned short、long、unsigned long、long long、unsigned long long、char、signed char、unsigned char、bool、非限定枚举、[enum class 与 enum struct](tests/cxx17/enum.h)、typedef 和 using 别名、指针、[多维定长数组和行引用](tests/cxx17/matrix.cpp)、命名结构体、sizeof、alignof、多函数、递归、函数声明、逗号分隔的全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、逗号表达式、复合移位、块内函数原型、函数内 goto、分支、32/64 位整数 switch、while、do…while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。int 为 32 位，long 为 64 位，支持十进制、十六进制、八进制和二进制整数字面量、数字分隔符、U/L/LL 后缀，以及最多 64 位的整数常量计算。内置 Linux x86-64 静态链接器，可直接输出可执行文件。已通过独立自举，语言范围仍是受限 C++ 子集。
 
 [C++17 语法示例](tests/cxx17/deduction.cpp) 演示整数 const 与 constexpr、局部 auto、左值引用、标量 static_cast、if constexpr 和带初始化语句的 if/switch。支持 [if、while 和 switch 的标量条件声明](tests/cxx17/conditions.cpp)，检查跳入 if constexpr 分支的非法控制流。允许只含预处理指令或完全为空的翻译单元。[整数 constexpr 函数](tests/cxx17/constant.cpp) 支持递归、局部整数、分支和循环。常量求值上限为 64 层调用、10 万步，不支持指针和类对象的编译期解释。预处理支持反斜线续行。[范围循环与结构化绑定](tests/cxx17/range.cpp) 支持遍历内建定长数组，按值或按左值引用拆分数组和聚合对象。[成员范围](tests/cxx17/member-range.cpp) 支持 begin/end 返回同类型指针的左值对象和绑定到左值的 auto&&，暂不支持自定义迭代器与哨兵、ADL 或 tuple 协议。
 
@@ -58,7 +58,8 @@ echo "$?"
 - [CMake 示例](examples/cxx17/CMakeLists.txt) 用 `cmake -S examples/cxx17 -B out -G Ninja -DCMAKE_CXX_COMPILER="$PWD/plain/tcpp"` 配置，执行 `cmake --build out && ctest --test-dir out` 构建并运行。需要 CMake、Ninja、ar 和 ranlib。CMake 将编译器标为 unknown，可探测目标指针宽度。TinyCPP 负责源码编译和可执行文件链接。
 - `-static` 显式选择静态链接，最多接受 64 个输入文件。内置启动代码、简化的 write、puts 和 abort，支持 GNU/LLVM 普通静态归档。用 `tcpp main.o -Llib -lwide -o demo` 按顺序链接，库只在显式 `-L` 目录中查找。指定 `-nostdlib` 时需要输入提供 `_start`。
 - `-E` 只预处理，默认输出到标准输出。`-I DIR` 增加头文件目录，`-D NAME[=VALUE]` 预定义宏。支持对象宏、函数宏、条件编译、文件包含、#pragma once 和 push_macro/pop_macro。[宏示例](tests/pp/macros.cpp) 覆盖字符串化、记号拼接、可变参数、嵌套展开、跨行调用和由宏指定的头文件。暂不支持 GNU 省略逗号扩展和完整递归重扫描规则。
-- @FILE 展开响应文件中的编译或链接参数，支持单双引号、反斜线转义和嵌套。相对路径基于当前工作目录。-D 与 -U 按传入顺序定义或取消宏。例如 tcpp @flags.rsp -UDEBUG -c main.cpp -o main.o。-run 后的参数原样传给程序。\n- 用 tcpp -c main.cpp -MMD -MP -o main.o 同时写入 main.d。-MF 指定依赖文件，-MT 指定原样输出的 Make 目标。-MP 为头文件补空规则。当前没有隐式系统搜索路径，-MD 与 -MMD 均追踪所有实际读取的头文件。
+- @FILE 展开响应文件中的编译或链接参数，支持单双引号、反斜线转义和嵌套。相对路径基于当前工作目录。-D 与 -U 按传入顺序定义或取消宏。例如 tcpp @flags.rsp -UDEBUG -c main.cpp -o main.o。-run 后的参数原样传给程序。
+- 用 tcpp -c main.cpp -MMD -MP -o main.o 同时写入 main.d。-MF 指定依赖文件，-MT 指定原样输出的 Make 目标。-MP 为头文件补空规则。当前没有隐式系统搜索路径，-MD 与 -MMD 均追踪所有实际读取的头文件。
 - `-c` 编译一个文件，`-o` 指定目标文件，默认 `a.o`。首次运行示例预期退出码为 42。直接传入源文件或目标文件时，默认静态链接到 `a.out`。
 - `-h` 或 `--help` 查看参数，`--version` 和兼容拼写 `--verison` 输出相同版本。
 - `-d` 开启详细日志，`-color` 独立控制颜色。两者默认关闭。日志写入标准错误，重定向、设置 `NO_COLOR` 或终端不支持时使用纯文本。

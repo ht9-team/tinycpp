@@ -305,7 +305,7 @@ struct Parser {
     Type *record(Token name);
     Type *pointer(Type *base);
     Type *stars(Type *base);
-    Type *array(Type *base);
+    Type *array(Type *base, int level = 0);
     bool starts_type();
     bool type_alias(Token name, Type *type, bool reference = false);
     bool enumeration();
@@ -669,13 +669,23 @@ bool Parser::function_template(Generic *g) {
 }
 
 bool Parser::type_key(Type *type, Token *key) {
-    if (!type || type->signature || type->kind == ARRAY || type->kind == VOID_TYPE)
+    if (!type || type->signature || type->kind == VOID_TYPE)
         return fail("unsupported template type");
     Token part = {TK_WORD, tok.at, "P", 1};
     if (type->read_only) {
         part.text = "K";
         if (!combine(key, *key, part)) return false;
         part.text = "P";
+    }
+    if (type->kind == ARRAY) {
+        char dimension[9];
+        dimension[0] = 'A';
+        int count = type->size / type->base->size;
+        for (int i = 0; i < 8; ++i)
+            dimension[i + 1] = "0123456789abcdef"[(count >> (i * 4)) & 15];
+        part.text = dimension;
+        part.length = 9;
+        return combine(key, *key, part) && type_key(type->base, key);
     }
     if (type->kind == POINTER)
         return combine(key, *key, part) && type_key(type->base, key);
@@ -932,11 +942,28 @@ Type *Parser::stars(Type *base) {
     return base;
 }
 
-Type *Parser::array(Type *base) {
-    if (!base || !take("["))
-        return base;
-    int32_t count;
-    if (take("]")) {
+Type *Parser::array(Type *base, int level) {
+    if (!base || !take("[")) return base;
+    if (level >= 32) {
+        fail("too many array dimensions");
+        return nullptr;
+    }
+    int32_t count = 0;
+    bool inferred = take("]");
+    if (inferred && level) {
+        fail("only the outer array bound may be omitted");
+        return nullptr;
+    }
+    if (!inferred && (!constant(expr(), &count) || !expect("]", "expected ']'"))) {
+        fail("expected constant array bound");
+        return nullptr;
+    }
+    base = array(base, level + 1);
+    if (!base || !base->size) {
+        fail("invalid array element type");
+        return nullptr;
+    }
+    if (inferred) {
         Lexer saved = lexer;
         Token mark = tok;
         take("=");
@@ -948,7 +975,10 @@ Type *Parser::array(Type *base) {
             }
             count = (int)bytes.size;
         } else if (take("{")) {
-            count = 0;
+            Type *scalar = base;
+            while (scalar->kind == ARRAY) scalar = scalar->base;
+            int width = base->size / scalar->size;
+            int remaining = 0;
             int nesting = 0;
             bool start = true;
             while (nesting || !is("}")) {
@@ -959,7 +989,13 @@ Type *Parser::array(Type *base) {
                 if (!nesting && is(",")) {
                     start = true;
                 } else if (start) {
-                    ++count;
+                    if (!remaining) {
+                        ++count;
+                        bool row_string = base->kind == ARRAY && base->base->kind == CHAR_TYPE &&
+                                          tok.kind == TK_QUOTED && tok.text[0] == '"';
+                        remaining = is("{") || row_string ? 1 : width;
+                    }
+                    --remaining;
                     start = false;
                 }
                 if (is("{") || is("(") || is("["))
@@ -974,11 +1010,8 @@ Type *Parser::array(Type *base) {
         }
         lexer = saved;
         tok = mark;
-    } else if (!constant(expr(), &count) || !expect("]", "expected ']'")) {
-        fail("expected constant array bound");
-        return nullptr;
     }
-    if (count <= 0 || !base->size || count > 16777216 / base->size) {
+    if (count <= 0 || count > 16777216 / base->size) {
         fail("invalid array length");
         return nullptr;
     }
@@ -2821,6 +2854,11 @@ Node *Parser::declaration(Node *loop, Node **decision) {
         Type *type = inferred ? nullptr : stars(base);
         bool forwarding = inferred && !exact && !star && !read_only && take("&&");
         bool reference = forwarding || take("&") || base_reference;
+        bool grouped = !inferred && !reference && take("(");
+        if (grouped) {
+            reference = take("&");
+            if (!reference && !take("*")) return bad("expected grouped pointer or reference");
+        }
         if (exact && (reference || is("["))) return bad("invalid decltype(auto) declarator");
         if (inferred && !star && !required && !group->left && take("["))
             return decompose(loop, reference, read_only);
@@ -2828,6 +2866,12 @@ Node *Parser::declaration(Node *loop, Node **decision) {
             return bad("expected local variable name");
         Token name = tok;
         next();
+        if (grouped) {
+            if (!close() || !is("[")) return bad("expected array declarator");
+            type = array(type, 1);
+            if (!reference) type = pointer(type);
+            if (!type) return nullptr;
+        }
         if (loop && !group->left && !required && take(":")) {
             Node *item = range_element(loop, expr(), group);
             if (!item) return nullptr;
@@ -3647,7 +3691,11 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         break;
                     if (pt == &void_type)
                         return fail("invalid void parameter");
-                    if (reference) pt = pointer(pt);
+                    bool grouped = !reference && take("(");
+                    if (grouped) {
+                        reference = take("&");
+                        if (!reference && !take("*")) return fail("expected grouped parameter");
+                    } else if (reference) pt = pointer(pt);
                     if (!pt || (pt->kind == RECORD && (!pt->size || nontrivial(pt, 0))))
                         return fail("expected scalar or trivial record parameter");
                     if (++arity > 1024)
@@ -3660,15 +3708,17 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                                 return fail("duplicate parameter name");
                         next();
                     }
-                    if (take("[")) {
+                    if (grouped) {
+                        if (!close() || !is("[")) return fail("expected array parameter");
+                        pt = pointer(array(pt, 1));
+                        if (!pt) return false;
+                    } else if (take("[")) {
                         int32_t ignored;
-                        if (!is("]") && !number(&ignored))
-                            return false;
-                        if (!expect("]", "expected ']'"))
-                            return false;
-                        pt = pointer(pt);
-                        if (!pt)
-                            return false;
+                        if (reference || (!is("]") && (!constant(expr(), &ignored) || ignored <= 0)))
+                            return fail("invalid array parameter bound");
+                        if (!expect("]", "expected ']'")) return false;
+                        pt = pointer(array(pt, 1));
+                        if (!pt || !pt->base->size) return fail("invalid array parameter");
                     }
                     *tail = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
                     if (!*tail)
@@ -4474,7 +4524,8 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
                   tok.kind == TK_QUOTED && tok.text[0] == '"';
     if ((!aggregate || type->kind == RECORD) && !is("{"))
         return init_value(type, slot, global, offset, expr());
-    if (!string && !expect("{", "expected initializer list"))
+    bool elided = level && type->kind == ARRAY && !string && !is("{");
+    if (!string && !elided && !expect("{", "expected initializer list"))
         return nullptr;
     Node *group = node(BLOCK);
     if (!group)
@@ -4511,7 +4562,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
 
     Field *field = type->fields;
     int index = 0;
-    while (!take("}")) {
+    while (elided ? !is("}") : !take("}")) {
         Type *element = type;
         int pos = offset;
         if (type->kind == RECORD) {
@@ -4533,6 +4584,8 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
             return nullptr;
         tail = &(*tail)->next;
         ++index;
+        // The enclosing list owns its comma or closing brace.
+        if (elided && (index == type->size / type->base->size || is("}"))) break;
         if (!take(",")) {
             if (!expect("}", "expected '}' after initializer"))
                 return nullptr;
