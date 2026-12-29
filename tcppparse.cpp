@@ -174,6 +174,7 @@ struct ScopeName {
     Token area, spelling, qualified;
     ScopeName *next;
     bool is_namespace;
+    ScopeName *imported; // canonical declaration of a namespace using-declarator
 };
 
 struct Import {
@@ -392,6 +393,7 @@ struct Parser {
     bool combine(Token *out, Token prefix, Token suffix);
     bool qualify();
     bool namespace_body();
+    bool using_list();
     Generic *generic(Token name, bool function = false);
     bool generic_definition(Type *owner = nullptr, int access = 0);
     Generic *member_template(Type *owner, Token name);
@@ -497,7 +499,7 @@ struct Parser {
                     (len != area.length && area.text[len] != '$') || !same(s->spelling, tok)) continue;
                 if (!memcmp(area.text, s->area.text, len)) nearest = s;
             }
-            if (nearest) tok = nearest->qualified;
+            if (nearest) tok = nearest->imported ? nearest->imported->qualified : nearest->qualified;
         }
         // Commit each :: only when its right-hand side names a known
         // declaration. Leave class/member qualification for base_type.
@@ -510,7 +512,7 @@ struct Parser {
                 if (!next_token(&ahead, &sep, &state->error) || !matches(sep, "::") ||
                     !next_token(&ahead, &name, &state->error)) break;
                 if (!same(s->spelling, name)) continue;
-                tok = s->qualified;
+                tok = s->imported ? s->imported->qualified : s->qualified;
                 lexer = ahead;
                 part = s;
                 break;
@@ -942,9 +944,11 @@ bool Parser::namespace_body() {
     Import *outer = imports;
     // Read declaration components without resolving an existing prefix
     // as an expression. Both forms of namespace definition share one key.
+    if (!next_token(&lexer, &tok, &state->error)) return false;
+    bool annotated = is("[");
+    if (annotated && !attributes()) return false;
     for (;;) {
-        if (!next_token(&lexer, &tok, &state->error) || !identifier())
-            return fail("expected namespace name");
+        if (!identifier()) return fail("expected namespace name");
         ScopeName *found = nullptr;
         for (ScopeName *s = names; s; s = s->next) {
             if (s->area.length != area.length || (area.length && !same(s->area, area)) ||
@@ -969,6 +973,8 @@ bool Parser::namespace_body() {
         area = found->qualified;
         if (!next_token(&lexer, &tok, &state->error)) return false;
         if (!is("::")) break;
+        if (annotated) return fail("attribute on nested namespace definition");
+        if (!next_token(&lexer, &tok, &state->error)) return false;
     }
     if (!expect("{", "expected namespace body")) return false;
     while (!is("}")) {
@@ -983,6 +989,54 @@ bool Parser::namespace_body() {
     imports = outer;
     next();
     return true;
+}
+
+// Enter with 'using' or a comma current. Check each raw qualifier before
+// next() resolves a previously imported spelling to its canonical name.
+bool Parser::using_list() {
+    do {
+        Lexer look = lexer;
+        Token name, sep;
+        if (!next_token(&look, &name, &state->error) || name.kind != TK_WORD ||
+            !next_token(&look, &sep, &state->error) || !matches(sep, "::"))
+            return fail("expected qualified using-declarator");
+        next();
+        ScopeName *target = names;
+        while (target && !same(target->qualified, tok)) target = target->next;
+        if (!target || target->is_namespace) return fail("expected namespace member");
+        if (target->imported) target = target->imported;
+        if (area.length && !fn.symbol) {
+            ScopeName *prior = names;
+            while (prior && (!same(prior->area, area) || !same(prior->spelling, target->spelling)))
+                prior = prior->next;
+            if (prior && prior != target && prior->imported != target)
+                return fail("conflicting namespace using declarations");
+            if (!prior) {
+                ScopeName *entry = (ScopeName *)unit->persistent.alloc(sizeof(ScopeName));
+                if (!entry) return fail("out of memory");
+                entry->area = area;
+                entry->spelling = target->spelling;
+                entry->imported = target;
+                if (!combine(&entry->qualified, area, entry->spelling)) return false;
+                entry->next = names;
+                names = entry;
+            }
+        } else {
+            if (!fn.symbol && (lookup(target->spelling) || alias(target->spelling) || record(target->spelling)))
+                return fail("using declaration conflicts with global declaration");
+            for (Local *l = locals; l && l->scope == scope; l = l->next)
+                if (same(l->name, target->spelling)) return fail("using conflicts with local declaration");
+            for (Import *u = imports; u; u = u->next)
+                if (u->target != target && same(u->target->spelling, target->spelling))
+                    return fail("conflicting using declarations");
+            Import *entry = (Import *)unit->persistent.alloc(sizeof(Import));
+            if (!entry) return fail("out of memory");
+            *entry = {target, imports};
+            imports = entry;
+        }
+        next();
+    } while (is(","));
+    return semi();
 }
 
 Generic *Parser::member_type_template(Type *owner, Token name) {
@@ -9774,22 +9828,14 @@ bool Parser::top_level() {
         if (!ref && is("(")) t = callback_signature(t, true);
         return t && type_alias(name, t, ref, rv, true) && semi();
     }
-    if (take("using")) {
-        if (!identifier())
-            return fail("expected alias name");
-        for (ScopeName *s = names; s; s = s->next) {
-            if (!same(tok, s->qualified)) continue;
-            if (s->is_namespace) return fail("using declaration cannot name a namespace");
-            Import *entry = (Import *)unit->persistent.alloc(sizeof(Import));
-            if (!entry) return fail("out of memory");
-            for (Import *u = imports; u; u = u->next)
-                if (u->target != s && same(u->target->spelling, s->spelling))
-                    return fail("conflicting using declarations");
-            *entry = {s, imports};
-            imports = entry;
-            next();
-            return semi();
-        }
+    if (is("using")) {
+        Lexer look = lexer;
+        Token name_token, sep;
+        if (!next_token(&look, &name_token, &state->error) ||
+            !next_token(&look, &sep, &state->error)) return false;
+        if (!matches(sep, "=")) return using_list();
+        next();
+        if (!identifier()) return fail("expected alias name");
         if (!fn.symbol && !qualify()) return false;
         Token name = tok;
         next();

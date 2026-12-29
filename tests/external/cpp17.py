@@ -36,6 +36,7 @@ def compiler_flags(index, name):
 # Keep execution evidence separate from syntax acceptance. Persist partial
 # results too, so the always-upload step can show a failed build or timeout.
 runtime = {}
+syntax = {}
 labels = ["g++", "clang++", "plain", "standalone"]
 runtime_path = root / "build/comparison/gcc-runtime.json"
 
@@ -122,12 +123,17 @@ def survey(suite, cases, report):
     checkout.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(max_workers=5) as pool:
         rows = list(pool.map(lambda name: inspect(checkout, name), cases))
+    for row in rows:
+        key = f"{suite}/{row['name']}"
+        if key in syntax:
+            raise RuntimeError(f"duplicate syntax input {key}")
+        syntax[key] = row["status"]
     counts = Counter(row["status"] for row in rows)
     result = dict(revision=revision, compilers=["g++", "clang++", "plain", "standalone"], results=rows)
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = {"deduction.json": "cpp1z class deduction", "initlists.json": "cpp0x constexpr initializer lists", "folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture",
+    label = {"namespaces.json": "cpp1z namespaces and using", "deduction.json": "cpp1z class deduction", "initlists.json": "cpp0x constexpr initializer lists", "folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture",
              "nontype-auto.json": "cpp1z nontype-auto", "elision.json": "cpp1z copy elision"}.get(report, suite)
     print("GCC", label, len(rows), dict(counts))
     for status in sorted(counts):
@@ -194,6 +200,25 @@ for name, body in [
     for i, compiler in enumerate(compilers):
         exercise(i, name, checkout / f"inherit-{name}-{i}", source)
     print("GCC inherit runtime OK", name, flush=True)
+
+# Run all sources in C++17 mode. The original C++11-specific warnings in
+# nested-namespace-def2/3 are not expected in this mode.
+namespace_cases = ([f"nested-namespace-def{i}" for i in range(1, 4)] +
+                   [f"using{i}" for i in range(1, 10)] +
+                   [f"using-variadic{i}" for i in ("1", "1a", "1b", "1c", "2", "3")])
+namespace_rows = survey("cpp1z", namespace_cases, "namespaces.json")
+for row in namespace_rows:
+    if row["name"] in {"nested-namespace-def2.C", "nested-namespace-def3.C", "using2.C"} and row["status"] != "accepted":
+        raise SystemExit(f"lost namespace or pack using declaration: {row}")
+    if row["name"] in {"nested-namespace-def1.C", "using3.C", "using6.C", "using9.C"} and row["status"] != "all-rejected":
+        raise SystemExit(f"invalid namespace or using declaration: {row}")
+checkout = sources / "cpp1z"
+driver = checkout / "exercise-using2.cpp"
+driver.write_text('#include "using2.C"\nint calls; void A::f(){++calls;} '
+                  'void B::f(int n){if(n!=42 || calls!=1) __builtin_abort();}\n')
+for i in range(len(compilers)):
+    exercise(i, "using2.C", checkout / f"using-pack-{i}", driver)
+print("GCC cpp1z runtime OK using2.C", flush=True)
 
 deduction = survey("cpp1z", [f"class-deduction{i}" for i in range(1, 31)], "deduction.json")
 for i, row in enumerate(deduction, 1):
@@ -536,7 +561,19 @@ for number, source in [(2, checkout / "elide2.C"), (5, bases), (6, constructed),
         exercise(i, row["name"], checkout / f"elide-{number}-{i}", source, skip=gcc_rejects and i == 0)
     print("GCC cpp1z runtime", row["name"], runtime["cpp1z/" + row["name"]], flush=True)
 
-if len(runtime) < 91 or any(set(row) != set(labels) for row in runtime.values()):
+if len(syntax) != 361 or not runtime.keys() <= syntax.keys():
+    raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
+counts = dict(sorted(Counter(syntax.values()).items()))
+print("GCC syntax total", len(syntax), counts)
+(root / "build/comparison/gcc-summary.json").write_text(json.dumps(
+    dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), total=len(syntax),
+         classifications=counts, files=syntax), indent=2) + "\n")
+with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+    print(f"\n### GCC syntax total ({len(syntax)} distinct files)\n", file=summary)
+    for category, count in counts.items():
+        print(f"- {category} {count}", file=summary)
+
+if len(runtime) < 92 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

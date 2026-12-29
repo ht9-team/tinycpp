@@ -71,7 +71,7 @@ cmake --build ninja --verbose
 ctest --test-dir ninja --output-on-failure
 ./ninja/demo >reference
 cmp actual reference
-cp "$root/tests/cxx17/global-bindings.cpp" .
+cp "$root/tests/cxx17/global-bindings.cpp" "$root/tests/cxx17/using-list.cpp" .
 cp "$root/tests/cxx17/constructor-templates.cpp" "$root/tests/cxx17/default-expressions.cpp" .
 cp "$root/tests/cxx17/local-classes.cpp" "$root/tests/cxx17/class-deduction.cpp" "$root/tests/cxx17/tuple.cpp" .
 for compiler in "$tcpp" g++ clang++; do
@@ -92,7 +92,22 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./default-expressions
     "$compiler" -std=c++17 "$@" global-bindings.cpp -o global-bindings
     timeout 5 ./global-bindings
+    "$compiler" -std=c++17 "$@" using-list.cpp -o using-list
+    timeout 5 ./using-list
 done
+for code in \
+    'namespace A{int x;} using A::x, A::missing;' \
+    'namespace A{int x;} namespace B{int x;} using A::x, B::x;' \
+    'namespace A{int x;} namespace B{int x; using A::x;}' \
+    'namespace A{int x;} void f(){int x; using A::x;}' \
+    'namespace A{int x,y;} void f(){{using A::x,A::y;} ++y;}' \
+    'namespace [[deprecated]] A::B {}'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'C++17 using-declarator lists, re-exports, aliases and block isolation OK'
+
 for code in \
     'int a[2]; auto [x,x]=a;' \
     'int a[2]; int x; auto &[x,y]=a;' \
