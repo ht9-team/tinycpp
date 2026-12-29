@@ -7,7 +7,29 @@ struct Ticket {
     ~Ticket() { destroyed = destroyed * 10 + n; }
 };
 struct Pair { int left, right; };
+struct A { static int *data; };
+struct B { static int *data; };
+int *A::data = new int{17};
+int *B::data = new int{25};
+int *global = new int[2]();
 int main() {
+    if (*A::data + *B::data != 42 || global[0] || global[1]) return 6;
+    delete A::data;
+    delete B::data;
+    delete[] global;
+    const int *fixed = new const int{42};
+    const Pair *pairs = new const Pair[2]();
+    if (*fixed != 42 || pairs[1].right) return 7;
+    delete fixed;
+    delete[] pairs;
+    int *block = new (int[5]){};
+    if (block[4]) return 8;
+    delete[] block;
+    int rows = 1;
+    auto matrix = new int[++rows][3]{};
+    matrix[1][2] = 42;
+    if (rows != 2 || matrix[0][2] || matrix[1][2] != 42 || sizeof(*matrix) != 12) return 9;
+    delete[] matrix;
     int arg = 40;
     int *zero = new int{};
     int *answer = new int(++arg);

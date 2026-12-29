@@ -1387,7 +1387,12 @@ for linker in "$tcpp" cc; do
 done
 cc -fsanitize=address -no-pie allocation.o -o allocation-asan
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 timeout 10 ./allocation-asan
-for code in 'int main(){int *x=new int{1.5};}' \
+for code in 'int main(){auto p=new int[-2];}' \
+    'int main(){auto p=new const int;}' \
+    'int main(){auto p=new const int{1}; *p=2;}' \
+    'int main(){int n=2; auto p=new (int[n]);}' \
+    'int main(){auto p=new int[2][0];}' \
+    'int main(){int *x=new int{1.5};}' \
     'int main(){int *x=new int{1,2};}' \
     'struct X{X()=delete;}; int main(){X *p=new X();}' \
     'class X{X(int){}}; int main(){X *p=new X(1);}'; do

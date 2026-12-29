@@ -5171,22 +5171,43 @@ Node *Parser::runtime_call(const char *name, Node *a, Node *b) {
 // ordinary statements so constructor calls use the normal ABI and alignment.
 Node *Parser::storage(bool create) {
     bool array = false;
-    Type *element = nullptr;
+    Type *element = nullptr, *result_type = nullptr;
     Node *value = nullptr;
     if (create) {
-        element = stars(base_type());
-        if (!element || !element->size || element->read_only ||
-            (reference_fields(element) && !special(element, true) && !has_defaults(element)))
-            return bad("expected complete mutable type after new");
+        bool grouped = take("("), ref = false;
+        element = grouped ? type_id(&ref) : stars(base_type());
+        if (!element || ref || (grouped && !close())) return bad("expected allocated object type");
         Node *length = node(NUM);
         if (!length) return nullptr;
         length->value = 1;
-        array = take("[");
-        if (array) {
+        if (element->kind == ARRAY) {
+            array = true;
+            length->value = element->size / element->base->size;
+            element = element->base;
+        } else if (!grouped && take("[")) {
+            array = true;
             length = expr();
-            if (!length || floating(length->type) || pointer_like(length->type) || length->type->kind == RECORD ||
-                length->type->kind == VOID_TYPE || !expect("]", "expected ']'"))
-                return bad("expected array element count");
+            if (!length || floating(length->type) || length->type->kind >= SCOPED_ENUM ||
+                !expect("]", "expected ']'")) return bad("expected integral array element count");
+            int64_t bound;
+            if (!unsigned_integer(length->type) && evaluate(length, &bound) && bound < 0)
+                return bad("negative array element count");
+            element = this->array(element, 1);
+        }
+        if (!element || !element->size || element->kind == FUNCTION_TYPE ||
+            (reference_fields(element) && !special(element, true) && !has_defaults(element)))
+            return bad("expected complete object type after new");
+        if (element->kind == ARRAY && (nontrivial(element, 0) || has_defaults(element)))
+            return bad("unsupported multidimensional dynamic lifetime");
+        result_type = pointer(element);
+        if (!result_type) return nullptr;
+        if (element->read_only) {
+            if (!is("(") && !is("{") && !special(element, true))
+                return bad("const allocation requires an initializer");
+            // Initialization may write the new storage. Retain the declared
+            // qualification on the expression exposed to the caller.
+            element = qualified_type(element, false);
+            if (!element) return nullptr;
         }
         if (array && ((take("(") && !close()) ||
                       (take("{") && !expect("}", "expected empty array initializer"))))
@@ -5256,7 +5277,7 @@ Node *Parser::storage(bool create) {
     }
     Node *result = create ? ptr : runtime_call("__tcpp_release", ptr);
     Node *seq = node(SEQUENCE, body, result);
-    if (seq && result) seq->type = result->type;
+    if (seq && result) seq->type = create ? result_type : result->type;
     return seq;
 }
 
@@ -10241,7 +10262,9 @@ bool Parser::lifetime_function(Symbol *global, Node *action, bool finish) {
     Symbol *entry = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
     if (!entry) return fail("out of memory");
     Token prefix = {TK_WORD, global->name.at, finish ? "$fini" : "$init", 5};
-    if (!combine(&entry->name, prefix, global->name)) return false;
+    Token object_name = global->name;
+    if (global->owner && !combine(&object_name, *global->owner->name, global->name)) return false;
+    if (!combine(&entry->name, prefix, object_name)) return false;
     entry->link_name = linkage_name(&unit->persistent, entry, false);
     if (!entry->link_name) return fail("cannot name global lifetime function");
     entry->internal = entry->defined = true;
@@ -10316,8 +10339,8 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
         }
         int64_t value;
         if (!evaluate(n, &value) || (type->kind == POINTER && value)) {
-            if (global_expression && !global->is_constexpr && !global->is_inline && !global->owner &&
-                !offset && type == global->type && needs_execution(n))
+            if (global_expression && !global->is_constexpr && !global->is_inline &&
+                (!global->owner || global->is_static) && !offset && same_type(type, global->type) && needs_execution(n))
                 return dynamic_initializer(global, n);
             return bad("global initializer must be a constant integer or null");
         }

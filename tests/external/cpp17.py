@@ -148,6 +148,25 @@ def survey(suite, cases, report):
     return rows
 
 
+# Include both successful and invalid declarations from the same consecutive
+# ranges. Only add runtime drivers where ownership can be recovered and released.
+allocation_cases = [f"new{i}" for i in range(1, 17)] + [f"delete{i}" for i in range(1, 6)]
+allocation_rows = survey("init", allocation_cases, "allocation.json")
+for row in allocation_rows:
+    if row["name"] in {"new3.C", "new4.C", "new12.C", "new14.C"} and row["status"] != "accepted":
+        raise SystemExit(f"lost new-expression coverage: {row}")
+    if row["name"] in {"new7.C", "delete3.C", "delete5.C"} and row["status"] != "all-rejected":
+        raise SystemExit(f"invalid allocation declaration not rejected: {row}")
+checkout = sources / "init"
+for name, body in [
+        ("new3.C", "if (!A::p) return 1; *A::p = 42; int x = *A::p; delete[] A::p; return x != 42;"),
+        ("new4.C", "if (!x) return 1; int sum = x[0] + x[1]; delete[] x; return sum;")]:
+    driver = checkout / f"execute-{name}"
+    driver.write_text(f'#include "{name}"\nint main() {{ {body} }}\n')
+    for i, compiler in enumerate(compilers):
+        exercise(i, name, checkout / f"init-{name}-{i}", driver)
+    print("GCC init runtime OK", name, flush=True)
+
 variadic_cases = [f"variadic{i}" for i in range(1, 21)] + [
     f"variadic-sizeof{i}" for i in (1, 2, 3, 4, "4a")] + [
     "variadic-empty1", "variadic-value1", "constexpr-variadic", "variadic-explicit1", "variadic-explicit2"]
@@ -443,7 +462,7 @@ for number, source in [(2, checkout / "elide2.C"), (5, bases), (6, constructed),
         exercise(i, row["name"], checkout / f"elide-{number}-{i}", source, skip=gcc_rejects and i == 0)
     print("GCC cpp1z runtime", row["name"], runtime["cpp1z/" + row["name"]], flush=True)
 
-if len(runtime) < 65 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 67 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

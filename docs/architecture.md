@@ -787,3 +787,9 @@ Field、Symbol、MemberAlias 和 Generic 记录三种成员访问级别。查找
 首次解析 new 或 delete 时，runtime_call 通过独立 Parser 将内部辅助函数编入当前 Unit。辅助函数在 16 字节对齐的分配头保存元素数，检查乘法及加法溢出，调用 C 链接的 calloc 和 free。单对象先保存指针，成功后才求值初始化实参。构造函数复用 construct 的重载选择和访问检查。数组顺序构造、逆序析构，空指针跳过析构。不同 TinyCPP 翻译单元可成对分配和释放。对象布局不保证与其他编译器的 new/delete 互通。
 
 在普通静态链接中，如果 calloc 与 free 均有未解析引用且没有外部分配器，tcpplink.cpp 按需编译 lib/linux-start.h 的 allocation_source，通过 Linux mmap 和 munmap 分配与回收匿名页。-nostdlib 禁用此路径。宿主链接直接使用宿主 C 库。当前分配失败返回空指针，尚无 bad_alloc 和异常清理。测试比较自研与宿主链接、G++ 和 Clang++ 结果，在宿主链接的目标程序上启用 LeakSanitizer。GCC constexpr-initlist5.C 原例只检查模板构造中的 new int{}，不承担内存回收验证。
+
+### 动态数组的类型与全局初始化
+
+带括号的分配类型使用 type_id 解析，常量数组类型拆分为长度与元素。不带括号时只允许第一维是运行期表达式，余下维度复用固定大小数组的检查，返回行指针。构造过程用可写存储，new 表达式保留声明中的 const 限定。编译期负长度报错。多维非平凡对象的构造、析构仍待支持。
+
+普通类外静态数据成员定义可以使用动态标量初值。用 same_type 匹配声明与定义的指针类型，初始化函数名包含所属类，以便两个类各自定义同名成员。tests/cxx17/allocation.cpp 检查读写、行跨度、外层长度只求值一次、静态初始化和释放。tests/external/cpp17.py 对照 GCC init 目录下 new1 至 new16 及 delete1 至 delete5 的四方语法结果，并单独运行 new3 和 new4 的驱动。

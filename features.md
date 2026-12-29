@@ -165,6 +165,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　扩展全局静态成员的动态初始化，以及带括号的分配类型、const 对象和平凡多维数组。tests/cxx17/allocation.cpp 增加跨类同名指针、运行期行数与错误边界检查。GCC init 增加 21 份语法对照和两份运行驱动。
 - 2026-12-30　[受保护成员和 64 份上游运行用例](https://github.com/ht9-team/tinycpp/actions/runs/52607017888) 通过。新增无需包含头文件的普通动态分配、按需链接的静态分配器与 tests/cxx17/allocation.cpp。加入 GCC constexpr-initlist5.C 及宿主链接泄漏检查。
 - 2026-12-30　新增 protected 成员访问、同类单元素列表初始化与 tests/cxx17/protected.cpp。加入 GCC constexpr-initlist4.C 和 constexpr-variadic.C 运行检查，保留 eval-order11.C 的求值顺序回归。当前继承仍限公开非虚基类。
 - 2026-12-30　[标量常量构造和 60 份上游运行用例](https://github.com/ht9-team/tinycpp/actions/runs/52603205307) 通过。新增嵌套类常量构造、类参数和返回对象、临时 initializer_list 按值传递。tests/cxx17/constant-constructors.cpp 和 tests/libcxx/initializer-list.cpp 核对编译期与运行期结果，GCC 运行矩阵加入 elide6.C 和 constexpr-initlist3.C。
