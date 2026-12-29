@@ -237,6 +237,29 @@ for code in 'int f(int); long f(int);' \
 done
 echo 'Overload resolution, references, constructors, member cv and mixed ABI OK'
 
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 "$root/tests/cxx17/construct.cpp" -o construct
+    timeout 5 ./construct
+done
+for code in 'struct T { explicit T(int) {} }; T t = 1;' \
+    'struct T { explicit T(int) {} T(long) {} }; T t = {1};' \
+    'struct T { explicit T(int) {} }; int main(){ T x[1] = {{1}}; }' \
+    'struct T { explicit T() {} }; T x[1] = {};' \
+    'struct T { explicit ~T() {} };' \
+    'struct T { explicit void f(); };' \
+    'struct T { T(int) {} }; T t{2.5};' \
+    'struct T { T(unsigned char) {} }; T t{256};' \
+    'struct T { int operator++(long); };' \
+    'struct T { int operator--(int, int); };' \
+    'struct T { int operator[](int, int); };' \
+    'struct T { static int operator()(); };' \
+    'struct T { int operator++(); }; int f(T t){ return t++; }' \
+    'struct T { int operator()(int); }; int f(const T &t){ return t(1); }'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Explicit constructor selection, sequenced list arguments and member operator ABI OK'
+
 cp "$root/tests/cxx17/conditions.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 conditions.cpp -o conditions

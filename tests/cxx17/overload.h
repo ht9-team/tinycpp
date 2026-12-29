@@ -24,3 +24,12 @@ struct Choice {
     int add(int n) const;
     int add(long n) const;
 };
+struct Cursor {
+    int value;
+    Cursor &operator++();
+    int operator++(int);
+    Cursor &operator--();
+    int operator--(int);
+    int operator()(int delta) const;
+    int &operator[](int index);
+};

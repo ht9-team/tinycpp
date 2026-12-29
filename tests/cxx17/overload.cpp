@@ -21,3 +21,9 @@ int Choice::value() { return tag; }
 int Choice::value() const { return tag + 10; }
 int Choice::add(int n) const { return tag + n; }
 int Choice::add(long n) const { return tag + n + 100; }
+Cursor &Cursor::operator++() { ++value; return *this; }
+int Cursor::operator++(int n) { return value++ + n; }
+Cursor &Cursor::operator--() { --value; return *this; }
+int Cursor::operator--(int n) { return value-- - n; }
+int Cursor::operator()(int delta) const { return value + delta; }
+int &Cursor::operator[](int index) { return value; }

@@ -60,7 +60,9 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [noexcept 示例](tests/cxx17/noexcept.cpp) 覆盖函数、成员、Lambda 和函数指针的异常说明，支持常量条件和不执行操作数的 noexcept 查询。目前没有 throw、try/catch 或异常展开运行时。
 
-[重载示例](tests/cxx17/overload-main.cpp) 覆盖普通函数、构造函数、const 成员、整数提升、指针与引用。尚不支持用户定义转换、重载集合取地址或重载调用中的无类型花括号实参。
+[重载示例](tests/cxx17/overload-main.cpp) 覆盖普通函数、构造函数、const 成员、整数提升、指针与引用。支持成员 `operator()`、`operator[]` 和前后置 `operator++`、`operator--` 的类内声明及类外定义。尚不支持一般非成员运算符、重载集合取地址或重载调用中的无类型花括号实参。
+
+[构造与列表求值](tests/cxx17/construct.cpp) 演示 `explicit` 构造函数、从单个表达式转换和列表初始化。花括号中的实参从左向右求值。可运行 `tcpp -run tests/cxx17/construct.cpp`。暂不支持完整的 initializer_list 构造优先级和通用隐式复制。
 
 [内联与属性示例](tests/cxx17/inline-main.cpp) 展示多个翻译单元共享 inline 变量、函数与类内定义，支持检查紧邻 case/default 的 [[fallthrough]]，能解析 [[maybe_unused]] 等属性，当前没有完整的属性警告系统。
 

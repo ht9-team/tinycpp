@@ -165,6 +165,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　[固定数组与成员生命周期](https://github.com/ht9-team/tinycpp/actions/runs/52588894347) 通过。增加 explicit 构造选择、花括号实参顺序和窄化检查，以及成员调用、下标和自增自减运算符的混合链接与 GCC eval-order11.C 回归。
 - 2026-12-30　[全局对象正常退出清理](https://github.com/ht9-team/tinycpp/actions/runs/52587342424) 通过。新增全局和局部固定数组、嵌套成员、构造函数成员初始化列表与逆序清理。验收见 tests/cpp/subobjects.cpp、tests/libcxx/nested.cpp 和 tests/link/lifetime-lib.cpp。
 - 2026-12-30　[全局动态初始化与 ELF 启动互操作](https://github.com/ht9-team/tinycpp/actions/runs/52586416913) 通过。新增全局类对象构造与正常退出时的逆序析构，验证跨翻译单元和两套链接器的输出、退出码、仅析构对象及 GCC lambda-init10.C。
 - 2026-12-30　[嵌套类模板和三份指针及成员模板回归](https://github.com/ht9-team/tinycpp/actions/runs/52585306588) 通过。加入全局动态初始化、非局部初始化捕获、ELF 初始化表、两套链接器交叉运行及 GCC lambda-init3.C 和 lambda-init4.C。

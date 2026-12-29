@@ -695,3 +695,11 @@ tests/link/lifetime-lib.cpp 和 lifetime-main.cpp 用两种编译器、两种链
 needs_constructor 递归区分需要执行构造的类型和只需要析构的聚合。initializer 处理显式列表，fill_defaults 按字段声明顺序合并构造函数初始化列表并补齐省略的成员和数组元素。stored_part 在局部栈槽上减去偏移，在全局符号地址上加偏移。基类使用基类入口，普通字段和数组元素调用完整对象入口。全局聚合的构造动作合并为一条初始化表记录。schedule 依次遍历子对象，把清理动作压到链表头部，已有析构函数的成员清理由其自身负责。
 
 tests/cpp/subobjects.cpp 和 tests/cpp/check.sh 对照 G++ 与 Clang++ 验证多维数组、不足的列表、反序书写的成员初始化、提前返回、循环退出和非法初始化。tests/link/lifetime-lib.cpp 检查跨单元的全局数组与聚合，tests/libcxx/nested.cpp 同时运行精简库和宿主库。单层非平凡数组上限为 1024，子对象递归上限为 64。动态分配嵌套的非平凡对象、异常展开和一般非平凡复制仍未实现。
+
+## 构造函数选择与成员运算符
+
+construct 处理声明、数组元素和聚合字段。表达式复制初始化先排除 explicit 构造函数，再比较候选。复制列表初始化先选最优候选，再拒绝 explicit 结果。缺省元素从空列表复制初始化时同样检查。finish_call 在确定整型和浮点形参后检查列表窄化。花括号调用分配 ABI 槽后恢复实参的源码顺序，后端据此逐个求值并保存，保持接收者在最前。普通圆括号调用保留原求值策略。
+
+成员 ++、--、() 和 [] 复用成员查找、限定符、访问控制、重载选择和返回引用处理。后置自增自减传入 int 零，显式调用保留所给参数。类内声明与类外定义使用内部运算符名，tcppmangle.cpp 输出 Itanium 的 pp、mm、cl、ix。支持相同底层类型的左值引用 C 风格转换和平凡类成员从同类对象初始化。暂不支持一般非成员运算符与任意引用重解释。
+
+tests/cxx17/construct.cpp 检查跨寄存器与栈的七个实参、全局和局部对象以及显式重载。overload.cpp 与 overload-main.cpp 在两套工具链间交换对象文件。tests/external/cpp17.py 将 GCC cpp1z/eval-order11.C 纳入原样编译、链接和运行对照。

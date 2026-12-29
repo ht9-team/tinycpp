@@ -87,6 +87,7 @@ static ConstantObject *constant_record(Arena *storage, Node *init, int slot);
 static int64_t narrowed(Type *type, int64_t value);
 static bool evaluate(Node *n, int64_t *result);
 static bool constant(Node *n, int32_t *result);
+static bool list_integer(Type *target, Node *value);
 static bool decode(Token token, ObjectImage *bytes);
 
 struct Operator {
@@ -356,7 +357,10 @@ struct Parser {
     Node *lambda();
     Symbol *lambda_method(Closure *closure, Node *raw);
     Node *lambda_call(Closure *closure, Node *object);
-    Node *finish_call(Symbol *sym, Node *object, Node *raw);
+    Node *finish_call(Symbol *sym, Node *object, Node *raw, bool braces = false, bool converting = false);
+    Node *construct(Symbol *ctor, Node *object, bool copy);
+    bool operator_name(Token *name);
+    Node *increment_method(Node *object, int delta, bool post);
     bool type_key(Type *type, Token *key);
     Type *instantiate(Generic *g, Generic *definition = nullptr,
                       bool *reference = nullptr, bool *rvalue = nullptr, Type *deduced = nullptr);
@@ -608,7 +612,7 @@ struct Parser {
     Node *base_action(Node *call_node);
     bool member_default(Field *field);
     Node *fill_defaults(Type *type, Node *object, Node *group, int slot = 0, Symbol *global = nullptr,
-                   int offset = 0, int skip = 0, int level = 0);
+                   int offset = 0, int skip = 0, int level = 0, bool list = false);
     Node *direct_base(Node *object, Field *field);
     int base_bytes(Type *type);
     bool nontrivial(Type *type, int level);
@@ -3537,6 +3541,28 @@ bool Parser::base_list(Type *type, bool private_default, int *size, int *extent)
     return true;
 }
 
+// Internal names use the ABI operator code with a prefix that cannot
+// appear in a C++ identifier.
+bool Parser::operator_name(Token *name) {
+    if (!matches(*name, "operator")) return true;
+    if (take("++")) name->text = "@pp";
+    else if (take("--")) name->text = "@mm";
+    else if (take("[") && take("]")) name->text = "@ix";
+    else if (take("(") && take(")")) name->text = "@cl";
+    else return fail("unsupported member operator");
+    name->length = 3;
+    return is("(") || fail("expected operator parameter list");
+}
+
+Node *Parser::increment_method(Node *object, int delta, bool post) {
+    Token key = {TK_WORD, tok.at, delta > 0 ? "@pp" : "@mm", 3};
+    Symbol *method = member_symbol(object->type, key);
+    if (!method) return bad("no matching increment or decrement operator");
+    Node *dummy = post ? node(NUM) : nullptr;
+    if (post && !dummy) return nullptr;
+    return finish_call(method, object, dummy);
+}
+
 Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
     if (take("decltype")) {
         if (!expect("(", "expected '(' after decltype")) return nullptr;
@@ -3743,10 +3769,6 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
                     return nullptr;
                 continue;
             }
-            if (direct_only) {
-                fail("explicit requires a conversion function");
-                return nullptr;
-            }
             if (is("~") || same(tok, *t->name)) {
                 Token name = tok;
                 Lexer save = lexer;
@@ -3760,16 +3782,21 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
                     next();
                 }
                 if (dtor || is("(")) {
-                    if (is_static || required || local_tag) {
+                    if (is_static || required || local_tag || (dtor && direct_only)) {
                         fail("invalid or unsupported special member specifier");
                         return nullptr;
                     }
-                    if (!declarator(&void_type, name, t, true, restricted, false, false, false))
+                    if (!declarator(&void_type, name, t, true, restricted, false, false, false,
+                                    false, false, shared, false, false, false, false, direct_only))
                         return nullptr;
                     continue;
                 }
                 tok = name;
                 lexer = save;
+            }
+            if (direct_only) {
+                fail("explicit requires a constructor or conversion function");
+                return nullptr;
             }
             bool infer = take("auto");
             Type *base = infer ? &void_type : base_type();
@@ -3794,14 +3821,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
                     fail("expected member name");
                     return nullptr;
                 }
-                if (matches(name, "operator")) {
-                    if (!take("[") || !take("]") || !is("(")) {
-                        fail("expected operator[]");
-                        return nullptr;
-                    }
-                    name.text = "__index";
-                    name.length = 7;
-                }
+                if (!operator_name(&name)) return nullptr;
                 for (Field *prev = t->fields; prev; prev = prev->next)
                     if (same(prev->name, name)) {
                         fail("duplicate member");
@@ -4507,7 +4527,7 @@ bool Parser::arguments(Node **out, const char *end, Symbol *sym, Parameter *hint
 }
 
 Node *Parser::call(Symbol *sym, Node *object, bool implicit) {
-    bool index = !implicit && matches(sym->name, "__index") && take("[");
+    bool index = !implicit && matches(sym->name, "@ix") && take("[");
     bool braces = !implicit && sym->constructor && take("{");
     const char *end = index ? "]" : braces ? "}" : ")";
     if (!implicit && !braces && !index && !expect("(", "expected '(' after function name"))
@@ -4515,20 +4535,36 @@ Node *Parser::call(Symbol *sym, Node *object, bool implicit) {
     Node *raw = nullptr;
     Parameter *hint = object && sym->params ? sym->params->next : sym->params;
     if (!implicit && !arguments(&raw, end, sym, hint)) return nullptr;
-    return finish_call(sym, object, raw);
+    return finish_call(sym, object, raw, braces);
 }
 
-Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw) {
+// Copy-initialization from an expression excludes explicit candidates.
+// Copy-list-initialization selects first and then rejects an explicit winner.
+Node *Parser::construct(Symbol *ctor, Node *object, bool copy) {
+    if (copy && !is("{")) {
+        Node *arg = expr();
+        return arg ? finish_call(ctor, object, arg, false, true) : nullptr;
+    }
+    Node *invoke = call(ctor, object, !is("(") && !is("{"));
+    if (copy && invoke && invoke->symbol->direct_only)
+        return bad("copy-list-initialization selected an explicit constructor");
+    return invoke;
+}
+
+Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, bool converting) {
     if (sym->overload) {
         Symbol *best = nullptr;
         for (Symbol *s = sym; s; s = s->overload)
-            if (viable(s, object, raw) && (!best || better(s, best, object, raw, nullptr))) best = s;
+            if ((!converting || !s->direct_only) && viable(s, object, raw) &&
+                (!best || better(s, best, object, raw, nullptr))) best = s;
         if (!best) return bad("no viable overload");
         for (Symbol *s = sym; s; s = s->overload)
-            if (s != best && viable(s, object, raw) && !better(best, s, object, raw, nullptr))
+            if (s != best && (!converting || !s->direct_only) && viable(s, object, raw) &&
+                !better(best, s, object, raw, nullptr))
                 return bad("ambiguous overload");
         sym = best;
     }
+    if (converting && sym->direct_only) return bad("implicit conversion requires a non-explicit constructor");
     if (sym->is_static && !accessible(sym->owner, sym->restricted)) return nullptr;
     if (sym->infer_return && !sym->return_known) return bad("call before return type deduction");
     Node *args = nullptr;
@@ -4569,6 +4605,8 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw) {
             if (param && !param->reference) arg = scalar(arg, param->type);
             if (!param || !arg || !accepts(param->type, arg))
                 return bad("argument type or count mismatch");
+            if (braces && param->type->kind < SCOPED_ENUM && !list_integer(param->type, arg))
+                return bad("narrowing constructor argument");
             arg = convert(param->type, arg);
             if (!arg) return nullptr;
             arg->abi_slot = param->abi_slot;
@@ -4596,7 +4634,18 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw) {
     }
     if (count < sym->arity || (count != sym->arity && !sym->variadic))
         return bad("argument count mismatch");
-    if (object && args && args->next) {
+    if (braces) {
+        // ABI slots are already assigned. Restore source order for every
+        // initializer-clause, including arguments passed on the stack.
+        Node *ordered = nullptr;
+        while (args) {
+            Node *current = args;
+            args = args->next;
+            current->next = ordered;
+            ordered = current;
+        }
+        args = ordered;
+    } else if (object && args && args->next) {
         // The implicit receiver precedes every explicit argument.
         Node **last = &args;
         while ((*last)->next) last = &(*last)->next;
@@ -5699,6 +5748,7 @@ Node *Parser::unary() {
         Node *operand = expr(14);
         if (!operand)
             return nullptr;
+        if (kind == PREINC && operand->type->kind == RECORD) return increment_method(operand, delta, false);
         if (kind != PREINC) operand = scalar(operand, kind == NOT ? &bool_type : &int_type, kind == NOT);
         if (!operand) return nullptr;
         if (operand->type->kind == MEMBER_POINTER) return bad("invalid unary operator on data member pointer");
@@ -5720,11 +5770,21 @@ Node *Parser::unary() {
     if (take("(")) {
         if (starts_type() && !type_expression()) {
             Type *target = stars(base_type());
+            bool ref = take("&");
             if (!target || !close())
                 return nullptr;
             Node *operand = expr(14);
             if (!operand)
                 return nullptr;
+            if (ref) {
+                if (!lvalue(operand) || !same_unqualified_type(target, operand->type))
+                    return bad("expected a matching lvalue for reference cast");
+                Node *addr = node(ADDR, operand);
+                if (!addr || !(addr->type = pointer(target))) return nullptr;
+                Node *result = node(DEREF, addr);
+                if (result) result->type = target;
+                return result;
+            }
             if (target->kind == RECORD || operand->type->kind == RECORD ||
                 (pointer_like(target) && floating(operand->type)) ||
                 (floating(target) && pointer_like(operand->type)) ||
@@ -5913,10 +5973,14 @@ Node *Parser::postfix(Node *n) {
             if (n->type->kind == RECORD) {
                 for (Closure *c = unit->closures; c; c = c->next)
                     if (c->type->name == n->type->name) return lambda_call(c, n);
+                Token key = {TK_WORD, tok.at, "@cl", 3};
+                n = member(n, key);
+                if (!n) return nullptr;
+                continue;
             }
             break;
         } else if (is("[") && n->type->kind == RECORD) {
-            Token subscript = {TK_WORD, tok.at, "__index", 7};
+            Token subscript = {TK_WORD, tok.at, "@ix", 3};
             n = member(n, subscript);
             if (!n) return nullptr;
         } else if (take("[")) {
@@ -5955,6 +6019,7 @@ Node *Parser::postfix(Node *n) {
             bool disambiguator = take("template");
             Token name = tok;
             next();
+            if (!operator_name(&name)) return nullptr;
             if (disambiguator && (!is("<") || !member_template(member_owner(n->type, name), name)))
                 return bad("expected member template-id");
             if (take("::")) {
@@ -5970,6 +6035,11 @@ Node *Parser::postfix(Node *n) {
         }
     }
     if (is("++") || is("--")) {
+        if (n->type->kind == RECORD) {
+            int change = is("--") ? -1 : 1;
+            next();
+            return increment_method(n, change, true);
+        }
         if (!writable(n) || n->type->kind == MEMBER_POINTER || n->type->signature || n->type == &bool_type || n->type->kind == SCOPED_ENUM)
             return bad("increment requires a variable");
         int delta = is("--") ? -1 : 1;
@@ -6175,7 +6245,7 @@ Node *Parser::base_action(Node *call_node) {
 // missing suffix of an aggregate. A slot/global names an actual object in
 // storage. A receiver denotes a subobject reached through this or new.
 Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Symbol *global,
-                       int offset, int skip, int level) {
+                       int offset, int skip, int level, bool list) {
     if (!group || level > 64) return bad("excessive member initializer depth");
     if (type->kind == MEMBER_POINTER) {
         Node *value = null_member(type);
@@ -6256,8 +6326,10 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
             if (!dest) return nullptr;
             Node *invoke = call(ctor, dest, true);
             if (!invoke) return nullptr;
+            if (list && invoke->symbol->direct_only)
+                return bad("omitted element selects an explicit constructor");
             init = base ? base_action(invoke) : node(EXPR, invoke);
-        } else init = fill_defaults(part, dest, node(BLOCK), slot, global, offset + pos, 0, level + 1);
+        } else init = fill_defaults(part, dest, node(BLOCK), slot, global, offset + pos, 0, level + 1, list);
         if (!init) return nullptr;
         init->value = i + 1;
         init->next = *link;
@@ -6965,9 +7037,9 @@ Node *Parser::declaration(Node *loop, Node **decision) {
         Symbol *ctor = special(type, true);
         Node **initial = tail;
         if (ctor) {
-            if (take("=") && !is("{"))
-                return bad("unsupported constructor initializer");
-            *tail = node(EXPR, call(ctor, object, !is("(") && !is("{")));
+            Node *invoke = construct(ctor, object, take("="));
+            if (!invoke) return nullptr;
+            *tail = node(EXPR, invoke);
             if (!*tail)
                 return nullptr;
             tail = &(*tail)->next;
@@ -7741,6 +7813,7 @@ bool Parser::top_level() {
                 return fail("expected member function name");
             name = tok;
             next();
+            if (!operator_name(&name)) return false;
         }
     }
     type = array(type);
@@ -7957,6 +8030,16 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         (!type->size || nontrivial(type, 0)))
         return fail("expected complete trivial record result");
     if (conversion && (arity || variadic)) return fail("conversion function cannot take arguments");
+    if (owner && name.length == 3 && name.text[0] == '@') {
+        if (is_static) return fail("expected non-static member operator");
+        if (!matches(name, "@cl")) {
+            if (variadic || saw_default) return fail("unexpected member operator arguments");
+            if (matches(name, "@ix")) {
+                if (arity != 1) return fail("subscript requires one argument");
+            } else if (arity && (arity != 1 || params->type->kind != INT_TYPE))
+                return fail("postfix operator requires an int parameter");
+        }
+    }
     if (owner && !is_static) {
         if ((constructor || destructor) && is_const)
             return fail("invalid const qualifier");
@@ -8131,9 +8214,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         }
         Symbol *ctor = lifetime ? special(type, true) : nullptr;
         if (ctor) {
-            if (take("=") && !is("{")) return fail("expected direct global construction");
             global_expression = true;
-            Node *invoke = call(ctor, object, !is("(") && !is("{"));
+            Node *invoke = construct(ctor, object, take("="));
             global_expression = false;
             if (!invoke || !lifetime_function(sym, node(EXPR, invoke), false)) return false;
         } else if (sym->constant_value) {
@@ -8273,9 +8355,8 @@ Node *Parser::member_initializer(Node *group) {
         Node *dest = member(receiver(), name);
         bool ref_member = dest && dest->kind == DEREF && dest->declared_reference;
         if (ref_member) dest = dest->left;
-        if (!dest || dest->kind != MEMBER || dest->type->kind == RECORD ||
-            dest->type->kind == ARRAY)
-            return bad("expected scalar field initializer");
+        if (!dest || dest->kind != MEMBER || nontrivial(dest->type, 0) || dest->type->kind == ARRAY)
+            return bad("expected scalar or trivial field initializer");
         bool braces = take("{");
         if (!braces && !expect("(", "expected '('")) return nullptr;
         const char *end = braces ? "}" : ")";
@@ -9224,13 +9305,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         if (ctor) {
             Node *part = stored_part(element, slot, global, pos);
             if (!part) return nullptr;
-            Node *invoke = nullptr;
-            if (is("{")) invoke = call(ctor, part);
-            else {
-                Node *arg = expr();
-                if (!arg) return nullptr;
-                invoke = finish_call(ctor, part, arg);
-            }
+            Node *invoke = construct(ctor, part, true);
             if (!invoke) return nullptr;
             *tail = base ? base_action(invoke) : node(EXPR, invoke);
         } else if (bind_reference) {
@@ -9256,6 +9331,6 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         }
     }
     if (aggregate && (field || type->kind == ARRAY))
-        return fill_defaults(type, nullptr, group, slot, global, offset, index, level);
+        return fill_defaults(type, nullptr, group, slot, global, offset, index, level, true);
     return group;
 }

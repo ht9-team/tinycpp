@@ -177,6 +177,9 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle, bool subobject) {
             *p++ = 'c';
             *p++ = 'v';
             *p++ = symbol->type->kind == BOOL_TYPE ? 'b' : 'i';
+        } else if (name.length == 3 && name.text[0] == '@') {
+            *p++ = name.text[1];
+            *p++ = name.text[2];
         } else if (symbol->constructor || symbol->destructor) {
             *p++ = symbol->constructor ? 'C' : 'D';
             *p++ = subobject ? '2' : '1';

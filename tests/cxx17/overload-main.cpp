@@ -15,5 +15,11 @@ int main() {
     const Choice &view = second;
     if (first.value() != 1 || second.value() != 4 || third.value() != 7) return 7;
     if (view.value() != 14 || view.add(5) != 9 || view.add(5L) != 109) return 8;
+    Cursor cursor{6};
+    const Cursor &reader = cursor;
+    if (cursor++ != 6 || cursor.value != 7 || (++cursor).value != 8) return 9;
+    if (cursor-- != 8 || cursor.value != 7 || (--cursor).value != 6) return 10;
+    cursor[0] = 20;
+    if (reader(22) != 42 || cursor.operator++(3) != 23 || reader.operator()(1) != 22) return 11;
     return 0;
 }
