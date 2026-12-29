@@ -12,6 +12,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [数据成员指针](tests/cxx17/data-members-main.cpp) 支持 `int Point::*p = &Point::x;`、`obj.*p`、`ptr->*p`、空成员指针及折叠表达式。支持在公开非虚派生对象上访问基类字段。可用 `constexpr` 成员指针读取常量聚合对象的标量字段。精简 <type_traits> 提供 `is_member_pointer` 和 `is_member_object_pointer` 及其 `_v` 形式。暂不支持成员函数指针和一般成员指针类型转换。
 
+[嵌套模板示例](tests/cxx17/nested-templates.cpp) 支持类内类模板与别名模板、外层实参捕获、默认类型、继承查找和 `typename O::template Rebind<long>`。不同外层实例各自拥有独立的成员类型。支持 `template<auto *P>` 和多级指针值偏特化，匹配时优先选择指针层数更多的可用定义。尚未支持一般类外成员模板定义。
+
 [无名类与成员模板](tests/cxx17/member-templates.cpp) 支持 `struct { int n; } a, b;` 和 `typedef struct { int n; } Number;`。在函数模板的 `if constexpr` 舍弃分支中，可跳过依赖形参类型的字段查找和成员调用，例如 `if constexpr (sizeof(T) == 8) return p; else return p.clone();`。该能力限于依赖形参及其解引用上的普通成员访问和直接返回。
 
 [局部静态变量](tests/cxx17/static-local.cpp) 支持标量和指针，例如 `static int value = prepare(n);`。动态初值只在控制流首次到达时执行，其他线程等待初始化完成。Lambda 可直接访问这些变量。暂不支持一般局部静态类对象、数组、引用和异常重试。
@@ -223,7 +225,7 @@ GCC cpp0x 目录下的 30 份变参模板原始样例按 C++17 模式单独统�
 
 另有 22 份 GCC cpp1y 的 `lambda-init` 原始样例按 C++17 模式调查，逐例结果保存在 `captures.json`。其中 7 份由四种编译器配置分别运行，包括用独立驱动核对嵌套 Lambda 对外部函数的两次调用。另对 lambda-init20.C 单列参考编译器的 decltype 差异，两代 TinyCPP 都必须编译并运行原例。
 
-另有 24 份 GCC cpp1z 的 `nontype-auto` 用例，结果存放在 `nontype-auto.json`。对其中 6 份无 main 的原例另写驱动，并为第 4 例补齐三个模板定义，分别编译、链接和运行。全部 GCC 专项调查共 266 份，互有分歧的参考结果单列。
+另有 24 份 GCC cpp1z 的 `nontype-auto` 用例，结果存放在 `nontype-auto.json`。对其中 9 份无 main 的原例另写驱动，并为第 4 例补齐三个模板定义，分别编译、链接和运行。全部 GCC 专项调查共 266 份，互有分歧的参考结果单列。
 
 [类型特征对照](tests/external/traits.py) 枚举 336 个对象类型组合、160 个函数相关组合和 36 个成员指针相关组合。每个编译器分别核对 5,672 条静态断言，预期值和类型清单写入 `traits.json`。
 

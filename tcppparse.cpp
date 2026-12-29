@@ -217,9 +217,10 @@ struct Generic {
     Enumerator *captured_values;
     Lexer cursor;
     Generic *next;
-    Generic *overload;
+    Generic *overload, *enclosing;
     Generic *value_cases, *next_case;
-    Generic *deduced_cases, *single_value;
+    Generic *deduced_cases, *single_value, *address_cases;
+    int auto_pointers;
     Token wrapper;
     Type *array_element;
     Token value_alias, alias_pattern;
@@ -302,7 +303,7 @@ struct Parser {
     ScopeName *names;
     Import *imports;
     QualifiedRecord *incomplete;
-    Generic *generics, *instantiating;
+    Generic *generics, *instantiating, *lexical;
     ExplicitClass *explicit_classes;
     Token pack_type, pack_argument;
     PackItem *pack, *expanding;
@@ -316,6 +317,9 @@ struct Parser {
     Generic *generic(Token name, bool function = false);
     bool generic_definition(Type *owner = nullptr, bool restricted = false);
     Generic *member_template(Type *owner, Token name);
+    Generic *member_type_template(Type *owner, Token name);
+    MemberAlias *visible_member_alias(Token name);
+    bool valid_member_type(Type *owner, Token name);
     Node *member_template_call(Generic *g, Node *object);
     bool member_instance(Generic *g);
     Node *sequence_receiver(Node *object, Node *result);
@@ -800,7 +804,31 @@ bool Parser::namespace_body() {
     return true;
 }
 
+Generic *Parser::member_type_template(Type *owner, Token name) {
+    if (!owner || owner->kind != RECORD) return nullptr;
+    for (Generic *g = unit->member_type_templates; g; g = g->next)
+        if (g->owner->name == owner->name && same(g->name, name)) return g;
+    return nullptr;
+}
+
+bool Parser::valid_member_type(Type *owner, Token name) {
+    if (same(*owner->name, name) || lookup(name, owner) || member_alias(owner, name) ||
+        member_template(owner, name)) return fail("conflicting member type template");
+    for (Field *f = owner->fields; f; f = f->next)
+        if (same(f->name, name)) return fail("member type template conflicts with field");
+    return true;
+}
+
 Generic *Parser::generic(Token name, bool function) {
+    if (!function) {
+        Type *scope = class_scope ? class_scope : fn.symbol ? fn.symbol->owner : nullptr;
+        Generic *member = member_type_template(scope, name);
+        if (member) return member;
+        for (Generic *g = lexical; g; g = g->enclosing) {
+            member = member_type_template(g->owner, name);
+            if (member) return member;
+        }
+    }
     for (Generic *g = generics; g; g = g->next)
         if (g->function == function && same(g->name, name)) return g;
     return nullptr;
@@ -857,6 +885,7 @@ Type *Parser::default_argument(TemplateDefault *source, Type *first, bool first_
     Parser child = {};
     child.state = state;
     child.unit = unit;
+    child.lexical = g;
     child.aliases = g->captured;
     child.enumerators = g->captured_values;
     child.names = names;
@@ -886,7 +915,13 @@ Type *Parser::default_argument(TemplateDefault *source, Type *first, bool first_
 bool Parser::value_parameter_type(Generic *g, Token *name) {
     g->exact_value = exact_placeholder();
     g->automatic_value = g->exact_value || take("auto");
-    if (g->automatic_value) return true;
+    if (g->automatic_value) {
+        if (!g->exact_value) {
+            while (take("*"))
+                if (++g->auto_pointers > 64) return fail("too many pointer levels");
+        }
+        return true;
+    }
     Generic *alias = g->extent ? generic(tok) : nullptr;
     if (alias && alias->alias_template) {
         // Replay an alias-id only after the first type has been deduced.
@@ -938,6 +973,7 @@ bool Parser::generic_definition(Type *owner, bool restricted) {
     Generic *g = (Generic *)unit->persistent.alloc(sizeof(Generic));
     if (!g) return fail("out of memory");
     g->owner = owner;
+    if (owner) g->enclosing = instantiating;
     g->restricted = restricted;
     if (take(">")) {
         if (owner) return fail("explicit specialization in class scope");
@@ -1028,17 +1064,24 @@ bool Parser::generic_definition(Type *owner, bool restricted) {
     g->area = area;
     g->cursor = lexer;
     if (owner) {
-        if (is("using") || is("class") || is("struct")) return fail("expected member function template");
-        if (instantiating && !matches(param, "$first") && (same(param, instantiating->parameter) ||
-            (instantiating->second.length && same(param, instantiating->second)) ||
-            (instantiating->pack.length && same(param, instantiating->pack))))
-            return fail("member template shadows enclosing template parameter");
-        return function_template(g);
+        for (Generic *outer = g->enclosing; outer; outer = outer->enclosing) {
+            Token inner[3] = {param, g->second, g->pack};
+            for (int i = 0; i < 3; ++i) {
+                Token n = inner[i];
+                if (!n.length || n.text[0] == '$') continue;
+                if (same(n, outer->parameter) || (outer->second.length && same(n, outer->second)) ||
+                    (outer->pack.length && same(n, outer->pack)))
+                    return fail("member template shadows enclosing template parameter");
+            }
+        }
+        if (!is("using") && !is("class") && !is("struct")) return function_template(g);
     }
+    Generic **table = owner ? &unit->member_type_templates : &generics;
     if (take("using")) {
         if (g->first_default && g->second.length && !g->second_default)
             return fail("missing trailing template default");
-        if (!identifier() || !qualify() || generic(tok) || alias(tok) || record(tok) || lookup(tok))
+        if (!identifier() || (owner ? !valid_member_type(owner, tok) || member_type_template(owner, tok) :
+            !qualify() || generic(tok) || alias(tok) || record(tok) || lookup(tok)))
             return fail("invalid alias template name");
         g->alias_template = true;
         g->name = tok;
@@ -1051,23 +1094,34 @@ bool Parser::generic_definition(Type *owner, bool restricted) {
             if (tok.kind == TK_END || state->error.message) return fail("unterminated alias template");
             next();
         }
-        g->next = generics;
-        generics = g;
+        g->next = *table;
+        *table = g;
         return semi();
     }
     if (!is("struct") && !is("class")) return function_template(g);
     next();
-    if (!identifier() || !qualify() || record(tok))
+    if (!identifier() || (owner ? !valid_member_type(owner, tok) : !qualify() || record(tok)))
         return fail("invalid class template name");
     g->name = tok;
     g->name_end = lexer.offset;
-    Generic *prior = generic(tok);
+    Generic *prior = owner ? member_type_template(owner, tok) : generic(tok);
+    if (prior && (prior->alias_template || prior->restricted != restricted))
+        return fail("conflicting class template or access");
     next();
     if (take("<")) {
         if (g->first_default || g->second_default) return fail("default on partial specialization");
-        if (prior && prior->first_pack && prior->value_parameter && g->value_parameter &&
+        if (prior && prior->value_parameter && prior->automatic_value && !prior->pack.length &&
+            !prior->second.length && g->value_parameter && g->auto_pointers > prior->auto_pointers &&
             !g->pack.length && !g->second.length && same(tok, param)) {
-            if (prior->single_value || g->automatic_value != prior->automatic_value ||
+            for (Generic *c = prior->address_cases; c; c = c->next_case)
+                if (c->auto_pointers == g->auto_pointers) return fail("duplicate pointer value specialization");
+            g->next_case = prior->address_cases;
+            prior->address_cases = g;
+            next();
+        } else if (prior && prior->first_pack && prior->value_parameter && g->value_parameter &&
+            !g->pack.length && !g->second.length && same(tok, param)) {
+            if (prior->single_value || g->auto_pointers != prior->auto_pointers ||
+                g->automatic_value != prior->automatic_value ||
                 (!g->automatic_value && !same_type(g->value_type, prior->value_type)))
                 return fail("invalid single-value pack specialization");
             prior->single_value = g;
@@ -1156,6 +1210,7 @@ bool Parser::generic_definition(Type *owner, bool restricted) {
             g->equal_types = prior->equal_types;
             g->value_cases = prior->value_cases;
             g->deduced_cases = prior->deduced_cases;
+            g->address_cases = prior->address_cases;
             g->single_value = prior->single_value;
             g->nonempty = prior->nonempty;
             g->pointer_case = prior->pointer_case;
@@ -1166,8 +1221,8 @@ bool Parser::generic_definition(Type *owner, bool restricted) {
         }
         if (g->first_default && g->second.length && !g->second_default)
             return fail("missing trailing template default");
-        g->next = generics;
-        generics = g;
+        g->next = *table;
+        *table = g;
         if (take(";")) {
             g->forward = true;
             return true;
@@ -1324,6 +1379,7 @@ bool Parser::nested_pattern(Generic *g, Pattern *p) {
 bool Parser::merge_template(Generic *g, Generic *prior) {
     if (!prior->forward || prior->value_parameter != g->value_parameter ||
         prior->automatic_value != g->automatic_value || prior->exact_value != g->exact_value ||
+        prior->auto_pointers != g->auto_pointers ||
         ((prior->alias_pattern.length || g->alias_pattern.length) && !same(prior->alias_pattern, g->alias_pattern)) ||
         prior->dependent_pointer != g->dependent_pointer || prior->dependent_member != g->dependent_member ||
         (!prior->value_type != !g->value_type) ||
@@ -1346,7 +1402,7 @@ bool Parser::merge_template(Generic *g, Generic *prior) {
 
 static bool same_template_head(Generic *a, Generic *b) {
     return a->value_parameter == b->value_parameter && a->automatic_value == b->automatic_value &&
-           a->exact_value == b->exact_value && a->extent == b->extent &&
+           a->exact_value == b->exact_value && a->auto_pointers == b->auto_pointers && a->extent == b->extent &&
            ((!a->alias_pattern.length && !b->alias_pattern.length) || same(a->alias_pattern, b->alias_pattern)) &&
            a->dependent_value == b->dependent_value && a->dependent_pointer == b->dependent_pointer &&
            a->dependent_member == b->dependent_member && a->first_pack == b->first_pack &&
@@ -1398,7 +1454,7 @@ bool Parser::function_template(Generic *g) {
     Symbol *ordinary = lookup(tok, g->owner);
     if (ordinary && (g->owner || ordinary->arity < 0)) return fail("invalid function template name");
     if (g->owner) {
-        if (member_alias(g->owner, tok)) return fail("template conflicts with member type");
+        if (member_alias(g->owner, tok) || member_type_template(g->owner, tok)) return fail("template conflicts with member type");
         for (Field *f = g->owner->fields; f; f = f->next)
             if (same(tok, f->name)) return fail("template conflicts with member field");
     }
@@ -1661,6 +1717,15 @@ bool Parser::value_key(Token *key, int64_t value, Symbol *address) {
     return combine(key, *key, symbol);
 }
 
+static int pointer_depth(Type *type) {
+    int count = 0;
+    while (type && type->kind == POINTER) {
+        ++count;
+        type = type->base;
+    }
+    return count;
+}
+
 Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *value, Symbol **address) {
     Node *arg = expr(11);
     if (!arg) return nullptr;
@@ -1676,6 +1741,7 @@ Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *v
         child.unit = unit;
         child.names = names;
         child.generics = generics;
+        child.lexical = g;
         child.aliases = g->captured;
         child.enumerators = g->captured_values;
         child.area = g->area;
@@ -1707,6 +1773,10 @@ Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *v
     }
     if (g->exact_value && arg->declared_type) type = qualified_type(arg->declared_type, false);
     if (g->automatic_value && !g->exact_value && type && type->kind == ARRAY) type = pointer(type->base);
+    if (g->auto_pointers && pointer_depth(type) < g->auto_pointers) {
+        fail("expected a matching pointer for auto template parameter");
+        return nullptr;
+    }
     if (type && type->kind == POINTER && !(g->dependent_value && reference)) {
         if (!address || !static_address(arg, address) ||
             (!*address && !arg->null_literal && arg->type->kind != POINTER) ||
@@ -1905,6 +1975,7 @@ Symbol *Parser::substitute_function(Generic *g, FunctionBinding *args, bool decl
     Parser child = {};
     child.state = state;
     child.unit = unit;
+    child.lexical = g;
     child.aliases = g->captured;
     child.declaration_only = declare && !g->variable;
     if (args->type && !child.type_alias(g->parameter, args->type, args->ref, args->rv)) return nullptr;
@@ -2074,6 +2145,7 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
     Token part = {TK_WORD, tok.at, head, 5};
     if (!combine(key, *key, part) || (g->value_type && !type_key(g->value_type, key)) ||
         (g->alias_pattern.length && !combine(key, *key, g->alias_pattern))) return false;
+    if (g->auto_pointers && !value_key(key, g->auto_pointers, nullptr)) return false;
     for (Pattern *p = g->parameters; p; p = p->next) {
         head[0] = p->fixed ? 'F' : p->nested_pack ? 'N' : p->second ? 'U' : 'T';
         head[1] = p->array_bound ? 'A' : p->pointer ? 'P' : '_';
@@ -2512,6 +2584,8 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         return nullptr;
     }
     Token unique = g->name;
+    if (g->owner && (!accessible(g->owner, g->restricted) ||
+        !combine(&unique, *g->owner->name, g->name))) return nullptr;
     Type *arg = nullptr, *second = nullptr, *value_type = nullptr;
     bool ref = false, second_ref = false, rv = false, second_rv = false;
     int64_t bound = 0;
@@ -2638,6 +2712,13 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
     else if (matched) {
         g = matched;
         arg = value_type;
+    } else if (g->address_cases && value_type) {
+        // All viable auto*... cases form a chain ordered by pointer depth.
+        int levels = pointer_depth(value_type);
+        Generic *best = g;
+        for (Generic *c = g->address_cases; c; c = c->next_case)
+            if (c->auto_pointers <= levels && c->auto_pointers > best->auto_pointers) best = c;
+        g = best;
     } else if (g->single_value && count == 1) {
         g = g->single_value;
         value_type = items->type;
@@ -2686,6 +2767,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
     Parser child = {};
     child.state = state;
     child.unit = unit;
+    child.lexical = g;
     child.aliases = g->captured;
     child.enumerators = g->captured_values;
     child.names = names;
@@ -2755,7 +2837,7 @@ bool Parser::starts_type() {
 // Only a known nested type can turn a qualified name into a declaration.
 // Resolve the owner under normal substitution rules and restore the cursor.
 bool Parser::qualified_expression() {
-    if (!unit->member_aliases && !generic(tok)) return true;
+    if (!unit->member_aliases && !unit->member_type_templates && !generic(tok)) return true;
     Lexer saved = lexer;
     Token first = tok;
     bool ref = false, rv = false;
@@ -3224,6 +3306,13 @@ MemberAlias *Parser::member_alias(Type *owner, Token name) {
     return nullptr;
 }
 
+MemberAlias *Parser::visible_member_alias(Token name) {
+    Type *owner = class_scope ? class_scope : fn.symbol ? fn.symbol->owner : nullptr;
+    MemberAlias *m = member_alias(owner, name);
+    for (Generic *g = lexical; !m && g; g = g->enclosing) m = member_alias(g->owner, name);
+    return m;
+}
+
 bool Parser::declare_member_alias(Type *owner, bool restricted) {
     bool using_name = is("using");
     next();
@@ -3243,7 +3332,8 @@ bool Parser::declare_member_alias(Type *owner, bool restricted) {
         if (!ref && is("(")) target = callback_signature(target, true);
     }
     if (!target || !semi()) return false;
-    if (same(*owner->name, name) || lookup(name, owner) || member_alias(owner, name) || member_template(owner, name))
+    if (same(*owner->name, name) || lookup(name, owner) || member_alias(owner, name) ||
+        member_template(owner, name) || member_type_template(owner, name))
         return fail("conflicting nested type");
     for (Field *f = owner->fields; f; f = f->next)
         if (same(f->name, name)) return fail("nested type conflicts with field");
@@ -3265,7 +3355,19 @@ Type *Parser::base_type(bool *reference, bool *rvalue) {
         Lexer saved = lexer;
         Token sep = tok;
         next();
-        MemberAlias *m = member_alias(member_owner(type, tok), tok);
+        bool disambiguator = take("template");
+        Type *declaring = member_owner(type, tok);
+        Generic *inner = member_type_template(declaring, tok);
+        if (inner) {
+            if (reference && *reference) {
+                fail("cannot qualify a reference type");
+                return nullptr;
+            }
+            type = instantiate(inner, nullptr, reference, rvalue);
+            nested = true;
+            continue;
+        }
+        MemberAlias *m = disambiguator ? nullptr : member_alias(declaring, tok);
         if (!m) {
             lexer = saved;
             tok = sep;
@@ -3498,8 +3600,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
         fail("unknown enum");
         return nullptr;
     }
-    Type *owner = class_scope ? class_scope : fn.symbol ? fn.symbol->owner : nullptr;
-    MemberAlias *nested = member_alias(owner, tok);
+    MemberAlias *nested = visible_member_alias(tok);
     if (nested) {
         if (nested->info.reference && !reference) {
             fail("reference alias unsupported here");
@@ -3704,7 +3805,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
                         return nullptr;
                     }
                 Symbol *prior = lookup(name, t);
-                if (member_alias(t, name) || member_template(t, name) || (prior && (prior->arity < 0 || !is("(") || prior->is_static != is_static))) {
+                if (member_alias(t, name) || member_template(t, name) || member_type_template(t, name) || (prior && (prior->arity < 0 || !is("(") || prior->is_static != is_static))) {
                     fail("conflicting member declaration");
                     return nullptr;
                 }
@@ -4063,6 +4164,8 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
 }
 
 bool Parser::accessible(Type *owner, bool restricted) {
+    for (Generic *g = lexical; restricted && g; g = g->enclosing)
+        if (g->owner && g->owner->name == owner->name) return true;
     return !restricted || (active_lambda && active_lambda->context && active_lambda->context->name == owner->name) ||
            (class_scope && class_scope->name == owner->name) || (fn.symbol && fn.symbol->owner && fn.symbol->owner->name == owner->name) ||
            fail("member is private");
@@ -4155,7 +4258,8 @@ Node *Parser::member_template_call(Generic *g, Node *object) {
 // members base_object additionally requires a unique subobject.
 Type *Parser::member_owner(Type *type, Token name) {
     if (!type || type->kind != RECORD) return nullptr;
-    if (lookup(name, type) || member_alias(type, name) || member_template(type, name)) return type;
+    if (lookup(name, type) || member_alias(type, name) || member_template(type, name) ||
+        member_type_template(type, name)) return type;
     for (Field *f = type->fields; f; f = f->next)
         if (f->name.length && same(f->name, name)) return type;
     Type *found = nullptr;
@@ -7347,8 +7451,7 @@ Node *Parser::statement() {
 }
 
 Type *Parser::alias(Token name) {
-    Type *owner = class_scope ? class_scope : fn.symbol ? fn.symbol->owner : nullptr;
-    MemberAlias *nested = member_alias(owner, name);
+    MemberAlias *nested = visible_member_alias(name);
     if (nested) return nested->info.type;
     for (Alias *a = aliases; a; a = a->next)
         if (same(a->name, name))

@@ -75,7 +75,7 @@ struct Unit {
     Symbol *symbols;
     Type *records;
     MemberAlias *member_aliases;
-    Generic *member_templates;
+    Generic *member_templates, *member_type_templates;
     ClassArguments *class_arguments;
     Closure *closures;
     unsigned closure_count, unnamed_count;

@@ -528,6 +528,36 @@ do
 done
 echo 'Member templates, unnamed classes, discarded dependent members, cv/ref receivers and packs OK'
 
+cp "$root/tests/cxx17/nested-templates.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    set -- -std=c++17
+    if test "$compiler" = "$tcpp"; then set -- "$@" -I "$root/libcxx/include"
+    else set -- "$@" -pedantic-errors; fi
+    if ! "$compiler" "$@" nested-templates.cpp -o nested-templates; then
+        if test "$compiler" = "$tcpp"; then "$compiler" "$@" -E nested-templates.cpp | nl -ba; fi
+        exit 1
+    fi
+    timeout 5 ./nested-templates
+done
+for code in \
+    'class A{template<class T> struct Hidden{};}; A::Hidden<int> x;' \
+    'class A{template<class T> using Hidden=T;}; A::Hidden<int> x;' \
+    'struct A{template<class T> struct N{};}; N<int> n;' \
+    'struct A{template<class T> struct N{};}; struct B{template<class T> struct N{};}; void f(A::N<int> x){B::N<int> y=x;}' \
+    'struct A{template<class T> struct N{}; int N;};' \
+    'struct A{using N=int; template<class T> struct N{};};' \
+    'struct A{template<class T> using N=T; template<class T> struct N{};};' \
+    'struct A{template<class T> struct N{}; template<class U> void N(U){} };' \
+    'template<class T> struct A{template<class U,class T> struct N{};}; A<int> a;' \
+    'template<auto *P> struct X{}; X<2> bad;' \
+    'int n; template<auto **P> struct X{}; X<&n> bad;' \
+    'template<auto> struct X; template<auto *P> struct X<P>{}; template<auto *Q> struct X<Q>{};'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Nested class and alias templates, owner isolation, access and pointer specializations OK'
+
 cp "$root/tests/cxx17/template-overload.cpp" "$root/tests/cxx17/overload-provider.cpp" "$root/tests/cxx17/overload-consumer.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 template-overload.cpp -o template-overload

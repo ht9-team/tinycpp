@@ -292,7 +292,10 @@ value_rows = survey("cpp1z", [f"nontype-auto{i}" for i in range(1, 25)], "nontyp
 value_drivers = {
     1: "R n = 42; return sizeof(n) != sizeof(long) || n != 42;",
     2: "V n = 42; return sizeof(n) != sizeof(sizeof 0) || n != 42;",
+    5: "i = 42; t1 = &i; t2 = &p; *t2 = t1; return *p != 42;",
     8: "meow<'a'> other; return sizeof(other) != sizeof(m);",
+    10: "A<0>::B<42> b; return sizeof(b) != 1;",
+    11: "Outer<0>::Inner<1> x; return sizeof(x) != 1;",
     12: "type v; val<0> *a = &v; val<0u> *b = &v; return !a || !b;",
     15: "f0_call();",
     19: "int n = 42; type r = n; r = 7; return n != 7;",

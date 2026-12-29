@@ -667,3 +667,11 @@ tests/cxx17/nontype-auto.cpp 核对转换后类型、引用写回及值。tests/
 形如 `T (&a)[N]` 的形参在 Pattern 中单独记录数组界限。推导阶段核对数组左值、相同 N 的多次出现和显式参数，元素类型不进行数组到指针转换。若形如 `template<class T, T N>`，先处理其他形参对 T 的推导，再在没有其他来源时使用目标平台的 size_t。值在绑定到形参类型前检查可表示范围。依据 [N4659 temp.deduct.type](https://timsong-cpp.github.io/cppwp/n4659/temp.deduct.type) 和 [P0127R2](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2016/p0127r2.html)，直接由界限推导的 auto N 采用 size_t。G++ 在首轮未通过该类型断言，对三套工具链增加独立类型探针，TinyCPP 额外保留静态断言。候选签名和普通声明复用 bounded_array 构造数组，类型键和偏序区分数组与普通引用。
 
 自研 iterator 头仅实现原生数组版本。常量求值传入具名数组时允许绑定引用，未提供虚构的元素值，读取非常量数组元素仍要拒绝。tests/libcxx/array-bound.cpp 核对两种形参顺序、同长数组、显式实参、常量长度、迭代器距离与写回。check.sh 核对不同长度、指针、const 丢失和非常量读取。GCC nontype-auto4.C 保留原始 main，追加模板定义核对三次调用推导的界限和类型宽度。暂不推导带运算的界限或同一声明内的多重依赖维度。
+
+## 嵌套类模板和成员别名模板
+
+Unit 的 member_type_templates 保存成员类型模板，成员函数模板仍由 member_templates 查找。声明时保留所属类、访问权限、外层模板和当时的类型及值绑定。实例化期间，显式限定名沿公开基类寻找声明，非限定名按当前类和外层模板的顺序查找。解析 `typename O::template Rebind<T>` 时，未匹配类型的限定部分退回表达式解析。嵌套类实例键以所属类的完整实例名为前缀，别名模板直接返回替换结果及引用类别。
+
+auto 指针非类型参数记录所需的指针层数，实参经静态地址检查后保留实际指针类型。单值指针偏特化只比较能匹配的层数，优先选择层数最多的模式。该路径不处理一般表达式偏序、成员指针占位符或带 cv 的指针模式。类外定义仍待实现。
+
+tests/cxx17/nested-templates.cpp 覆盖多层模板、别名、访问权限、相同名字的类型隔离、静态成员以及地址读写。GCC nontype-auto5.C、10.C、11.C 另加驱动，验证原始声明在实际实例化后的行为。
