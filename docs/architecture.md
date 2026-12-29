@@ -372,7 +372,7 @@ GCC decomp52.C 要求同一声明区域的结构化绑定名与局部类名互�
 
 ### 常量变量模板
 
-形如 template<class T, T N> 的依赖非类型参数先绑定 T，再按目标整数宽度验证 N。类模板、函数模板和 constexpr 变量模板共用转换、边界检查和实例标识。变量模板的初始化器在首次使用时按定义环境求值，产生有地址的只读对象，inline 实例沿用弱定义。tests/cxx17/class-patterns.cpp 检查等值实参地址、不同实例隔离和窄化错误，tests/libcxx/traits.cpp 对照标准库的 integral_constant、is_same_v、is_class_v 与 is_trivial_v。暂不支持可变变量模板或完整的 integral_constant 转换接口。
+形如 template<class T, T N> 的依赖非类型参数先绑定 T，再按目标整数宽度验证 N。类模板、函数模板和 constexpr 变量模板共用转换、边界检查和实例标识。变量模板的初始化器在首次使用时按定义环境求值，产生有地址的只读对象，inline 实例沿用弱定义。tests/cxx17/class-patterns.cpp 检查等值实参地址、不同实例隔离和窄化错误，tests/libcxx/traits.cpp 对照标准库的 integral_constant、is_same_v、is_class_v 与 is_trivial_v。暂不支持完整的 integral_constant 转换接口。
 
 ### 常量对象与成员求值
 
@@ -555,3 +555,9 @@ tests/cxx17/explicit-lib.cpp 与 explicit-main.cpp 由 TinyCPP 分别编译。CI
 函数模板前置声明保存固定和依赖类型模式。merge_template 和类模板共享默认实参合并逻辑。调用处首先替换签名并建立目标符号，FunctionBinding 只记录持久化的实参、类型和实例键。定义出现后，substitute_function 在定义的环境内按位置绑定实参，编译仍被需要的函数体。未在本文件定义的实例保留外部引用。extern template 不触发延迟生成。
 
 tests/cxx17/template-forward.cpp 检验定义前调用、匿名和改名参数、指针、默认值及参数包。explicit.h 只声明函数模板，调用方无法通过隐式生成函数体绕过链接检查。每个名字暂只允许一个函数模板，前置声明要求明确的返回类型。暂不支持一般重载集、SFINAE 或跨声明合并函数形参默认值。
+
+### 可写变量模板和值包
+
+变量模板在首次使用时重放全局变量声明。支持零初始化、等号及花括号静态初始化。对外可见的实例输出弱定义，两个翻译单元对相同特化的读写经链接后指向同一对象。仍受现有全局初始化规则限制，尚无动态初始化和非平凡全局析构。
+
+固定非类型实参与尾部非类型包各自保留转换目标。实例键先写首项的类型和值，再写包。tests/cxx17/state-main.cpp 与 state-lib.cpp 交换链接顺序，核对跨文件地址、写入、实例隔离和两种折叠方向。另用 GCC fold-ice1.C 作为原样语法回归。

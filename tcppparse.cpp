@@ -193,7 +193,7 @@ struct Generic {
     bool variable, dependent_value, dependent_pointer, alias_template;
     Type *value_type;
     TemplateDefault *first_default, *second_default;
-    Generic *equal_types, *nonempty;
+    Generic *equal_types, *nonempty, *value_tail;
     Generic *pointer_case, *const_pointer_case, *const_case, *lvalue_case, *rvalue_case;
     Lexer after_pattern;
     size_t name_end;
@@ -852,9 +852,23 @@ bool Parser::generic_definition() {
     }
     if (g->first_pack) g->pack = param;
     if (!save_default(&g->first_default, g)) return false;
-    if (take(",")) {
+    if (g->value_parameter && take(",")) {
         if (g->first_pack) return fail("expected trailing template parameter pack");
-        if (g->value_parameter) return fail("expected a single integral parameter");
+        // A fixed value and a value pack have independent conversion rules.
+        Generic *tail = (Generic *)unit->persistent.alloc(sizeof(Generic));
+        if (!tail) return fail("out of memory");
+        tail->value_parameter = true;
+        Token name = {};
+        if (!value_parameter_type(tail, &name) || name.length || !take("..."))
+            return fail("expected trailing non-type template pack");
+        if (identifier()) {
+            if (same(tok, param)) return fail("repeated template parameter");
+            g->pack = tok;
+            next();
+        } else g->pack = {TK_WORD, tok.at, "$tail", 5};
+        g->value_tail = tail;
+    } else if (take(",")) {
+        if (g->first_pack) return fail("expected trailing template parameter pack");
         g->dependent_value = same(tok, param);
         if (g->dependent_value) {
             next();
@@ -1081,6 +1095,11 @@ bool Parser::merge_template(Generic *g, Generic *prior) {
         prior->first_pack != g->first_pack || !prior->pack.length != !g->pack.length ||
         !prior->second.length != !g->second.length)
         return fail("conflicting template declaration");
+    if (g->value_tail && (!prior->value_tail ||
+        g->value_tail->automatic_value != prior->value_tail->automatic_value ||
+        (!g->value_tail->automatic_value &&
+         !same_type(g->value_tail->value_type, prior->value_tail->value_type))))
+        return fail("conflicting template pack type");
     if ((prior->first_default && g->first_default) || (prior->second_default && g->second_default))
         return fail("repeated default template argument");
     if (!g->first_default) g->first_default = prior->first_default;
@@ -1127,14 +1146,19 @@ bool Parser::function_template(Generic *g) {
     g->name = tok;
     g->name_end = lexer.offset;
     next();
-    if (required && take("=")) {
+    if (is("=") || is("{") || is(";")) {
         if (prior) return fail("conflicting variable template declaration");
         if (g->first_default && g->second.length && !g->second_default)
             return fail("missing trailing template default");
         g->variable = true;
-        if (is(";")) return fail("expected variable template initializer");
-        while (!is(";")) {
-            if (state->error.message || tok.kind == TK_END) return fail("unterminated variable template");
+        bool assigned = take("=");
+        if (is(";") && (assigned || required || g->placeholder_result))
+            return fail("expected variable template initializer");
+        int braces = 0;
+        while (braces || !is(";")) {
+            if (tok.kind == TK_END || state->error.message) return fail("unterminated variable template");
+            if (is("{")) ++braces;
+            if (is("}") && --braces < 0) return fail("unexpected '}' in variable template");
             next();
         }
         g->next = generics;
@@ -1550,6 +1574,7 @@ Symbol *Parser::substitute_function(Generic *g, FunctionBinding *args, bool decl
         return nullptr;
     }
     if (!g->variable) sym->internal = sym->defined;
+    else if (!sym->internal) sym->is_inline = true;
     return sym;
 }
 
@@ -1595,9 +1620,13 @@ Node *Parser::template_call(Generic *g, Instantiation *request) {
             type = type_id(&ref, &rv);
             if (!type) return nullptr;
         }
+        if (g->value_tail && !is(">") && !is(">>")) {
+            value_type = template_value(g, type, ref, &value, &address);
+            if (!value_type) return nullptr;
+        }
         if (g->pack.length && (g->first_pack ? !is(">") && !is(">>") : take(","))) {
             ++template_depth;
-            append = read_pack(g, type, ref, append, &count);
+            append = read_pack(g->value_tail ? g->value_tail : g, type, ref, append, &count);
             --template_depth;
             if (!append) return nullptr;
         } else if (!g->pack.length && ((g->value_parameter && !is(">") && !is(">>")) || (g->second.length && take(",")))) {
@@ -1792,7 +1821,7 @@ Node *Parser::template_call(Generic *g, Instantiation *request) {
         return entry;
     }
     if (g->variable) {
-        if (sym->arity >= 0 || !sym->constant_value) return bad("expected constant variable template");
+        if (sym->arity >= 0) return bad("expected variable template");
         Node *n = node(VAR);
         if (!n) return nullptr;
         n->symbol = sym;
@@ -1832,9 +1861,16 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
     bool omitted = is(">") || is(">>");
     if (g->second.length && !omitted && !expect(",", "missing second template argument")) return nullptr;
     if (g->pack.length) {
+        if (g->value_tail) {
+            if (omitted) value_type = default_argument(g->first_default, nullptr, false, false,
+                                                       nullptr, nullptr, &bound, &address);
+            else value_type = template_value(g, nullptr, false, &bound, &address);
+            if (!value_type || !type_key(value_type, &unique) || !value_key(&unique, bound, address))
+                return nullptr;
+        }
         if (g->first_pack ? !is(">") && !is(">>") : take(",")) {
             ++template_depth;
-            PackItem **end = read_pack(g, arg, ref, &items, &count);
+            PackItem **end = read_pack(g->value_tail ? g->value_tail : g, arg, ref, &items, &count);
             --template_depth;
             if (!end) return nullptr;
         }

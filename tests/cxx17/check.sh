@@ -429,6 +429,26 @@ for code in 'decltype(missing) x;' 'using R = int&; R *p;' \
 done
 echo 'Decltype, parenthesized names, declaration aliases and trailing results OK'
 
+cp "$root"/tests/cxx17/state.h "$root"/tests/cxx17/state-*.cpp .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 state-main.cpp state-lib.cpp -o state
+    timeout 5 ./state
+    "$compiler" -std=c++17 state-lib.cpp state-main.cpp -o state
+    timeout 5 ./state
+done
+for code in \
+    'template<class T> auto v;' \
+    'template<class T> constexpr int v;' \
+    'template<class T> int v = ;' \
+    'template<int H, unsigned char... T> int v=H; int f(){return v<1,256>;}' \
+    'template<int H, int... T> struct X {}; X<> x;' \
+    'template<int H, int... H> struct X {};'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Mutable variable template storage, cross-object identity and fixed value plus pack OK'
+
 cp "$root/tests/cxx17/template-forward.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 template-forward.cpp -o template-forward
