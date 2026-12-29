@@ -619,3 +619,9 @@ Closure 保存声明所在的类和可选的对象字段。调用运算符的 AB
 ### Windows 静态内核验收
 
 portable-core 的 Windows 分支复用 windows-2025 预装的 MinGW-w64，通过 Makefile 的 core 目标生成 libtcpp.a。CI 核对宿主三元组，使用 C11 静态链接 tests/embed.c，检查非系统运行库依赖并实际运行程序。示例将标准输出切换到二进制模式，避免 CRT 的换行转换损坏目标文件。运行器检查输出魔数、位宽、字节序、ET_REL 和 EM_X86_64。Android 仍使用 Linux 运行器上的 NDK 交叉编译。
+
+### 局部初始化列表
+
+自研 `<initializer_list>` 以指向只读元素的指针和 unsigned long 长度表示列表。编译器识别 std::initializer_list 的特化名并核对两个字段的布局。list_literal 通过现有 arguments 展开包，对推导列表要求非空且各元素推导类型相同，再复用类模板实例化。显式列表允许空值和非窄化转换。花括号范围循环沿用 begin 与 end 的单次求值逻辑。
+
+列表的元素在当前栈帧建立隐藏数组，按源码顺序各求值一次。复制列表仅复制指针和长度，元素不会重复构造。当前支持局部列表、平凡元素、按值实参和立即调用的初始化捕获。暂不支持静态存储列表、通用列表构造函数、列表重载决议和非平凡元素的析构。tests/libcxx/initializer-list.cpp 对比三套工具链，负例检查空列表推导、混合类型、窄化和越权写入。GCC lambda-init5.C 在四种配置下使用原始入口运行。

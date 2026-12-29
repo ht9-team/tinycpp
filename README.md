@@ -10,6 +10,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [无名类与成员模板](tests/cxx17/member-templates.cpp) 支持 `struct { int n; } a, b;` 和 `typedef struct { int n; } Number;`。在函数模板的 `if constexpr` 舍弃分支中，可跳过依赖形参类型的字段查找和成员调用，例如 `if constexpr (sizeof(T) == 8) return p; else return p.clone();`。该能力限于依赖形参及其解引用上的普通成员访问和直接返回。
 
+[初始化列表示例](tests/libcxx/initializer-list.cpp) 使用精简 `<initializer_list>`，支持函数内的 `std::initializer_list<int> a{20,22};`、`auto b = {20,22};`、`for (int x : {20,22})` 和按值传参。副本共享只读元素数组，不能将局部数组的地址带出其生命周期。暂不支持全局列表、完整 constexpr 列表、非平凡元素和列表构造函数的重载优先级。
+
 [默认成员初值示例](tests/cxx17/member-defaults.cpp) 覆盖标量常量初值、指向前面字段的引用成员、`mutable`、构造函数覆盖、嵌套数组和静态存储。暂不支持任意运行时默认表达式或类类型字段的非平凡构造。
 
 [继承示例](tests/cxx17/inheritance-main.cpp) 使用公开、非虚的单继承与多重继承。支持[基类构造与析构](tests/cxx17/base-life-main.cpp)、模板基类、空基类布局、继承成员、按值切片、指针与引用转换、显式向下转换，以及所有数据成员来自同一类时的结构化绑定。精简 type_traits 提供 `is_base_of` 和 `is_base_of_v`。基类按声明顺序构造、逆序析构。[基类参数包示例](tests/cxx17/base-packs.cpp) 展示 `T...`、`Box<T>...`、`Index<N>...` 及构造函数初始化列表中的 `Box<T>(values)...`。暂不支持非公开继承、虚基类、虚函数、一般非平凡成员构造及非平凡派生对象按值传递。
@@ -209,7 +211,7 @@ GCC cpp0x 目录下的 30 份变参模板原始样例按 C++17 模式单独统�
 
 8 份 GCC cpp1z 的 `lambda-this` 样例单独记录在 `lambda-this.json`。其中 `lambda-this7.C` 由驱动创建对象并调用成员函数，验证泛型 Lambda 复制接收对象。
 
-另有 22 份 GCC cpp1y 的 `lambda-init` 原始样例按 C++17 模式调查，逐例结果保存在 `captures.json`。其中 5 份由四种编译器配置分别运行，包括用独立驱动核对嵌套 Lambda 对外部函数的两次调用。另对 lambda-init20.C 单列参考编译器的 decltype 差异，两代 TinyCPP 都必须编译并运行原例。
+另有 22 份 GCC cpp1y 的 `lambda-init` 原始样例按 C++17 模式调查，逐例结果保存在 `captures.json`。其中 6 份由四种编译器配置分别运行，包括用独立驱动核对嵌套 Lambda 对外部函数的两次调用。另对 lambda-init20.C 单列参考编译器的 decltype 差异，两代 TinyCPP 都必须编译并运行原例。
 
 [类型特征对照](tests/external/traits.py) 枚举 336 个对象类型组合、160 个函数相关组合和 36 个成员指针相关组合。每个编译器分别核对 4,076 条静态断言，预期值和类型清单写入 `traits.json`。
 

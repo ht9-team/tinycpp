@@ -1,0 +1,39 @@
+#include <initializer_list>
+#include <type_traits>
+
+using List = std::initializer_list<int>;
+static_assert(sizeof(List) == 16);
+static_assert(std::is_same_v<typename List::iterator, const int *>);
+int sum(List values) {
+    int total = 0;
+    for (int n : values) total += n;
+    return total;
+}
+int order;
+int item(int n) { order = 10 * order + n; return n; }
+template<class... T> int packed(T... xs) {
+    List values = {xs...};
+    return sum(values);
+}
+struct Point { int x, y; };
+int main() {
+    List empty;
+    if (empty.size() || empty.begin() != empty.end() || sum({}) != 0) return 1;
+    List values = {item(1), item(2), item(3),};
+    if (order != 123 || values.size() != 3 || sum(values) != 6) return 2;
+    auto copy = values;
+    if (copy.begin() != values.begin() || copy.begin()[2] != 3) return 3;
+    auto inferred = {20, 22};
+    static_assert(std::is_same_v<decltype(inferred), List>);
+    if (sum(inferred) != 42 || sum({1, 41}) != 42) return 4;
+    int n = 0;
+    for (auto v : {10, 12, 20}) n += v;
+    if (n != 42 || packed(20, 22) != 42 || packed() != 0) return 5;
+    const std::initializer_list<double> reals{20.5, 21.5};
+    if (reals.begin()[0] + reals.begin()[1] != 42.0) return 6;
+    auto points = {Point{10, 11}, Point{20, 1}};
+    int total = 0;
+    for (const auto &p : points) total += p.x + p.y;
+    if (total != 42) return 7;
+    return [xs = {10, 12, 20}] { return sum(xs); }() != 42;
+}

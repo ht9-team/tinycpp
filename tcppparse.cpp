@@ -322,7 +322,8 @@ struct Parser {
     Node *finish_call(Symbol *sym, Node *object, Node *raw);
     bool type_key(Type *type, Token *key);
     Type *instantiate(Generic *g, Generic *definition = nullptr,
-                      bool *reference = nullptr, bool *rvalue = nullptr);
+                      bool *reference = nullptr, bool *rvalue = nullptr, Type *deduced = nullptr);
+    Node *list_literal(Type *list = nullptr);
 
     bool fail(const char *msg) {
         if (!state->error.message)
@@ -2001,9 +2002,9 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object) {
 
 // Reparse one saved class definition in a fresh function arena. Only the
 // unit-level symbols and types survive the temporary parser.
-Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool *rvalue) {
-    next();
-    if (!expect("<", "expected template argument") || template_depth >= 16) {
+Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool *rvalue, Type *deduced) {
+    if (!deduced) next();
+    if ((!deduced && !expect("<", "expected template argument")) || template_depth >= 16) {
         fail("template nesting limit exceeded");
         return nullptr;
     }
@@ -2017,7 +2018,8 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
     int count = 0;
     if (!g->value_parameter && !g->first_pack) {
         ++template_depth;
-        if (is(">") || is(">>")) arg = default_argument(g->first_default, nullptr, false, false, &ref, &rv);
+        if (deduced) arg = deduced;
+        else if (is(">") || is(">>")) arg = default_argument(g->first_default, nullptr, false, false, &ref, &rv);
         else arg = type_id(&ref, &rv);
         reference_tag.text = rv ? "O" : "R";
         --template_depth;
@@ -2058,11 +2060,11 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             !type_key(second, &unique)) return nullptr;
     }
     if (definition) definition->after_pattern = lexer;
-    if (is(">>") && !definition) {
+    if (!deduced && is(">>") && !definition) {
         ++tok.text;
         --tok.length;
         ++tok.at.column;
-    } else if (!expect(">", "expected '>' after template arguments")) {
+    } else if (!deduced && !expect(">", "expected '>' after template arguments")) {
         return nullptr;
     }
     Type *known = record(unique);
@@ -3791,7 +3793,7 @@ bool Parser::arguments(Node **out, const char *end, Symbol *sym, Parameter *hint
             lexer = resume;
             next();
         }
-    } while (take(","));
+    } while (take(",") && !(matches(tok, "}") && !strcmp(end, "}")));
     return expect(end, "unterminated argument list");
 }
 
@@ -4272,7 +4274,7 @@ Node *Parser::lambda() {
                 if (parens || braces) {
                     if (!arguments(&value, parens ? ")" : "}")) return nullptr;
                     if (!value || value->next) return bad("expected single capture initializer");
-                } else value = expr();
+                } else value = is("{") ? list_literal() : expr();
                 if (!value || !capture(c, name, reference, false, value)) return nullptr;
                 CaptureInit *init = (CaptureInit *)temporary.alloc(sizeof(CaptureInit));
                 if (!init) return bad("out of memory");
@@ -5678,6 +5680,85 @@ Node *Parser::hidden(Type *type) {
     return var;
 }
 
+static bool initializer_list_type(Type *type) {
+    const char *prefix = "std$initializer_list$";
+    return type->kind == RECORD && type->name && type->name->length > strlen(prefix) &&
+           !memcmp(type->name->text, prefix, strlen(prefix));
+}
+
+// Local lists own a read-only backing array for the enclosing frame.
+// Copying a list copies just the pointer and size. Evaluate elements once,
+// in source order, before publishing the descriptor.
+Node *Parser::list_literal(Type *list) {
+    if (!fn.symbol || !take("{")) return bad("expected a local initializer list");
+    Node *values = nullptr;
+    if (!arguments(&values, "}")) return nullptr;
+    if (!list) {
+        Token name = {TK_WORD, tok.at, "std$initializer_list", 20};
+        Generic *g = generic(name);
+        if (!g || g->value_parameter || g->pack.length || g->second.length || g->alias_template)
+            return bad("expected <initializer_list>");
+        if (!values) return bad("cannot deduce an empty initializer list");
+        Type *first = deduce(values, false, false, false);
+        for (Node *v = values->next; v; v = v->next) {
+            Type *next_type = deduce(v, false, false, false);
+            if (!first || !next_type || !same_type(first, next_type))
+                return bad("inconsistent initializer list deduction");
+        }
+        if (!first || !(list = instantiate(g, nullptr, nullptr, nullptr, first))) return nullptr;
+    }
+    Field *data = list->fields;
+    if (!initializer_list_type(list) || !data || data->type->kind != POINTER ||
+        !data->type->base->read_only || !data->next || data->next->type->kind != ULONG_TYPE ||
+        data->next->next || data->offset != 0 || data->next->offset != 8 || list->size != 16)
+        return bad("invalid initializer_list layout");
+    Type *element = data->type->base;
+    if (!element->size || nontrivial(element, 0) || element->kind == ARRAY)
+        return bad("expected a complete trivial list element");
+    int count = 0;
+    for (Node *v = values; v; v = v->next)
+        if (++count > (16777216 - fn.frame) / element->size) return bad("initializer list too large");
+    fn.frame = align_to(fn.frame + count * element->size, element->align);
+    int backing = fn.frame;
+    Node *object = hidden(list), *group = node(BLOCK);
+    if (!object || !group) return nullptr;
+    Node **tail = &group->left;
+    int offset = 0;
+    while (values) {
+        Node *v = values;
+        values = v->next;
+        v->next = nullptr;
+        if (element->kind < SCOPED_ENUM && !list_integer(element, v))
+            return bad("narrowing initializer list element");
+        *tail = init_value(element, backing, nullptr, offset, v);
+        if (!*tail) return nullptr;
+        tail = &(*tail)->next;
+        offset += element->size;
+    }
+    Node *start = node(NUM), *size = node(NUM);
+    if (!start || !size) return nullptr;
+    if (count) {
+        start->kind = VAR;
+        start->type = element;
+        start->value = backing;
+        start = node(ADDR, start);
+        if (!start) return nullptr;
+    }
+    start->type = data->type;
+    size->value = count;
+    size->type = &ulong_type;
+    *tail = init_value(data->type, object->value, nullptr, 0, start);
+    if (!*tail) return nullptr;
+    (*tail)->next = init_value(&ulong_type, object->value, nullptr, 8, size);
+    if (!(*tail)->next) return nullptr;
+    Node *result = node(TEMPORARY, group);
+    if (result) {
+        result->value = object->value;
+        result->type = list;
+    }
+    return result;
+}
+
 // Bind the range once, then materialize begin and end in that order.
 Node *Parser::range_element(Node *loop, Node *range, Node *group) {
     if (!range) return nullptr;
@@ -5896,7 +5977,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
             if (!type) return nullptr;
         }
         if (loop && !group->left && !required && take(":")) {
-            Node *item = range_element(loop, expr(), group);
+            Node *item = range_element(loop, is("{") ? list_literal() : expr(), group);
             if (!item) return nullptr;
             if (inferred) type = deduce(item, read_only, reference, star);
             loop->fourth = binding(type, name, item, reference, rvalue && !forwarding);
@@ -5909,7 +5990,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
             if (!equal && !braces && !parens) return bad("expected initializer");
             Local pending_name = {name, nullptr, 0, scope, locals, false, false, false, false, false, nullptr, nullptr, nullptr};
             locals = &pending_name;
-            Node *value = expr();
+            Node *value = equal && is("{") && inferred && !exact ? list_literal() : expr();
             locals = pending_name.next;
             if (!value || (braces && !expect("}", "expected '}'")) || (parens && !close()))
                 return nullptr;
@@ -7995,6 +8076,10 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
     if (level > 64)
         return bad("initializer nesting limit exceeded");
     bool aggregate = type->kind == RECORD || type->kind == ARRAY;
+    if (is("{") && initializer_list_type(type)) {
+        Node *list = list_literal(type);
+        return list ? init_value(type, slot, global, offset, list) : nullptr;
+    }
     if (type->kind == MEMBER_POINTER && take("{")) {
         Node *value = is("}") ? null_member(type) : expr();
         take(",");

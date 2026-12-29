@@ -48,3 +48,27 @@ done
 "$bin" -I "$root/libcxx/include" "$src" -o traits
 timeout 5 ./traits
 echo 'Type identity, class and triviality traits and make_pair OK'
+src="$root/tests/libcxx/initializer-list.cpp"
+for compiler in g++ clang++; do
+    "$compiler" -std=c++17 -pedantic-errors "$src" -o reference
+    timeout 5 ./reference
+done
+"$bin" -std=c++17 -I "$root/libcxx/include" "$src" -o lists
+timeout 5 ./lists
+for body in 'auto x = {};' 'auto x = {1, 2L};' \
+    'std::initializer_list<int> x{1.5};' 'std::initializer_list<unsigned char> x{256};' \
+    'auto x = {1, 2}; *x.begin()=3;' 'auto x = {1, 2}; x.length=3;' \
+    'for (int &v : {1,2}) ++v;'
+do
+    printf '#include <initializer_list>\nint main(){%s}\n' "$body" >bad-list.cpp
+    for compiler in "$bin" g++ clang++; do
+        status=0
+        set -- -std=c++17 -fsyntax-only bad-list.cpp
+        if test "$compiler" = "$bin"; then set -- -I "$root/libcxx/include" "$@"
+        else set -- -pedantic-errors "$@"; fi
+        timeout 10 "$compiler" "$@" >out 2>err || status=$?
+        if test "$status" -ne 1; then cat err; echo "unexpected $compiler result $status for $body"; exit 1; fi
+        if test "$compiler" = "$bin"; then grep -Fq '[ERROR]' err; fi
+    done
+done
+echo 'initializer_list deduction, backing arrays, pack expansion and ranges OK'

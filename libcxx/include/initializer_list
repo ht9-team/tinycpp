@@ -1,0 +1,20 @@
+#ifndef TCPP_INITIALIZER_LIST
+#define TCPP_INITIALIZER_LIST
+namespace std {
+template<class Element> class initializer_list {
+    const Element *first{};
+    unsigned long length{};
+public:
+    using value_type = Element;
+    using reference = const Element &;
+    using const_reference = const Element &;
+    using size_type = unsigned long;
+    using iterator = const Element *;
+    using const_iterator = const Element *;
+
+    size_type size() const noexcept { return length; }
+    iterator begin() const noexcept { return first; }
+    iterator end() const noexcept { return length ? first + length : first; }
+};
+}
+#endif
