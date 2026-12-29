@@ -1412,6 +1412,11 @@ for code in 'class B{int n;}; struct D:B{using B::n;};' \
     'struct B{int n;}; struct D:private B{using B::n;}; B *f(D *d){return d;}' \
     'struct B{int f();}; class D:public B{using B::f;}; int f(D &d){return d.f();}' \
     'struct A{int f(int);}; struct B{int f(int);}; struct D:A,B{using A::f,B::f;}; int f(D &d){return d.f(1);}' \
+    'class A{template<class T> struct X{};}; struct D:A{using A::X;};' \
+    'struct A{template<class T> struct X{};}; class D:A{using A::X;}; D::X<int> x;' \
+    'struct A{int x;}; class B:A{using A::x;}; struct C:B{using B::x;};' \
+    'struct A{int x;}; struct B:private A{using A::x;}; struct C:B{using B::x;}; A *f(C *p){return p;}' \
+    'template<class T> struct B{}; template<class... T> struct D:B<T>...{using B<T>::x...;}; D<int> d;' \
     'class B{static int f(int);}; auto p=&B::f;' \
     'int f(int n=1); int g(){auto p=&f; return p();}' \
     'struct B{static int f(int n=1);}; struct D:B{using B::f;}; int g(){auto p=&D::f; return p();}' \
@@ -1428,12 +1433,16 @@ for members in 'using B::n; int n;' 'int n; using B::n;'; do
         if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
         timeout 10 "$compiler" "$@" >out 2>log || status=$?
         echo "Member field conflict [$members] $compiler exit $status"
-        case "$compiler:$status" in
-            clang++:0|*:1) ;;
+        case "$compiler:$status:$members" in
+            "clang++:0:using B::n; int n;"|*:1:*) ;;
             *) cat log >&2; exit 1 ;;
         esac
         if test "$compiler" = "$tcpp"; then
-            grep -Eq '\[ERROR\].*(member conflicts with using declaration|using conflicts with member field)' log
+            case "$members" in
+                using*) diagnostic='member conflicts with using declaration' ;;
+                *) diagnostic='using conflicts with member field' ;;
+            esac
+            grep -F '[ERROR]' log | grep -Fq "$diagnostic"
         fi
     done
 done

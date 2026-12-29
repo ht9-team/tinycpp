@@ -260,7 +260,7 @@ struct Generic {
     Enumerator *captured_values;
     Lexer cursor;
     Generic *next;
-    Generic *overload, *enclosing;
+    Generic *overload, *enclosing, *imported_type;
     Generic *value_cases, *next_case;
     Generic *deduced_cases, *single_value, *address_cases;
     int auto_pointers;
@@ -566,6 +566,8 @@ struct Parser {
     bool declare_member_alias(Type *owner, int access);
     MemberUsing *introduced(Type *owner, Token name);
     bool introduce(Type *owner, int access);
+    bool using_item(Type *owner, int access, bool require_type);
+    bool bind_member(Type *owner, int access, Type *declaring, Token name, Field *field, Symbol *method);
     bool introduce_member(Type *owner, int access, Type *base, Token name, bool require_type);
     Node *introduced_call(MemberUsing *entry, Node *object);
     bool qualified_expression();
@@ -660,7 +662,7 @@ struct Parser {
     Symbol *member_symbol(Type *type, Token name);
     Node *base_object(Node *object, Type *base, bool granted = false);
     Node *pointer_adjust(Type *target, Node *value, int offset);
-    bool base_pattern(bool initializer, Lexer *end, bool *expand);
+    bool base_pattern(bool initializer, Lexer *end, bool *expand, bool importing = false);
     bool add_base(Type *type, int access, int *size, int *extent);
     Node *member_initializer(Node *group);
     bool base_list(Type *type, int default_access, int *size, int *extent);
@@ -1178,7 +1180,7 @@ bool Parser::generic_definition(Type *owner, int access) {
     g->name = tok;
     g->name_end = lexer.offset;
     Generic *prior = owner ? member_type_template(owner, tok) : generic(tok);
-    if (prior && (prior->alias_template || prior->access != access))
+    if (prior && (prior->imported_type || prior->alias_template || prior->access != access))
         return fail("conflicting class template or access");
     next();
     if (take("<")) {
@@ -2656,9 +2658,11 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         fail("template nesting limit exceeded");
         return nullptr;
     }
+    if (g->owner && !accessible(g->owner, g->access)) return nullptr;
+    // Keep the original scope, defaults and specializations after access checking.
+    if (g->imported_type) g = g->imported_type;
     Token unique = g->name;
-    if (g->owner && (!accessible(g->owner, g->access) ||
-        !combine(&unique, *g->owner->name, g->name))) return nullptr;
+    if (g->owner && !combine(&unique, *g->owner->name, g->name)) return nullptr;
     Type *arg = nullptr, *second = nullptr, *value_type = nullptr;
     bool ref = false, second_ref = false, rv = false, second_rv = false;
     int64_t bound = 0;
@@ -3418,23 +3422,37 @@ MemberUsing *Parser::introduced(Type *owner, Token name) {
     return nullptr;
 }
 
+bool Parser::using_item(Type *owner, int access, bool require_type) {
+    Type *base = unqualified_name(nullptr, nullptr);
+    if (!base || !expect("::", "expected a base qualifier") || !identifier())
+        return fail("expected base member name");
+    Token name = tok;
+    next();
+    return operator_name(&name, true) && introduce_member(owner, access, base, name, require_type);
+}
+
 bool Parser::introduce(Type *owner, int access) {
     do {
         bool require_type = take("typename");
-        bool expand = pack_type.length && same(tok, pack_type);
-        Type *base = nullptr;
-        if (expand) next();
-        else base = unqualified_name(nullptr, nullptr);
-        if (!expect("::", "expected a base qualifier") || !identifier())
-            return fail("expected base member name");
-        Token name = tok;
+        Lexer start = lexer, end = lexer;
+        Token first = tok;
+        bool expand = false;
+        if (pack_type.length && !base_pattern(false, &end, &expand, true)) return false;
+        if (!expand) {
+            if (!using_item(owner, access, require_type)) return false;
+            continue;
+        }
+        for (PackItem *item = pack; item; item = item->next) {
+            expanding = item;
+            lexer = start;
+            tok = first;
+            if (same(first, pack_type)) tok = item->type_name;
+            if (!using_item(owner, access, require_type)) return false;
+            if (!is("...") || lexer.offset != end.offset) return fail("invalid using pack pattern");
+        }
+        expanding = nullptr;
+        lexer = end;
         next();
-        if (!operator_name(&name, true)) return false;
-        if (expand) {
-            if (!expect("...", "unexpanded base pack in using declaration")) return false;
-            for (PackItem *item = pack; item; item = item->next)
-                if (!introduce_member(owner, access, item->type, name, require_type)) return false;
-        } else if (!introduce_member(owner, access, base, name, require_type)) return false;
     } while (take(","));
     return semi();
 }
@@ -3463,17 +3481,46 @@ bool Parser::introduce_member(Type *owner, int access, Type *base, Token name, b
         unit->member_aliases = m;
         return true;
     }
+    Generic *inner = member_type_template(declaring, name);
+    if (inner) {
+        if (require_type || prior || local || !accessible(declaring, inner->access))
+            return fail("cannot introduce base type template");
+        Generic *view = (Generic *)unit->persistent.alloc(sizeof(Generic));
+        if (!view) return fail("out of memory");
+        *view = *inner;
+        view->owner = owner;
+        view->access = access;
+        view->imported_type = inner->imported_type ? inner->imported_type : inner;
+        view->next = unit->member_type_templates;
+        unit->member_type_templates = view;
+        return true;
+    }
     if (require_type) return fail("expected base member type");
     Symbol *method = lookup(name, declaring);
     Field *field = declaring->fields;
     while (field && !same(field->name, name)) field = field->next;
-    if (introduced(declaring, name)) return fail("chained member using is unsupported");
+    MemberUsing *source = introduced(declaring, name);
+    if (source) {
+        if (method) return fail("cannot reintroduce mixed local and imported overloads");
+        for (; source; source = source->overload) {
+            if (!accessible(declaring, source->access, owner) ||
+                !bind_member(owner, access, source->declaring, name, source->field, source->functions))
+                return false;
+        }
+        return true;
+    }
     if (!method && !field) return fail("expected base field or function");
     if (field && !accessible(declaring, field->access, owner)) return false;
     for (Symbol *s = method; s; s = s->overload) {
         if (s->constructor || s->destructor) return fail("unsupported inherited special member");
         if (!accessible(declaring, s->access, s->is_static ? nullptr : owner)) return false;
     }
+    return bind_member(owner, access, declaring, name, field, method);
+}
+
+bool Parser::bind_member(Type *owner, int access, Type *declaring, Token name, Field *field, Symbol *method) {
+    MemberUsing *prior = introduced(owner, name);
+    Symbol *local = lookup(name, owner);
     if (local && (!method || method->arity < 0 || local->arity < 0 ||
                   local->is_static != method->is_static)) return fail("conflicting local member");
     for (MemberUsing *m = prior; m; m = m->overload) {
@@ -3631,13 +3678,14 @@ int Parser::base_bytes(Type *type) {
 // Find the outer ellipsis without consuming an inner expansion such as
 // Holder<T...>. During the first pass over a constructor, the same scan
 // skips the initializer before the complete class scope is available.
-bool Parser::base_pattern(bool initializer, Lexer *end, bool *expand) {
+bool Parser::base_pattern(bool initializer, Lexer *end, bool *expand, bool importing) {
     Lexer scan = lexer;
     Token part = tok;
     int angle = 0, nesting = 0;
     bool args = false, found = false;
     *expand = false;
     for (;;) {
+        if (importing && !angle && !nesting && matches(part, ";")) return true;
         if (part.kind == TK_END || matches(part, ";")) return fail("incomplete base or initializer");
         if (!nesting && !angle) {
             if (matches(part, "...")) {

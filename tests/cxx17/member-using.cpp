@@ -46,6 +46,37 @@ template<class T> struct Expose : private T {
     using typename T::Count;
     using T::value;
 };
+template<class T> struct Handler {
+    int operator()(T) const { return sizeof(T); }
+};
+template<class... T> struct Dispatch : private Handler<T>... {
+    using Handler<T>::operator()...;
+};
+struct Relay : private View {
+protected:
+    using View::value, View::location, View::scale;
+};
+struct Public : private Relay {
+    using Relay::value, Relay::location, Relay::scale;
+};
+using Choices = Combine<Integers, Reals>;
+struct Group : private Choices {
+    using Choices::choose;
+};
+struct Table {
+    template<class T = int> struct Cell { T x; };
+    template<class T> struct Cell<T *> { T *ptr; };
+protected:
+    template<class T> using Ref = T &;
+};
+struct Visible : private Table {
+    using Table::Cell, Table::Ref;
+    using Default = Cell<>;
+};
+struct Again : private Visible {
+    using Visible::Cell, Visible::Ref;
+};
+static_assert(sizeof(Dispatch<>) == 1);
 static_assert(View::factor == 2 && sizeof(View::Count) == sizeof(int));
 static_assert(sizeof(Combine<>) == 1);
 int calls;
@@ -72,5 +103,19 @@ int main() {
     Expose<Core> exposed;
     Expose<Core>::Count n = 42;
     exposed.value = n;
-    return exposed.value != 42;
+    if (exposed.value != 42) return 10;
+    Dispatch<int, long> dispatch;
+    if (dispatch(1) != 4 || dispatch(1L) != 8) return 11;
+    Public pub{};
+    pub.value = 21;
+    if (pub.location() != &pub.value || Public::scale(*pub.location()) != 42) return 12;
+    Group group;
+    if (group.choose(0) + group.choose(0.5) != 42) return 13;
+    Visible::Default cell{41};
+    Again::Cell<int> *ptr = &cell;
+    Table::Cell<int> *same = ptr;
+    Again::Cell<int *> boxed{&same->x};
+    Again::Ref<int> ref = *boxed.ptr;
+    ++ref;
+    return cell.x != 42;
 }
