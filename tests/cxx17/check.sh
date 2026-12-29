@@ -12,7 +12,8 @@ grep -Fq -- '-fsyntax-only' help
 "$tcpp" -std=c++17 -fsyntax-only main.cpp wide.cpp
 test ! -e a.o
 test ! -e a.out
-make -f Makefile CXX="$tcpp"
+# The parent builds the host compiler with its own sanitizer and linker flags.
+env -u MAKEFLAGS -u MAKEOVERRIDES -u MFLAGS make -f Makefile CXX="$tcpp"
 ./demo >actual
 grep -Fx 'C++17 integers OK' actual
 for mod in main wide; do
