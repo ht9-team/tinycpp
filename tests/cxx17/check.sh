@@ -528,6 +528,29 @@ do
 done
 echo 'Member templates, unnamed classes, discarded dependent members, cv/ref receivers and packs OK'
 
+cp "$root/tests/cxx17/template-overload.cpp" "$root/tests/cxx17/overload-provider.cpp" "$root/tests/cxx17/overload-consumer.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 template-overload.cpp -o template-overload
+    timeout 5 ./template-overload
+    "$compiler" -std=c++17 -c overload-provider.cpp -o provider.o
+    "$compiler" -std=c++17 -c overload-consumer.cpp -o consumer.o
+    "$compiler" consumer.o provider.o -o overload-link
+    timeout 5 ./overload-link
+done
+for code in \
+    'template<class T> void f(T,int){} template<class T> void f(int,T){} void g(){f(1,2);}' \
+    'template<class T> void f(T*){} template<class T> void f(T,T){} void g(){f(1);}' \
+    'template<class T> void f(T){} template<class U> void f(U){}' \
+    'template<class T> void f(T){} template<class T> void f(const T){}' \
+    'template<class T> void f(T){} template<class T> void f(T*){} auto p=&f<int>;' \
+    'template<class T> int f(T){return 1;} template<class T> int f(T *p){return p->missing;} int g(int *p){return f(p);}' \
+    'template<class T> int f(T,char) {return 1;} template<class T> int f(char,T) {return 2;} int g(){return f(1,2);}'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Function template overloads, partial ordering, substitution failures and cross-unit instantiations OK'
+
 cp "$root/tests/cxx17/template-forward.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 template-forward.cpp -o template-forward

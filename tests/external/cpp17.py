@@ -149,7 +149,7 @@ for row in ref_rows:
 
 # Keep verified C++17 milestones as per-file regressions, independent of the
 # exploratory counts and of changes in acceptance elsewhere in the corpus.
-required = {"decomp1.C", "decomp11.C", "decomp7.C", "cplusplus.C", "cplusplus_1z.C", "decomp18.C", "decomp20.C", "decomp33.C", "decomp40.C", "decomp53.C",
+required = {"auto1.C", "decomp1.C", "decomp11.C", "decomp7.C", "cplusplus.C", "cplusplus_1z.C", "decomp18.C", "decomp20.C", "decomp33.C", "decomp40.C", "decomp53.C",
             "constexpr-if2.C", "constexpr-if34.C", "constexpr-if25.C", "constexpr-if38.C", "constexpr-if3.C", "constexpr-if10.C", "constexpr-if12.C", "constexpr-if14.C", "constexpr-if19.C", "constexpr-if21.C",
             "constexpr-if29.C", "constexpr-if6.C", "constexpr-if7.C", "init-statement1.C",
             "fallthrough1.C", "fallthrough2.C", "init-statement5.C", "constexpr-if18.C",
@@ -184,9 +184,13 @@ driver.write_text("int foo(); int main() { return foo() != 1; }\n")
 # test never calls it. Keep the original source intact.
 instantiate = checkout / "instantiate-unnamed.cpp"
 instantiate.write_text('#include "constexpr-if33.C"\nint main() { d<int>(); }\n')
-for name in runtime_cases + ["fold1.C", "fold-lambda.C", "constexpr-if25.C", "constexpr-if33.C"]:
+# A definition of the fallback overload makes the original compile-only
+# case linkable. Choosing the other declaration must not link.
+fallback = checkout / "instantiate-fallback.cpp"
+fallback.write_text('#include "auto1.C"\ntemplate<class T> void g() {}\n')
+for name in runtime_cases + ["auto1.C", "fold1.C", "fold-lambda.C", "constexpr-if25.C", "constexpr-if33.C"]:
     extra = [driver] if name == "constexpr-if25.C" else []
-    source = instantiate if name == "constexpr-if33.C" else checkout / name
+    source = {"constexpr-if33.C": instantiate, "auto1.C": fallback}.get(name, checkout / name)
     print("GCC cpp1z runtime checking", name, flush=True)
     for i, compiler in enumerate(compilers):
         program = checkout / f"selection-{i}"

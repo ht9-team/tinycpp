@@ -58,7 +58,9 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [内联与属性示例](tests/cxx17/inline-main.cpp) 展示多个翻译单元共享 inline 变量、函数与类内定义，支持检查紧邻 case/default 的 [[fallthrough]]，能解析 [[maybe_unused]] 等属性，当前没有完整的属性警告系统。
 
-[函数模板示例](tests/cxx17/functions.cpp) 支持一到两个类型参数、按值或按引用及指针推导、显式指定类型、递归与 auto 返回类型。[非类型参数示例](tests/cxx17/template-values.cpp) 包含整数、布尔、auto 常量、类型加整数参数组合和 if constexpr 递归。嵌套实例化允许不同模板使用同名类型形参。定义时检查简单布尔条件中无目标类型的重载函数名。函数模板实例目前只在当前翻译单元内链接，不支持模板重载、偏序或 SFINAE。
+[函数模板示例](tests/cxx17/functions.cpp) 支持一到两个类型参数、按值或按引用及指针推导、显式指定类型、递归与 auto 返回类型。[非类型参数示例](tests/cxx17/template-values.cpp) 包含整数、布尔、auto 常量、类型加整数参数组合和 if constexpr 递归。嵌套实例化允许不同模板使用同名类型形参。定义时检查简单布尔条件中无目标类型的重载函数名。普通隐式实例使用内部链接，显式实例化可跨文件共享。
+
+[自由函数模板重载](tests/cxx17/template-overload.cpp) 支持按参数数量、固定类型、指针、引用、重复类型和尾部包选择候选。普通函数和模板可以同名，转换同样好时优先普通函数。可用 `f<>(x)` 只考虑模板。默认类型参数中缺少依赖别名、默认非类型参数中函数地址有歧义时，可通过 SFINAE 淘汰候选。当前仅覆盖部分形参偏序和替换规则，尚未覆盖任意依赖表达式、复杂嵌套包和按目标类型选择重载函数地址。
 
 [函数内 Lambda 示例](tests/cxx17/lambda.cpp) 支持普通与泛型参数、无名形参和尾部无名参数包、局部值和引用捕获、嵌套 Lambda 再捕获、mutable、显式返回类型与立即调用。可在折叠中逐项创建 Lambda，例如 `([i]{ return T(i); }() + ...)`。支持 `[x = expression, &alias = object]`、单项圆括号与花括号初始化捕获。[成员函数中的 Lambda](tests/cxx17/lambda-this.cpp) 可用 `[this]` 访问原对象，或用 `[*this]` 保存平凡对象副本。前者要求对象在调用时仍然存活。后者默认只读，可以在非 const 成员中用 `[*this]() mutable` 修改副本。暂不支持非平凡对象复制和默认成员初值中的 Lambda。
 
@@ -181,7 +183,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 [成员函数模板](tests/cxx17/member-templates.cpp) 支持普通类和类模板内的定义、静态调用、参数推导与显式实参，也可写 `obj.template add<int>(2)` 和 `T::template width<long>()`。支持按对象的 const、& 和 && 限定区分相同参数模式的成员。尚不支持一般成员模板重载、类外定义及模板构造函数。
 
-[函数模板前置声明](tests/cxx17/template-forward.cpp) 支持先调用后定义。调用方也可以只包含[声明头文件](tests/cxx17/explicit.h)，把定义和显式实例化集中在独立的源文件里。暂不支持同名函数模板重载和只有占位返回类型的前置声明。
+[函数模板前置声明](tests/cxx17/template-forward.cpp) 支持先调用后定义。调用方也可以只包含[声明头文件](tests/cxx17/explicit.h)，把定义和显式实例化集中在独立的源文件里。暂不支持只有占位返回类型的前置声明。
 
 [显式实例化](tests/cxx17/explicit-lib.cpp) 支持 `template struct Box<int>;` 和函数实例化定义。可在[调用方](tests/cxx17/explicit-main.cpp) 用 `extern template int twice(int);` 引用另一翻译单元的定义。成员函数模板也可用 `extern template int Select<int>::pick<int>(const int &) &;`。显式定义与声明需要匹配对象限定。跨文件模板符号目前只适用于 TinyCPP 自身，尚不兼容 GCC 或 Clang 的模板名称编码。
 

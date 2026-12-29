@@ -212,6 +212,17 @@ struct Generic {
     Enumerator *captured_values;
     Lexer cursor;
     Generic *next;
+    Generic *overload;
+    bool replaced, exact_value;
+};
+
+// Candidate signatures are transient. Only the winning binding can cause
+// a definition or an undefined reference to appear in the object file.
+struct CallCandidate {
+    Generic *source;
+    FunctionBinding binding;
+    Symbol *signature;
+    CallCandidate *next;
 };
 
 struct LambdaParameter {
@@ -308,6 +319,10 @@ struct Parser {
     bool template_condition(Generic *g, Lexer start);
     bool template_constant(Generic *g);
     bool explicit_instantiation(bool external);
+    bool explicit_arguments(Generic *g, FunctionBinding *args);
+    bool deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter *declared, bool taking_address);
+    bool candidate_signature(CallCandidate *choice);
+    bool function_pattern_key(Generic *g, Token *key);
     Node *template_call(Generic *g, Instantiation *request = nullptr, Node *object = nullptr);
     bool arguments(Node **out, const char *end, Symbol *sym = nullptr, Parameter *hint = nullptr,
                    bool *expanded = nullptr);
@@ -844,7 +859,8 @@ Type *Parser::default_argument(TemplateDefault *source, Type *first, bool first_
 }
 
 bool Parser::value_parameter_type(Generic *g, Token *name) {
-    g->automatic_value = take("auto");
+    g->exact_value = exact_placeholder();
+    g->automatic_value = g->exact_value || take("auto");
     if (g->automatic_value) return true;
     Type *type = stars(base_type(), g);
     if (!type) return false;
@@ -1204,11 +1220,20 @@ bool Parser::merge_template(Generic *g, Generic *prior) {
     return true;
 }
 
+static bool same_template_head(Generic *a, Generic *b) {
+    return a->value_parameter == b->value_parameter && a->automatic_value == b->automatic_value &&
+           a->exact_value == b->exact_value && a->extent == b->extent &&
+           a->dependent_value == b->dependent_value && a->dependent_pointer == b->dependent_pointer &&
+           a->dependent_member == b->dependent_member && a->first_pack == b->first_pack &&
+           !a->pack.length == !b->pack.length && !a->second.length == !b->second.length &&
+           !a->value_type == !b->value_type && (!a->value_type || same_type(a->value_type, b->value_type));
+}
+
 static bool matching_pattern(Pattern *a, Pattern *b) {
     while (a && b) {
         if (a->dependent != b->dependent || a->second != b->second ||
             a->reference != b->reference || a->forwarding != b->forwarding ||
-            a->pointer != b->pointer || a->read_only != b->read_only ||
+            a->pointer != b->pointer || ((a->pointer || a->reference) && a->read_only != b->read_only) ||
             a->expansion != b->expansion || a->nested_pack != b->nested_pack ||
             (!a->fixed != !b->fixed) || (a->fixed && !same_type(a->fixed, b->fixed))) return false;
         a = a->next;
@@ -1241,20 +1266,22 @@ bool Parser::function_template(Generic *g) {
     result->pointer = take("*");
     result->forwarding = take("&&");
     result->reference = result->forwarding || take("&");
-    if (!identifier() || (!g->owner && !qualify()) || lookup(tok, g->owner))
-        return fail("invalid function template name");
+    if (!identifier() || (!g->owner && !qualify())) return fail("invalid function template name");
+    Symbol *ordinary = lookup(tok, g->owner);
+    if (ordinary && (g->owner || ordinary->arity < 0)) return fail("invalid function template name");
     if (g->owner) {
         if (member_alias(g->owner, tok)) return fail("template conflicts with member type");
         for (Field *f = g->owner->fields; f; f = f->next)
             if (same(tok, f->name)) return fail("template conflicts with member field");
     }
     Generic *prior = g->owner ? nullptr : generic(tok, true);
-    if (prior && !merge_template(g, prior)) return false;
+    if (prior && prior->variable) return fail("conflicting variable template declaration");
+    g->overload = prior;
     g->name = tok;
     g->name_end = lexer.offset;
     next();
     if (is("=") || is("{") || is(";")) {
-        if (g->owner || prior) return fail("conflicting variable template declaration");
+        if (g->owner || prior || ordinary) return fail("conflicting variable template declaration");
         if (g->first_default && g->second.length && !g->second_default)
             return fail("missing trailing template default");
         g->variable = true;
@@ -1354,7 +1381,13 @@ bool Parser::function_template(Generic *g) {
             next();
         }
     }
+    // Merge only a matching declaration. Other same-name templates
+    // participate independently in deduction and partial ordering.
+    while (prior && (prior->replaced || !same_template_head(g, prior) ||
+           !matching_pattern(g->parameters, prior->parameters))) prior = prior->overload;
     if (prior) {
+        if (!merge_template(g, prior)) return false;
+        prior->replaced = true;
         if (g->constant_function != prior->constant_function ||
             g->placeholder_result != prior->placeholder_result ||
             !matching_pattern(&g->result, &prior->result) ||
@@ -1512,7 +1545,8 @@ Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *v
         }
         return type;
     }
-    if (g->automatic_value && type && type->kind == ARRAY) type = pointer(type->base);
+    if (g->exact_value && arg->declared_type) type = arg->declared_type;
+    if (g->automatic_value && !g->exact_value && type && type->kind == ARRAY) type = pointer(type->base);
     if (type && type->kind == POINTER && !(g->dependent_value && reference)) {
         if (!address || !static_address(arg, address) ||
             (!*address && !arg->null_literal && arg->type->kind != POINTER) ||
@@ -1820,9 +1854,7 @@ bool Parser::explicit_instantiation(bool external) {
     return template_call(g, &request) && semi();
 }
 
-Node *Parser::template_call(Generic *g, Instantiation *request, Node *object) {
-    if (template_depth >= 16) return bad("template nesting limit exceeded");
-    if (!g->owner) next();
+bool Parser::explicit_arguments(Generic *g, FunctionBinding *args) {
     Type *type = nullptr, *second = nullptr;
     Type *value_type = nullptr;
     int64_t value = 0;
@@ -1834,33 +1866,331 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object) {
     if (take("<")) {
         if (!g->first_pack && !is(">") && !is(">>") && !g->value_parameter) {
             type = type_id(&ref, &rv);
-            if (!type) return nullptr;
+            if (!type) return false;
         }
         if (g->value_tail && !is(">") && !is(">>")) {
             value_type = template_value(g, type, ref, &value, &address);
-            if (!value_type) return nullptr;
+            if (!value_type) return false;
         }
         if (g->pack.length && (g->first_pack ? !is(">") && !is(">>") : take(","))) {
             ++template_depth;
             append = read_pack(g->value_tail ? g->value_tail : g, type, ref, append, &count);
             --template_depth;
-            if (!append) return nullptr;
+            if (!append) return false;
         } else if (!g->pack.length && ((g->value_parameter && !is(">") && !is(">>")) || (g->second.length && take(",")))) {
             if (g->value_parameter || g->extent) {
                 value_type = template_value(g, type, ref, &value, &address);
-                if (!value_type) return nullptr;
+                if (!value_type) return false;
             } else {
                 second = type_id(&second_ref, &second_rv);
-                if (!second) return nullptr;
+                if (!second) return false;
             }
         }
         if (is(">>")) {
             ++tok.text;
             --tok.length;
             ++tok.at.column;
-        } else if (!expect(">", "expected '>' after template argument")) return nullptr;
-    } else if (g->variable) return bad("expected variable template arguments");
+        } else if (!expect(">", "expected '>' after template argument")) return false;
+    } else if (g->variable) return fail("expected variable template arguments");
+    *args = {{}, type, second, value_type, ref, rv, second_ref, second_rv,
+             items, count, value, address, nullptr};
+    return true;
+}
+
+// Encode the pattern as well as its arguments. For example f<int>(T)
+// and f<int>(T*) can both be used in the same translation unit. Declaration
+// order and parameter spelling must not affect explicit instantiation keys.
+bool Parser::function_pattern_key(Generic *g, Token *key) {
+    char head[5];
+    head[0] = g->value_parameter ? 'N' : 'T';
+    head[1] = g->extent ? 'N' : g->second.length ? 'T' : '_';
+    head[2] = g->first_pack ? 'P' : g->pack.length ? 'p' : '_';
+    head[3] = g->exact_value ? 'D' : g->automatic_value ? 'A' : '_';
+    head[4] = g->dependent_member ? 'M' : g->dependent_pointer ? 'P' : g->dependent_value ? 'V' : '_';
+    Token part = {TK_WORD, tok.at, head, 5};
+    if (!combine(key, *key, part) || (g->value_type && !type_key(g->value_type, key))) return false;
+    for (Pattern *p = g->parameters; p; p = p->next) {
+        head[0] = p->fixed ? 'F' : p->nested_pack ? 'N' : p->second ? 'U' : 'T';
+        head[1] = p->pointer ? 'P' : '_';
+        head[2] = p->forwarding ? 'O' : p->reference ? 'R' : '_';
+        head[3] = p->read_only && (p->pointer || p->reference) ? 'K' : '_';
+        head[4] = p->expansion ? 'Z' : '_';
+        if (!combine(key, *key, part) || (p->fixed && !type_key(p->fixed, key))) return false;
+    }
+    part.text = "E";
+    part.length = 1;
+    return combine(key, *key, part);
+}
+
+bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter *declared, bool taking_address) {
+    Type *type = args->type, *second = args->second, *value_type = args->value_type;
+    bool ref = args->ref, rv = args->rv, second_ref = args->second_ref, second_rv = args->second_rv;
+    int64_t value = args->value;
+    Symbol *address = args->address;
+    int count = args->count;
+    PackItem *items = args->items;
+    PackItem **append = &items;
+    while (*append) append = &(*append)->next;
     bool explicit_type = type != nullptr, explicit_second = second != nullptr;
+    Pattern *p = g->parameters;
+    PackItem *specified = items;
+    // Explicit instantiation deduces from a function type. Never build
+    // a call or apply implicit argument conversions to a declaration.
+    Node *arg = raw;
+    while (arg || declared) {
+        if (!p) return fail("invalid function template arguments");
+        Type *argument = nullptr;
+        bool lval = false;
+        if (declared) {
+            argument = declared->reference ? declared->type->base : declared->type;
+            lval = declared->reference && !declared->rvalue;
+            declared = declared->next;
+        } else {
+            argument = arg->type;
+            lval = lvalue(arg);
+            arg = arg->next;
+        }
+        if (p->nested_pack) {
+            Type *actual = argument;
+            if (p->pointer && actual->kind == POINTER) actual = actual->base;
+            if (actual->kind != RECORD) return fail("expected a class template argument");
+            ClassArguments *list = unit->class_arguments;
+            while (list && !same(list->key, *actual->name)) list = list->next;
+            if (!list || list->values != (g->value_parameter || g->extent))
+                return fail("incompatible class template pack");
+            PackItem *source = list->items;
+            if (p->skip_head && !source) return fail("missing leading class template argument");
+            if (p->deduce_head) {
+                Type *head = p->skip_head ? source->type : list->first;
+                bool head_ref = p->skip_head ? source->reference : list->reference;
+                bool head_rv = p->skip_head ? source->rvalue : list->rvalue;
+                if (!head || (type && (ref != head_ref || rv != head_rv || !same_type(type, head))))
+                    return fail("inconsistent class template head");
+                type = head;
+                ref = head_ref;
+                rv = head_rv;
+            }
+            if (p->skip_head) source = source->next;
+            PackItem *prior = items;
+            while (source) {
+                if (prior) {
+                    if (!same_type(prior->type, source->type) || prior->reference != source->reference ||
+                        prior->rvalue != source->rvalue || prior->value != source->value ||
+                        prior->address != source->address)
+                        return fail("inconsistent class template pack deduction");
+                    prior = prior->next;
+                } else {
+                    PackItem *item = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
+                    if (!item) return fail("out of memory");
+                    *item = *source;
+                    item->next = nullptr;
+                    *append = item;
+                    append = &item->next;
+                    ++count;
+                }
+                source = source->next;
+            }
+            if (prior) return fail("too many explicit pack arguments");
+            specified = items;
+            p = p->next;
+            continue;
+        }
+        if (p->expansion && specified) {
+            specified = specified->next;
+            continue;
+        }
+        if (p->expansion || (p->dependent && !(p->second ? explicit_second : explicit_type))) {
+            Type *part = argument;
+            if (!p->reference && part->kind == ARRAY) part = pointer(part->base);
+            if (!part) return false;
+            if (p->pointer) {
+                if (part->kind != POINTER) return fail("expected pointer argument");
+                part = part->base;
+            }
+            if (p->read_only || (!p->reference && !p->pointer))
+                part = qualified_type(part, false);
+            if (!part) return false;
+            bool folded = p->forwarding && !p->read_only && !p->pointer && lval;
+            if (p->expansion) {
+                if (++count > 256) return fail("template parameter pack too large");
+                PackItem *item = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
+                if (!item) return fail("out of memory");
+                item->type = part;
+                item->reference = folded;
+                *append = item;
+                append = &item->next;
+                continue;
+            }
+            Type **binding = p->second ? &second : &type;
+            bool *by_ref = p->second ? &second_ref : &ref;
+            if (*binding && (*by_ref != folded || !same_type(*binding, part)))
+                return fail("inconsistent function template deduction");
+            *by_ref = folded;
+            *binding = part;
+        }
+        p = p->next;
+    }
+    if (taking_address) p = nullptr;
+    while (p && p->has_default) p = p->next;
+    if (!type && !g->value_parameter && g->first_default) {
+        type = default_argument(g->first_default, nullptr, false, false, &ref, &rv);
+        if (!type) return false;
+    }
+    if (!second && !g->extent && g->second_default) {
+        second = default_argument(g->second_default, type, ref, rv, &second_ref, &second_rv);
+        if (!second) return false;
+    }
+    TemplateDefault *fallback = g->value_parameter ? g->first_default : g->second_default;
+    if (!value_type && (g->value_parameter || g->extent) && fallback) {
+        value_type = default_argument(fallback, type, ref, rv, nullptr, nullptr, &value, &address);
+        if (!value_type) return false;
+    }
+    if ((p && (!p->expansion || specified)) ||
+        (!g->first_pack && ((!g->value_parameter && !type) ||
+         ((g->value_parameter || (g->extent && !g->pack.length)) && !value_type))) ||
+        (g->second.length && !g->extent && !second)) return fail("cannot deduce function template argument");
+    Token unique = g->name;
+    Token tag = {TK_WORD, tok.at, "fn", 2};
+    if (g->owner) {
+        tag.text = g->is_const ? (g->ref_qualifier == 'O' ? "KO" : g->ref_qualifier ? "KR" : "KM") :
+                   g->ref_qualifier == 'O' ? "MO" : g->ref_qualifier ? "MR" : "MM";
+    }
+    Token reference_tag = {TK_WORD, tok.at, rv ? "O" : "R", 1};
+    Token second_tag = {TK_WORD, tok.at, second_rv ? "O" : "R", 1};
+    if (!combine(&unique, unique, tag) ||
+        (!g->owner && !g->variable && !function_pattern_key(g, &unique)) || (ref && !combine(&unique, unique, reference_tag)) ||
+        (type && !type_key(type, &unique)) || (second_ref && !combine(&unique, unique, second_tag)) ||
+        (second && !type_key(second, &unique))) return false;
+    if (value_type) {
+        if (!type_key(value_type, &unique) || !value_key(&unique, value, address))
+            return false;
+    }
+    if (g->pack.length && !pack_key(g, items, &unique)) return false;
+    *args = {unique, type, second, value_type, ref, rv, second_ref, second_rv,
+             items, count, value, address, nullptr};
+    return true;
+}
+
+static bool viable(Symbol *s, Node *object, Node *raw);
+static bool better(Symbol *a, Symbol *b, Node *object, Node *raw, bool *equivalent);
+
+// Form parameter types without replaying a candidate's body. In particular,
+// an unselected auto result must never force body instantiation.
+bool Parser::candidate_signature(CallCandidate *choice) {
+    FunctionBinding *args = &choice->binding;
+    Symbol *view = (Symbol *)temporary.alloc(sizeof(Symbol));
+    if (!view) return fail("out of memory");
+    choice->signature = view;
+    Parameter **tail = &view->params;
+    PackItem *item = args->items;
+    Pattern *p = choice->source->parameters;
+    while (p && (!p->expansion || item)) {
+        if (p->nested_pack) return false;
+        Type *type = p->fixed;
+        bool ref = false, rv = false;
+        if (p->expansion) {
+            type = item->type;
+            ref = item->reference;
+            rv = item->rvalue;
+            item = item->next;
+        } else if (p->dependent) {
+            type = p->second ? args->second : args->type;
+            ref = p->second ? args->second_ref : args->ref;
+            rv = p->second ? args->second_rv : args->rv;
+        }
+        if (!type || (ref && p->pointer)) return false;
+        if (p->read_only && !ref) type = qualified_type(type, true);
+        if (p->pointer) type = pointer(type);
+        if (!type || type->kind == VOID_TYPE) return false;
+        Parameter *param = (Parameter *)temporary.alloc(sizeof(Parameter));
+        if (!param) return fail("out of memory");
+        param->reference = p->reference || ref;
+        param->rvalue = p->reference ? p->forwarding && (!ref || rv) : rv;
+        param->type = param->reference || type->kind == FUNCTION_TYPE ? pointer(type) : type;
+        if (!param->type) return false;
+        param->has_default = p->has_default;
+        *tail = param;
+        tail = &param->next;
+        ++view->arity;
+        if (!p->expansion) p = p->next;
+    }
+    return true;
+}
+
+// Deduce the broader pattern from the narrower one. Each repeated type
+// parameter must bind the same symbolic type at every argument position.
+static bool covers(Pattern *broad, Pattern *narrow, Node *raw) {
+    Pattern *seen[2] = {};
+    while (raw) {
+        if (!broad || !narrow) return false;
+        if (narrow->expansion && !broad->expansion) return false;
+        if (broad->pointer && !narrow->pointer) return false;
+        if (broad->pointer && broad->read_only && !narrow->read_only) return false;
+        if (broad->reference && narrow->reference) {
+            if (broad->read_only && !narrow->read_only) return false;
+            if (!broad->forwarding && narrow->forwarding && lvalue(raw)) return false;
+        }
+        if (broad->fixed) {
+            if (!narrow->fixed || broad->pointer != narrow->pointer ||
+                !same_type(broad->fixed, narrow->fixed)) return false;
+        } else if (!broad->expansion) {
+            int index = broad->second ? 1 : 0;
+            Pattern *old = seen[index];
+            if (old && (old->second != narrow->second || old->pointer != narrow->pointer ||
+                old->expansion || narrow->expansion || !old->fixed != !narrow->fixed ||
+                (old->fixed && !same_type(old->fixed, narrow->fixed)))) return false;
+            seen[index] = narrow;
+        }
+        if (!broad->expansion) broad = broad->next;
+        if (!narrow->expansion) narrow = narrow->next;
+        raw = raw->next;
+    }
+    return !(narrow && narrow->expansion && !broad);
+}
+
+static bool preferred(CallCandidate *a, CallCandidate *b, Node *raw) {
+    bool tied = true;
+    if (better(a->signature, b->signature, nullptr, raw, &tied)) return true;
+    if (!tied || !b->source) return false;
+    if (!a->source) return true;
+    Pattern *left = a->source->parameters, *right = b->source->parameters;
+    return covers(right, left, raw) && !covers(left, right, raw);
+}
+
+Node *Parser::template_call(Generic *g, Instantiation *request, Node *object) {
+    if (template_depth >= 16) return bad("template nesting limit exceeded");
+    if (!g->owner) next();
+    bool written = is("<");
+    Symbol *ordinary = g->owner || written || request || g->variable ? nullptr : lookup(g->name);
+    if (ordinary && (ordinary->block_only || ordinary->arity < 0)) ordinary = nullptr;
+    Lexer before = lexer, after = lexer;
+    Token first_token = tok, following = tok;
+    CallCandidate *pending_choices = nullptr;
+    int choices = 0;
+    for (Generic *candidate = g; candidate; candidate = candidate->overload) {
+        if (candidate->replaced) continue;
+        CallCandidate *entry = (CallCandidate *)temporary.alloc(sizeof(CallCandidate));
+        if (!entry) return bad("out of memory");
+        entry->source = candidate;
+        lexer = before;
+        tok = first_token;
+        if (!explicit_arguments(candidate, &entry->binding)) {
+            if (!g->overload || (state->error.message && !strcmp(state->error.message, "out of memory")))
+                return nullptr;
+            state->error = {};
+            continue;
+        }
+        after = lexer;
+        following = tok;
+        entry->next = pending_choices;
+        pending_choices = entry;
+        ++choices;
+    }
+    if (!pending_choices) return bad("no template accepts these explicit arguments");
+    // The last attempted candidate may have rejected the explicit arguments.
+    lexer = after;
+    tok = following;
+    bool taking_address = written && !request && !g->variable && !g->owner && !is("(");
     Node *raw = nullptr;
     bool expanded = false;
     Type *signature = nullptr;
@@ -1876,149 +2206,64 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object) {
             if (!g) return bad("no member template with matching object qualifiers");
         }
         declared = signature->signature->params;
-    } else if (!g->variable && (!expect("(", "expected template call") ||
+    } else if (!taking_address && !g->variable && (!expect("(", "expected template call") ||
         !arguments(&raw, ")", nullptr, nullptr, &expanded))) return nullptr;
     // Pack expansion makes the call dependent, even when substitution
     // yields zero arguments. A discarded branch never instantiates it.
     if (discarded && expanded && instantiating) return node(NUM);
-    Pattern *p = g->parameters;
-    PackItem *specified = items;
-    // Explicit instantiation deduces from a function type. Never build
-    // a call or apply implicit argument conversions to a declaration.
-    Node *arg = raw;
-    while (arg || declared) {
-        if (!p) return bad("invalid function template arguments");
-        Type *argument = nullptr;
-        bool lval = false;
-        if (declared) {
-            argument = declared->reference ? declared->type->base : declared->type;
-            lval = declared->reference && !declared->rvalue;
-            declared = declared->next;
-        } else {
-            argument = arg->type;
-            lval = lvalue(arg);
-            arg = arg->next;
-        }
-        if (p->nested_pack) {
-            Type *actual = argument;
-            if (p->pointer && actual->kind == POINTER) actual = actual->base;
-            if (actual->kind != RECORD) return bad("expected a class template argument");
-            ClassArguments *list = unit->class_arguments;
-            while (list && !same(list->key, *actual->name)) list = list->next;
-            if (!list || list->values != (g->value_parameter || g->extent))
-                return bad("incompatible class template pack");
-            PackItem *source = list->items;
-            if (p->skip_head && !source) return bad("missing leading class template argument");
-            if (p->deduce_head) {
-                Type *head = p->skip_head ? source->type : list->first;
-                bool head_ref = p->skip_head ? source->reference : list->reference;
-                bool head_rv = p->skip_head ? source->rvalue : list->rvalue;
-                if (!head || (type && (ref != head_ref || rv != head_rv || !same_type(type, head))))
-                    return bad("inconsistent class template head");
-                type = head;
-                ref = head_ref;
-                rv = head_rv;
-            }
-            if (p->skip_head) source = source->next;
-            PackItem *prior = items;
-            while (source) {
-                if (prior) {
-                    if (!same_type(prior->type, source->type) || prior->reference != source->reference ||
-                        prior->rvalue != source->rvalue || prior->value != source->value ||
-                        prior->address != source->address)
-                        return bad("inconsistent class template pack deduction");
-                    prior = prior->next;
-                } else {
-                    PackItem *item = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
-                    if (!item) return bad("out of memory");
-                    *item = *source;
-                    item->next = nullptr;
-                    *append = item;
-                    append = &item->next;
-                    ++count;
-                }
-                source = source->next;
-            }
-            if (prior) return bad("too many explicit pack arguments");
-            specified = items;
-            p = p->next;
+    if (g->owner) pending_choices->source = g;
+    bool competing = choices > 1 || ordinary;
+    CallCandidate *candidates = nullptr;
+    while (pending_choices) {
+        CallCandidate *entry = pending_choices;
+        pending_choices = entry->next;
+        if (!deduce_call(entry->source, &entry->binding, raw, declared, taking_address)) {
+            if (!competing || (state->error.message && !strcmp(state->error.message, "out of memory")))
+                return nullptr;
+            state->error = {};
             continue;
         }
-        if (p->expansion && specified) {
-            specified = specified->next;
-            continue;
-        }
-        if (p->expansion || (p->dependent && !(p->second ? explicit_second : explicit_type))) {
-            Type *part = argument;
-            if (!p->reference && part->kind == ARRAY) part = pointer(part->base);
-            if (!part) return nullptr;
-            if (p->pointer) {
-                if (part->kind != POINTER) return bad("expected pointer argument");
-                part = part->base;
-            }
-            if (p->read_only || (!p->reference && !p->pointer))
-                part = qualified_type(part, false);
-            if (!part) return nullptr;
-            bool folded = p->forwarding && !p->read_only && !p->pointer && lval;
-            if (p->expansion) {
-                if (++count > 256) return bad("template parameter pack too large");
-                PackItem *item = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
-                if (!item) return bad("out of memory");
-                item->type = part;
-                item->reference = folded;
-                *append = item;
-                append = &item->next;
+        if (competing && !taking_address) {
+            if (!candidate_signature(entry)) {
+                if (state->error.message) return nullptr;
                 continue;
             }
-            Type **binding = p->second ? &second : &type;
-            bool *by_ref = p->second ? &second_ref : &ref;
-            if (*binding && (*by_ref != folded || !same_type(*binding, part)))
-                return bad("inconsistent function template deduction");
-            *by_ref = folded;
-            *binding = part;
+            if (request) {
+                Parameter *a = entry->signature->params, *b = declared;
+                while (a && b && a->reference == b->reference && a->rvalue == b->rvalue &&
+                       same_type(a->type, b->type)) {
+                    a = a->next;
+                    b = b->next;
+                }
+                if (a || b) continue;
+            } else if (!viable(entry->signature, nullptr, raw)) continue;
         }
-        p = p->next;
+        entry->next = candidates;
+        candidates = entry;
     }
-    while (p && p->has_default) p = p->next;
-    if (!type && !g->value_parameter && g->first_default) {
-        type = default_argument(g->first_default, nullptr, false, false, &ref, &rv);
-        if (!type) return nullptr;
+    for (Symbol *s = ordinary; s; s = s->overload) {
+        if (!viable(s, nullptr, raw)) continue;
+        CallCandidate *entry = (CallCandidate *)temporary.alloc(sizeof(CallCandidate));
+        if (!entry) return bad("out of memory");
+        entry->signature = s;
+        entry->next = candidates;
+        candidates = entry;
     }
-    if (!second && !g->extent && g->second_default) {
-        second = default_argument(g->second_default, type, ref, rv, &second_ref, &second_rv);
-        if (!second) return nullptr;
-    }
-    TemplateDefault *fallback = g->value_parameter ? g->first_default : g->second_default;
-    if (!value_type && (g->value_parameter || g->extent) && fallback) {
-        value_type = default_argument(fallback, type, ref, rv, nullptr, nullptr, &value, &address);
-        if (!value_type) return nullptr;
-    }
-    if ((p && (!p->expansion || specified)) ||
-        (!g->first_pack && ((!g->value_parameter && !type) ||
-         ((g->value_parameter || (g->extent && !g->pack.length)) && !value_type))) ||
-        (g->second.length && !g->extent && !second)) return bad("cannot deduce function template argument");
-    Token unique = g->name;
-    Token tag = {TK_WORD, tok.at, "fn", 2};
-    if (g->owner) {
-        tag.text = g->is_const ? (g->ref_qualifier == 'O' ? "KO" : g->ref_qualifier ? "KR" : "KM") :
-                   g->ref_qualifier == 'O' ? "MO" : g->ref_qualifier ? "MR" : "MM";
-    }
-    Token reference_tag = {TK_WORD, tok.at, rv ? "O" : "R", 1};
-    Token second_tag = {TK_WORD, tok.at, second_rv ? "O" : "R", 1};
-    if (!combine(&unique, unique, tag) || (ref && !combine(&unique, unique, reference_tag)) ||
-        (type && !type_key(type, &unique)) || (second_ref && !combine(&unique, unique, second_tag)) ||
-        (second && !type_key(second, &unique))) return nullptr;
-    if (value_type) {
-        if (!type_key(value_type, &unique) || !value_key(&unique, value, address))
-            return nullptr;
-    }
-    if (g->pack.length && !pack_key(g, items, &unique)) return nullptr;
+    if (!candidates) return bad("no viable function template overload");
+    if (taking_address && candidates->next) return bad("ambiguous function template address");
+    CallCandidate *winner = candidates;
+    for (CallCandidate *c = candidates->next; c; c = c->next)
+        if (preferred(c, winner, raw)) winner = c;
+    for (CallCandidate *c = candidates; c; c = c->next)
+        if (c != winner && !preferred(winner, c, raw)) return bad("ambiguous function template overload");
+    if (!winner->source) return finish_call(winner->signature, nullptr, raw);
+    g = winner->source;
+    FunctionBinding args = winner->binding;
+    Token unique = args.unique;
     Symbol *sym = lookup(unique, g->owner);
     bool declare = request ? request->external : discarded || (sym && sym->extern_template);
     if (g->forward && request && !request->external) return bad("missing function template definition");
     if (!sym || (!sym->defined && !declare)) {
-        FunctionBinding args = {unique, type, second, value_type, ref, rv, second_ref, second_rv,
-                                items, count, value, address, nullptr};
         sym = substitute_function(g, &args, declare || g->forward);
         if (!sym) return nullptr;
         if (g->forward && !declare) {
@@ -2043,6 +2288,16 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object) {
         entry->symbol = sym;
         entry->type = signature;
         return entry;
+    }
+    if (taking_address) {
+        Node *target = node(VAR);
+        if (!target) return nullptr;
+        target->symbol = sym;
+        Node *address = node(ADDR, target);
+        if (!address || !(address->type = pointer(function_type(sym)))) return nullptr;
+        address->declared_type = address->type->base;
+        address->function_designator = true;
+        return address;
     }
     if (g->variable) {
         if (sym->arity >= 0) return bad("expected variable template");
@@ -3744,7 +3999,7 @@ static bool viable(Symbol *s, Node *object, Node *raw) {
     return !p || p->has_default;
 }
 
-static bool better(Symbol *a, Symbol *b, Node *object, Node *raw) {
+static bool better(Symbol *a, Symbol *b, Node *object, Node *raw, bool *equivalent) {
     Parameter *p = a->params, *q = b->params;
     bool wins = false;
     if (object) {
@@ -3781,6 +4036,7 @@ static bool better(Symbol *a, Symbol *b, Node *object, Node *raw) {
                 y = q->type->base->read_only;
             }
         }
+        if (x != y && equivalent) *equivalent = false;
         if (x > y) return false;
         if (x < y) wins = true;
         if (p) p = p->next;
@@ -3871,10 +4127,10 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw) {
     if (sym->overload) {
         Symbol *best = nullptr;
         for (Symbol *s = sym; s; s = s->overload)
-            if (viable(s, object, raw) && (!best || better(s, best, object, raw))) best = s;
+            if (viable(s, object, raw) && (!best || better(s, best, object, raw, nullptr))) best = s;
         if (!best) return bad("no viable overload");
         for (Symbol *s = sym; s; s = s->overload)
-            if (s != best && viable(s, object, raw) && !better(best, s, object, raw))
+            if (s != best && viable(s, object, raw) && !better(best, s, object, raw, nullptr))
                 return bad("ambiguous overload");
         sym = best;
     }
@@ -5144,9 +5400,11 @@ Node *Parser::unary() {
             sym = nullptr;
         if (local && local->linkage)
             sym = local->linkage;
+        if (!local && !implicit && !template_value) {
+            Generic *g = generic(name, true);
+            if (g && (!sym || sym->arity >= 0)) return postfix(template_call(g));
+        }
         if (!local && !sym && !implicit) {
-            Generic *g = template_value ? nullptr : generic(name, true);
-            if (g) return postfix(template_call(g));
             Enumerator *e = enumerator(name);
             if (!e)
                 return bad("undeclared identifier");
