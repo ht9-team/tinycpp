@@ -4,7 +4,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [可变参数模板示例](tests/cxx17/packs.cpp) 展示了类型参数包、整数参数包、`sizeof...`、调用参数展开及四种 C++17 折叠形式。例如 `template<class... T> constexpr auto sum(T... xs) { return (0 + ... + xs); }` 对空包返回 0。当前支持单个尾部包，函数参数包前可有固定参数。泛型 Lambda 支持尾部 `auto... xs`、`auto &... xs`、`auto &&... xs`，可以用 `[xs...]` 或 `[&xs...]` 捕获已有的函数参数包。
 
-[类模板参数包示例](tests/cxx17/class-packs.cpp) 展示类型包、整型包、`auto...`、`template<class T, T... N>` 和成员函数形参展开。可把一个包转发给另一个可变参数模板，例如 `Layout<T...>::bytes`。精简 `<utility>` 提供 `std::integer_sequence<T, N...>::size()`，尚无 `value_type`、序列生成器和别名模板。暂不支持多包同步展开和成员指针运算。
+[类模板参数包示例](tests/cxx17/class-packs.cpp) 展示类型包、整型包、`auto...`、`template<class T, T... N>` 和成员函数形参展开。可把一个包转发给另一个可变参数模板，例如 `Layout<T...>::bytes`。精简 `<utility>` 提供 `std::integer_sequence<T, N...>::size()`、`value_type` 和 `std::index_sequence`，尚无序列生成器。暂不支持多包同步展开和成员指针运算。
 
 ## 下载与选择
 
@@ -161,7 +161,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 从 Actions 的 `tinycpp-android` 下载 TinyCPP.apk。支持 API 24 及以上 arm64-v8a、x86_64 设备。顶部显示版本，支持源码编辑、系统文件选择、保存 ELF、16 套主题、JSON 进出和 WebDAV 手动拉取与推送。此包使用每次运行独立生成的测试密钥签名，跨构建升级需先导出配置并卸载旧包。没有使用正式发布签名。
 
-[类型模板示例](tests/cpp/generic.cpp) 展示非嵌套命名空间、类模板和按需实例化。[命名空间示例](tests/cxx17/namespaces.cpp) 包含重复打开命名空间、函数重载、全局对象、类型别名和单名 using 声明。支持一个类型参数，另可带第二个类型或 int 参数，也支持单个整型或 auto 非类型形参。支持整型 constexpr 变量模板以及 template<class T, T N> 依赖整数形参。[类模板匹配示例](tests/cxx17/class-patterns.cpp) 覆盖匿名参数、前置声明和 X<T,T> 形式的偏特化。[递归类型列表](tests/cxx17/class-packs.cpp) 通过 `X<Head, Tail...>` 分离首项，以 `template<> struct X<>` 终止递归。类内可以为静态 const 整数指定常量初值，取地址仍须提供类外定义。尚不支持一般偏序或完整的依赖名查找。
+[类型模板示例](tests/cpp/generic.cpp) 展示非嵌套命名空间、类模板和按需实例化。[命名空间示例](tests/cxx17/namespaces.cpp) 包含重复打开命名空间、函数重载、全局对象、类型别名和单名 using 声明。支持一个类型参数，另可带第二个类型或 int 参数，也支持单个整型或 auto 非类型形参。支持整型 constexpr 变量模板以及 template<class T, T N> 依赖整数形参。[类模板匹配示例](tests/cxx17/class-patterns.cpp) 覆盖匿名参数、前置声明和 X<T,T> 形式的偏特化。[递归类型列表](tests/cxx17/class-packs.cpp) 通过 `X<Head, Tail...>` 分离首项，以 `template<> struct X<>` 终止递归。类内可以为静态 const 整数指定常量初值，取地址仍须提供类外定义。支持命名空间级别名模板、类内 using 和 typedef、`typename T::value_type` 及依赖包长度的整型默认实参。尚不支持一般偏序或完整的依赖名查找。
 
 ## 精简 C++ 库
 

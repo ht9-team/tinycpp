@@ -1,6 +1,32 @@
 #include <utility>
 #include <type_traits>
 
+template<class T> struct Box {
+    using value_type = T;
+    typedef value_type &reference;
+    value_type value;
+    value_type get() const { value_type copy = value; return copy; }
+};
+template<class B> using Value = typename B::value_type;
+template<class T> using Ref = T &;
+template<class T> using Wrapper = Box<T>;
+template<unsigned long... Ns> using Indices = std::index_sequence<Ns...>;
+template<class... T> constexpr int default_size(int n = sizeof...(T)) { return n; }
+template<class T> constexpr T default_value(T n = 42) { return n; }
+static_assert(default_size<>() == 0 && default_size<int, long>() == 2);
+static_assert(default_size<int>(42) == 42 && default_value<long>() == 42);
+static_assert(std::is_same_v<Wrapper<long>, Box<long>>);
+static_assert(std::is_same_v<Value<Box<int>>, int>);
+static_assert(std::is_same_v<Ref<int>, int &>);
+static_assert(std::is_same_v<Box<int>::reference, int &>);
+static_assert(std::is_same_v<Indices<>, std::integer_sequence<unsigned long>>);
+static_assert(std::is_same_v<Indices<2, 3>, std::integer_sequence<unsigned long, 2, 3>>);
+static_assert(Indices<2, 3, 5>::size() == 3);
+static_assert(std::is_same_v<std::integer_sequence<int, 2>::value_type, int>);
+static_assert(std::is_same_v<std::pair<int, long>::second_type, long>);
+static_assert(std::is_same_v<std::true_type, std::integral_constant<bool, true>>);
+static_assert(std::is_same_v<std::true_type::type::value_type, bool>);
+
 template<class...> struct Layout;
 template<class... T> struct Layout {
     static constexpr unsigned long count = sizeof...(T);
@@ -61,6 +87,11 @@ static_assert(Match<int, long>::id == 0 && Match<int, int>::id == 1);
 static_assert(Match<int &, int &&>::id == 0 && Match<long, long>::id == 2);
 static_assert(Special<42>::value == 7 && Special<21>::value == 21);
 int main() {
+    Wrapper<int> box{40};
+    Box<int>::reference ref = box.value;
+    ref += 2;
+    Value<Box<int>> answer = box.get();
+    if (answer != 42) return 6;
     if (Width<long, short, int>::value != 14 || Match<char, char>::id != 1) return 5;
     Layout<> empty;
     empty.bump();

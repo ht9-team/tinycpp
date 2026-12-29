@@ -3,6 +3,12 @@
 #include <stddef.h>
 namespace std {
 template<class T, int N> struct array {
+    using value_type = T;
+    using size_type = size_t;
+    using reference = T &;
+    using const_reference = const T &;
+    using iterator = T *;
+    using const_iterator = const T *;
     T elements[N];
     size_t size() const { return N; }
     T *data() { return elements; }

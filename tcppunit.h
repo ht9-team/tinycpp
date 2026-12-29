@@ -9,6 +9,7 @@
 
 struct Node;
 struct Closure;
+struct MemberAlias;
 struct ConstantObject;
 
 struct Field {
@@ -61,6 +62,7 @@ struct Unit {
     Arena persistent;
     Symbol *symbols;
     Type *records;
+    MemberAlias *member_aliases;
     Closure *closures;
     unsigned closure_count;
     Relocation *relocs;

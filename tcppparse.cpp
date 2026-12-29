@@ -37,6 +37,13 @@ struct Alias {
     int scope;
 };
 
+struct MemberAlias {
+    Type *owner;
+    Alias info;
+    bool restricted;
+    MemberAlias *next;
+};
+
 struct Enumerator {
     Token name;
     int64_t value;
@@ -131,7 +138,7 @@ struct QualifiedRecord {
 };
 
 struct Pattern {
-    bool dependent, reference, pointer, read_only, second, forwarding, expansion;
+    bool dependent, reference, pointer, read_only, second, forwarding, expansion, has_default;
     Pattern *next;
 };
 
@@ -148,7 +155,7 @@ struct Generic {
     Token pack, pack_argument;
     bool first_pack;
     bool extent, function, value_parameter, automatic_value, forward;
-    bool variable, dependent_value;
+    bool variable, dependent_value, alias_template;
     Type *value_type;
     Generic *equal_types, *nonempty;
     Lexer after_pattern;
@@ -232,7 +239,8 @@ struct Parser {
     Node *lambda_call(Closure *closure, Node *object);
     Node *finish_call(Symbol *sym, Node *object, Node *raw);
     bool type_key(Type *type, Token *key);
-    Type *instantiate(Generic *g, Generic *definition = nullptr);
+    Type *instantiate(Generic *g, Generic *definition = nullptr,
+                      bool *reference = nullptr, bool *rvalue = nullptr);
 
     bool fail(const char *msg) {
         if (!state->error.message)
@@ -379,6 +387,10 @@ struct Parser {
     bool attributes(bool *fall = nullptr);
 
     Type *base_type(bool *reference = nullptr, bool *rvalue = nullptr);
+    Type *unqualified_name(bool *reference, bool *rvalue);
+    MemberAlias *member_alias(Type *owner, Token name);
+    bool declare_member_alias(Type *owner, bool restricted);
+    bool qualified_expression();
     Type *declaration_type(bool *reference, bool *rvalue = nullptr);
     bool exact_placeholder();
     Type *qualified_type(Type *type, bool read_only);
@@ -650,7 +662,7 @@ bool Parser::generic_definition() {
         g->captured_values = enumerators;
         if (!take("class") && !take("struct")) return fail("expected class specialization");
         Generic *primary = generic(tok);
-        if (!primary) return fail("unknown primary class template");
+        if (!primary || primary->alias_template) return fail("unknown primary class template");
         g->name = tok;
         g->name_end = lexer.offset;
         return instantiate(primary, g) != nullptr;
@@ -697,6 +709,24 @@ bool Parser::generic_definition() {
     g->first = tok;
     g->area = area;
     g->cursor = lexer;
+    if (take("using")) {
+        if (!identifier() || !qualify() || generic(tok) || alias(tok) || record(tok) || lookup(tok))
+            return fail("invalid alias template name");
+        g->alias_template = true;
+        g->name = tok;
+        next();
+        if (!is("=")) return fail("expected '=' in alias template");
+        g->cursor = lexer;
+        next();
+        if (is(";")) return fail("expected alias type");
+        while (!is(";")) {
+            if (tok.kind == TK_END || state->error.message) return fail("unterminated alias template");
+            next();
+        }
+        g->next = generics;
+        generics = g;
+        return semi();
+    }
     if (!is("struct") && !is("class")) return function_template(g);
     next();
     if (!identifier() || !qualify() || record(tok))
@@ -706,7 +736,7 @@ bool Parser::generic_definition() {
     Generic *prior = generic(tok);
     next();
     if (take("<")) {
-        if (!prior || g->value_parameter || g->second.length || g->first_pack || !same(tok, param))
+        if (!prior || prior->alias_template || g->value_parameter || g->second.length || g->first_pack || !same(tok, param))
             return fail("unsupported class template specialization");
         next();
         if (!expect(",", "expected another specialization argument")) return false;
@@ -833,6 +863,7 @@ bool Parser::function_template(Generic *g) {
     Lexer start = lexer;
     if (!expect("(", "expected function template parameters")) return false;
     Pattern **tail = &g->parameters;
+    bool default_seen = false;
     if (!take(")")) {
         do {
             Pattern *p = (Pattern *)unit->persistent.alloc(sizeof(Pattern));
@@ -855,7 +886,23 @@ bool Parser::function_template(Generic *g) {
                     next();
                 }
                 if (!is(")")) return fail("expected trailing function parameter pack");
-            } else if (identifier()) next();
+            } else {
+                if (identifier()) next();
+                if (take("=")) {
+                    if (is(",") || is(")")) return fail("missing default argument");
+                    int level = 0;
+                    while (level || (!is(",") && !is(")"))) {
+                        if (tok.kind == TK_END || is(";") || state->error.message)
+                            return fail("unterminated template default argument");
+                        if (is("(") || is("[") || is("{")) ++level;
+                        if ((is(")") || is("]") || is("}")) && --level < 0)
+                            return fail("invalid template default argument");
+                        next();
+                    }
+                    p->has_default = true;
+                    default_seen = true;
+                } else if (default_seen) return fail("missing trailing default argument");
+            }
             *tail = p;
             tail = &p->next;
         } while (take(","));
@@ -1150,6 +1197,7 @@ Node *Parser::template_call(Generic *g) {
         }
         p = p->next;
     }
+    while (p && p->has_default) p = p->next;
     if ((p && (!p->expansion || specified)) ||
         (!g->first_pack && ((!g->value_parameter && !type) ||
          ((g->value_parameter || (g->extent && !g->pack.length)) && !value_type))) ||
@@ -1217,7 +1265,7 @@ Node *Parser::template_call(Generic *g) {
 
 // Reparse one saved class definition in a fresh function arena. Only the
 // unit-level symbols and types survive the temporary parser.
-Type *Parser::instantiate(Generic *g, Generic *definition) {
+Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool *rvalue) {
     next();
     if (!expect("<", "expected template argument") || template_depth >= 16) {
         fail("template nesting limit exceeded");
@@ -1328,6 +1376,21 @@ Type *Parser::instantiate(Generic *g, Generic *definition) {
     if (second && !child.type_alias(g->second, second, second_ref, second_rv)) return nullptr;
     if (arg && !child.type_alias(g->parameter, arg, ref, rv)) return nullptr;
     if (g->pack.length && !child.bind_pack(g, items, count)) return nullptr;
+    if (g->alias_template) {
+        // An alias denotes the substituted type itself, including references.
+        child.instantiating = nullptr;
+        child.next();
+        bool ref_result = false, rv_result = false;
+        Type *result = child.declaration_type(&ref_result, &rv_result);
+        if (!result || !child.semi()) return nullptr;
+        if (ref_result && !reference) {
+            fail("reference alias unsupported here");
+            return nullptr;
+        }
+        if (reference) *reference = ref_result;
+        if (rvalue) *rvalue = rv_result;
+        return result;
+    }
     if (!child.top_level() || !child.finish_pending()) return nullptr;
     if (definition) {
         lexer = child.lexer;
@@ -1354,7 +1417,21 @@ bool Parser::starts_type() {
             if (same(l->name, tok)) return false;
         return true;
     }
-    return is("decltype") || is("auto") || is("constexpr") || is("long") || is("short") || is("signed") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("struct") || is("class") || alias(tok) || generic(tok);
+    return is("typename") || is("decltype") || is("auto") || is("constexpr") || is("long") || is("short") || is("signed") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("struct") || is("class") || alias(tok) || generic(tok);
+}
+
+// Only a known nested type can turn a qualified name into a declaration.
+// Resolve the owner under normal substitution rules and restore the cursor.
+bool Parser::qualified_expression() {
+    if (!unit->member_aliases && !generic(tok)) return true;
+    Lexer saved = lexer;
+    Token first = tok;
+    bool ref = false, rv = false;
+    Type *type = base_type(&ref, &rv);
+    bool expression = type && (is("::") || is("(") || is("{"));
+    lexer = saved;
+    tok = first;
+    return expression;
 }
 
 // Disambiguate a simple type followed by a functional cast from a
@@ -1364,8 +1441,9 @@ bool Parser::type_expression() {
     Lexer look = lexer;
     Token marker;
     if (!next_token(&look, &marker, &state->error)) return false;
-    if (matches(marker, "{") || matches(marker, "::")) return true;
-    // A template-id followed by :: starts a qualified member expression.
+    if (matches(marker, "{")) return true;
+    if (matches(marker, "::")) return qualified_expression();
+    // Distinguish a nested type from a qualified value after a template-id.
     if (generic(tok) && matches(marker, "<")) {
         int nesting = 1;
         while (nesting > 0 && next_token(&look, &marker, &state->error)) {
@@ -1375,7 +1453,7 @@ bool Parser::type_expression() {
             if (matches(marker, ">>")) nesting -= 2;
         }
         return !nesting && next_token(&look, &marker, &state->error) &&
-               (matches(marker, "::") || matches(marker, "{") || matches(marker, "("));
+               (matches(marker, "::") ? qualified_expression() : matches(marker, "{") || matches(marker, "("));
     }
     if (!matches(marker, "(") || !next_token(&look, &marker, &state->error)) return false;
     return !matches(marker, "*") && !matches(marker, "&");
@@ -1606,7 +1684,78 @@ Type *Parser::declaration_type(bool *reference, bool *rvalue) {
     return type;
 }
 
+MemberAlias *Parser::member_alias(Type *owner, Token name) {
+    if (!owner || owner->kind != RECORD) return nullptr;
+    for (MemberAlias *m = unit->member_aliases; m; m = m->next)
+        if (m->owner->name == owner->name && same(m->info.name, name)) return m;
+    return nullptr;
+}
+
+bool Parser::declare_member_alias(Type *owner, bool restricted) {
+    bool using_name = is("using");
+    next();
+    Token name = tok;
+    if (using_name) {
+        if (!identifier()) return fail("expected nested type name");
+        next();
+        if (!expect("=", "expected '=' in member alias")) return false;
+    }
+    bool ref = false, rv = false;
+    Type *target = declaration_type(&ref, &rv);
+    if (!target) return false;
+    if (!using_name) {
+        if (!identifier()) return fail("expected typedef name");
+        name = tok;
+        next();
+    }
+    if (!semi()) return false;
+    if (same(*owner->name, name) || lookup(name, owner) || member_alias(owner, name))
+        return fail("conflicting nested type");
+    for (Field *f = owner->fields; f; f = f->next)
+        if (same(f->name, name)) return fail("nested type conflicts with field");
+    MemberAlias *m = (MemberAlias *)unit->persistent.alloc(sizeof(MemberAlias));
+    if (!m) return fail("out of memory");
+    m->info = {name, target, nullptr, ref, rv, nullptr, 0};
+    m->owner = owner;
+    m->restricted = restricted;
+    m->next = unit->member_aliases;
+    unit->member_aliases = m;
+    return true;
+}
+
 Type *Parser::base_type(bool *reference, bool *rvalue) {
+    bool dependent = take("typename");
+    Type *type = unqualified_name(reference, rvalue);
+    bool nested = false;
+    while (type && type->kind == RECORD && is("::")) {
+        Lexer saved = lexer;
+        Token sep = tok;
+        next();
+        MemberAlias *m = member_alias(type, tok);
+        if (!m) {
+            lexer = saved;
+            tok = sep;
+            break;
+        }
+        if (!accessible(type, m->restricted)) return nullptr;
+        if ((reference && *reference) || (m->info.reference && !reference)) {
+            fail("invalid reference in qualified type");
+            return nullptr;
+        }
+        if (reference) *reference = m->info.reference;
+        if (rvalue) *rvalue = m->info.rvalue;
+        type = m->info.type;
+        nested = true;
+        next();
+    }
+    if (dependent && !nested) {
+        fail("expected qualified type after typename");
+        return nullptr;
+    }
+    return type;
+}
+
+Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
     if (take("decltype")) {
         if (!expect("(", "expected '(' after decltype")) return nullptr;
         Node *operand = expr(0);
@@ -1670,8 +1819,20 @@ Type *Parser::base_type(bool *reference, bool *rvalue) {
         fail("unknown enum");
         return nullptr;
     }
+    Type *owner = class_scope ? class_scope : fn.symbol ? fn.symbol->owner : nullptr;
+    MemberAlias *nested = member_alias(owner, tok);
+    if (nested) {
+        if (nested->info.reference && !reference) {
+            fail("reference alias unsupported here");
+            return nullptr;
+        }
+        if (reference) *reference = nested->info.reference;
+        if (rvalue) *rvalue = nested->info.rvalue;
+        next();
+        return nested->info.type;
+    }
     Generic *g = generic(tok);
-    if (g) return instantiate(g);
+    if (g) return instantiate(g, nullptr, reference, rvalue);
     for (Alias *a = aliases; a; a = a->next) {
         if (!same(a->name, tok)) continue;
         if (a->reference && !reference) {
@@ -1742,6 +1903,10 @@ Type *Parser::base_type(bool *reference, bool *rvalue) {
                 next();
                 if (!expect(":", "expected ':' after access specifier"))
                     return nullptr;
+                continue;
+            }
+            if (is("using") || is("typedef")) {
+                if (!declare_member_alias(t, restricted)) return nullptr;
                 continue;
             }
             bool is_static = false, required = false, shared = false, direct_only = false;
@@ -1831,7 +1996,7 @@ Type *Parser::base_type(bool *reference, bool *rvalue) {
                         return nullptr;
                     }
                 Symbol *prior = lookup(name, t);
-                if (prior && (prior->arity < 0 || !is("(") || prior->is_static != is_static)) {
+                if (member_alias(t, name) || (prior && (prior->arity < 0 || !is("(") || prior->is_static != is_static))) {
                     fail("conflicting member declaration");
                     return nullptr;
                 }
@@ -4497,6 +4662,9 @@ Node *Parser::statement() {
 }
 
 Type *Parser::alias(Token name) {
+    Type *owner = class_scope ? class_scope : fn.symbol ? fn.symbol->owner : nullptr;
+    MemberAlias *nested = member_alias(owner, name);
+    if (nested) return nested->info.type;
     for (Alias *a = aliases; a; a = a->next)
         if (same(a->name, name))
             return a->type;
