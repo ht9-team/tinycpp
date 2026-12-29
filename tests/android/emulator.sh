@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
 sdkmanager 'emulator' 'system-images;android-35;google_apis;x86_64'
 echo no | avdmanager create avd --force -n tinycpp -k 'system-images;android-35;google_apis;x86_64'
 sudo chgrp "$(id -gn)" /dev/kvm

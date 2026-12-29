@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
 out=$PWD/build/android
 sdk=$ANDROID_HOME
 tool=$sdk/build-tools/35.0.0
