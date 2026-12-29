@@ -25,7 +25,8 @@ compilers = ["g++", "clang++", root / "build/plain/tcpp", root / "build/standalo
 
 def compiler_flags(index, name):
     flags = ["-std=c++17"]
-    if index >= 2 and name in {"fold1.C", "lambda-init5.C", "lambda-init8.C"}:
+    if index >= 2 and (name.startswith("constexpr-initlist") or
+                       name in {"fold1.C", "lambda-init5.C", "lambda-init8.C"}):
         flags += ["-I", root / "libcxx/include"]
     return flags
 
@@ -82,7 +83,7 @@ def survey(suite, cases, report):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = {"folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture"}.get(report, suite)
+    label = {"initlists.json": "cpp0x constexpr initializer lists", "folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture"}.get(report, suite)
     print("GCC", label, len(rows), dict(counts))
     for status in sorted(counts):
         print(status, " ".join(r["name"] for r in rows if r["status"] == status))
@@ -252,3 +253,19 @@ for i, compiler in enumerate(compilers):
     subprocess.run([compiler, "-std=c++17", driver, "-o", program], timeout=10, check=True)
     subprocess.run([program], timeout=5, check=True)
 print("GCC cpp1z runtime OK lambda-this7.C")
+
+list_cases = ["constexpr-initlist"] + [f"constexpr-initlist{i}" for i in range(2, 12)] + ["constexpr-initlist11a"]
+list_rows = survey("cpp0x", list_cases, "initlists.json")
+for row in list_rows:
+    if row["name"] == "constexpr-initlist2.C" and row["status"] != "accepted":
+        raise SystemExit(f"lost static list constant evaluation: {row}")
+    if row["name"] == "constexpr-initlist11a.C" and row["accepted"][2:] != [False, False]:
+        raise SystemExit(f"accepted an invalid local constexpr backing array: {row}")
+driver = sources / "cpp0x" / "check-list.cpp"
+driver.write_text('#include "constexpr-initlist2.C"\nint main(){int s=0; for(int i:list) s+=i; return s!=10;}\n')
+for i, compiler in enumerate(compilers):
+    program = driver.with_name(f"list-{i}")
+    subprocess.run([compiler, *compiler_flags(i, "constexpr-initlist2.C"), driver, "-o", program],
+                   timeout=10, check=True)
+    subprocess.run([program], timeout=5, check=True)
+print("GCC cpp0x runtime OK constexpr-initlist2.C")

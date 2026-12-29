@@ -72,3 +72,35 @@ do
     done
 done
 echo 'initializer_list deduction, backing arrays, pack expansion and ranges OK'
+src="$root/tests/libcxx/static-list.cpp"
+for compiler in g++ clang++; do
+    "$compiler" -std=c++17 -pedantic-errors "$src" -o reference
+    timeout 5 ./reference
+done
+"$bin" -std=c++17 -I "$root/libcxx/include" -c "$src" -o static-list.o
+for linker in "$bin" g++; do
+    "$linker" static-list.o -o static-list
+    timeout 5 ./static-list
+done
+for body in 'auto v = {};' 'auto v = {1,2L};' \
+    'int n; constexpr auto v = {n, 42};' \
+    'std::initializer_list<int> v = {2.5};' \
+    'void f(){static std::initializer_list<unsigned char> v{300};}' \
+    'void f(int n){static constexpr auto v = {n, 2};}' \
+    'constexpr auto v = {1,2}; static_assert(v.begin()[-1] == 0);' \
+    'constexpr auto v = {1,2}; static_assert(v.end()[0] == 0);' \
+    'constexpr auto v = {1,2}; static_assert(v.end()[-3] == 0);' \
+    'constexpr auto v = {1,2}; static_assert(v.size() == 3);'
+do
+    printf '#include <initializer_list>\n%s\n' "$body" >bad-list.cpp
+    for compiler in "$bin" g++ clang++; do
+        status=0
+        set -- -std=c++17 -fsyntax-only bad-list.cpp
+        if test "$compiler" = "$bin"; then set -- -I "$root/libcxx/include" "$@"
+        else set -- -pedantic-errors "$@"; fi
+        timeout 10 "$compiler" "$@" >out 2>err || status=$?
+        if test "$status" -ne 1; then cat err; echo "unexpected $compiler result $status for $body"; exit 1; fi
+        if test "$compiler" = "$bin"; then grep -Fq '[ERROR]' err; fi
+    done
+done
+echo 'Static initializer_list lifetime, constexpr size, pointer relocations and two linkers OK'

@@ -63,6 +63,8 @@ struct ConstantCell {
 
 struct ConstantObject {
     ConstantCell *fields;
+    ConstantObject *elements;
+    int count;
 
     bool store(Arena *storage, int offset, int64_t value) {
         ConstantCell *field = (ConstantCell *)storage->alloc(sizeof(ConstantCell));
@@ -324,7 +326,8 @@ struct Parser {
     bool type_key(Type *type, Token *key);
     Type *instantiate(Generic *g, Generic *definition = nullptr,
                       bool *reference = nullptr, bool *rvalue = nullptr, Type *deduced = nullptr);
-    Node *list_literal(Type *list = nullptr);
+    Node *list_literal(Type *list = nullptr, bool deferred = false);
+    Node *store_list(Node *literal, Symbol *storage, int offset);
 
     bool fail(const char *msg) {
         if (!state->error.message)
@@ -5711,8 +5714,8 @@ static bool initializer_list_type(Type *type) {
 // Local lists own a read-only backing array for the enclosing frame.
 // Copying a list copies just the pointer and size. Evaluate elements once,
 // in source order, before publishing the descriptor.
-Node *Parser::list_literal(Type *list) {
-    if (!fn.symbol || !take("{")) return bad("expected a local initializer list");
+Node *Parser::list_literal(Type *list, bool deferred) {
+    if ((!fn.symbol && !deferred) || !take("{")) return bad("expected an initializer list");
     Node *values = nullptr;
     if (!arguments(&values, "}")) return nullptr;
     if (!list) {
@@ -5740,6 +5743,15 @@ Node *Parser::list_literal(Type *list) {
     int count = 0;
     for (Node *v = values; v; v = v->next)
         if (++count > (16777216 - fn.frame) / element->size) return bad("initializer list too large");
+    if (deferred) {
+        // The global auto probe needs only a type. Do not allocate a
+        // backing array until the final destination has been declared.
+        Node *literal = node(BLOCK, values);
+        if (!literal) return nullptr;
+        literal->type = list;
+        literal->value = count;
+        return literal;
+    }
     fn.frame = align_to(fn.frame + count * element->size, element->align);
     int backing = fn.frame;
     Node *object = hidden(list), *group = node(BLOCK);
@@ -5779,6 +5791,51 @@ Node *Parser::list_literal(Type *list) {
         result->type = list;
     }
     return result;
+}
+
+// A static descriptor must never point into an activation record. Emit
+// a private array and a target relocation, including for inline variables.
+Node *Parser::store_list(Node *literal, Symbol *storage, int offset) {
+    if (!literal || literal->kind != BLOCK) return bad("expected a braced static list");
+    Type *element = literal->type->fields->type->base;
+    int count = (int)literal->value;
+    if (count) {
+        if (element->kind == RECORD) return bad("expected scalar static list elements");
+        Symbol *array = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+        Type *type = (Type *)unit->persistent.alloc(sizeof(Type));
+        if (!array || !type) return bad("out of memory");
+        *type = {ARRAY, count * element->size, element->align, element, nullptr, nullptr, nullptr, true, nullptr, nullptr};
+        array->name = {TK_WORD, tok.at, "$list", 5};
+        array->link_name = ".Llist";
+        array->type = type;
+        array->defined = array->internal = true;
+        array->arity = -1;
+        array->offset = (unit->data.size + type->align - 1) & ~(size_t)(type->align - 1);
+        array->size = type->size;
+        if (!unit->data.resize(array->offset + array->size)) return bad("static list too large");
+        array->next = unit->symbols;
+        unit->symbols = array;
+        if (storage->constant_object && !offset && initializer_list_type(storage->type) &&
+            element->kind < VOID_TYPE) {
+            array->constant_object = (ConstantObject *)unit->persistent.alloc(sizeof(ConstantObject));
+            if (!array->constant_object) return bad("out of memory");
+            storage->constant_object->elements = array->constant_object;
+            storage->constant_object->count = count;
+        }
+        int pos = 0;
+        for (Node *v = literal->left; v; v = v->next) {
+            if (element->kind < SCOPED_ENUM && !list_integer(element, v))
+                return bad("narrowing initializer list element");
+            if (!init_value(element, 0, array, pos, v)) return nullptr;
+            pos += element->size;
+        }
+        if (!data_address(storage, offset, array, 0)) return nullptr;
+    }
+    Node *size = node(NUM);
+    if (!size) return nullptr;
+    size->type = &ulong_type;
+    size->value = count;
+    return init_value(&ulong_type, 0, storage, offset + 8, size);
 }
 
 // Bind the range once, then materialize begin and end in that order.
@@ -5982,8 +6039,9 @@ Symbol *Parser::static_storage(Type *type, bool guard) {
 }
 
 Node *Parser::static_local(Token name, Type *type, Node *value, bool required) {
-    if (!type || !type->size || type->kind == RECORD || type->kind == ARRAY || type->kind == FUNCTION_TYPE)
-        return bad("expected a static scalar or pointer");
+    if (!type || !type->size || (type->kind == RECORD && !initializer_list_type(type)) ||
+        type->kind == ARRAY || type->kind == FUNCTION_TYPE)
+        return bad("expected a static scalar, pointer or initializer list");
     for (Local *l = locals; l && l->scope == scope; l = l->next)
         if (same(l->name, name)) return bad("duplicate local declaration");
     ++static_index;
@@ -5992,6 +6050,23 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required) {
     if (!storage || !entry) return bad("cannot allocate static local");
     *entry = {name, type, 0, scope, locals, false, false, false, false, false, storage, nullptr, nullptr};
     locals = entry;
+    if (initializer_list_type(type)) {
+        if (required) {
+            storage->constant_object = (ConstantObject *)unit->persistent.alloc(sizeof(ConstantObject));
+            if (!storage->constant_object) return bad("out of memory");
+        }
+        if (!value) {
+            bool equal = take("=");
+            if (!equal && !is("{")) {
+                entry->constant_object = storage->constant_object;
+                return node(BLOCK);
+            }
+            value = list_literal(type, true);
+        }
+        Node *init = store_list(value, storage, 0);
+        entry->constant_object = storage->constant_object;
+        return init;
+    }
     if (!value) {
         bool equal = take("=");
         bool braces = take("{");
@@ -6104,7 +6179,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
             if (!equal && !braces && !parens) return bad("expected initializer");
             Local pending_name = {name, nullptr, 0, scope, locals, false, false, false, false, false, nullptr, nullptr, nullptr};
             locals = &pending_name;
-            Node *value = equal && is("{") && inferred && !exact ? list_literal() : expr();
+            Node *value = equal && is("{") && inferred && !exact ? list_literal(nullptr, persistent) : expr();
             locals = pending_name.next;
             if (!value || (braces && !expect("}", "expected '}'")) || (parens && !close()))
                 return nullptr;
@@ -6119,7 +6194,8 @@ Node *Parser::declaration(Node *loop, Node **decision) {
                 deduced = part;
             }
             if (required) {
-                if (reference || (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER)) return bad("expected constexpr scalar");
+                if (reference || (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER &&
+                    !(persistent && initializer_list_type(type)))) return bad("expected constexpr scalar or static list");
                 type = qualified_type(type, true);
             }
             if (persistent) {
@@ -6873,15 +6949,17 @@ bool Parser::top_level() {
         Token mark = tok;
         next();
         bool ref = false;
-        Node *value = expr();
+        bool list = !exact && is("{");
+        Node *value = list ? list_literal(nullptr, true) : expr();
         Type *type = exact ? expression_type(value, &ref) : deduce(value, read_only || required, false, false);
         if (ref) return fail("global references are unsupported");
         if (required) type = qualified_type(type, true);
-        if (!type || (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER)) return fail("expected global scalar initializer");
+        if (!type || (!list && type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER))
+            return fail("expected global scalar or list initializer");
         lexer = saved;
         tok = mark;
         return declarator(type, var, nullptr, false, false, internal || (type->read_only && !shared),
-                          external, c_linkage, false, required && (floating(type) || type->kind == MEMBER_POINTER), shared) && semi();
+                          external, c_linkage, false, required && (list || floating(type) || type->kind == MEMBER_POINTER), shared) && semi();
     }
     bool base_reference = false, base_rvalue = false;
     Type *base = base_type(&base_reference, &base_rvalue);
@@ -7880,6 +7958,33 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
         return false;
     }
     if (n->kind == DEREF && n->type->kind < VOID_TYPE) {
+        // Keep initializer_list iterators symbolic. Offsets are in elements,
+        // so neither relocations nor compiler addresses become integers.
+        Node *base = n->left;
+        int64_t delta = 0;
+        if ((base->kind == ADD || base->kind == SUB) && base->left->kind == CALL &&
+            base->left->type->kind == POINTER) {
+            if (!expression(base->right, &delta) || delta < -16777216 || delta > 16777216)
+                return false;
+            if (base->kind == SUB) delta = -delta;
+            base = base->left;
+        }
+        if (base->kind == CALL && base->symbol && base->symbol->owner &&
+            initializer_list_type(base->symbol->owner) && base->left && !base->left->next &&
+            base->left->kind == ADDR && !base->symbol->is_static) {
+            Arena storage = {};
+            ConstantObject *list = object(base->left->left, &storage);
+            if (!list || !list->elements) return false;
+            if (matches(base->symbol->name, "end")) delta += list->count;
+            else if (!matches(base->symbol->name, "begin")) return false;
+            if (delta < 0 || delta >= list->count) return false;
+            for (ConstantCell *f = list->elements->fields; f; f = f->next) {
+                if (f->slot != delta * n->type->size) continue;
+                *result = f->value;
+                return true;
+            }
+            return false;
+        }
         ConstantCell *target = dereference(n);
         if (!target) return false;
         *result = target->value;
@@ -8205,6 +8310,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         return bad("initializer nesting limit exceeded");
     bool aggregate = type->kind == RECORD || type->kind == ARRAY;
     if (is("{") && initializer_list_type(type)) {
+        if (global) return store_list(list_literal(type, true), global, offset);
         Node *list = list_literal(type);
         return list ? init_value(type, slot, global, offset, list) : nullptr;
     }

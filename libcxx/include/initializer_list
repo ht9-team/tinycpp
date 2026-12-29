@@ -12,7 +12,7 @@ public:
     using iterator = const Element *;
     using const_iterator = const Element *;
 
-    size_type size() const noexcept { return length; }
+    constexpr size_type size() const noexcept { return length; }
     iterator begin() const noexcept { return first; }
     iterator end() const noexcept { return length ? first + length : first; }
 };

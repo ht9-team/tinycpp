@@ -10,9 +10,9 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [无名类与成员模板](tests/cxx17/member-templates.cpp) 支持 `struct { int n; } a, b;` 和 `typedef struct { int n; } Number;`。在函数模板的 `if constexpr` 舍弃分支中，可跳过依赖形参类型的字段查找和成员调用，例如 `if constexpr (sizeof(T) == 8) return p; else return p.clone();`。该能力限于依赖形参及其解引用上的普通成员访问和直接返回。
 
-[局部静态变量](tests/cxx17/static-local.cpp) 支持标量和指针，例如 `static int value = prepare(n);`。动态初值只在控制流首次到达时执行，其他线程等待初始化完成。Lambda 可直接访问这些变量。暂不支持局部静态类对象、数组、引用和异常重试。
+[局部静态变量](tests/cxx17/static-local.cpp) 支持标量和指针，例如 `static int value = prepare(n);`。动态初值只在控制流首次到达时执行，其他线程等待初始化完成。Lambda 可直接访问这些变量。暂不支持一般局部静态类对象、数组、引用和异常重试。
 
-[初始化列表示例](tests/libcxx/initializer-list.cpp) 使用精简 `<initializer_list>`，支持函数内的 `std::initializer_list<int> a{20,22};`、`auto b = {20,22};`、`for (int x : {20,22})` 和按值传参。副本共享只读元素数组，不能将局部数组的地址带出其生命周期。暂不支持全局列表、完整 constexpr 列表、非平凡元素和列表构造函数的重载优先级。
+[初始化列表示例](tests/libcxx/initializer-list.cpp) 使用精简 `<initializer_list>`，支持函数内的 `std::initializer_list<int> a{20,22};`、`auto b = {20,22};`、`for (int x : {20,22})` 和按值传参。副本共享只读元素数组，不能将局部数组的地址带出其生命周期。[静态列表示例](tests/libcxx/static-list.cpp) 支持全局和函数内 static 列表，元素限常量标量及可重定位地址。对 `constexpr auto xs = {20, 22};` 可在编译期读取 `xs.size()`、`xs.begin()[0]` 和 `xs.end()[-1]`。暂不支持静态列表的动态初值、通用 constexpr 迭代器、非平凡元素和列表构造函数的重载优先级。
 
 [默认成员初值示例](tests/cxx17/member-defaults.cpp) 覆盖标量常量初值、指向前面字段的引用成员、`mutable`、构造函数覆盖、嵌套数组和静态存储。暂不支持任意运行时默认表达式或类类型字段的非平凡构造。
 
