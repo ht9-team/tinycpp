@@ -748,7 +748,7 @@ range_element 为绑定的临时范围和迭代器保存循环级清理。declar
 
 ### 可复核的 GCC 运行报告和制品示例
 
-tests/external/cpp17.py 的 exercise 统一编译并运行选出的上游用例，逐次写出 gcc-runtime.json。键由上游目录和原文件名组成，inputs 标明驱动或直接编译的源码。每个配置记录编译返回码、执行退出码或超时阶段。lambda-init20.C 和 elide8.C 对语法阶段拒绝该文件的参考编译器单列拒绝状态。elide2.C 只将 Clang++ 的运行期 SIGABRT 单列为参考断言失败。报告保留部分失败结果，已有 CI 步骤无论成功或失败均尝试上传。最终检查覆盖至少 93 个文件及每份文件的四列记录。
+tests/external/cpp17.py 的 exercise 统一编译并运行选出的上游用例，逐次写出 gcc-runtime.json。键由上游目录和原文件名组成，inputs 标明驱动或直接编译的源码。每个配置记录编译返回码、执行退出码或超时阶段。lambda-init20.C 和 elide8.C 对语法阶段拒绝该文件的参考编译器单列拒绝状态。elide2.C 只将 Clang++ 的运行期 SIGABRT 单列为参考断言失败。报告保留部分失败结果，已有 CI 步骤无论成功或失败均尝试上传。最终检查覆盖至少 94 个文件及每份文件的四列记录。
 
 Linux 打包阶段复制六组 C++17 示例到 dist/tests/cxx17。切换到 dist 后用 tcpp-standalone 逐一执行，验证打包路径、相对头文件查找、多翻译单元链接和运行。示例只包含自研源码，不随制品分发外部测试集。
 
@@ -861,3 +861,9 @@ tests/cxx17/global-bindings.cpp 检查嵌套字段偏移、数组副本、初始
 ### GCC 语法调查汇总
 
 tests/external/cpp17.py 按上游目录与文件名去重，将 361 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
+
+## 未求值操作数与函数原型
+
+query_operand 在 decltype、sizeof 和 noexcept 查询中保留查找、访问控制、值类别和调用的异常信息，解析后恢复栈帧与清理链。没有接收对象时，implicit_member 只为非静态数据成员提供查询所需的左值。在非静态方法声明中，signature_object 按方法的 const 限定提供对象类型，供尾置返回类型和异常说明查询。
+
+signature_parameter 记录不占栈槽的原型形参。后续形参类型与 noexcept 可引用这些名字，结束原型时恢复外层作用域。函数指针、函数类型和类内 typedef 共用 callback_signature。返回引用单独保留在签名上，底层以地址传递，间接调用恢复左值或将亡值。tests/cxx17/type-queries.cpp 验证类型相等性、静态和局部回调、字段调用及引用写回。GCC using7.C 通过独立驱动验证模板成员别名的异常说明。复杂嵌套声明符与完整延迟异常说明仍有缺口。

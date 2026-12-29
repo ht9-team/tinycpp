@@ -640,11 +640,36 @@ for code in 'int &f(); int *f();' 'int &f(){return 42;}' \
 done
 echo 'Reference returns, expression sequencing, indirect calls and unnamed parameters OK'
 
-cp "$root/tests/cxx17/noexcept.cpp" .
+cp "$root/tests/cxx17/noexcept.cpp" "$root/tests/cxx17/type-queries.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 noexcept.cpp -o exception-spec
     timeout 5 ./exception-spec
+    set -- -pedantic-errors
+    if test "$compiler" = "$tcpp"; then set -- -I "$root/libcxx/include"; fi
+    if ! "$compiler" -std=c++17 "$@" type-queries.cpp -o type-queries; then
+        if test "$compiler" = "$tcpp"; then "$compiler" "$@" -E type-queries.cpp | nl -ba; fi
+        exit 1
+    fi
+    timeout 5 ./type-queries
 done
+for code in \
+    'struct S{int n;}; int f(){return S::n;}' \
+    'struct S{int f();}; static_assert(noexcept(S::f()));' \
+    'class S{int n;}; using A = decltype(S::n);' \
+    'struct S{int n; static int get(){return n;}};' \
+    'struct S{int n; static auto get() -> decltype(this->n);};' \
+    'using P=void(int a, int a);' \
+    'using P=void(int a) noexcept(a);' \
+    'using P=void(int a) noexcept(noexcept(a)); int x=a;' \
+    'int n; int f(int n, int x=n);' \
+    'int value(int &); using F=int &(*)(int &); F fp=value;' \
+    'int &value(int &); using F=int &&(*)(int &); F fp=value;'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Unevaluated fields, named prototypes and reference-returning callbacks OK'
+
 for code in 'int f() noexcept; int f();' 'int f(); int f() noexcept;' \
     'int n; int f() noexcept(n);' 'int f() noexcept(2);' \
     'int f(); static_assert(noexcept(f()));' \

@@ -168,6 +168,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　扩展未求值的成员查询、形参作用域、类内函数指针 typedef及引用返回。tests/cxx17/type-queries.cpp 与 GCC using7.C 对照类型和运行结果。
+- 2026-12-30　[命名空间别名验收](https://github.com/ht9-team/tinycpp/actions/runs/52627309877) 通过七项检查，两代 TinyCPP 均通过 93 份 GCC 运行用例。
 - 2026-12-30　支持命名空间作用域的别名和连续别名。tests/cxx17/using-list.cpp 验证重新打开原命名空间后的新成员、重复声明和地址一致性。
 - 2026-12-30　[嵌套命名空间验收](https://github.com/ht9-team/tinycpp/actions/runs/52625666438) 通过七项检查，两代 TinyCPP 均运行通过 91 份 GCC 原例。
 - 2026-12-30　[using 声明列表验收](https://github.com/ht9-team/tinycpp/actions/runs/52626431317) 通过，361 份语法样例中 173 份共同接受、94 份共同拒绝、19 份参考分歧、75 份未支持。两代 TinyCPP 均通过 92 份运行用例。后续加入 using4.C 运行驱动。

@@ -10,6 +10,8 @@ static bool matches(Token a, const char *text) {
     return a.length == strlen(text) && !memcmp(a.text, text, a.length);
 }
 
+static const int prototype_scope = -2;
+
 struct Local {
     Token name;
     Type *type;
@@ -371,7 +373,8 @@ struct Parser {
     Enumerator *enumerators;
     int scope, loops, depth, static_index, local_index;
     PendingBody *pending;
-    Type *class_scope;
+    Type *class_scope, *signature_object;
+    bool unevaluated;
     Closure *active_lambda;
     Symbol *initializing_record;
     Node *cleanups, *loop_base, *break_base;
@@ -645,8 +648,10 @@ struct Parser {
     bool exact_placeholder();
     bool parameter_decltype(Token name);
     Type *qualified_type(Type *type, bool read_only);
-    Type *callback(Type *result, Token *name, bool global = false);
-    Type *callback_signature(Type *result, bool bare = false, bool method = false);
+    Type *callback(Type *result, Token *name, bool global = false, bool result_ref = false, bool result_rv = false);
+    Type *typedef_declarator(Type *type, Token *name, bool *reference, bool *rvalue, bool global);
+    Type *callback_signature(Type *result, bool bare = false, bool method = false,
+                             bool result_ref = false, bool result_rv = false);
     Type *instance_signature(Instantiation *request, bool method);
     Type *function_type(Symbol *signature);
     Type *type_id(bool *reference, bool *rvalue);
@@ -673,6 +678,9 @@ struct Parser {
     Node *convert(Type *to, Node *value);
     Node *binary(Kind kind, Node *a, Node *b);
     Node *expr(int minimum = 1);
+    Node *query_operand(int minimum);
+    Node *implicit_member(Type *type, Token name);
+    bool signature_parameter(Parameter *param);
     Node *unary();
     Node *pointer_cast(bool change_const);
     bool dependent_receiver(Node *n);
@@ -3573,6 +3581,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
     if (g->alias_template) {
         // An alias denotes the substituted type itself, including references.
         child.instantiating = nullptr;
+        child.class_scope = g->owner;
         child.next();
         bool ref_result = false, rv_result = false;
         Type *result = child.type_id(&ref_result, &rv_result);
@@ -3814,7 +3823,7 @@ Type *Parser::bounded_array(Type *base, int count) {
 
 // Parenthesized pointer declarators can also enclose array bounds.
 // Build the dimensions first and attach the signature at the innermost pointer.
-Type *Parser::callback(Type *result, Token *name, bool global) {
+Type *Parser::callback(Type *result, Token *name, bool global, bool result_ref, bool result_rv) {
     if (!expect("*", "expected function pointer")) return nullptr;
     bool read_only = take("const");
     if (!identifier() || (global && !qualify())) {
@@ -3826,7 +3835,7 @@ Type *Parser::callback(Type *result, Token *name, bool global) {
     Type *element = pointer(&void_type);
     Type *type = array(element);
     if (!type || !close()) return nullptr;
-    Type *fn = callback_signature(result);
+    Type *fn = callback_signature(result, false, false, result_ref, result_rv);
     if (!fn) return nullptr;
     *element = *fn;
     element->read_only = read_only;
@@ -3907,33 +3916,55 @@ Type *Parser::type_id(bool *reference, bool *rvalue) {
         return array(result, 1);
     }
     if (!result || !is("(")) return result;
-    if (*reference) {
-        fail("unsupported reference return in function type");
-        return nullptr;
-    }
+    bool result_ref = *reference, result_rv = rvalue && *rvalue;
+    *reference = false;
+    if (rvalue) *rvalue = false;
     Lexer save = lexer;
     Token first = tok;
     next();
     if (take("*")) {
         bool read_only = take("const");
         if (!close()) return nullptr;
-        return qualified_type(callback_signature(result), read_only);
+        return qualified_type(callback_signature(result, false, false, result_ref, result_rv), read_only);
     }
     if (is("&") || is("&&")) {
         *reference = true;
         if (rvalue) *rvalue = is("&&");
         next();
         if (!close()) return nullptr;
-        if (is("[")) return array(result, 1);
-        return callback_signature(result, true);
+        if (is("[")) {
+            if (result_ref) {
+                fail("array of references");
+                return nullptr;
+            }
+            return array(result, 1);
+        }
+        return callback_signature(result, true, false, result_ref, result_rv);
     }
     tok = first;
     lexer = save;
-    return callback_signature(result, true);
+    return callback_signature(result, true, false, result_ref, result_rv);
 }
 
-Type *Parser::callback_signature(Type *result, bool bare, bool method) {
+// A prototype has a name scope but never allocates real stack slots.
+bool Parser::signature_parameter(Parameter *param) {
+    if (!param->name.length) return true;
+    Local *item = (Local *)temporary.alloc(sizeof(Local));
+    if (!item) return fail("out of memory");
+    item->name = param->name;
+    item->scope = prototype_scope;
+    item->type = param->type;
+    item->reference = param->reference;
+    item->rvalue = param->rvalue;
+    item->next = locals;
+    locals = item;
+    return true;
+}
+
+Type *Parser::callback_signature(Type *result, bool bare, bool method, bool result_ref, bool result_rv) {
     if (!expect("(", "expected callback parameters")) return nullptr;
+    if (result_ref) result = pointer(result);
+    if (!result) return nullptr;
     if ((result->kind == RECORD && !result->size) || result->kind == FUNCTION_TYPE || result->kind == ARRAY) {
         fail("unsupported callback return type");
         return nullptr;
@@ -3944,6 +3975,9 @@ Type *Parser::callback_signature(Type *result, bool bare, bool method) {
         return nullptr;
     }
     sym->type = result;
+    sym->returns_reference = result_ref;
+    sym->returns_rvalue = result_rv;
+    Local *saved = locals;
     Parameter **tail = &sym->params;
     if (!take(")")) {
         do {
@@ -3965,21 +3999,46 @@ Type *Parser::callback_signature(Type *result, bool bare, bool method) {
             bool ref = false, rv = false;
             Type *pt = declaration_type(&ref, &rv);
             if (pt == &void_type && !sym->arity && is(")")) break;
-            if (!pt || pt->kind == VOID_TYPE || (!ref && pt->kind == RECORD &&
+            if (!pt || (pt->kind == VOID_TYPE && !is("(")) || (!ref && pt->kind == RECORD &&
                 !pt->size) || sym->arity >= 1024) {
                 fail("invalid callback parameter");
                 return nullptr;
             }
-            if (identifier()) next();
+            Token name = {};
+            bool grouped = take("(");
+            bool by_ref = grouped && take("&");
+            if (grouped && !by_ref && !expect("*", "expected callback pointer or reference")) return nullptr;
+            if (identifier()) {
+                name = tok;
+                for (Parameter *q = sym->params; q; q = q->next)
+                    if (same(q->name, name)) {
+                        fail("duplicate parameter name");
+                        return nullptr;
+                    }
+                next();
+            }
+            if (grouped) {
+                if (!close()) return nullptr;
+                pt = callback_signature(pt, false, false, ref, rv);
+                if (!pt) return nullptr;
+                ref = by_ref;
+                rv = false;
+            }
             *tail = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
             if (!*tail) {
                 fail("out of memory");
                 return nullptr;
             }
-            (*tail)->type = ref || pt->kind == FUNCTION_TYPE ? pointer(pt) : qualified_type(pt, false);
+            (*tail)->name = name;
+            (*tail)->type = !grouped && (ref || pt->kind == FUNCTION_TYPE) ? pointer(pt) : pt;
             if (!(*tail)->type) return nullptr;
             (*tail)->reference = ref;
             (*tail)->rvalue = rv;
+            if (!signature_parameter(*tail)) return nullptr;
+            // Keep the declared cv type visible until the end of the
+            // prototype, but discard top-level cv in the function type.
+            (*tail)->type = qualified_type((*tail)->type, false);
+            if (!(*tail)->type) return nullptr;
             ++sym->arity;
             tail = &(*tail)->next;
             if (take("...")) {
@@ -3997,6 +4056,7 @@ Type *Parser::callback_signature(Type *result, bool bare, bool method) {
         }
     }
     if (!parameter_slots(sym) || !exception_spec(&sym->nonthrowing)) return nullptr;
+    locals = saved;
     Type *type = function_type(sym);
     return bare ? type : pointer(type);
 }
@@ -4247,6 +4307,27 @@ bool Parser::bind_member(Type *owner, int access, Type *declaring, Token name, F
     return true;
 }
 
+// Keep a reference on the return type of a function typedef, and
+// distinguish it from a typedef that is itself a reference.
+Type *Parser::typedef_declarator(Type *type, Token *name, bool *reference, bool *rvalue, bool global) {
+    if (!type) return nullptr;
+    bool grouped = take("(");
+    if (!grouped) {
+        if (!identifier() || (global && !qualify())) {
+            fail("invalid typedef");
+            return nullptr;
+        }
+        *name = tok;
+        next();
+        if (!is("(")) return type;
+    }
+    bool ref = *reference, rv = *rvalue;
+    *reference = false;
+    *rvalue = false;
+    return grouped ? callback(type, name, global, ref, rv) :
+                     callback_signature(type, true, false, ref, rv);
+}
+
 bool Parser::declare_member_alias(Type *owner, int access) {
     bool using_name = is("using");
     next();
@@ -4262,13 +4343,7 @@ bool Parser::declare_member_alias(Type *owner, int access) {
     }
     bool ref = false, rv = false;
     Type *target = using_name ? type_id(&ref, &rv) : declaration_type(&ref, &rv);
-    if (!target) return false;
-    if (!using_name) {
-        if (!identifier()) return fail("expected typedef name");
-        name = tok;
-        next();
-        if (!ref && is("(")) target = callback_signature(target, true);
-    }
+    if (!using_name) target = typedef_declarator(target, &name, &ref, &rv, false);
     if (!target || !semi()) return false;
     if (same(*owner->name, name) || lookup(name, owner) || introduced(owner, name) || member_alias(owner, name) ||
         member_template(owner, name) || member_type_template(owner, name))
@@ -4593,7 +4668,7 @@ bool Parser::friend_function() {
 Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int type_access) {
     if (take("decltype")) {
         if (!expect("(", "expected '(' after decltype")) return nullptr;
-        Node *operand = expr(0);
+        Node *operand = query_operand(0);
         if (!operand || !close()) return nullptr;
         bool ref = false;
         Type *type = expression_type(operand, &ref, rvalue);
@@ -4888,7 +4963,8 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     field = pointer(field);
                 Token name = tok;
                 if (field && take("(")) {
-                    field = callback(field, &name);
+                    field = callback(reference ? field->base : field, &name, false, reference, rvalue);
+                    reference = rvalue = false;
                     if (!field)
                         return nullptr;
                 } else if (field && identifier()) {
@@ -5341,7 +5417,44 @@ bool Parser::check_base(Type *derived, Type *base, Type *object) {
     return base_path(derived, base, object) || fail("inaccessible base class");
 }
 
+Node *Parser::query_operand(int minimum) {
+    // Retain types, lookup diagnostics and exception information, but
+    // discard the lifetime and frame costs of non-executed temporaries.
+    bool prior = unevaluated;
+    int frame = fn.frame;
+    Node *stop = cleanups;
+    unevaluated = true;
+    Node *operand = expr(minimum);
+    unevaluated = prior;
+    fn.frame = frame;
+    cleanups = stop;
+    return operand;
+}
+
+Node *Parser::implicit_member(Type *type, Token name) {
+    Type *context = signature_object ? signature_object :
+                    fn.symbol && !fn.symbol->is_static ? fn.symbol->owner : nullptr;
+    if (unevaluated && (!context || base_offset(context, type) < 0)) {
+        // A qualified non-static field is permitted without an object
+        // in an unevaluated operand. Do not invent a receiver for calls.
+        Type *owner = member_owner(type, name);
+        MemberUsing *via = introduced(owner, name);
+        if (!owner || lookup(name, owner) || (via && via->functions) || member_template(owner, name))
+            return bad("non-static member function requires an object");
+        Node *object = node(VAR);
+        if (!object) return nullptr;
+        object->type = type;
+        return member(object, name);
+    }
+    return member(base_object(receiver(), type), name);
+}
+
 Node *Parser::receiver() {
+    if (signature_object && unevaluated) {
+        Node *object = node(VAR);
+        if (object) object->type = signature_object;
+        return object;
+    }
     Node *self = node(VAR);
     if (!self || !fn.symbol || !fn.symbol->owner || fn.symbol->is_static)
         return bad("no implicit object");
@@ -7202,8 +7315,8 @@ Node *Parser::fold(bool *found) {
 }
 
 Node *Parser::unary() {
-    if (active_lambda && take("this")) {
-        Node *object = lexical_object();
+    if ((active_lambda || (signature_object && unevaluated)) && take("this")) {
+        Node *object = signature_object && unevaluated ? receiver() : lexical_object();
         if (!object) return nullptr;
         Node *address = node(ADDR, object);
         if (!address || !(address->type = pointer(object->type))) return nullptr;
@@ -7256,7 +7369,7 @@ Node *Parser::unary() {
     }
     if (take("noexcept")) {
         if (!expect("(", "expected '(' after noexcept")) return nullptr;
-        Node *operand = expr(0);
+        Node *operand = query_operand(0);
         if (!operand || !close()) return nullptr;
         Node *result = node(NUM);
         if (result) {
@@ -7375,7 +7488,7 @@ Node *Parser::unary() {
             bool ref = false;
             type = array(declaration_type(&ref));
         } else {
-            Node *operand = expr(paren ? 0 : 14);
+            Node *operand = query_operand(paren ? 0 : 14);
             if (operand)
                 type = operand->type;
         }
@@ -7548,7 +7661,7 @@ Node *Parser::unary() {
             if (entry && entry->functions && entry->functions->is_static) n = introduced_call(entry, nullptr);
             else if (g) n = member_template_call(g, nullptr);
             else if (member_sym && member_sym->is_static) n = static_member(member_sym);
-            else n = member(base_object(receiver(), type), member_name);
+            else n = implicit_member(type, member_name);
         } else {
             n = functional(type);
         }
@@ -7616,6 +7729,8 @@ Node *Parser::unary() {
         Symbol *sym = local || implicit || template_value ? nullptr : lookup(name);
         if (sym && sym->block_only)
             sym = nullptr;
+        if (local && local->scope == prototype_scope && !unevaluated)
+            return bad("function parameter requires an unevaluated operand here");
         if (local && local->linkage)
             sym = local->linkage;
         if (!local && !implicit && !template_value) {
@@ -7672,7 +7787,7 @@ Node *Parser::unary() {
             if (entry && entry->functions && entry->functions->is_static) n = introduced_call(entry, nullptr);
             else if (g) n = member_template_call(g, enclosing && !g->is_static ? lexical_object() : nullptr);
             else if (found && found->is_static) n = static_member(found);
-            else n = member(enclosing ? lexical_object() : receiver(), name);
+            else n = enclosing ? member(lexical_object(), name) : implicit_member(owner, name);
             if (n && fn.symbol && matches(fn.symbol->name, "$invoke") && (n->kind == MEMBER || n->kind == DEREF))
                 n->captured_name = true;
         } else {
@@ -9080,8 +9195,10 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
         bool forwarding = inferred && !exact && !star && !read_only && two;
         bool reference = two || one || base_reference;
         bool rvalue = !one && (base_reference ? base_rvalue : two);
-        bool grouped = !inferred && !reference && take("(");
+        bool result_ref = reference, result_rv = rvalue;
+        bool grouped = !inferred && take("(");
         if (grouped) {
+            rvalue = false;
             reference = take("&");
             if (!reference && !take("*")) return bad("expected grouped pointer or reference");
         }
@@ -9096,9 +9213,9 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
         if (grouped) {
             if (!close()) return nullptr;
             if (is("(")) {
-                type = callback_signature(type, reference);
+                type = callback_signature(type, reference, false, result_ref, result_rv);
             } else {
-                if (!is("[")) return bad("expected array declarator");
+                if (result_ref || !is("[")) return bad("expected array declarator");
                 type = array(type, 1);
                 if (!reference) type = pointer(type);
             }
@@ -9853,16 +9970,8 @@ bool Parser::top_level() {
     if (take("typedef")) {
         bool ref = false, rv = false;
         Type *t = declaration_type(&ref, &rv);
-        if (!t) return false;
-        if (take("(")) {
-            Token name;
-            t = callback(t, &name);
-            return t && type_alias(name, t) && semi();
-        }
-        if (!identifier() || (!fn.symbol && !qualify())) return fail("invalid typedef");
-        Token name = tok;
-        next();
-        if (!ref && is("(")) t = callback_signature(t, true);
+        Token name = {};
+        t = typedef_declarator(t, &name, &ref, &rv, !fn.symbol);
         return t && type_alias(name, t, ref, rv, true) && semi();
     }
     if (is("using")) {
@@ -9999,8 +10108,9 @@ bool Parser::top_level() {
     Token name = tok;
     if (take("operator")) {
         if (!free_operator_name(&name)) return false;
-    } else if (!reference && take("(")) {
-        type = callback(type, &name, true);
+    } else if (take("(")) {
+        type = callback(reference ? type->base : type, &name, true, reference, rvalue);
+        reference = rvalue = false;
         if (!type) return false;
     } else if (type->kind == RECORD && take("::")) {
         owner = type;
@@ -10144,6 +10254,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     int arity = -1;
     bool saw_default = false, variadic = false;
     Token method_pack = {};
+    Local *outer_params = locals;
     if ((owner || local_decl || !direct_global(type)) && take("(")) {
         if (type->kind == ARRAY || type->kind == FUNCTION_TYPE)
             return fail("invalid function result type");
@@ -10171,8 +10282,10 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                     Type *pt = declaration_type(&reference, &rvalue);
                     if (pt == &void_type && !arity && is(")"))
                         break;
-                    bool grouped = !reference && take("(");
+                    bool result_ref = reference, result_rv = rvalue;
+                    bool grouped = take("(");
                     if (grouped) {
+                        rvalue = false;
                         reference = take("&");
                         if (!reference && !take("*")) return fail("expected grouped parameter");
                     } else if (reference || (pt && pt->kind == FUNCTION_TYPE)) pt = pointer(pt);
@@ -10191,8 +10304,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                     }
                     if (grouped) {
                         if (!close()) return false;
-                        if (is("(")) pt = callback_signature(pt);
-                        else if (is("[")) pt = pointer(array(pt, 1));
+                        if (is("(")) pt = callback_signature(pt, false, false, result_ref, result_rv);
+                        else if (!result_ref && is("[")) pt = pointer(array(pt, 1));
                         else return fail("expected array or function parameter");
                         if (!pt) return false;
                     } else if (!reference && named && is("(")) {
@@ -10214,8 +10327,10 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                     (*tail)->type = pt;
                     (*tail)->reference = reference;
                     (*tail)->rvalue = rvalue;
-                    if (named)
+                    if (named) {
                         (*tail)->name = param_name;
+                        if (!signature_parameter(*tail)) return false;
+                    }
                     if (take("=")) {
                         Lexer cursor = lexer;
                         Token first = tok;
@@ -10258,18 +10373,10 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     }
     bool nonthrowing = destructor;
     if (arity >= 0 && (is("noexcept") || is("->"))) {
-        Local *saved = locals;
-        for (Parameter *p = params; p; p = p->next) {
-            if (!p->name.length) continue;
-            Local *item = (Local *)temporary.alloc(sizeof(Local));
-            if (!item) return fail("out of memory");
-            item->name = p->name;
-            item->type = p->type;
-            item->reference = p->reference;
-            item->rvalue = p->rvalue;
-            item->next = locals;
-            locals = item;
-        }
+        Type *prior_object = signature_object, *prior_scope = class_scope;
+        if (owner) class_scope = owner;
+        signature_object = owner && !is_static ? qualified_type(owner, is_const) : nullptr;
+        if (owner && !is_static && !signature_object) return false;
         Token saved_pack = pack_argument;
         if (in_class) pack_argument = method_pack;
         if (!exception_spec(&nonthrowing)) return false;
@@ -10282,8 +10389,10 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             infer = false;
         }
         pack_argument = saved_pack;
-        locals = saved;
+        signature_object = prior_object;
+        class_scope = prior_scope;
     }
+    locals = outer_params;
     if (arity >= 0 && type->kind == RECORD && type != owner && type != grantor && !type->size)
         return fail("expected complete record result");
     if (conversion && (arity || variadic)) return fail("conversion function cannot take arguments");
