@@ -125,6 +125,8 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 
 [生命周期示例](tests/cpp/lifetime.cpp) 覆盖局部对象的直接构造、标量成员初始化列表和逆序析构，包含提前返回、break、continue 与析构型成员数组。暂不支持带构造函数的数组、全局动态初始化、异常展开和自定义拷贝语义。
 
+[函数类型示例](tests/cxx17/function-types-main.cpp) 使用 `typedef int Unary(int)`、`using Safe = int(int) noexcept` 和模板中的 `R(const T &...)`。支持函数类型和函数指针作为模板实参、函数参数调整、引用及省略号回调、`std::is_function_v`。尚未覆盖成员函数指针和所有嵌套声明符。
+
 [回调示例](tests/cpp/callback.cpp) 使用结构体内的函数指针字段，支持标量参数、赋值时的签名检查与间接调用。自举使用目标头文件和显式的 C++ 预处理宏。
 
 ### 三代自举

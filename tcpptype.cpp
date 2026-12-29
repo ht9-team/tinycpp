@@ -46,8 +46,12 @@ bool same_type(Type *a, Type *b) {
                 return false;
             Parameter *q = y->params;
             for (Parameter *p = x->params; p; p = p->next) {
-                if (p->reference != q->reference || p->rvalue != q->rvalue || !same_type(p->type, q->type))
-                    return false;
+                if (!q || p->reference != q->reference || p->rvalue != q->rvalue) return false;
+                if (!p->reference && p->type->read_only != q->type->read_only) {
+                    Type adjusted = *p->type;
+                    adjusted.read_only = q->type->read_only;
+                    if (!same_type(&adjusted, q->type)) return false;
+                } else if (!same_type(p->type, q->type)) return false;
                 q = q->next;
             }
             return true;

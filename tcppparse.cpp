@@ -409,7 +409,11 @@ struct Parser {
     bool exact_placeholder();
     Type *qualified_type(Type *type, bool read_only);
     Type *callback(Type *result, Token *name);
-    Type *callback_signature(Type *result);
+    Type *callback_signature(Type *result, bool bare = false);
+    Type *function_type(Symbol *signature);
+    Type *type_id(bool *reference, bool *rvalue);
+    bool parameter_pattern(Pattern *pattern, Token *name);
+    bool expand_parameters(Pattern *pattern, Parameter **tail, int *arity);
     Type *record(Token name);
     Type *pointer(Type *base);
     Type *stars(Type *base);
@@ -1055,13 +1059,26 @@ bool Parser::function_template(Generic *g) {
 }
 
 bool Parser::type_key(Type *type, Token *key) {
-    if (!type || type->signature)
-        return fail("unsupported template type");
+    if (!type) return fail("unsupported template type");
     Token part = {TK_WORD, tok.at, "P", 1};
     if (type->read_only) {
         part.text = "K";
         if (!combine(key, *key, part)) return false;
         part.text = "P";
+    }
+    if (type->kind == FUNCTION_TYPE) {
+        Symbol *sig = type->signature;
+        part.text = sig->nonthrowing ? "Q" : "H";
+        if (!combine(key, *key, part)) return false;
+        part.text = sig->returns_rvalue ? "O" : sig->returns_reference ? "R" : "V";
+        if (!combine(key, *key, part) || !type_key(sig->type, key)) return false;
+        for (Parameter *p = sig->params; p; p = p->next) {
+            part.text = p->rvalue ? "O" : p->reference ? "R" : "V";
+            Type *param = p->reference ? p->type->base : qualified_type(p->type, false);
+            if (!combine(key, *key, part) || !type_key(param, key)) return false;
+        }
+        part.text = sig->variadic ? "Z" : "E";
+        return combine(key, *key, part);
     }
     if (type->kind == ARRAY) {
         char dimension[9];
@@ -1193,7 +1210,7 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
                 }
                 if (g->value_parameter || g->extent)
                     item->type = template_value(g, first, ref, &item->value);
-                else item->type = declaration_type(&item->reference, &item->rvalue);
+                else item->type = type_id(&item->reference, &item->rvalue);
                 if (!item->type) return nullptr;
                 if (expand && (!is("...") || lexer.offset != end.offset)) {
                     fail("invalid template pack pattern");
@@ -1283,7 +1300,7 @@ Node *Parser::template_call(Generic *g) {
     int count = 0;
     if (take("<")) {
         if (!g->first_pack && !is(">") && !g->value_parameter) {
-            type = declaration_type(&ref, &rv);
+            type = type_id(&ref, &rv);
             if (!type) return nullptr;
         }
         if (g->pack.length && (g->first_pack ? !is(">") && !is(">>") : take(","))) {
@@ -1296,7 +1313,7 @@ Node *Parser::template_call(Generic *g) {
                 value_type = template_value(g, type, ref, &value);
                 if (!value_type) return nullptr;
             } else {
-                second = declaration_type(&second_ref, &second_rv);
+                second = type_id(&second_ref, &second_rv);
                 if (!second) return nullptr;
             }
         }
@@ -1476,7 +1493,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
     int count = 0;
     if (!g->value_parameter && !g->first_pack) {
         ++template_depth;
-        arg = declaration_type(&ref, &rv);
+        arg = type_id(&ref, &rv);
         reference_tag.text = rv ? "O" : "R";
         --template_depth;
         if (!arg || (ref && !combine(&unique, unique, reference_tag)) || !type_key(arg, &unique))
@@ -1500,7 +1517,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         if (!type_key(value_type, &unique) || !combine(&unique, unique, suffix)) return nullptr;
     } else if (g->second.length) {
         ++template_depth;
-        second = declaration_type(&second_ref, &second_rv);
+        second = type_id(&second_ref, &second_rv);
         reference_tag.text = second_rv ? "O" : "R";
         --template_depth;
         if (!second || (second_ref && !combine(&unique, unique, reference_tag)) ||
@@ -1606,7 +1623,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         child.instantiating = nullptr;
         child.next();
         bool ref_result = false, rv_result = false;
-        Type *result = child.declaration_type(&ref_result, &rv_result);
+        Type *result = child.type_id(&ref_result, &rv_result);
         if (!result || !child.semi()) return nullptr;
         if (ref_result && !reference) {
             fail("reference alias unsupported here");
@@ -1693,6 +1710,7 @@ Type *Parser::pointer(Type *base) {
         return nullptr;
     }
     *type = {POINTER, 8, 8, base, {}, nullptr, nullptr, false, nullptr};
+    if (base->kind == FUNCTION_TYPE) type->signature = base->signature;
     return type;
 }
 
@@ -1804,50 +1822,153 @@ Type *Parser::callback(Type *result, Token *name) {
     return callback_signature(result);
 }
 
-Type *Parser::callback_signature(Type *result) {
-    if (!expect("(", "expected callback parameters")) return nullptr;
-    if (result->kind == RECORD) {
-        fail("unsupported callback return type");
-        return nullptr;
+// Each member or function type may name the same type pack differently.
+bool Parser::parameter_pattern(Pattern *pattern, Token *name) {
+    if (pack_type.length && (!instantiating ||
+        (!instantiating->value_parameter && !instantiating->extent))) {
+        Lexer saved = lexer;
+        Token first = tok;
+        pattern->read_only = take("const");
+        if (same(tok, pack_type)) {
+            next();
+            if (!pattern->read_only) pattern->read_only = take("const");
+            pattern->pointer = take("*");
+            pattern->forwarding = take("&&");
+            pattern->reference = pattern->forwarding || take("&");
+            if (!expect("...", "unexpanded type parameter pack")) return false;
+            if (identifier()) {
+                if (same(tok, pack_type)) return fail("parameter shadows template pack");
+                *name = tok;
+                next();
+            }
+            pattern->expansion = true;
+        } else {
+            lexer = saved;
+            tok = first;
+        }
     }
-    Type *type = pointer(&void_type);
-    Symbol *sym = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
-    if (!type || !sym) {
+    return true;
+}
+
+bool Parser::expand_parameters(Pattern *pattern, Parameter **tail, int *arity) {
+    for (PackItem *item = pack; item; item = item->next) {
+        Type *pt = item->type;
+        if (pattern->read_only && !item->reference) pt = qualified_type(pt, true);
+        if (pattern->pointer) {
+            if (item->reference) return fail("cannot form pointer to reference");
+            pt = pointer(pt);
+        }
+        bool ref = pattern->reference || item->reference;
+        if (!pt || pt->kind == VOID_TYPE || (!ref && pt->kind == RECORD &&
+            (!pt->size || nontrivial(pt, 0)))) return fail("invalid expanded parameter type");
+        if (++*arity > 1024) return fail("too many parameters");
+        *tail = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
+        if (!*tail) return fail("out of memory");
+        (*tail)->type = ref || pt->kind == FUNCTION_TYPE ? pointer(pt) : pt;
+        if (!(*tail)->type) return false;
+        (*tail)->reference = ref;
+        (*tail)->rvalue = pattern->reference ?
+            pattern->forwarding && (!item->reference || item->rvalue) : item->rvalue;
+        (*tail)->name = item->argument;
+        tail = &(*tail)->next;
+    }
+    return true;
+}
+
+Type *Parser::function_type(Symbol *signature) {
+    Type *t = (Type *)unit->persistent.alloc(sizeof(Type));
+    if (!t) {
         fail("out of memory");
         return nullptr;
     }
-    type->signature = sym;
+    *t = {FUNCTION_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false, signature};
+    return t;
+}
+
+// A type-id has no declarator name. Keep R(Args...) distinct from R(*)(Args...).
+Type *Parser::type_id(bool *reference, bool *rvalue) {
+    Type *result = declaration_type(reference, rvalue);
+    if (!result || !is("(")) return result;
+    if (*reference) {
+        fail("unsupported reference return in function type");
+        return nullptr;
+    }
+    Lexer save = lexer;
+    Token first = tok;
+    next();
+    if (take("*")) {
+        if (!close()) return nullptr;
+        return callback_signature(result);
+    }
+    tok = first;
+    lexer = save;
+    return callback_signature(result, true);
+}
+
+Type *Parser::callback_signature(Type *result, bool bare) {
+    if (!expect("(", "expected callback parameters")) return nullptr;
+    if (result->kind == RECORD || result->kind == FUNCTION_TYPE || result->kind == ARRAY) {
+        fail("unsupported callback return type");
+        return nullptr;
+    }
+    Symbol *sym = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+    if (!sym) {
+        fail("out of memory");
+        return nullptr;
+    }
     sym->type = result;
     Parameter **tail = &sym->params;
     if (!take(")")) {
         do {
-            Type *pt = stars(base_type());
-            if (pt == &void_type && !sym->arity && is(")"))
+            if (take("...")) {
+                sym->variadic = true;
                 break;
-            if (!pt || pt->kind == VOID_TYPE || pt->kind == RECORD || sym->arity >= 1024) {
-                fail("expected scalar callback parameter");
+            }
+            Pattern pattern = {};
+            Token ignored = {};
+            if (!parameter_pattern(&pattern, &ignored)) return nullptr;
+            if (pattern.expansion) {
+                if (!expand_parameters(&pattern, tail, &sym->arity)) return nullptr;
+                if (take(",")) {
+                    if (!expect("...", "expected trailing ellipsis")) return nullptr;
+                    sym->variadic = true;
+                } else sym->variadic = take("...");
+                break;
+            }
+            bool ref = false, rv = false;
+            Type *pt = declaration_type(&ref, &rv);
+            if (pt == &void_type && !sym->arity && is(")")) break;
+            if (!pt || pt->kind == VOID_TYPE || (!ref && pt->kind == RECORD &&
+                (!pt->size || nontrivial(pt, 0))) || sym->arity >= 1024) {
+                fail("invalid callback parameter");
                 return nullptr;
             }
-            if (identifier())
-                next();
+            if (identifier()) next();
             *tail = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
             if (!*tail) {
                 fail("out of memory");
                 return nullptr;
             }
-            (*tail)->type = pt;
+            (*tail)->type = ref || pt->kind == FUNCTION_TYPE ? pointer(pt) : qualified_type(pt, false);
+            if (!(*tail)->type) return nullptr;
+            (*tail)->reference = ref;
+            (*tail)->rvalue = rv;
             ++sym->arity;
             tail = &(*tail)->next;
+            if (take("...")) {
+                sym->variadic = true;
+                break;
+            }
         } while (take(","));
-        if (!close())
-            return nullptr;
+        if (!close()) return nullptr;
     }
     if (!parameter_slots(sym) || !exception_spec(&sym->nonthrowing)) return nullptr;
-    return type;
+    Type *type = function_type(sym);
+    return bare ? type : pointer(type);
 }
 
 Type *Parser::qualified_type(Type *type, bool read_only) {
-    if (!type || type->read_only == read_only) return type;
+    if (!type || type->read_only == read_only || type->kind == FUNCTION_TYPE) return type;
     if (type->kind == INT_TYPE) return read_only ? &const_int_type : &int_type;
     if (type->kind == CHAR_TYPE) return read_only ? &const_char_type : &char_type;
     Type *qualified = (Type *)unit->persistent.alloc(sizeof(Type));
@@ -1931,14 +2052,15 @@ bool Parser::declare_member_alias(Type *owner, bool restricted) {
         if (!expect("=", "expected '=' in member alias")) return false;
     }
     bool ref = false, rv = false;
-    Type *target = declaration_type(&ref, &rv);
+    Type *target = using_name ? type_id(&ref, &rv) : declaration_type(&ref, &rv);
     if (!target) return false;
     if (!using_name) {
         if (!identifier()) return fail("expected typedef name");
         name = tok;
         next();
+        if (!ref && is("(")) target = callback_signature(target, true);
     }
-    if (!semi()) return false;
+    if (!target || !semi()) return false;
     if (same(*owner->name, name) || lookup(name, owner) || member_alias(owner, name))
         return fail("conflicting nested type");
     for (Field *f = owner->fields; f; f = f->next)
@@ -2713,8 +2835,7 @@ Node *Parser::static_member(Symbol *sym, Node *object) {
         if (!target) return nullptr;
         target->symbol = sym;
         result = node(ADDR, target);
-        if (!result || !(result->type = pointer(&void_type))) return nullptr;
-        result->type->signature = sym;
+        if (!result || !(result->type = pointer(function_type(sym)))) return nullptr;
     }
     if (!object || !result) return result;
     // Evaluate the object expression once, before the explicit arguments.
@@ -3746,7 +3867,7 @@ Node *Parser::unary() {
         if (value) {
             value->type = &bool_type;
             value->value = !ref && (record_test ? type->kind == RECORD :
-                                    type->kind != VOID_TYPE && !nontrivial(type, 0));
+                                    type->kind != VOID_TYPE && type->kind != FUNCTION_TYPE && !nontrivial(type, 0));
         }
         return value;
     }
@@ -4032,9 +4153,7 @@ Node *Parser::unary() {
                     return nullptr;
                 target->symbol = sym;
                 n = node(ADDR, target);
-                if (!n || !(n->type = pointer(&void_type)))
-                    return nullptr;
-                n->type->signature = sym;
+                if (!n || !(n->type = pointer(function_type(sym)))) return nullptr;
             }
         } else if (implicit) {
             Symbol *found = member_symbol(owner, name);
@@ -5407,10 +5526,11 @@ bool Parser::top_level() {
             t = callback(t, &name);
             return t && type_alias(name, t) && semi();
         }
-        if (!identifier() || (!fn.symbol && !qualify()) || !type_alias(tok, t, ref, rv))
-            return fail("invalid typedef");
+        if (!identifier() || (!fn.symbol && !qualify())) return fail("invalid typedef");
+        Token name = tok;
         next();
-        return semi();
+        if (!ref && is("(")) t = callback_signature(t, true);
+        return t && type_alias(name, t, ref, rv) && semi();
     }
     if (take("using")) {
         if (!identifier())
@@ -5433,7 +5553,7 @@ bool Parser::top_level() {
         if (!expect("=", "expected '=' after alias"))
             return false;
         bool ref = false, rv = false;
-        Type *type = declaration_type(&ref, &rv);
+        Type *type = type_id(&ref, &rv);
         return type_alias(name, type, ref, rv) && semi();
     }
     bool internal = false, required = false, external = false, shared = false, c_linkage = false;
@@ -5598,61 +5718,21 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     bool saw_default = false, variadic = false;
     Token method_pack = {};
     if (take("(")) {
-        if (type->kind == ARRAY)
-            return fail("invalid array return type");
+        if (type->kind == ARRAY || type->kind == FUNCTION_TYPE)
+            return fail("invalid function result type");
         arity = 0;
         if (!take(")")) {
             {
                 do {
-                    // Class members may give the same type pack different argument names.
                     Pattern pattern = {};
-                    if (instantiating && pack_type.length && !instantiating->value_parameter &&
-                        !instantiating->extent) {
-                        Lexer saved = lexer;
-                        Token first = tok;
-                        pattern.read_only = take("const");
-                        if (same(tok, pack_type)) {
-                            next();
-                            if (!pattern.read_only) pattern.read_only = take("const");
-                            pattern.pointer = take("*");
-                            pattern.forwarding = take("&&");
-                            pattern.reference = pattern.forwarding || take("&");
-                            if (!expect("...", "unexpanded type parameter pack")) return false;
-                            if (identifier()) {
-                                if (same(tok, pack_type)) return fail("parameter shadows template pack");
-                                method_pack = tok;
-                                next();
-                            }
-                            if (!is(")")) return fail("expected trailing function parameter pack");
-                            pattern.expansion = true;
-                        } else {
-                            lexer = saved;
-                            tok = first;
-                        }
-                    }
+                    if (!parameter_pattern(&pattern, &method_pack)) return false;
                     if (pattern.expansion) {
                         if (saw_default && pack) return fail("missing trailing default argument");
-                        for (PackItem *item = pack; item; item = item->next) {
-                            Type *pt = item->type;
-                            if (pattern.read_only && !item->reference) pt = qualified_type(pt, true);
-                            if (pattern.pointer) {
-                                if (item->reference) return fail("cannot form pointer to reference");
-                                pt = pointer(pt);
-                            }
-                            bool ref = pattern.reference || item->reference;
-                            if (!pt || pt->kind == VOID_TYPE || (!ref && pt->kind == RECORD &&
-                                (!pt->size || nontrivial(pt, 0)))) return fail("invalid expanded parameter type");
-                            if (++arity > 1024) return fail("too many parameters");
-                            *tail = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
-                            if (!*tail) return fail("out of memory");
-                            (*tail)->type = ref ? pointer(pt) : pt;
-                            if (!(*tail)->type) return false;
-                            (*tail)->reference = ref;
-                            (*tail)->rvalue = pattern.reference ?
-                                pattern.forwarding && (!item->reference || item->rvalue) : item->rvalue;
-                            (*tail)->name = item->argument;
-                            tail = &(*tail)->next;
-                        }
+                        if (!expand_parameters(&pattern, tail, &arity)) return false;
+                        if (take(",")) {
+                            if (!expect("...", "expected trailing function parameter pack")) return false;
+                            variadic = true;
+                        } else variadic = take("...");
                         break;
                     }
                     if (take("...")) {
@@ -5670,7 +5750,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                     if (grouped) {
                         reference = take("&");
                         if (!reference && !take("*")) return fail("expected grouped parameter");
-                    } else if (reference) pt = pointer(pt);
+                    } else if (reference || (pt && pt->kind == FUNCTION_TYPE)) pt = pointer(pt);
                     if (!pt || (pt->kind == RECORD && (!pt->size || nontrivial(pt, 0))))
                         return fail("expected scalar or trivial record parameter");
                     if (++arity > 1024)

@@ -848,6 +848,32 @@ for code in 'int h(int); void f(){double (*p)(double)=h;}' \
 done
 echo 'Floating literals, constexpr, arithmetic, unordered comparisons and mixed SysV ABI OK'
 
+cp "$root"/tests/cxx17/function-types* .
+for file in function-types-main function-types-lib; do
+    "$tcpp" -I "$root/libcxx/include" -std=c++17 -c "$file.cpp" -o "$file.o"
+    g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "gcc-$file.o"
+    clang++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "clang-$file.o"
+done
+for app in function-types-main.o gcc-function-types-main.o clang-function-types-main.o; do
+    for lib in function-types-lib.o gcc-function-types-lib.o clang-function-types-lib.o; do
+        echo "Checking function type ABI $app $lib"
+        g++ "$app" "$lib" -o callback-app
+        timeout 5 ./callback-app
+    done
+done
+"$tcpp" function-types-main.o function-types-lib.o -o callback-app
+timeout 5 ./callback-app
+for code in 'using F=int(void,int);' 'using F=int(int,void);' \
+    'using F=int(); using G=F(int);' 'using F=int(int); F a[2];' \
+    'using F=int(int) noexcept; int g(int); void f(){ F *p=g; }' \
+    'using F=int(int &); int g(int); void f(){ F *p=g; }' \
+    'using F=int(int,...); int g(int); void f(){ F *p=g; }' \
+    'template<class... T>struct S{ typedef int F(T...); }; S<void,int> x;'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Function types, variadic signatures, noexcept, reference callbacks and mixed linking OK'
+
 cp "$root"/tests/cxx17/inheritance* .
 for file in inheritance-main inheritance-lib; do
     "$tcpp" -std=c++17 -c "$file.cpp" -o "$file.o"
