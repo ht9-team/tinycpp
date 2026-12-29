@@ -18,7 +18,9 @@ struct Field {
     Type *type;
     int offset;
     Field *next;
-    bool restricted, reference;
+    bool restricted, reference, mutable_field, has_default;
+    int64_t initial;
+    Field *referent;
 };
 
 struct Parameter {
@@ -59,6 +61,13 @@ struct Relocation {
     Relocation *next;
 };
 
+struct DataRelocation {
+    size_t offset;
+    Symbol *symbol;
+    int addend;
+    DataRelocation *next;
+};
+
 struct Unit {
     Arena persistent;
     Symbol *symbols;
@@ -68,6 +77,7 @@ struct Unit {
     Closure *closures;
     unsigned closure_count;
     Relocation *relocs;
+    DataRelocation *data_relocs;
     ObjectImage text, data, rodata;
 };
 

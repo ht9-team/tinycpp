@@ -7,7 +7,7 @@ static void put(unsigned char *p, uint64_t value, unsigned width) {
         p[i] = (unsigned char)(value >> (8 * i));
 }
 
-enum SectionIndex { ZERO, TEXT, SYMTAB, STRTAB, GNU_STACK, DATA, RELA_TEXT, RODATA, SECTION_COUNT };
+enum SectionIndex { ZERO, TEXT, SYMTAB, STRTAB, GNU_STACK, DATA, RELA_TEXT, RODATA, RELA_DATA, SECTION_COUNT };
 enum { EH_SIZE = 64, SH_SIZE = 64, SYM_SIZE = 24 };
 
 static void section(unsigned char *p, unsigned name, unsigned type,
@@ -25,7 +25,7 @@ static size_t align8(size_t pos) {
 }
 
 // Section and symbol names share one string table.
-static const char names[] = "\0.text\0.symtab\0.strtab\0.note.GNU-stack\0.data\0.rela.text\0.rodata";
+static const char names[] = "\0.text\0.symtab\0.strtab\0.note.GNU-stack\0.data\0.rela.text\0.rodata\0.rela.data";
 
 bool write_elf64(ObjectImage *out, Unit *unit) {
     // Resolve base constructor/destructor aliases only after code placement.
@@ -58,7 +58,11 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
     const size_t data = align8(text + unit->text.size);
     const size_t rodata = data + unit->data.size;
     const size_t rela = align8(rodata + unit->rodata.size);
-    const size_t sym = rela + relsize;
+    const size_t data_rela = rela + relsize;
+    size_t data_relsize = 0;
+    for (DataRelocation *r = unit->data_relocs; r; r = r->next)
+        data_relsize += 24;
+    const size_t sym = data_rela + data_relsize;
     const size_t str = sym + count * SYM_SIZE;
     const size_t sh = align8(str + strings);
     const size_t total = sh + SECTION_COUNT * SH_SIZE;
@@ -108,6 +112,13 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
         pos += 24;
     }
 
+    for (DataRelocation *r = unit->data_relocs; r; r = r->next) {
+        put(h + pos, r->offset, 8);
+        put(h + pos + 8, ((uint64_t)r->symbol->index << 32) | 1, 8); // R_X86_64_64
+        put(h + pos + 16, r->addend, 8);
+        pos += 24;
+    }
+
     unsigned char *table = h + sh;
     section(table + TEXT * SH_SIZE, 1, 1, 6, text, unit->text.size, 16);
     unsigned char *symbols = table + SYMTAB * SH_SIZE;
@@ -123,6 +134,11 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
     section(rel, 45, 4, 0, rela, relsize, 8);
     put(rel + 40, SYMTAB, 4);
     put(rel + 44, TEXT, 4);
+    put(rel + 56, 24, 8);
+    rel = table + RELA_DATA * SH_SIZE;
+    section(rel, 64, 4, 0, data_rela, data_relsize, 8);
+    put(rel + 40, SYMTAB, 4);
+    put(rel + 44, DATA, 4);
     put(rel + 56, 24, 8);
     return true;
 }

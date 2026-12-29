@@ -519,3 +519,9 @@ tests/cxx17/base-packs.cpp 对照 G++、Clang++ 检验固定基类、嵌套模�
 type_id 区分别名和模板实参中的函数类型、函数指针和普通对象。FUNCTION_TYPE 没有对象大小，其签名保存返回类型、参数链、引用种类、异常说明和可变参数标记。函数形参中的函数类型调整为指针。声明与函数别名共用 parameter_pattern 和 expand_parameters，能区分 T... 的包展开与另一个省略号表示的 C 风格可变参数。函数签名比较与模板键均忽略按值参数的顶层 const，保留引用指向类型的 const。
 
 Itanium 名字编码递归写入返回类型、形参和 noexcept，并为函数类型及指针分别记录替换项。tests/cxx17/function-types-main.cpp 与 function-types-lib.cpp 交叉链接，检查重载、相同回调类型的重复使用、引用写回、浮点参数和省略号。GCC variadic14.C 至 variadic17.C 直接检查 typedef、具名和匿名包以及省略号组合。暂不支持函数类型别名中的引用返回、按值返回类、成员指针及所有嵌套声明符。
+
+### 默认成员初值与对象内引用
+
+Field 保存转换到目标类型后的标量常量或先前字段的标识。构造函数按声明序号合并显式初始化器与默认值，聚合只补齐未提供的尾部字段，数组逐元素处理。每次初始化重新计算引用目标。普通复制保留原来的引用。mutable 字段允许通过 const 对象写入，结构化绑定保留这个例外。常量求值器拒绝直接读取 mutable 字段。
+
+全局引用成员的最终地址交给链接器确定。DataRelocation 记录数据段位置、宿主对象符号及目标成员在对象内的偏移，ELF 写入 .rela.data 的 R_X86_64_64。tests/cxx17/member-defaults.cpp 检查自研与宿主链接器、嵌套对象和数组的地址。tests/libcxx/lifetime.cpp 另测 new[]，GCC decomp11.C 检查不同限定符下解构后的类型。当前限制为常量标量及同类先前字段引用，单个数组最多展开 1024 个需补默认值的元素。

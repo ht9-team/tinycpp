@@ -576,6 +576,31 @@ for code in 'struct A{int x;}; struct B{int x;}; A f(){return B{1};}' \
 done
 echo 'Aggregate return ABI, cleanups, direct decomposition and temporary ranges OK'
 
+cp "$root/tests/cxx17/member-defaults.cpp" .
+"$tcpp" -I "$root/libcxx/include" -std=c++17 -c member-defaults.cpp -o defaults.o
+readelf -rW defaults.o | grep -F ".rela.data"
+readelf -rW defaults.o | grep -E 'R_X86_64_64 .*table \+ '
+"$tcpp" defaults.o -o defaults
+timeout 5 ./defaults
+for compiler in g++ clang++; do
+    "$compiler" defaults.o -o linked
+    timeout 5 ./linked
+    "$compiler" -pedantic-errors -std=c++17 member-defaults.cpp -o reference
+    timeout 5 ./reference
+done
+for code in 'struct A{mutable const int n=2;};' 'struct A{mutable int &n;};' \
+    'struct A{mutable static int n;};' 'struct A{mutable int f();};' \
+    'struct A{int x{1.5};};' 'struct A{unsigned char n{256};};' \
+    'struct A{int n{1,2};};' 'struct A{int &r=4;};' \
+    'struct A{const int n=3; int &r=n;};' \
+    'struct A{int n=3;int &r=n;};void f(A &x,A &y){x=y;}' \
+    'struct A{int x=3;mutable int y=0;};void f(const A&a){a.x=2;}' \
+    'struct A{mutable int n=3;};constexpr A a{}; static_assert(a.n==3);'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Default member initialization, mutable fields and static reference relocation OK'
+
 cp "$root/tests/cxx17/reference-fields.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 reference-fields.cpp -o references
