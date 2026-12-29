@@ -153,9 +153,10 @@ required = {"decomp1.C", "decomp11.C", "decomp7.C", "cplusplus.C", "cplusplus_1z
             "constexpr-if29.C", "constexpr-if6.C", "constexpr-if7.C", "init-statement1.C",
             "fallthrough1.C", "fallthrough2.C", "init-statement5.C", "constexpr-if18.C",
             "init-statement3.C", "init-statement7.C"}
-runtime_cases = ["constexpr-if1.C", "constexpr-if37.C", "init-statement3.C", "init-statement7.C", "decomp1.C", "decomp5.C", "decomp7.C", "decomp8.C", "decomp19.C", "decomp47.C", "decomp48.C", "decomp49.C", "decomp56.C"] + [
+runtime_cases = ["constexpr-if1.C", "constexpr-if22.C", "constexpr-if37.C", "init-statement3.C", "init-statement7.C", "decomp1.C", "decomp5.C", "decomp7.C", "decomp8.C", "decomp19.C", "decomp47.C", "decomp48.C", "decomp49.C", "decomp56.C"] + [
     f"eval-order{i}.C" for i in range(4, 9)]
 required.update(runtime_cases)
+required.add("constexpr-if33.C")
 limited = {f"constexpr-if{i}.C" for i in (4, 5, 8, 9)}
 for row in rows:
     name = row["name"]
@@ -178,12 +179,17 @@ checkout = sources / "cpp1z"
 # translation unit observes the write through three nested closures.
 driver = checkout / "invoke-constant.cpp"
 driver.write_text("int foo(); int main() { return foo() != 1; }\n")
-for name in runtime_cases + ["fold1.C", "constexpr-if25.C"]:
+# Instantiate the function template even though the upstream compile-only
+# test never calls it. Keep the original source intact.
+instantiate = checkout / "instantiate-unnamed.cpp"
+instantiate.write_text('#include "constexpr-if33.C"\nint main() { d<int>(); }\n')
+for name in runtime_cases + ["fold1.C", "constexpr-if25.C", "constexpr-if33.C"]:
     extra = [driver] if name == "constexpr-if25.C" else []
+    source = instantiate if name == "constexpr-if33.C" else checkout / name
     print("GCC cpp1z runtime checking", name, flush=True)
     for i, compiler in enumerate(compilers):
         program = checkout / f"selection-{i}"
-        subprocess.run([compiler, *compiler_flags(i, name), checkout / name, *extra, "-o", program],
+        subprocess.run([compiler, *compiler_flags(i, name), source, *extra, "-o", program],
                        timeout=10, check=True)
         subprocess.run([program], timeout=5, check=True)
     print("GCC cpp1z runtime OK", name)

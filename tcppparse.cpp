@@ -492,6 +492,7 @@ struct Parser {
     Node *expr(int minimum = 1);
     Node *unary();
     Node *pointer_cast(bool change_const);
+    bool dependent_receiver(Node *n);
     Node *postfix(Node *n);
     Node *storage(bool create);
     Node *runtime_call(const char *name, Node *a, Node *b = nullptr);
@@ -2199,7 +2200,7 @@ bool Parser::qualified_expression() {
 // Disambiguate a simple type followed by a functional cast from a
 // declaration. Leave grouped pointer and reference declarators intact.
 bool Parser::type_expression() {
-    if (is("decltype") || is("auto") || is("const") || is("constexpr")) return false;
+    if (is("decltype") || is("auto") || is("const") || is("constexpr") || is("struct") || is("class")) return false;
     Lexer look = lexer;
     Token marker;
     if (!next_token(&look, &marker, &state->error)) return false;
@@ -2938,10 +2939,11 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
             }
         }
     }
-    if (tag && !local_tag && !qualify()) return nullptr;
+    bool unnamed = tag && (is("{") || is(":"));
+    if (tag && !local_tag && !unnamed && !qualify()) return nullptr;
     Type *t = record(tok);
     if (local_tag && !t && alias(tok) && alias(tok)->kind == RECORD) t = alias(tok);
-    if (tag && identifier() && !t) {
+    if (tag && (unnamed || identifier()) && !t) {
         t = (Type *)unit->persistent.alloc(sizeof(Type));
         if (!t) {
             fail("out of memory");
@@ -2954,7 +2956,14 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
         }
         *name = tok;
         *t = {RECORD, 0, 1, nullptr, name, nullptr, unit->records, false, nullptr, nullptr};
-        if (local_tag) {
+        if (unnamed) {
+            // Unnamed classes have identity but introduce no tag for lookup.
+            char digits[16];
+            integer_key(++unit->unnamed_count, digits);
+            Token prefix = {TK_WORD, tok.at, "$anon", 5};
+            Token serial = {TK_WORD, tok.at, digits, 16};
+            if (!combine(name, prefix, serial)) return nullptr;
+        } else if (local_tag) {
             // The block restores aliases on exit. Keep local tags out of
             // the translation-unit record table and template cache.
             if (!type_alias(tok, t)) return nullptr;
@@ -2966,7 +2975,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
         fail("expected type");
         return nullptr;
     }
-    next();
+    if (!unnamed) next();
     if (tag && (is("{") || is(":"))) {
         if (t->size || t->fields || ++depth > 64) {
             fail("repeated or nested record definition");
@@ -3198,6 +3207,10 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
                 q->view->read_only = true;
             }
         }
+    }
+    if (unnamed && is(";")) {
+        fail("unnamed class requires a declarator");
+        return nullptr;
     }
     return t;
 }
@@ -5041,6 +5054,24 @@ Node *Parser::unary() {
     return postfix(n);
 }
 
+// Match the original template pattern by parameter slot, not by spelling.
+// A nested local hiding a parameter is not a dependent receiver.
+bool Parser::dependent_receiver(Node *n) {
+    if (!discarded || !instantiating || !instantiating->function || !fn.symbol ||
+        !same(fn.symbol->name, instance_name)) return false;
+    if (n->deferred_member) return true;
+    if (n->kind == DEREF && n->declared_reference) n = n->left;
+    if (n->kind != VAR || n->symbol) return false;
+    Parameter *param = fn.symbol->params;
+    if (fn.symbol->owner && !fn.symbol->is_static) param = param->next;
+    Pattern *pattern = instantiating->parameters;
+    for (; param && pattern; param = param->next) {
+        if (param->local_slot == n->value) return pattern->dependent || pattern->nested_pack;
+        if (!pattern->expansion) pattern = pattern->next;
+    }
+    return false;
+}
+
 Node *Parser::postfix(Node *n) {
     if (!n) return nullptr;
     while (is("[") || is(".") || is("->") || is("(")) {
@@ -5073,6 +5104,17 @@ Node *Parser::postfix(Node *n) {
         } else {
             bool arrow = is("->");
             next();
+            if (dependent_receiver(n) && identifier()) {
+                // Parse arguments for syntax and nondependent name lookup.
+                // No concrete member or call target is needed in this arm.
+                next();
+                Node *args = nullptr;
+                if (take("(") && !arguments(&args, ")")) return nullptr;
+                n = node(NUM);
+                if (!n) return nullptr;
+                n->deferred_member = true;
+                continue;
+            }
             if (arrow) {
                 if (!pointer_like(n->type))
                     return bad("expected pointer to record");
@@ -6144,6 +6186,11 @@ Node *Parser::statement() {
         }
         Node *value = !fn.symbol->infer_return && fn.symbol->type->kind == RECORD && is("{") ?
                       temporary_record(fn.symbol->type) : expr(0);
+        if (value && value->deferred_member && discarded) {
+            if (!semi()) return nullptr;
+            --depth;
+            return node(BLOCK);
+        }
         if (value && fn.symbol->infer_return) {
             bool ref = false, rv = false;
             Type *result = fn.symbol->exact_return ? expression_type(value, &ref, &rv) :

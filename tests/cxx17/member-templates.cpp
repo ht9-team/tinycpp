@@ -26,6 +26,27 @@ class Secret {
 public:
     int answer() const { return hidden<42>(); }
 };
+struct {
+    int n;
+    template<int K> static constexpr int adjust() { return K + 2; }
+} first{40}, second{2};
+typedef struct { int value; } Number;
+struct Copy {
+    int n;
+    Copy clone() const { return Copy{n + 1}; }
+};
+template<class T> T clone_or_copy(const T &p) {
+    if constexpr (sizeof(T) == 8) return p;
+    else return p.clone();
+}
+template<class T> int via_pointer(T *p) {
+    if constexpr (sizeof(T) == 8) return *p;
+    else return p->n;
+}
+template<class T> auto read_value(T x) {
+    if constexpr (sizeof(T) == 8) return x;
+    else return x.value;
+}
 Box<int> global{40};
 int visits;
 Box<int> &access_box() { ++visits; return global; }
@@ -51,6 +72,20 @@ int main() {
     Mode m;
     const Mode c{};
     if (m.get(0) != 1 || c.get(0) != 2 || Mode{}.get(0) != 3) return 7;
+    struct { int x, y; } local{20, 22};
+    auto [x, y] = local;
+    if (x + y != 42 || first.adjust<40>() != 42) return 8;
+    auto copy(first);
+    using C = decltype(copy);
+    if constexpr (C::adjust<0>() != 2) return 9;
+    second = first;
+    if (second.n != 40 || copy.n != 40) return 10;
+    Copy v{41};
+    long plain = 42;
+    Copy w = clone_or_copy(v);
+    if (w.n != 42 || clone_or_copy(plain) != 42) return 11;
+    if (via_pointer(&plain) != 42 || via_pointer(&w) != 42) return 12;
+    if (read_value(Number{42}) != 42 || read_value(plain) != 42) return 13;
     Secret s;
     return s.answer() != 42;
 }

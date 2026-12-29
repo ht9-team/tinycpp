@@ -78,7 +78,7 @@ struct Unit {
     Generic *member_templates;
     ClassArguments *class_arguments;
     Closure *closures;
-    unsigned closure_count;
+    unsigned closure_count, unnamed_count;
     Relocation *relocs;
     DataRelocation *data_relocs;
     ObjectImage text, data, rodata;

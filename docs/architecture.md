@@ -589,3 +589,11 @@ tests/cxx17/data-members-main.cpp 和 data-members-lib.cpp 由三个编译器各
 非类型模板参数支持 `template<int Point::*M = nullptr>`、`template<class C, int C::*M>`、`template<class T, T M>` 和自动推导包。依赖类名在实例化时绑定。特化键包含所属类、字段类型和偏移，首字段偏移 0 与空值 −1 分开编码。普通指针转换不会把首字段当作空地址。
 
 常量解释器对 `fixed.*M` 先计算偏移，再匹配接收对象已声明的字段并沿用常量对象的字段读取路径。拒绝空值、可变字段和非常量接收对象。普通 const 成员指针不具备 constexpr 资格。类型特征区分成员指针、引用和指向成员指针的普通指针，空值的非零存储表示不改变平凡性。tests/external/traits.py 用四种编译器配置各验证 532 种类型和 4076 条断言。
+
+### 无名类和舍弃分支的成员访问
+
+无名 struct 和 class 使用翻译单元内的独立类型编号，不向标签表添加可见名字。同一声明中的多个对象共用类型，独立声明即使字段相同也不能互相赋值。局部无名类沿用局部类的数据字段限制。无名类型的跨翻译单元名字编码尚未实现。
+
+函数模板实例化中，dependent_receiver 按原始形参模式与当前函数的栈槽识别直接依赖的接收者，跳过隐式 this，并防止局部同名变量被当作形参。仅在 if constexpr 的舍弃分支中延迟普通成员查找。实参仍经 arguments 解析，未声明的普通名字仍报错。已选择分支执行完整查找和返回类型检查。暂未覆盖一般嵌套依赖表达式与 template 消歧形式。
+
+tests/cxx17/member-templates.cpp 验证按值、引用、指针接收者和同名遮蔽。GCC constexpr-if22.C 使用原有 main，constexpr-if33.C 另由驱动包含原文并实例化 d<int>()，四种编译器配置均须运行成功。

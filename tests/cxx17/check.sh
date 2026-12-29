@@ -456,6 +456,11 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./member-templates
 done
 for code in \
+    'struct {int x;} a; struct {int x;} b; void f(){a=b;}' \
+    'template<class T> void f(T x){if constexpr(true) x.missing();} void g(){f(1);}' \
+    'template<class T> void f(T x){if constexpr(false) x.missing(undeclared);} void g(){f(1);}' \
+    'template<class T> void f(T x){if constexpr(false){int x=0; x.bad();}} void g(){f(1);}' \
+    'template<class T> void f(int x){if constexpr(false) x.bad();} void g(){f<int>(1);}' \
     'class A{template<class T> void f(T){} }; void g(){A a; a.f(1);}' \
     'struct A{template<int> void f(){} }; void g(){const A a{}; a.f<2>();}' \
     'struct A{template<int> void f() && {} }; void g(){A a; a.f<2>();}' \
@@ -469,7 +474,7 @@ do
     echo "$code" >bad.cpp
     reject_source "$code"
 done
-echo 'Member templates, static calls, cv/ref receivers, access control and packs OK'
+echo 'Member templates, unnamed classes, discarded dependent members, cv/ref receivers and packs OK'
 
 cp "$root/tests/cxx17/template-forward.cpp" .
 for compiler in "$tcpp" g++ clang++; do
