@@ -429,6 +429,26 @@ for code in 'decltype(missing) x;' 'using R = int&; R *p;' \
 done
 echo 'Decltype, parenthesized names, declaration aliases and trailing results OK'
 
+cp "$root/tests/cxx17/template-addresses.cpp" .
+"$tcpp" -std=c++17 -I "$root/libcxx/include" template-addresses.cpp -o template-addresses
+timeout 5 ./template-addresses
+for compiler in g++ clang++; do
+    "$compiler" -std=c++17 -pedantic-errors template-addresses.cpp -o template-addresses
+    timeout 5 ./template-addresses
+done
+for code in \
+    'template<int *P> struct X {}; void f(){ int n; X<&n> x; }' \
+    'struct A { int n; }; A a; template<int *P> struct X {}; X<&a.n> x;' \
+    'template<const char *P> struct X {}; X<"bad"> x;' \
+    'template<int (*F)(int)> struct X {}; int f(); X<f> x;' \
+    'template<int *P> struct X {}; X<0> x;' \
+    'const int n = 1; template<int *P> struct X {}; X<&n> x;'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Template addresses, pointer packs, function identity and invalid arguments OK'
+
 cp "$root/tests/cxx17/template-defaults.cpp" .
 "$tcpp" -std=c++17 -I "$root/libcxx/include" template-defaults.cpp -o template-defaults
 timeout 5 ./template-defaults

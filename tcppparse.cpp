@@ -50,6 +50,7 @@ struct Enumerator {
     int64_t value;
     Enumerator *next;
     Type *type;
+    Symbol *address;
 };
 
 struct ConstantCell {
@@ -149,6 +150,7 @@ struct PackItem {
     Type *type;
     bool reference, rvalue;
     int64_t value;
+    Symbol *address;
     Token type_name, argument;
     PackItem *next;
 };
@@ -175,7 +177,7 @@ struct Generic {
     Token pack, pack_argument;
     bool first_pack;
     bool extent, function, value_parameter, automatic_value, forward;
-    bool variable, dependent_value, alias_template;
+    bool variable, dependent_value, dependent_pointer, alias_template;
     Type *value_type;
     TemplateDefault *first_default, *second_default;
     Generic *equal_types, *nonempty;
@@ -245,8 +247,10 @@ struct Parser {
     Generic *generic(Token name, bool function = false);
     bool generic_definition();
     bool save_default(TemplateDefault **out, Generic *g);
+    bool value_parameter_type(Generic *g, Token *name);
+    bool value_key(Token *key, int64_t value, Symbol *address);
     Type *default_argument(TemplateDefault *source, Type *first, bool first_ref, bool first_rv,
-                           bool *ref, bool *rv, int64_t *value = nullptr);
+                           bool *ref, bool *rv, int64_t *value = nullptr, Symbol **address = nullptr);
     bool function_template(Generic *g);
     bool nested_pattern(Generic *g, Pattern *p);
     bool template_condition(Generic *g, Lexer start);
@@ -259,7 +263,7 @@ struct Parser {
     bool bind_pack(Generic *g, PackItem *items, int count);
     Node *fold(bool *found);
     Node *apply_operator(const Operator *op, Node *lhs, Node *rhs);
-    Type *template_value(Generic *g, Type *first, bool reference, int64_t *value);
+    Type *template_value(Generic *g, Type *first, bool reference, int64_t *value, Symbol **address);
     bool capture(Closure *closure, Token name, bool reference, bool automatic);
     Node *lambda();
     Symbol *lambda_method(Closure *closure, Node *raw);
@@ -747,7 +751,7 @@ bool Parser::save_default(TemplateDefault **out, Generic *g) {
 }
 
 Type *Parser::default_argument(TemplateDefault *source, Type *first, bool first_ref, bool first_rv,
-                               bool *ref, bool *rv, int64_t *value) {
+                               bool *ref, bool *rv, int64_t *value, Symbol **address) {
     if (!source || template_depth >= 16) {
         fail("missing template argument or excessive nesting");
         return nullptr;
@@ -765,12 +769,24 @@ Type *Parser::default_argument(TemplateDefault *source, Type *first, bool first_
     if (first && !child.type_alias(g->parameter, first, first_ref, first_rv)) return nullptr;
     child.lexer = source->cursor;
     child.next();
-    Type *result = value ? child.template_value(g, first, first_ref, value) : child.type_id(ref, rv);
+    Type *result = value ? child.template_value(g, first, first_ref, value, address) : child.type_id(ref, rv);
     if (!result || child.tok.text != source->end) {
         fail("invalid template default");
         return nullptr;
     }
     return result;
+}
+
+bool Parser::value_parameter_type(Generic *g, Token *name) {
+    g->automatic_value = take("auto");
+    if (g->automatic_value) return true;
+    Type *type = stars(base_type());
+    if (!type) return false;
+    if (take("(")) type = callback(type, name);
+    if (!type || (type->kind >= FLOAT_TYPE && type->kind != POINTER))
+        return fail("expected integral or pointer template parameter");
+    g->value_type = qualified_type(type, false);
+    return g->value_type != nullptr;
 }
 
 bool Parser::generic_definition() {
@@ -792,45 +808,41 @@ bool Parser::generic_definition() {
         g->name_end = lexer.offset;
         return instantiate(primary, g) != nullptr;
     }
+    Token param = {};
     if (!take("class") && !take("typename")) {
         g->value_parameter = true;
-        g->automatic_value = take("auto");
-        if (!g->automatic_value) {
-            g->value_type = base_type();
-            if (!g->value_type || g->value_type->kind >= FLOAT_TYPE)
-                return fail("expected integral template parameter");
-        }
+        if (!value_parameter_type(g, &param)) return false;
     }
-    g->first_pack = take("...");
-    Token param = tok;
-    if (identifier()) next();
-    else if (is(">") || is(",") || is("=")) param = {TK_WORD, tok.at, "$first", 6};
-    else return fail("expected template parameter name");
+    if (!param.length) {
+        g->first_pack = take("...");
+        param = tok;
+        if (identifier()) next();
+        else if (is(">") || is(",") || is("=")) param = {TK_WORD, tok.at, "$first", 6};
+        else return fail("expected template parameter name");
+    }
     if (g->first_pack) g->pack = param;
     if (!save_default(&g->first_default, g)) return false;
     if (take(",")) {
         if (g->first_pack) return fail("expected trailing template parameter pack");
         if (g->value_parameter) return fail("expected a single integral parameter");
         g->dependent_value = same(tok, param);
-        if (g->dependent_value) next();
-        g->extent = g->dependent_value || (!take("class") && !take("typename"));
-        if (g->extent && !g->dependent_value) {
-            g->automatic_value = take("auto");
-            if (!g->automatic_value) {
-                g->value_type = base_type();
-                if (!g->value_type || g->value_type->kind >= FLOAT_TYPE)
-                    return fail("expected integral non-type template parameter");
-                g->value_type = qualified_type(g->value_type, false);
-                if (!g->value_type) return false;
-            }
-        }
-        bool variadic = take("...");
-        if (identifier() && !same(tok, param)) {
-            g->second = tok;
+        if (g->dependent_value) {
             next();
-        } else if (is(">") || is("=")) {
-            g->second = {TK_WORD, tok.at, "$second", 7};
-        } else return fail("invalid second template parameter");
+            g->dependent_pointer = take("*");
+        }
+        g->extent = g->dependent_value || (!take("class") && !take("typename"));
+        if (g->extent && !g->dependent_value && !value_parameter_type(g, &g->second)) return false;
+        bool variadic = false;
+        if (!g->second.length) {
+            variadic = take("...");
+            if (identifier()) {
+                g->second = tok;
+                next();
+            } else if (is(">") || is("=")) {
+                g->second = {TK_WORD, tok.at, "$second", 7};
+            } else return fail("invalid second template parameter");
+        }
+        if (same(g->second, param)) return fail("repeated template parameter");
         if (variadic) {
             g->pack = g->second;
             g->second = {};
@@ -910,7 +922,10 @@ bool Parser::generic_definition() {
     } else {
         if (prior) {
             if (!prior->forward || prior->value_parameter != g->value_parameter ||
-                prior->automatic_value != g->automatic_value || prior->value_type != g->value_type ||
+                prior->automatic_value != g->automatic_value ||
+                prior->dependent_pointer != g->dependent_pointer ||
+                (!prior->value_type != !g->value_type) ||
+                (g->value_type && !same_type(prior->value_type, g->value_type)) ||
                 prior->extent != g->extent || prior->dependent_value != g->dependent_value ||
                 prior->first_pack != g->first_pack || !prior->pack.length != !g->pack.length ||
                 !prior->second.length != !g->second.length)
@@ -1211,14 +1226,51 @@ static void integer_key(int64_t value, char *digits) {
         digits[j] = "0123456789abcdef"[((uint64_t)value >> (j * 4)) & 15];
 }
 
-Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *value) {
+// Keep symbolic addresses out of the integer evaluator. No host address
+// enters a specialization key or a target instruction.
+static bool static_address(Node *arg, Symbol **address) {
+    if (arg->kind == NUM && !arg->value && !floating(arg->type)) {
+        *address = nullptr;
+        return true;
+    }
+    Node *object = arg->kind == ADDR ? arg->left : arg->type->kind == ARRAY ? arg : nullptr;
+    if (!object || object->kind != VAR || !object->symbol || !object->symbol->link_name || object->symbol->literal) return false;
+    *address = object->symbol;
+    return true;
+}
+
+bool Parser::value_key(Token *key, int64_t value, Symbol *address) {
+    char digits[16];
+    integer_key(address ? strlen(address->link_name) : value, digits);
+    Token part = {TK_WORD, tok.at, digits, 16};
+    if (!combine(key, *key, part)) return false;
+    if (!address) return true;
+    Token symbol = {TK_WORD, tok.at, address->link_name, strlen(address->link_name)};
+    return combine(key, *key, symbol);
+}
+
+Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *value, Symbol **address) {
     Node *arg = expr(11);
-    if (!arg || arg->type->kind >= FLOAT_TYPE || !evaluate(arg, value)) {
+    if (!arg) return nullptr;
+    Type *type = g->dependent_value ? first :
+                 g->automatic_value ? qualified_type(arg->type, false) : g->value_type;
+    if (g->dependent_pointer) type = pointer(first);
+    if (g->automatic_value && type && type->kind == ARRAY) type = pointer(type->base);
+    if (type && type->kind == POINTER && !(g->dependent_value && reference)) {
+        if (!address || !static_address(arg, address) ||
+            (!*address && !arg->null_literal && arg->type->kind != POINTER) ||
+            (!arg->null_literal && !compatible(type, arg->type)) ||
+            (*address && type->base->kind == RECORD && type->base->name != arg->type->base->name)) {
+            fail("expected a compatible static address or nullptr");
+            return nullptr;
+        }
+        *value = 0;
+        return type;
+    }
+    if (arg->null_literal || arg->type->kind >= FLOAT_TYPE || !evaluate(arg, value)) {
         fail("expected integral constant template argument");
         return nullptr;
     }
-    Type *type = g->dependent_value ? first :
-                 g->automatic_value ? qualified_type(arg->type, false) : g->value_type;
     if (!type || (g->dependent_value && reference) || type->kind >= FLOAT_TYPE ||
         narrowed(type, *value) != *value ||
         (type->size == 8 && unsigned_integer(type) != unsigned_integer(arg->type) && *value < 0)) {
@@ -1239,7 +1291,7 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
         if (take("__integer_pack")) {
             Type *element = g->dependent_value ? first : g->value_type;
             int64_t length = 0;
-            if (!element || element->kind >= FLOAT_TYPE || ref || !take("(") ||
+            if (g->dependent_pointer || !element || element->kind >= FLOAT_TYPE || ref || !take("(") ||
                 !evaluate(expr(), &length) || !close() || !take("...") ||
                 length < 0 || length > 256 - *count ||
                 (length && narrowed(element, length - 1) != length - 1)) {
@@ -1305,7 +1357,7 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
                     return nullptr;
                 }
                 if (g->value_parameter || g->extent)
-                    item->type = template_value(g, first, ref, &item->value);
+                    item->type = template_value(g, first, ref, &item->value, &item->address);
                 else item->type = type_id(&item->reference, &item->rvalue);
                 if (!item->type) return nullptr;
                 if (expand && (!is("...") || lexer.offset != end.offset)) {
@@ -1331,7 +1383,7 @@ bool Parser::pack_key(Generic *g, PackItem *items, Token *unique) {
     if (!combine(unique, *unique, tag)) return false;
     // Encode a homogeneous zero-based range by its type and length. This
     // applies to ordinary argument lists too, preserving type identity.
-    if (items && (g->value_parameter || g->extent)) {
+    if (items && items->type->kind != POINTER && (g->value_parameter || g->extent)) {
         int length = 0;
         PackItem *part = items;
         while (part && part->value == length && same_type(part->type, items->type)) {
@@ -1350,12 +1402,7 @@ bool Parser::pack_key(Generic *g, PackItem *items, Token *unique) {
     for (PackItem *item = items; item; item = item->next) {
         Token marker = {TK_WORD, tok.at, item->rvalue ? "O" : item->reference ? "R" : "V", 1};
         if (!combine(unique, *unique, marker) || !type_key(item->type, unique)) return false;
-        if (g->value_parameter || g->extent) {
-            char digits[16];
-            integer_key(item->value, digits);
-            Token key = {TK_WORD, tok.at, digits, 16};
-            if (!combine(unique, *unique, key)) return false;
-        }
+        if ((g->value_parameter || g->extent) && !value_key(unique, item->value, item->address)) return false;
     }
     return true;
 }
@@ -1376,7 +1423,7 @@ bool Parser::bind_pack(Generic *g, PackItem *items, int count) {
         if (g->value_parameter || g->extent) {
             Enumerator *e = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
             if (!e) return fail("out of memory");
-            *e = {item->type_name, item->value, enumerators, item->type};
+            *e = {item->type_name, item->value, enumerators, item->type, item->address};
             enumerators = e;
         } else if (!type_alias(item->type_name, item->type, item->reference, item->rvalue))
             return false;
@@ -1390,6 +1437,7 @@ Node *Parser::template_call(Generic *g) {
     Type *type = nullptr, *second = nullptr;
     Type *value_type = nullptr;
     int64_t value = 0;
+    Symbol *address = nullptr;
     bool ref = false, second_ref = false, rv = false, second_rv = false;
     PackItem *items = nullptr;
     PackItem **append = &items;
@@ -1406,7 +1454,7 @@ Node *Parser::template_call(Generic *g) {
             if (!append) return nullptr;
         } else if (!g->pack.length && ((g->value_parameter && !is(">") && !is(">>")) || (g->second.length && take(",")))) {
             if (g->value_parameter || g->extent) {
-                value_type = template_value(g, type, ref, &value);
+                value_type = template_value(g, type, ref, &value, &address);
                 if (!value_type) return nullptr;
             } else {
                 second = type_id(&second_ref, &second_rv);
@@ -1456,7 +1504,8 @@ Node *Parser::template_call(Generic *g) {
             while (source) {
                 if (prior) {
                     if (!same_type(prior->type, source->type) || prior->reference != source->reference ||
-                        prior->rvalue != source->rvalue || prior->value != source->value)
+                        prior->rvalue != source->rvalue || prior->value != source->value ||
+                        prior->address != source->address)
                         return bad("inconsistent class template pack deduction");
                     prior = prior->next;
                 } else {
@@ -1521,7 +1570,7 @@ Node *Parser::template_call(Generic *g) {
     }
     TemplateDefault *fallback = g->value_parameter ? g->first_default : g->second_default;
     if (!value_type && (g->value_parameter || g->extent) && fallback) {
-        value_type = default_argument(fallback, type, ref, rv, nullptr, nullptr, &value);
+        value_type = default_argument(fallback, type, ref, rv, nullptr, nullptr, &value, &address);
         if (!value_type) return nullptr;
     }
     if ((p && (!p->expansion || specified)) ||
@@ -1536,10 +1585,7 @@ Node *Parser::template_call(Generic *g) {
         (type && !type_key(type, &unique)) || (second_ref && !combine(&unique, unique, second_tag)) ||
         (second && !type_key(second, &unique))) return nullptr;
     if (value_type) {
-        char digits[16];
-        integer_key(value, digits);
-        Token key = {TK_WORD, tok.at, digits, 16};
-        if (!type_key(value_type, &unique) || !combine(&unique, unique, key))
+        if (!type_key(value_type, &unique) || !value_key(&unique, value, address))
             return nullptr;
     }
     if (g->pack.length && !pack_key(g, items, &unique)) return nullptr;
@@ -1560,6 +1606,7 @@ Node *Parser::template_call(Generic *g) {
             param->name = g->extent ? g->second : g->parameter;
             param->type = value_type;
             param->value = value;
+            param->address = address;
             param->next = child.enumerators;
             child.enumerators = param;
         }
@@ -1601,6 +1648,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
     Type *arg = nullptr, *second = nullptr, *value_type = nullptr;
     bool ref = false, second_ref = false, rv = false, second_rv = false;
     int64_t bound = 0;
+    Symbol *address = nullptr;
     Token reference_tag = {TK_WORD, tok.at, "R", 1};
     PackItem *items = nullptr;
     int count = 0;
@@ -1626,13 +1674,10 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
     } else if (g->value_parameter || g->extent) {
         if (omitted) {
             TemplateDefault *fallback = g->value_parameter ? g->first_default : g->second_default;
-            value_type = default_argument(fallback, arg, ref, rv, nullptr, nullptr, &bound);
-        } else value_type = template_value(g, arg, ref, &bound);
+            value_type = default_argument(fallback, arg, ref, rv, nullptr, nullptr, &bound, &address);
+        } else value_type = template_value(g, arg, ref, &bound, &address);
         if (!value_type) return nullptr;
-        char digits[16];
-        integer_key(bound, digits);
-        Token suffix = {TK_WORD, tok.at, digits, 16};
-        if (!type_key(value_type, &unique) || !combine(&unique, unique, suffix)) return nullptr;
+        if (!type_key(value_type, &unique) || !value_key(&unique, bound, address)) return nullptr;
     } else if (g->second.length) {
         ++template_depth;
         if (omitted) second = default_argument(g->second_default, arg, ref, rv, &second_ref, &second_rv);
@@ -1731,7 +1776,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             fail("out of memory");
             return nullptr;
         }
-        *count = {g->extent ? g->second : g->parameter, bound, g->captured_values, value_type};
+        *count = {g->extent ? g->second : g->parameter, bound, g->captured_values, value_type, address};
         child.enumerators = count;
     }
     if (second && !child.type_alias(g->second, second, second_ref, second_rv)) return nullptr;
@@ -2811,6 +2856,16 @@ static Type *wide_common(Type *a, Type *b) {
 // Select one user conversion followed by a standard integer conversion.
 // Explicit bool is considered in conditions, but not for copy initialization.
 Node *Parser::scalar(Node *input, Type *target, bool direct) {
+    if (input && direct && target->kind == BOOL_TYPE && pointer_like(input->type)) {
+        Symbol *address = nullptr;
+        if (static_address(input, &address)) {
+            Node *truth = node(NUM);
+            if (!truth) return nullptr;
+            truth->type = &bool_type;
+            truth->value = address != nullptr;
+            return truth;
+        }
+    }
     if (input && direct && target->kind == BOOL_TYPE && floating(input->type))
         return convert(target, input);
     if (!input || input->type->kind != RECORD || target->kind >= SCOPED_ENUM) return input;
@@ -4353,12 +4408,18 @@ Node *Parser::unary() {
             if (!e)
                 return bad("undeclared identifier");
             next();
-            Node *value = node(NUM);
-            if (value) {
-                value->value = e->value;
-                value->type = e->type;
-            }
-            return value;
+            Node *value = nullptr;
+            if (e->address) {
+                Node *target = node(VAR);
+                if (!target) return nullptr;
+                target->symbol = e->address;
+                target->type = e->address->type;
+                value = node(ADDR, target);
+            } else value = node(NUM);
+            if (!value) return nullptr;
+            value->value = e->value;
+            value->type = e->type;
+            return postfix(value);
         }
         next();
         if (sym && sym->arity >= 0) {
@@ -5748,7 +5809,7 @@ bool Parser::scoped_enum() {
         if (overflow || narrowed(base, value) != value) return fail("enumerator out of range");
         Enumerator *e = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
         if (!e) return fail("out of memory");
-        *e = {key, value, enumerators, base};
+        *e = {key, value, enumerators, base, nullptr};
         enumerators = e;
         overflow = base->size == 8 && (unsigned_integer(base) ? value == -1 : value == INT64_MAX);
         value = (int64_t)((uint64_t)value + 1);
@@ -5787,7 +5848,7 @@ bool Parser::enumeration() {
         Enumerator *e = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
         if (!e)
             return fail("out of memory");
-        *e = {name, (int32_t)next_value++, enumerators, &int_type};
+        *e = {name, (int32_t)next_value++, enumerators, &int_type, nullptr};
         enumerators = e;
         if (!take(",")) {
             if (!expect("}", "expected '}' after enumerators"))
@@ -6846,6 +6907,14 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
 bool ConstantEvaluation::expression(Node *n, int64_t *result) {
     if (!n || --budget < 0) return false;
     if (n->kind == REINTERPRET) return false;
+    if ((n->kind == EQ || n->kind == NE) &&
+        (pointer_like(n->left->type) || pointer_like(n->right->type))) {
+        Symbol *left = nullptr, *right = nullptr;
+        if (static_address(n->left, &left) && static_address(n->right, &right)) {
+            *result = n->kind == EQ ? left == right : left != right;
+            return true;
+        }
+    }
     if (n->kind == DEREF && n->type->kind < VOID_TYPE) {
         ConstantCell *target = dereference(n);
         if (!target) return false;

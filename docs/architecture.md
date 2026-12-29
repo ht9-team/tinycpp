@@ -372,7 +372,7 @@ GCC decomp52.C 要求同一声明区域的结构化绑定名与局部类名互�
 
 ### 常量变量模板
 
-形如 template<class T, T N> 的依赖非类型参数先绑定 T，再按目标整数宽度验证 N。类模板、函数模板和 constexpr 变量模板共用转换、边界检查和实例标识。变量模板的初始化器在首次使用时按定义环境求值，产生有地址的只读对象，inline 实例沿用弱定义。tests/cxx17/class-patterns.cpp 检查等值实参地址、不同实例隔离和窄化错误，tests/libcxx/traits.cpp 对照标准库的 integral_constant、is_same_v、is_class_v 与 is_trivial_v。暂不支持可变变量模板、指针非类型形参或完整的 integral_constant 转换接口。
+形如 template<class T, T N> 的依赖非类型参数先绑定 T，再按目标整数宽度验证 N。类模板、函数模板和 constexpr 变量模板共用转换、边界检查和实例标识。变量模板的初始化器在首次使用时按定义环境求值，产生有地址的只读对象，inline 实例沿用弱定义。tests/cxx17/class-patterns.cpp 检查等值实参地址、不同实例隔离和窄化错误，tests/libcxx/traits.cpp 对照标准库的 integral_constant、is_same_v、is_class_v 与 is_trivial_v。暂不支持可变变量模板或完整的 integral_constant 转换接口。
 
 ### 常量对象与成员求值
 
@@ -537,3 +537,9 @@ Field 保存转换到目标类型后的标量常量或先前字段的标识。�
 TemplateDefault 保存默认实参的声明、起始游标及终止记号位置。类模板的前置声明和定义按位置合并默认实参，第二项使用原声明的首参数名。实例化时，default_argument 在独立解析器中先绑定已知首参，再重放所需的类型或常量表达式。函数模板显式实参和实参推导均优先于模板默认值。特化键只使用最终参数，因此常量变量模板省略参数与显式写出同值共享地址。仍受两个固定参数或一个首参加单尾包的限制。
 
 模板中以包展开形成的依赖调用，在 if constexpr 的舍弃分支中不做实参推导。空包递归终止时也适用。tests/cxx17/template-defaults.cpp 与 G++、Clang++ 比较默认值、别名、声明合并、覆写与递归求和。GCC constexpr-if1.C 用四个编译器编译并运行，另有未舍弃的空包调用作为反例。
+
+### 非类型模板实参中的地址
+
+template_value 将对象和函数的静态地址保存为 Symbol 引用。默认值、普通绑定和包元素共用这条路径。value_key 用参数类型、链接名长度和链接名区分实例，空指针使用零长度。生成代码时按目标符号重建取址表达式，常量求值可以对符号做判等和判空。实例名不含宿主进程地址。
+
+tests/cxx17/template-addresses.cpp 覆盖 template<class T, T *P>、函数指针转发、数组衰减、默认 nullptr 和指针包。拒绝自动变量、成员子对象、字符串字面量和不匹配的函数签名。暂未实现成员指针、引用实参和一般地址常量表达式。GCC constexpr-if37.C 在四个编译器下独立运行。
