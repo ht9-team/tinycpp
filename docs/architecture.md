@@ -781,3 +781,9 @@ tests/cxx17/constant-constructors.cpp 交叉检查静态断言、临时对象、
 Field、Symbol、MemberAlias 和 Generic 记录三种成员访问级别。查找得到声明类，重载选择后再检查访问。对 protected 非静态成员，grants_access 同时检查派生上下文和对象的静态类型。access_object 只回溯编译器插入的基类子对象节点。取数据成员指针时用源码中的限定类检查权限，指针类型仍使用实际声明类。静态成员与类型别名无需接收对象。tests/cxx17/protected.cpp 配合 check.sh 的反例检查兄弟类、基类引用及类外访问。仍只支持公开非虚继承。
 
 列表首项为同类或派生类表达式时，单元素列表直接初始化整个对象。否则复用已解析的首项初始化首字段，避免重复求值。GCC eval-order11.C 检查传值后用花括号初始化两个同类成员时的递增次序，constexpr-initlist4.C 的独立驱动检查空基类初始化与显式整数初值。
+
+### 普通动态分配和独立链接
+
+首次解析 new 或 delete 时，runtime_call 通过独立 Parser 将内部辅助函数编入当前 Unit。辅助函数在 16 字节对齐的分配头保存元素数，检查乘法及加法溢出，调用 C 链接的 calloc 和 free。单对象先保存指针，成功后才求值初始化实参。构造函数复用 construct 的重载选择和访问检查。数组顺序构造、逆序析构，空指针跳过析构。不同 TinyCPP 翻译单元可成对分配和释放。对象布局不保证与其他编译器的 new/delete 互通。
+
+在普通静态链接中，如果 calloc 与 free 均有未解析引用且没有外部分配器，tcpplink.cpp 按需编译 lib/linux-start.h 的 allocation_source，通过 Linux mmap 和 munmap 分配与回收匿名页。-nostdlib 禁用此路径。宿主链接直接使用宿主 C 库。当前分配失败返回空指针，尚无 bad_alloc 和异常清理。测试比较自研与宿主链接、G++ 和 Clang++ 结果，在宿主链接的目标程序上启用 LeakSanitizer。GCC constexpr-initlist5.C 原例只检查模板构造中的 new int{}，不承担内存回收验证。

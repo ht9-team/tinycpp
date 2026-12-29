@@ -3,20 +3,6 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-// Keep the element count immediately before the aligned payload. The
-// freestanding subset reports allocation failure by returning nullptr.
-static void *__tcpp_allocate(size_t count, size_t width) {
-    if (!width || count > (SIZE_MAX - 16) / width) return nullptr;
-    size_t *base = (size_t *)calloc(1, 16 + count * width);
-    if (!base) return nullptr;
-    base[0] = count;
-    return base + 2;
-}
-static size_t __tcpp_count(const void *ptr) {
-    if (!ptr) return 0;
-    return *((const size_t *)ptr - 2);
-}
-static void __tcpp_release(void *ptr) {
-    if (ptr) free((size_t *)ptr - 2);
-}
+// Ordinary new and delete are language operators. Their implementation
+// is supplied on demand, including in translation units without this header.
 #endif

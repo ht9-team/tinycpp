@@ -1375,6 +1375,27 @@ for code in 'struct X; struct Y:X{};' 'struct X:X{};' \
 done
 echo 'Base subobjects, pointer adjustment, inherited members, decomposition and slicing OK'
 
+cp "$root"/tests/cxx17/allocation.cpp .
+for compiler in g++ clang++; do
+    "$compiler" -std=c++17 -pedantic-errors allocation.cpp -o allocation
+    timeout 5 ./allocation
+done
+"$tcpp" -std=c++17 -c allocation.cpp -o allocation.o
+for linker in "$tcpp" cc; do
+    "$linker" allocation.o -o allocation
+    timeout 5 ./allocation
+done
+cc -fsanitize=address -no-pie allocation.o -o allocation-asan
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 timeout 10 ./allocation-asan
+for code in 'int main(){int *x=new int{1.5};}' \
+    'int main(){int *x=new int{1,2};}' \
+    'struct X{X()=delete;}; int main(){X *p=new X();}' \
+    'class X{X(int){}}; int main(){X *p=new X(1);}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Header-free allocation, scalar and class construction, reverse destruction and release OK'
+
 cp "$root"/tests/cxx17/protected.cpp .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 protected.cpp -o protected

@@ -5122,11 +5122,32 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
     return n;
 }
 
+// The language operators need no header. Parse their private helpers once
+// in an independent parser, using the same ELF unit as the requesting code.
+// Host-linked objects and standalone executables share the same array cookie.
+static const char storage_source[] =
+    "extern \"C\" void *calloc(unsigned long, unsigned long);\n"
+    "extern \"C\" void free(void *);\n"
+    "static void *__tcpp_allocate(unsigned long count, unsigned long width) {\n"
+    "  if (!width || count > (~0UL - 16) / width) return nullptr;\n"
+    "  unsigned long *p = (unsigned long *)calloc(1, 16 + count * width);\n"
+    "  if (!p) return nullptr;\n"
+    "  *p = count; return p + 2;\n"
+    "}\n"
+    "static unsigned long __tcpp_count(const void *p) {\n"
+    "  if (!p) return 0; return *((const unsigned long *)p - 2);\n"
+    "}\n"
+    "static void __tcpp_release(void *p) { if (p) free((unsigned long *)p - 2); }\n";
+
 Node *Parser::runtime_call(const char *name, Node *a, Node *b) {
     Token key = {TK_WORD, tok.at, name, strlen(name)};
     Symbol *sym = lookup(key);
+    if (!sym) {
+        if (!parse_unit(state, {storage_source, sizeof(storage_source) - 1}, unit)) return nullptr;
+        sym = lookup(key);
+    }
     if (!sym || sym->arity != (b ? 2 : 1) || !a)
-        return bad("include <new> before using dynamic storage");
+        return bad("invalid dynamic storage helper");
     Node *first = node(CONVERT, a);
     if (!first) return nullptr;
     first->type = sym->params->type;
@@ -5149,6 +5170,7 @@ Node *Parser::runtime_call(const char *name, Node *a, Node *b) {
 // Materialize a pointer and element index in the current frame. Synthesize
 // ordinary statements so constructor calls use the normal ABI and alignment.
 Node *Parser::storage(bool create) {
+    bool array = false;
     Type *element = nullptr;
     Node *value = nullptr;
     if (create) {
@@ -5159,13 +5181,16 @@ Node *Parser::storage(bool create) {
         Node *length = node(NUM);
         if (!length) return nullptr;
         length->value = 1;
-        if (take("[")) {
+        array = take("[");
+        if (array) {
             length = expr();
             if (!length || floating(length->type) || pointer_like(length->type) || length->type->kind == RECORD ||
                 length->type->kind == VOID_TYPE || !expect("]", "expected ']'"))
                 return bad("expected array element count");
         }
-        if (take("(") && !close()) return nullptr;
+        if (array && ((take("(") && !close()) ||
+                      (take("{") && !expect("}", "expected empty array initializer"))))
+            return nullptr;
         Node *width = node(NUM);
         if (!width) return nullptr;
         width->value = element->size;
@@ -5191,8 +5216,26 @@ Node *Parser::storage(bool create) {
     body->left = node(EXPR, binary(ASSIGN, ptr, value));
     if (!body->left) return nullptr;
     Symbol *method = special(element, create);
-    if (method || (create && has_defaults(element))) {
-        if (method && !accessible(element, method->access)) return nullptr;
+    if (create && !array && (method || is("(") || is("{"))) {
+        // Keep argument evaluation inside the allocation-success branch.
+        Node *object = node(DEREF, ptr);
+        if (!object) return nullptr;
+        object->type = element;
+        Node *init = nullptr;
+        if (method) init = construct(method, object, false);
+        else if (element->kind == RECORD) {
+            Node *source = temporary_record(element);
+            if (!source) return nullptr;
+            init = copy_part(object, source, false, false, 0);
+        } else {
+            Node *input = functional(element);
+            if (!input) return nullptr;
+            init = node(EXPR, binary(ASSIGN, object, input));
+        }
+        if (!init) return nullptr;
+        body->left->next = node(IF, ptr, init);
+        if (!body->left->next) return nullptr;
+    } else if (method || (create && has_defaults(element))) {
         Node *limit = runtime_call("__tcpp_count", ptr);
         Node *zero = node(NUM);
         Node *loop = node(LOOP);

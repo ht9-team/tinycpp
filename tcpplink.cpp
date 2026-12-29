@@ -446,7 +446,14 @@ bool link_linux(ObjectImage *objects, size_t count, bool no_runtime,
         if (!l.add(&objects[i]))
             return false;
 
-    ObjectImage runtime = {}, abort_runtime = {};
+    ObjectImage runtime = {}, abort_runtime = {}, allocation_runtime = {};
+    if (!no_runtime && l.needed("calloc") && l.needed("free") &&
+        !l.find("malloc") && !l.find("realloc")) {
+        TCPPState compiler = {};
+        if (!tcpp_compile(&compiler, {allocation_source, sizeof(allocation_source) - 1},
+                          &allocation_runtime) || !l.add(&allocation_runtime))
+            return l.fail("cannot compile built-in allocation helpers");
+    }
     if (!no_runtime && l.needed("abort")) {
         TCPPState compiler = {};
         if (!tcpp_compile(&compiler, {abort_source, sizeof(abort_source) - 1}, &abort_runtime) ||
