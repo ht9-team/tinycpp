@@ -108,3 +108,5 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 ## Android
 
 从 Actions 的 `tinycpp-android` 下载 TinyCPP.apk。支持 API 24 及以上 arm64-v8a、x86_64 设备。顶部显示版本，支持源码编辑、系统文件选择、保存 ELF、16 套主题、JSON 进出和 WebDAV 手动拉取与推送。此包使用每次运行独立生成的测试密钥签名，跨构建升级需先导出配置并卸载旧包。没有使用正式发布签名。
+
+[类型模板示例](tests/cpp/generic.cpp) 展示非嵌套命名空间、单类型参数类模板和按需实例化。当前限于具名结构体或基本值类型参数，模板方法须在类内定义，不支持完整的模板重载与查找规则。

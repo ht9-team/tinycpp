@@ -61,3 +61,11 @@ for body in 'do {}' 'int a[];' 'int a[] = {};' 'int a[] = {1,2;'; do
     if "$tcpp" -c bad.cpp -o bad.o 2>log; then exit 1; fi
     grep -qF '[ERROR]' log
 done
+"$tcpp" -run "$root/tests/cpp/generic.cpp"
+for code in 'template<class T> struct Bad { T value; }; Bad<void> x;' \
+            'template<class T> struct Missing { T x; ' \
+            'namespace n {struct R {int x;};} R x;'; do
+    echo "$code" >bad.cpp
+    if "$tcpp" -c bad.cpp -o bad.o 2>log; then exit 1; fi
+    grep -qF '[ERROR]' log
+done

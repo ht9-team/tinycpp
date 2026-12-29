@@ -53,7 +53,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 - **实现**　`tcpplink.cpp`、`tcppelf.cpp` 先支持 ELF64 静态链接、符号解析和所需重定位。`lib/crt0.S` 负责进程入口，`lib/libtcpp1.cpp` 提供实际用到的运算辅助函数。按未解析符号清单补齐 `libc/` 下的系统调用、内存、字符串、文件和格式化函数。
 - **验收**　验证启动参数、退出状态、BSS 清零、构造与析构。检查最终可执行文件无动态解释器和共享库依赖。在无宿主编译器、汇编器、链接器与开发库的环境中重建并运行下一代编译器。启动代码也要能随源码重建。
 
-### F06 实用 C++ 和精简标准库 · planned
+### F06 实用 C++ 和精简标准库 · in progress
 
 - **结果**　能编译并运行使用 `std::vector<std::string>` 的小程序。按头文件列出支持范围。
 - **实现**　先补 `include/` 下的基础类型和可变参数头，再提供 `libcxx/include/` 下的 C 包装头。逐步加入模板、运算符重载、对象生命周期、`new/delete`、`utility`、`array`、`vector`、`string`。按需实现 `lib/cxxabi.cpp`。
@@ -139,6 +139,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **下一步**　完善多端应用、WebDAV 配置同步和精简标准库。
 
 ## 变更记录
+- 2026-12-29　引入非嵌套命名空间与单类型参数类模板，验证同名记录隔离、参数替换和特化复用。
 - 2026-12-29　APK 构建和签名验证通过。GitHub runner 未在 PATH 中提供 sdkmanager，显式使用 SDK 命令行工具目录。
 - 2026-12-29　[Windows 原生控件](https://github.com/ht9-team/tinycpp/actions/runs/52476809026/job/162341436180) 测试通过。调整 Android Java 8 编译类路径，保留 JDK Lambda 编译支持。
 - 2026-12-29　[WebDAV 实机服务测试](https://github.com/ht9-team/tinycpp/actions/runs/52476311106/job/162339798029) 通过。修复 Win32 更换源码后旧产物未失效的问题，接入 Android NDK 应用与模拟器测试。

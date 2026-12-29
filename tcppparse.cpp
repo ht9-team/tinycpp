@@ -66,6 +66,17 @@ struct PendingBody {
     PendingBody *next;
 };
 
+struct ScopeName {
+    Token area, spelling, qualified;
+    ScopeName *next;
+};
+
+struct Generic {
+    Token name, parameter, first, area;
+    Lexer cursor;
+    Generic *next;
+};
+
 struct Parser {
     Lexer lexer;
     Token tok;
@@ -80,6 +91,17 @@ struct Parser {
     PendingBody *pending;
     Node *cleanups, *loop_base, *break_base;
     int switches;
+    Token area, instance_name;
+    ScopeName *names;
+    Generic *generics, *instantiating;
+    int template_depth;
+
+    bool combine(Token *out, Token prefix, Token suffix);
+    bool qualify();
+    bool namespace_body();
+    Generic *generic(Token name);
+    bool generic_definition();
+    Type *instantiate(Generic *g);
 
     bool fail(const char *msg) {
         if (!state->error.message)
@@ -93,8 +115,33 @@ struct Parser {
     }
 
     void next() {
-        if (!state->error.message && !next_token(&lexer, &tok, &state->error))
+        if (state->error.message || !next_token(&lexer, &tok, &state->error)) {
             tok.kind = TK_END;
+            return;
+        }
+        if (tok.kind != TK_WORD)
+            return;
+        if (area.length) {
+            for (ScopeName *s = names; s; s = s->next)
+                if (same(s->area, area) && same(s->spelling, tok)) {
+                    tok = s->qualified;
+                    break;
+                }
+        }
+        for (ScopeName *s = names; s; s = s->next) {
+            if (!same(s->area, tok))
+                continue;
+            Lexer ahead = lexer;
+            Token sep, name;
+            if (next_token(&ahead, &sep, &state->error) && matches(sep, "::") &&
+                next_token(&ahead, &name, &state->error) && same(s->spelling, name)) {
+                tok = s->qualified;
+                lexer = ahead;
+                break;
+            }
+        }
+        if (instantiating && same(tok, instantiating->name))
+            tok = instance_name;
     }
 
     bool is(const char *s) const { return matches(tok, s); }
@@ -232,6 +279,135 @@ struct Parser {
     Node *member_initializers();
 };
 
+bool Parser::combine(Token *out, Token prefix, Token suffix) {
+    if (prefix.length + suffix.length > 1024)
+        return fail("qualified name too long");
+    char *text = (char *)unit->persistent.alloc(prefix.length + suffix.length + 2);
+    if (!text) return fail("out of memory");
+    memcpy(text, prefix.text, prefix.length);
+    text[prefix.length] = '$';
+    memcpy(text + prefix.length + 1, suffix.text, suffix.length);
+    *out = {TK_WORD, suffix.at, text, prefix.length + suffix.length + 1};
+    return true;
+}
+
+bool Parser::qualify() {
+    if (!area.length || instantiating) return true;
+    for (ScopeName *s = names; s; s = s->next)
+        if (same(s->qualified, tok)) return true;
+    ScopeName *s = (ScopeName *)unit->persistent.alloc(sizeof(ScopeName));
+    if (!s) return fail("out of memory");
+    s->area = area;
+    s->spelling = tok;
+    if (!combine(&s->qualified, area, tok)) return false;
+    s->next = names;
+    names = s;
+    tok = s->qualified;
+    return true;
+}
+
+bool Parser::namespace_body() {
+    if (area.length || !identifier()) return fail("expected a non-nested namespace");
+    area = tok;
+    next();
+    if (!expect("{", "expected namespace body")) return false;
+    while (!is("}")) {
+        if (!is("class") && !is("struct") && !is("template"))
+            return fail("only record declarations supported in namespace");
+        if (!top_level() || !finish_pending()) return false;
+        fn = {};
+        locals = nullptr;
+        temporary.clear();
+    }
+    area = {};
+    next();
+    return true;
+}
+
+Generic *Parser::generic(Token name) {
+    for (Generic *g = generics; g; g = g->next)
+        if (same(g->name, name)) return g;
+    return nullptr;
+}
+
+bool Parser::generic_definition() {
+    if (!take("<") || !(take("class") || take("typename")) || !identifier())
+        return fail("expected a single type parameter");
+    Token param = tok;
+    next();
+    if (!take(">") || !(is("struct") || is("class")))
+        return fail("expected class template");
+    Generic *g = (Generic *)unit->persistent.alloc(sizeof(Generic));
+    if (!g) return fail("out of memory");
+    g->parameter = param;
+    g->first = tok;
+    g->area = area;
+    g->cursor = lexer;
+    next();
+    if (!identifier() || !qualify() || generic(tok) || record(tok))
+        return fail("invalid or duplicate template name");
+    g->name = tok;
+    next();
+    if (!expect("{", "expected class template body")) return false;
+    int nesting = 1;
+    while (nesting) {
+        if (tok.kind == TK_END || state->error.message)
+            return fail("unterminated template");
+        if (is("{")) ++nesting;
+        if (is("}")) --nesting;
+        next();
+    }
+    if (!semi()) return false;
+    g->next = generics;
+    generics = g;
+    return true;
+}
+
+// Reparse one saved class definition in a fresh function arena. Only the
+// unit-level symbols and types survive the temporary parser.
+Type *Parser::instantiate(Generic *g) {
+    next();
+    if (!expect("<", "expected template argument") || template_depth >= 16) {
+        fail("template nesting limit exceeded");
+        return nullptr;
+    }
+    Token name = tok;
+    ++template_depth;
+    Type *arg = base_type();
+    --template_depth;
+    if (!arg || !arg->size || arg->read_only || arg->kind == POINTER || !take(">")) {
+        fail("expected one complete unqualified value type");
+        return nullptr;
+    }
+    if (arg->name) name = *arg->name;
+    else {
+        name.text = "0123456789" + (int)arg->kind;
+        name.length = 1;
+    }
+    Token unique;
+    if (!combine(&unique, g->name, name)) return nullptr;
+    Type *known = record(unique);
+    if (known) return known;
+    Parser child = {};
+    child.state = state;
+    child.unit = unit;
+    child.aliases = aliases;
+    child.enumerators = enumerators;
+    child.names = names;
+    child.area = g->area;
+    child.generics = generics;
+    child.instantiating = g;
+    child.instance_name = unique;
+    child.template_depth = template_depth + 1;
+    child.lexer = g->cursor;
+    child.tok = g->first;
+    if (!child.type_alias(g->parameter, arg) || !child.top_level() || !child.finish_pending())
+        return nullptr;
+    known = record(unique);
+    if (!known) fail("missing template specialization");
+    return known;
+}
+
 Type *Parser::record(Token name) {
     for (Type *t = unit->records; t; t = t->next)
         if (same(name, *t->name))
@@ -240,7 +416,7 @@ Type *Parser::record(Token name) {
 }
 
 bool Parser::starts_type() {
-    return is("long") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("struct") || is("class") || record(tok) || alias(tok);
+    return is("long") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("struct") || is("class") || record(tok) || alias(tok) || generic(tok);
 }
 
 Type *Parser::pointer(Type *base) {
@@ -424,6 +600,8 @@ Type *Parser::base_type() {
         fail("unknown enum");
         return nullptr;
     }
+    Generic *g = generic(tok);
+    if (g) return instantiate(g);
     Type *named = alias(tok);
     if (named) {
         next();
@@ -431,6 +609,7 @@ Type *Parser::base_type() {
     }
     bool restricted = is("class");
     bool tag = take("struct") || take("class");
+    if (tag && !qualify()) return nullptr;
     Type *t = record(tok);
     if (tag && identifier() && !t) {
         t = (Type *)unit->persistent.alloc(sizeof(Type));
@@ -1467,6 +1646,8 @@ bool Parser::enumeration() {
 }
 
 bool Parser::top_level() {
+    if (take("namespace")) return namespace_body();
+    if (take("template")) return generic_definition();
     if (take("enum"))
         return enumeration();
     if (take("typedef")) {
