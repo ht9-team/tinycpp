@@ -22,6 +22,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [可变参数模板示例](tests/cxx17/packs.cpp) 展示了类型参数包、整数参数包、`sizeof...`、调用参数展开及四种 C++17 折叠形式。例如 `template<class... T> constexpr auto sum(T... xs) { return (0 + ... + xs); }` 对空包返回 0。当前支持单个尾部包，函数参数包前可有固定参数。泛型 Lambda 支持尾部 `auto... xs`、`auto &... xs`、`auto &&... xs`，可以用 `[xs...]` 或 `[&xs...]` 捕获已有的函数参数包。
 
+[嵌套类型包偏特化](tests/cxx17/class-packs.cpp) 支持 `Extend<T, Tags<A...>>`、左右对调及 `Align<Tags<A...>, Other<A...>>`。重复的包要求参数顺序、类型及引用类别一致。可用 `tcpp -I libcxx/include -run tests/cxx17/class-packs.cpp` 运行示例。当前仅覆盖一层嵌套和同一组类型参数包。
+
 [类模板参数包示例](tests/cxx17/class-packs.cpp) 展示类型包、整型包、`auto...`、`template<class T, T... N>` 和成员函数形参展开。可把一个包转发给另一个可变参数模板，例如 `Layout<T...>::bytes`。精简 `<utility>` 提供 `std::integer_sequence<T, N...>::size()`、`value_type`、`std::index_sequence`、`make_integer_sequence`、`make_index_sequence` 和 `index_sequence_for`。序列生成上限是 256 项。可从形如 `List<Head, Rest...>` 和 `std::index_sequence<I...>` 的函数实参推导尾部包。暂不支持多包同步展开。
 
 [数组引用推导示例](tests/libcxx/array-bound.cpp) 展示形如 `template<class T, size_t N> T *begin(T (&a)[N])` 的函数。自研 `<iterator>` 为原生定长数组提供 `begin`、`end`、`cbegin`、`cend`、`data`、`size` 和 `empty`。对具名数组，后两者可用于静态断言。当前未提供容器重载，返回指针的接口仅支持运行时调用。单独记录各编译器从数组长度推导 `auto N` 的类型，TinyCPP 按 C++17 要求使用 `size_t`。
@@ -267,7 +269,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 ## 外部测试
 
-下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 104 份，部分需要附加驱动。
+下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 106 份，部分需要附加驱动。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
@@ -277,7 +279,7 @@ GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/
 
 GCC 14.2 的 19 份 C++17 折叠表达式样例独立记录在 `folds.json`。其中 `fold1.C` 和 `fold-lambda.C` 还用四个编译器分别编译并运行，TinyCPP 使用自带的精简 `<cassert>`。该头文件支持 NDEBUG 和失败终止，尚未输出断言源码信息。
 
-GCC cpp0x 目录下的 30 份变参模板原始样例按 C++17 模式单独统计在 `variadic.json`，包括 variadic1 至 variadic20、五份 sizeof 样例及空包、值参数、常量表达式和显式实参案例。`variadic11.C` 通过数组长度检查递归计数。该组还运行原始的 constexpr-variadic.C。constexpr-initlist4.C 另用独立驱动检查基类列表初始化与受保护字段。
+GCC cpp0x 目录下的 30 份变参模板原始样例按 C++17 模式单独统计在 `variadic.json`，包括 variadic1 至 variadic20、五份 sizeof 样例及空包、值参数、常量表达式和显式实参案例。`variadic11.C` 通过数组长度检查递归计数。该组还运行原始的 constexpr-variadic.C。variadic12.C 和 variadic13.C 通过附加入口检查类型逆序和嵌套包相等性生成的数组长度。constexpr-initlist4.C 另用独立驱动检查基类列表初始化与受保护字段。
 
 8 份 GCC cpp1z 的 `lambda-this` 样例单独记录在 `lambda-this.json`。其中 `lambda-this2.C` 直接运行，检查普通类和类模板的复制构造。`lambda-this7.C` 由驱动创建对象并调用成员函数，验证泛型 Lambda 复制接收对象。
 

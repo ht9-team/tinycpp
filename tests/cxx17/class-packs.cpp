@@ -114,7 +114,38 @@ static_assert(Width<>::value == 0 && Width<int, long, char>::value == 13);
 static_assert(Match<int, long>::id == 0 && Match<int, int>::id == 1);
 static_assert(Match<int &, int &&>::id == 0 && Match<long, long>::id == 2);
 static_assert(Special<42>::value == 7 && Special<21>::value == 21);
+// Match the primary container and each nested type, including reference categories.
+template<class...> struct Other {};
+template<class> struct Measure { static constexpr int n = -1; };
+template<class... A> struct Measure<Tags<A...>> {
+    static constexpr int n = sizeof...(A);
+    static int bytes() { return (0 + ... + sizeof(A)); }
+};
+template<class, class> struct Align { static constexpr int n = -1; };
+template<class... A> struct Align<Tags<A...>, Other<A...>> {
+    static constexpr int n = sizeof...(A);
+};
+template<class, class> struct Extend;
+template<class Head, class... Rest> struct Extend<Head, Tags<Rest...>> {
+    using type = Tags<Rest..., Head>;
+};
+template<class Head, class... Rest> struct Extend<Other<Rest...>, Head> {
+    using type = Other<Head, Rest...>;
+};
+static_assert(Measure<Tags<>>::n == 0 && Measure<Other<>>::n == -1);
+static_assert(Measure<const Tags<int>>::n == -1 && Measure<Tags<int> &>::n == -1);
+static_assert(Align<Tags<>, Other<>>::n == 0 && Align<Tags<>, Other<int>>::n == -1);
+static_assert(Align<Tags<int, long>, Other<long, int>>::n == -1);
+static_assert(Align<Tags<int &>, Other<int &&>>::n == -1);
+static_assert(Align<Tags<int &>, Other<const int &>>::n == -1);
+static_assert(Align<Tags<int, const long &>, Other<int, const long &>>::n == 2);
+static_assert(Align<Tags<int>, Tags<int>>::n == -1);
+static_assert(std::is_same_v<Extend<long &, Tags<int>>::type, Tags<int, long &>>);
+static_assert(std::is_same_v<Extend<Other<char>, int &&>::type, Other<int &&, char>>);
+static_assert(std::is_same_v<Extend<int, Tags<>>::type, Tags<int>>);
+
 int main() {
+    if (Measure<Tags<int, long>>::bytes() != 12 || Measure<Tags<>>::bytes() != 0) return 12;
     Tags<int, char, long> tags;
     if (describe(tags) != 42 || describe<int, char>(tags) != 42 || list_size(tags) != 3) return 7;
     if (describe<int, char, long>(Tags<int, char, long>()) != 42) return 8;

@@ -307,6 +307,7 @@ struct Generic {
     Generic *overload, *enclosing, *imported_type;
     Generic *value_cases, *next_case;
     Generic *deduced_cases, *single_value, *address_cases;
+    Generic *nested_cases, *left_pack, *right_pack;
     int auto_pointers;
     Token wrapper;
     Type *array_element, *exception_type;
@@ -438,6 +439,9 @@ struct Parser {
     bool merge_template(Generic *g, Generic *prior);
     Symbol *substitute_function(Generic *g, FunctionBinding *args, bool declare);
     bool nested_pattern(Generic *g, Pattern *p);
+    bool nested_specialization(Generic *prior, Generic *g);
+    Generic *pack_container(Generic *g);
+    ClassArguments *pack_arguments(Type *type, bool reference);
     bool template_condition(Generic *g, Lexer start);
     bool template_constant(Generic *g);
     bool explicit_instantiation(bool external);
@@ -1263,6 +1267,66 @@ bool Parser::value_parameter_type(Generic *g, Token *name) {
     return g->value_type != nullptr;
 }
 
+// In a partial specialization, a container names a particular primary.
+// Do not instantiate it while reading a dependent argument list.
+Generic *Parser::pack_container(Generic *g) {
+    Generic *container = generic(tok);
+    if (!container || !container->first_pack || container->value_parameter || container->alias_template) {
+        fail("expected variadic class template");
+        return nullptr;
+    }
+    if (container->owner && !accessible(container->owner, container->access)) return nullptr;
+    next();
+    if (!take("<") || !same(tok, g->pack)) {
+        fail("expected nested type pack");
+        return nullptr;
+    }
+    next();
+    if (!expect("...", "expected nested pack expansion")) return nullptr;
+    if (is(">>")) {
+        ++tok.text;
+        --tok.length;
+        ++tok.at.column;
+    } else if (!expect(">", "expected end of nested pack")) return nullptr;
+    return container->imported_type ? container->imported_type : container;
+}
+
+bool Parser::nested_specialization(Generic *prior, Generic *g) {
+    if (!g->first_pack && same(tok, g->parameter)) next();
+    else if (!(g->left_pack = pack_container(g))) return false;
+    if (prior->second.length) {
+        if (!expect(",", "expected second specialization argument")) return false;
+        if (!g->first_pack && same(tok, g->parameter)) next();
+        else if (!(g->right_pack = pack_container(g))) return false;
+    }
+    int wrappers = (g->left_pack != nullptr) + (g->right_pack != nullptr);
+    if (!wrappers || (!g->first_pack && (!prior->second.length || wrappers != 1)))
+        return fail("undeduced parameter in nested specialization");
+    for (Generic *c = prior->nested_cases; c; c = c->next_case)
+        if (c->left_pack == g->left_pack && c->right_pack == g->right_pack)
+            return fail("duplicate nested pack specialization");
+    g->next_case = prior->nested_cases;
+    prior->nested_cases = g;
+    return true;
+}
+
+ClassArguments *Parser::pack_arguments(Type *type, bool reference) {
+    if (reference || !type || type->kind != RECORD || type->read_only) return nullptr;
+    for (ClassArguments *a = unit->class_arguments; a; a = a->next)
+        if (a->has_pack && !a->values && same(a->key, *type->name)) return a;
+    return nullptr;
+}
+
+static bool same_type_pack(PackItem *a, PackItem *b) {
+    while (a && b) {
+        if (a->reference != b->reference || a->rvalue != b->rvalue || !same_type(a->type, b->type))
+            return false;
+        a = a->next;
+        b = b->next;
+    }
+    return !a && !b;
+}
+
 bool Parser::generic_definition(Type *owner, int access) {
     if (!take("<")) return fail("expected template parameter list");
     Generic *g = (Generic *)unit->persistent.alloc(sizeof(Generic));
@@ -1425,7 +1489,10 @@ bool Parser::generic_definition(Type *owner, int access) {
     next();
     if (take("<")) {
         if (g->first_default || g->second_default) return fail("default on partial specialization");
-        if (prior && prior->value_parameter && prior->automatic_value && !prior->pack.length &&
+        if (prior && !prior->value_parameter && !prior->extent && !prior->pack.length &&
+            !g->value_parameter && !g->extent && g->pack.length) {
+            if (!nested_specialization(prior, g)) return false;
+        } else if (prior && prior->value_parameter && prior->automatic_value && !prior->pack.length &&
             !prior->second.length && g->value_parameter && g->auto_pointers > prior->auto_pointers &&
             !g->pack.length && !g->second.length && same(tok, param)) {
             for (Generic *c = prior->address_cases; c; c = c->next_case)
@@ -1539,6 +1606,7 @@ bool Parser::generic_definition(Type *owner, int access) {
             g->equal_types = prior->equal_types;
             g->value_cases = prior->value_cases;
             g->deduced_cases = prior->deduced_cases;
+            g->nested_cases = prior->nested_cases;
             g->address_cases = prior->address_cases;
             g->single_value = prior->single_value;
             g->nonempty = prior->nonempty;
@@ -3684,8 +3752,47 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         else if (subject->read_only) unary_case = g->const_case;
         else if (subject->kind == POINTER) unary_case = g->pointer_case;
     }
+    Generic *nested = nullptr;
+    if (!known && !definition && g->nested_cases) {
+        ClassArguments *left = pack_arguments(arg, ref), *right = pack_arguments(second, second_ref);
+        bool ambiguous = false;
+        for (Generic *c = g->nested_cases; c; c = c->next_case) {
+            if (c->left_pack && (!left || left->source != c->left_pack)) continue;
+            if (c->right_pack && (!right || right->source != c->right_pack)) continue;
+            // A repeated pack constrains both arguments, including empty lists.
+            if (c->left_pack && c->right_pack) {
+                if (!same_type_pack(left->items, right->items)) continue;
+                nested = c;
+                ambiguous = false;
+                break;
+            }
+            if (nested) ambiguous = true;
+            nested = c;
+        }
+        if (ambiguous || (nested && !nested->first_pack && g->equal_types && ref == second_ref &&
+                          rv == second_rv && same_type(arg, second))) {
+            fail("ambiguous nested pack specialization");
+            return nullptr;
+        }
+        if (nested) {
+            // bind_pack assigns local names. Keep the primary's list intact.
+            PackItem **tail = &items;
+            for (PackItem *source = (nested->left_pack ? left : right)->items; source; source = source->next) {
+                PackItem *item = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
+                if (!item) {
+                    fail("out of memory");
+                    return nullptr;
+                }
+                *item = *source;
+                item->next = nullptr;
+                *tail = item;
+                tail = &item->next;
+                ++count;
+            }
+        }
+    }
     Generic *matched = nullptr;
-    if (!known && !definition && arg && !ref && g->deduced_cases) {
+    if (!known && !definition && !nested && arg && !ref && g->deduced_cases) {
         ClassArguments *inner = unit->class_arguments;
         if (arg->kind == RECORD)
             while (inner && !same(*arg->name, inner->key)) inner = inner->next;
@@ -3722,7 +3829,16 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         second = nullptr;
         value_type = nullptr;
     } else if (known) return known;
-    else if (matched) {
+    else if (nested) {
+        g = nested;
+        if (g->first_pack) arg = nullptr;
+        else if (g->left_pack) {
+            arg = second;
+            ref = second_ref;
+            rv = second_rv;
+        }
+        second = nullptr;
+    } else if (matched) {
         g = matched;
         arg = g->exception_type ? nullptr : value_type;
     } else if (g->address_cases && value_type) {
