@@ -664,6 +664,6 @@ tests/cxx17/nontype-auto.cpp 核对转换后类型、引用写回及值。tests/
 
 ## 函数模板中的数组引用
 
-形如 `T (&a)[N]` 的形参在 Pattern 中单独记录数组界限。推导阶段核对数组左值、相同 N 的多次出现和显式参数，元素类型不进行数组到指针转换。若形如 `template<class T, T N>`，先处理其他形参对 T 的推导，再在没有其他来源时使用目标平台的 size_t。值在绑定到形参类型前检查可表示范围。候选签名和普通声明复用 bounded_array 构造数组，类型键和偏序区分数组与普通引用。
+形如 `T (&a)[N]` 的形参在 Pattern 中单独记录数组界限。推导阶段核对数组左值、相同 N 的多次出现和显式参数，元素类型不进行数组到指针转换。若形如 `template<class T, T N>`，先处理其他形参对 T 的推导，再在没有其他来源时使用目标平台的 size_t。值在绑定到形参类型前检查可表示范围。依据 [N4659 temp.deduct.type](https://timsong-cpp.github.io/cppwp/n4659/temp.deduct.type) 和 [P0127R2](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2016/p0127r2.html)，直接由界限推导的 auto N 采用 size_t。G++ 在首轮未通过该类型断言，对三套工具链增加独立类型探针，TinyCPP 额外保留静态断言。候选签名和普通声明复用 bounded_array 构造数组，类型键和偏序区分数组与普通引用。
 
 自研 iterator 头仅实现原生数组版本。常量求值传入具名数组时允许绑定引用，未提供虚构的元素值，读取非常量数组元素仍要拒绝。tests/libcxx/array-bound.cpp 核对两种形参顺序、同长数组、显式实参、常量长度、迭代器距离与写回。check.sh 核对不同长度、指针、const 丢失和非常量读取。GCC nontype-auto4.C 保留原始 main，追加模板定义核对三次调用推导的界限和类型宽度。暂不推导带运算的界限或同一声明内的多重依赖维度。

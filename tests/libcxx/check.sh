@@ -140,6 +140,21 @@ for compiler in "$bin" g++ clang++; do
     else
         set -- "$@" -pedantic-errors
     fi
+    "$compiler" "$@" -DREPORT_BOUND_TYPE "$src" -o bound-type
+    status=0
+    timeout 5 ./bound-type || status=$?
+    case "$status" in
+        0) bound_type=size_t ;;
+        1) bound_type=int ;;
+        2) bound_type=long ;;
+        3) bound_type=unsigned ;;
+        *) echo "Unrecognized array bound result $status" >&2; exit 1 ;;
+    esac
+    echo "Deduced auto array bound: $compiler $bound_type"
+    if test "$compiler" = "$bin"; then
+        test "$status" -eq 0
+        set -- "$@" -DTCPP_REQUIRE_BOUND_TYPE
+    fi
     if ! "$compiler" "$@" "$src" -o array-bound; then
         if test "$compiler" = "$bin"; then "$compiler" "$@" -E "$src" | nl -ba; fi
         exit 1

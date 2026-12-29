@@ -13,8 +13,20 @@ int numbers[] = {1, 2, 3};
 static_assert(std::size(numbers) == 3 && !std::empty(numbers));
 static_assert(noexcept(std::size(numbers)));
 static_assert(std::is_same_v<decltype(bound(numbers)), decltype(sizeof 0)>);
+#ifdef TCPP_REQUIRE_BOUND_TYPE
 static_assert(std::is_same_v<decltype(dimension(numbers)), decltype(sizeof 0)>);
+#endif
 static_assert(std::is_same_v<decltype(std::cbegin(numbers)), const int *>);
+#ifdef REPORT_BOUND_TYPE
+int main() {
+    using D = decltype(dimension(numbers));
+    if (std::is_same_v<D, decltype(sizeof 0)>) return 0;
+    if (std::is_same_v<D, int>) return 1;
+    if (std::is_same_v<D, long>) return 2;
+    if (std::is_same_v<D, unsigned>) return 3;
+    return 4;
+}
+#else
 int main() {
     int values[] = {10, 20, 38};
     const int other[] = {5, 9};
@@ -27,3 +39,4 @@ int main() {
     std::data(values)[2] += 1;
     return common(numbers, values) != 42;
 }
+#endif

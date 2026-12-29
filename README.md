@@ -6,7 +6,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [类模板参数包示例](tests/cxx17/class-packs.cpp) 展示类型包、整型包、`auto...`、`template<class T, T... N>` 和成员函数形参展开。可把一个包转发给另一个可变参数模板，例如 `Layout<T...>::bytes`。精简 `<utility>` 提供 `std::integer_sequence<T, N...>::size()`、`value_type`、`std::index_sequence`、`make_integer_sequence`、`make_index_sequence` 和 `index_sequence_for`。序列生成上限是 256 项。可从形如 `List<Head, Rest...>` 和 `std::index_sequence<I...>` 的函数实参推导尾部包。暂不支持多包同步展开。
 
-[数组引用推导示例](tests/libcxx/array-bound.cpp) 展示形如 `template<class T, size_t N> T *begin(T (&a)[N])` 的函数。自研 `<iterator>` 为原生定长数组提供 `begin`、`end`、`cbegin`、`cend`、`data`、`size` 和 `empty`。对具名数组，后两者可用于静态断言。当前未提供容器重载，返回指针的接口仅支持运行时调用。
+[数组引用推导示例](tests/libcxx/array-bound.cpp) 展示形如 `template<class T, size_t N> T *begin(T (&a)[N])` 的函数。自研 `<iterator>` 为原生定长数组提供 `begin`、`end`、`cbegin`、`cend`、`data`、`size` 和 `empty`。对具名数组，后两者可用于静态断言。当前未提供容器重载，返回指针的接口仅支持运行时调用。单独记录各编译器从数组长度推导 `auto N` 的类型，TinyCPP 按 C++17 要求使用 `size_t`。
 
 [非类型模板实参](tests/cxx17/nontype-auto.cpp) 支持从形如 `Extract<Number<N>>` 和 `Extract<int[N]>` 的类偏特化中推导 `T` 和 `N`。前者取内层模板转换后的参数类型，后者取目标平台的 `size_t`。支持单元素值包偏特化、定长数组及其引用的类型别名和函数模板返回类型 `decltype(V)`。还可用 `static constexpr auto value = V;` 或 `inline static auto x = 1;` 声明标量成员。同一声明中多个成员的 auto 推导结果须一致，CI 单列参考编译器的处理差异。
 
