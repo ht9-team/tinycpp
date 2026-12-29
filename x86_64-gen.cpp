@@ -383,6 +383,13 @@ void Generator::expr(Node *n) {
     case SEQUENCE:
         statement(n->left);
         expr(n->right);
+        if (n->third) {
+            emit(0x50); // preserve result bits while destroying the closure
+            ++depth;
+            statement(n->third);
+            --depth;
+            emit(0x58);
+        }
         return;
     case VA_START:
         expr(n->left);

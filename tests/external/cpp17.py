@@ -214,7 +214,7 @@ for name in runtime_cases + ["auto1.C", "fold1.C", "fold-lambda.C", "constexpr-i
 # negative companion to the single-argument pack case in the same manifest.
 capture_cases = ["lambda-init"] + [f"lambda-init{i}" for i in range(1, 21)] + ["lambda-init15a"]
 capture_rows = survey("cpp1y", capture_cases, "captures.json")
-capture_runtime = ["lambda-init10.C", "lambda-init.C", "lambda-init1.C", "lambda-init3.C", "lambda-init4.C", "lambda-init5.C", "lambda-init11.C", "lambda-init14.C", "lambda-init15.C", "lambda-init18.C"]
+capture_runtime = ["lambda-init8.C", "lambda-init10.C", "lambda-init.C", "lambda-init1.C", "lambda-init3.C", "lambda-init4.C", "lambda-init5.C", "lambda-init11.C", "lambda-init14.C", "lambda-init15.C", "lambda-init18.C"]
 for row in capture_rows:
     name = row["name"]
     # The Ubuntu G++ and Clang releases can disagree on the declared
@@ -259,18 +259,19 @@ for name in capture_runtime + ["lambda-init20.C"]:
 receiver_cases = [f"lambda-this{i}" for i in range(1, 9)]
 receiver_rows = survey("cpp1z", receiver_cases, "lambda-this.json")
 for row in receiver_rows:
-    if row["name"] == "lambda-this7.C" and row["status"] != "accepted":
+    if row["name"] in {"lambda-this2.C", "lambda-this7.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost generic *this coverage: {row}")
     if row["name"] in {"lambda-this1.C", "lambda-this8.C"} and row["accepted"][2:] != [False, False]:
         raise SystemExit(f"invalid this capture in C++17: {row}")
 checkout = sources / "cpp1z"
 driver = checkout / "invoke-this.cpp"
 driver.write_text('#include "lambda-this7.C"\nint main() { X x; x.foo(); }\n')
-for i, compiler in enumerate(compilers):
-    program = checkout / f"receiver-{i}"
-    subprocess.run([compiler, "-std=c++17", driver, "-o", program], timeout=10, check=True)
-    subprocess.run([program], timeout=5, check=True)
-print("GCC cpp1z runtime OK lambda-this7.C")
+for name, source in [("lambda-this2.C", checkout / "lambda-this2.C"), ("lambda-this7.C", driver)]:
+    for i, compiler in enumerate(compilers):
+        program = checkout / f"receiver-{i}"
+        subprocess.run([compiler, "-std=c++17", source, "-o", program], timeout=10, check=True)
+        subprocess.run([program], timeout=5, check=True)
+    print("GCC cpp1z runtime OK", name)
 
 list_cases = ["constexpr-initlist"] + [f"constexpr-initlist{i}" for i in range(2, 12)] + ["constexpr-initlist11a"]
 list_rows = survey("cpp0x", list_cases, "initlists.json")

@@ -46,7 +46,7 @@ static void lifetime_sections(unsigned char *table, unsigned index, unsigned nam
 bool write_elf64(ObjectImage *out, Unit *unit) {
     // Resolve base constructor/destructor aliases only after code placement.
     for (Symbol *s = unit->symbols; s; s = s->next) {
-        if ((!s->constructor && !s->destructor) || (!s->defined && !s->base_variant)) continue;
+        if (s->deleted || (!s->constructor && !s->destructor) || (!s->defined && !s->base_variant)) continue;
         Symbol *alias = base_entry(unit, s);
         if (!alias) return false;
         alias->defined = s->defined;
@@ -64,13 +64,14 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
     size_t strings = name_size;
     size_t count = 1;
     for (Symbol *s = unit->symbols; s; s = s->next) {
+        if (s->deleted) continue;
         if (s->literal || s->internal)
             s->index = count++;
         strings += strlen(s->link_name) + 1;
     }
     size_t first_global = count;
     for (Symbol *s = unit->symbols; s; s = s->next)
-        if (!s->literal && !s->internal)
+        if (!s->deleted && !s->literal && !s->internal)
             s->index = count++;
     size_t relsize = 0;
     for (Relocation *r = unit->relocs; r; r = r->next)
@@ -116,6 +117,7 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
     if (finalizers) memcpy(h + str + sizeof(names) + sizeof(init_names), fini_names, sizeof(fini_names));
     size_t pos = name_size;
     for (Symbol *s = unit->symbols; s; s = s->next) {
+        if (s->deleted) continue;
         size_t length = strlen(s->link_name) + 1;
         memcpy(h + str + pos, s->link_name, length);
         unsigned char *entry = h + sym + SYM_SIZE * s->index;

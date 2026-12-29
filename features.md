@@ -165,6 +165,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　[异类型哨兵、嵌套类与隐藏友元](https://github.com/ht9-team/tinycpp/actions/runs/52592779071) 通过。新增显式默认与删除定义、成员逐项复制移动和闭包对象生存期。验收见 tests/cxx17/special-members.cpp、GCC lambda-init8.C 和 lambda-this2.C。
 - 2026-12-30　[成员与非成员运算符及 GCC ref-qual6.C](https://github.com/ht9-team/tinycpp/actions/runs/52591541899) 通过。新增嵌套类、隐藏友元、范围自由函数、自定义迭代器和不同类型哨兵，见 tests/cxx17/iterators.cpp、GCC range-for1.C 与 eval-order10.C。
 - 2026-12-30　[显式构造与成员运算符](https://github.com/ht9-team/tinycpp/actions/runs/52589895136) 通过。扩展一元与二元运算符、成员和非成员共同选择、单层命名空间查找、运算符求值顺序与 Itanium 编码，验收见 tests/cxx17/operators-main.cpp、operator-lookup.cpp 和 GCC ref-qual6.C。
 - 2026-12-30　[固定数组与成员生命周期](https://github.com/ht9-team/tinycpp/actions/runs/52588894347) 通过。增加 explicit 构造选择、花括号实参顺序和窄化检查，以及成员调用、下标和自增自减运算符的混合链接与 GCC eval-order11.C 回归。

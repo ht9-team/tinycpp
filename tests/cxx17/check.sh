@@ -1360,3 +1360,34 @@ for code in 'struct A{A(int){}}; struct D:A{D(){}};' \
     reject_source "$code"
 done
 echo 'Base initialization order, reverse destruction and C1/C2/D1/D2 entry points OK'
+
+cp "$root/tests/cxx17/special-members.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    if ! "$compiler" -std=c++17 special-members.cpp -o special-members; then
+        nl -ba special-members.cpp
+        exit 1
+    fi
+    timeout 5 ./special-members || { status=$?; echo "special-members $compiler returned $status"; exit "$status"; }
+done
+"$tcpp" -std=c++17 -c special-members.cpp -o special-members.o
+nm -C special-members.o >special-symbols
+if grep -E 'unavailable\(|pick\(int\)|Locked::Locked\(Locked const&\)' special-symbols; then exit 1; fi
+grep -F 'pick(long)' special-symbols
+for code in 'void f() = default;' \
+    'struct X { X(int) = default; };' \
+    'struct X { void operator=(const X &) = default; };' \
+    'void f(); void f() = delete;' \
+    'void f() = delete; auto p = &f;' \
+    'struct X { static int f() = delete; }; auto p = X::f;' \
+    'int f(int) = delete; int f(long); int g(){return f(1);}' \
+    'struct X { X() = delete; }; void f(){X x;}' \
+    'struct X { ~X() = delete; }; void f(){X x;}' \
+    'struct X { X &operator=(const X &) = delete; }; void f(X &a,X &b){a=b;}' \
+    'struct X { X(const X &) = delete; }; void f(X &x){auto y=[x]{};}' \
+    'struct X { X(const X &) = delete; void f(){auto y=[*this]{};} };' \
+    'class X { X(const X &); }; void f(X &x){auto y=[z=x]{};}' \
+    'struct X { ~X() = delete; }; void f(X &x){auto y=[x]{};}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Defaulted and deleted members, overload selection, closure copy and destruction OK'
