@@ -218,6 +218,14 @@ struct LambdaParameter {
     LambdaParameter *next;
 };
 
+// Creation expressions belong to the enclosing function arena. Keep them
+// separate from the persistent closure layout and callable specializations.
+struct CaptureInit {
+    Field *field;
+    Node *value;
+    CaptureInit *next;
+};
+
 struct Closure {
     Token name, body;
     Token pack_type, pack_argument;
@@ -303,7 +311,7 @@ struct Parser {
     Node *fold(bool *found);
     Node *apply_operator(const Operator *op, Node *lhs, Node *rhs);
     Type *template_value(Generic *g, Type *first, bool reference, int64_t *value, Symbol **address);
-    bool capture(Closure *closure, Token name, bool reference, bool automatic);
+    bool capture(Closure *closure, Token name, bool reference, bool automatic, Node *init = nullptr);
     Node *lambda();
     Symbol *lambda_method(Closure *closure, Node *raw);
     Node *lambda_call(Closure *closure, Node *object);
@@ -482,7 +490,7 @@ struct Parser {
     bool starts_type();
     bool type_expression();
     Node *functional(Type *type);
-    bool type_alias(Token name, Type *type, bool reference = false, bool rvalue = false);
+    bool type_alias(Token name, Type *type, bool reference = false, bool rvalue = false, bool repeat = false);
     bool enumeration();
     bool scoped_enum();
     Type *alias(Token name);
@@ -4002,7 +4010,7 @@ Node *Parser::storage(bool create) {
     return seq;
 }
 
-bool Parser::capture(Closure *closure, Token name, bool reference, bool automatic) {
+bool Parser::capture(Closure *closure, Token name, bool reference, bool automatic, Node *init) {
     Type *owner = closure->type;
     for (Field *f = owner->fields; f; f = f->next)
         if (same(f->name, name)) return automatic || fail("duplicate lambda capture");
@@ -4011,7 +4019,11 @@ bool Parser::capture(Closure *closure, Token name, bool reference, bool automati
     Local *l = locals;
     while (l && !same(l->name, name)) l = l->next;
     Type *type = nullptr;
-    if (l && !l->prototype && l->type) {
+    if (init) {
+        if (reference && !lvalue(init)) return fail("reference capture requires an lvalue");
+        type = deduce(init, false, reference, false);
+        if (!type) return false;
+    } else if (l && !l->prototype && l->type) {
         type = l->reference ? l->type->base : l->type;
     } else if (!l && fn.symbol && matches(fn.symbol->name, "$invoke")) {
         // The enclosing lambda's copy belongs to that closure. Its
@@ -4199,6 +4211,7 @@ Node *Parser::lambda() {
     c->pack_size = pack_size;
     c->next = unit->closures;
     unit->closures = c;
+    CaptureInit *initializers = nullptr;
     bool defaults = take("="), by_ref = false;
     if (!defaults && is("&")) {
         Lexer look = lexer;
@@ -4213,11 +4226,26 @@ Node *Parser::lambda() {
         if (defaults && !expect(",", "expected ',' after capture default")) return nullptr;
         do {
             bool reference = take("&");
-            if ((defaults && reference == by_ref) || !identifier() || is("this"))
-                return bad("invalid lambda capture");
+            if (!identifier() || is("this")) return bad("invalid lambda capture");
             Token name = tok;
             next();
-            if (take("...")) {
+            if (is("=") || is("(") || is("{")) {
+                bool braces = is("{"), parens = is("(");
+                next();
+                // Lookup takes place before the new name is in scope.
+                Node *value = nullptr;
+                if (parens || braces) {
+                    if (!arguments(&value, parens ? ")" : "}")) return nullptr;
+                    if (!value || value->next) return bad("expected single capture initializer");
+                } else value = expr();
+                if (!value || !capture(c, name, reference, false, value)) return nullptr;
+                CaptureInit *init = (CaptureInit *)temporary.alloc(sizeof(CaptureInit));
+                if (!init) return bad("out of memory");
+                *init = {type->fields, value, initializers};
+                initializers = init;
+            } else if (defaults && reference == by_ref) {
+                return bad("redundant lambda capture");
+            } else if (take("...")) {
                 if (!same(name, pack_argument)) return bad("capture expansion requires a parameter pack");
                 for (PackItem *item = pack; item; item = item->next)
                     if (!capture(c, item->argument, reference, false)) return nullptr;
@@ -4295,7 +4323,10 @@ Node *Parser::lambda() {
         Local *l = locals;
         while (l && !same(l->name, f->name)) l = l->next;
         Node *value = nullptr;
-        if (l) {
+        if (initializers && initializers->field == f) {
+            value = initializers->value;
+            initializers = initializers->next;
+        } else if (l) {
             value = node(VAR);
             if (!value) return nullptr;
             value->type = l->type;
@@ -6395,11 +6426,20 @@ Enumerator *Parser::enumerator(Token name) {
     return nullptr;
 }
 
-bool Parser::type_alias(Token name, Type *type, bool reference, bool rvalue) {
+bool Parser::type_alias(Token name, Type *type, bool reference, bool rvalue, bool repeat) {
     if (!type)
         return false;
     if (type->kind == RECORD && record(name) == type)
         return true;
+    if (repeat) {
+        for (Alias *prior = aliases; prior; prior = prior->next) {
+            if (!same(prior->name, name)) continue;
+            if (prior->function == fn.symbol && prior->scope == scope &&
+                prior->reference == reference && prior->rvalue == rvalue &&
+                same_type(prior->type, type)) return true;
+            break;
+        }
+    }
     if (alias(name) || record(name) || lookup(name))
         return fail("duplicate type name");
     Alias *a = (Alias *)unit->persistent.alloc(sizeof(Alias));
@@ -6522,7 +6562,7 @@ bool Parser::top_level() {
         Token name = tok;
         next();
         if (!ref && is("(")) t = callback_signature(t, true);
-        return t && type_alias(name, t, ref, rv) && semi();
+        return t && type_alias(name, t, ref, rv, true) && semi();
     }
     if (take("using")) {
         if (!identifier())
@@ -6546,7 +6586,7 @@ bool Parser::top_level() {
             return false;
         bool ref = false, rv = false;
         Type *type = type_id(&ref, &rv);
-        return type_alias(name, type, ref, rv) && semi();
+        return type_alias(name, type, ref, rv, true) && semi();
     }
     bool internal = false, required = false, external = false, shared = false, c_linkage = false;
     while (is("static") || is("constexpr") || is("extern") || is("inline")) {

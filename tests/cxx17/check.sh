@@ -367,6 +367,9 @@ for compiler in "$tcpp" g++ clang++; do
 done
 for body in 'auto f=[](int, int){}; f(1);' 'auto f=[](void, int){};' \
     'auto f=[](auto &, auto){}; f(1,2);' 'auto f=[](int a, int a){};' \
+    'auto f=[x=1,x=2]{};' 'auto f=[x=n](int x){};' 'auto f=[&x=1]{};' \
+    'auto f=[x=1]{++x;};' 'auto f=[x()]{};' 'auto f=[x{1,2}]{};' \
+    'auto f=[x=1]{}; f.x;' 'auto f=[x=missing]{};' 'using T=int; using T=int&;' \
     'auto f=[n]{n++;};' 'auto f=[]{return n;};' \
     'auto f=[missing]{};' 'auto f=[n](int n){return n;};' \
     'auto f=[&,&n]{};' 'const auto f=[n]() mutable {return ++n;}; f();' \
@@ -375,7 +378,7 @@ for body in 'auto f=[](int, int){}; f(1);' 'auto f=[](void, int){};' \
     echo "int main(){ int n=1; $body }" >bad.cpp
     reject_source "$body"
 done
-echo 'Lambda capture, nested references, mutable copies, unnamed parameters and per-element folds OK'
+echo 'Lambda capture, nested references, mutable copies, unnamed parameters, per-element folds and init-captures OK'
 
 cp "$root/tests/cxx17/order.cpp" "$root/tests/cxx17/order-lib.cpp" .
 for file in order order-lib; do

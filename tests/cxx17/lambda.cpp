@@ -19,7 +19,36 @@ template<int... V> auto constant_sum() {
 template<class... T> int captured_sum(T... xs) {
     return (0 + ... + [xs] { return xs; }());
 }
+struct Coordinates { int x, y; };
+template<class... T> int one(T... values) {
+    return [only(values...)] { return only; }();
+}
 int main() {
+    int original = 40;
+    auto increment = [original = original + 1, &alias = original]() mutable {
+        alias += 2;
+        return ++original;
+    };
+    if (original != 40 || increment() != 42 || original != 42) return 18;
+    auto independent = increment;
+    if (increment() != 43 || independent() != 43 || original != 46) return 19;
+    int made = 0;
+    auto once = [value = ++made](auto n) { return value + n; };
+    if (made != 1 || once(41) != 42 || once(41L) != 42 || made != 1) return 20;
+    Coordinates pair{20, 22};
+    auto project = [&, &left = pair.x, right = pair.y] { left += right; };
+    project();
+    if (pair.x != 42 || pair.y != 22) return 21;
+    auto nested = [call = [base = 40](int i) { return base + i; }] { return call(2); };
+    if (nested() != 42 || [a(20), b{22}] { return a + b; }() != 42) return 22;
+    if ([=, original = 42] { return original; }() != 42 || one(42) != 42) return 23;
+    const int fixed = 42;
+    [x = fixed, &r = fixed] {
+        using Value = int;
+        using Value = decltype(x);
+        using Ref = const int &;
+        using Ref = decltype(r);
+    }();
     auto ignore = [](int, long, const int &, auto, int n) { return n; };
     if (ignore(1, 2, 3, true, 42) != 42) return 12;
     if ([](void) { return 42; }() != 42) return 13;

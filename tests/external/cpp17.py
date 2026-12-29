@@ -25,7 +25,7 @@ compilers = ["g++", "clang++", root / "build/plain/tcpp", root / "build/standalo
 
 def compiler_flags(index, name):
     flags = ["-std=c++17"]
-    if index >= 2 and name == "fold1.C":
+    if index >= 2 and name in {"fold1.C", "lambda-init8.C"}:
         flags += ["-I", root / "libcxx/include"]
     return flags
 
@@ -193,3 +193,29 @@ for name in runtime_cases + ["fold1.C", "fold-lambda.C", "constexpr-if25.C", "co
                        timeout=10, check=True)
         subprocess.run([program], timeout=5, check=True)
     print("GCC cpp1z runtime OK", name)
+
+# C++14 init-captures remain part of the C++17 language. Include the
+# negative companion to the single-argument pack case in the same manifest.
+capture_cases = ["lambda-init"] + [f"lambda-init{i}" for i in range(1, 21)] + ["lambda-init15a"]
+capture_rows = survey("cpp1y", capture_cases, "captures.json")
+capture_runtime = ["lambda-init.C", "lambda-init11.C", "lambda-init15.C", "lambda-init18.C", "lambda-init20.C"]
+for row in capture_rows:
+    name = row["name"]
+    if name in capture_runtime and row["status"] != "accepted":
+        raise SystemExit(f"lost init-capture coverage for {name}: {row['diagnostics']}")
+    if name in {"lambda-init6.C", "lambda-init7.C", "lambda-init9.C", "lambda-init15a.C", "lambda-init19.C"}:
+        if row["status"] != "all-rejected":
+            raise SystemExit(f"expected rejection of {name}: {row['diagnostics']}")
+checkout = sources / "cpp1y"
+observe = checkout / "observe-capture.cpp"
+observe.write_text("void foo(); int calls; void bar(int i) { calls += i + 1; }\n"
+                   "int main() { foo(); return calls != 2; }\n")
+for name in capture_runtime:
+    extra = [observe] if name == "lambda-init18.C" else []
+    print("GCC cpp1y runtime checking", name, flush=True)
+    for i, compiler in enumerate(compilers):
+        program = checkout / f"capture-{i}"
+        subprocess.run([compiler, *compiler_flags(i, name), checkout / name, *extra, "-o", program],
+                       timeout=10, check=True)
+        subprocess.run([program], timeout=5, check=True)
+    print("GCC cpp1y runtime OK", name)
