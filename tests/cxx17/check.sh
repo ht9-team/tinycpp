@@ -682,7 +682,7 @@ for code in 'int f() throw(int);' 'int f() throw(); int f();' \
     'using F=void() noexcept; F f; void f();' \
     'using F=void() const; F f;' 'using F=void() const; F *p;' \
     'using F=void() &&; using R=F &;' 'using F=void(); F f {}' \
-    'int f(int x=1); decltype(f) g; int main(){return g();}' \
+    'using F=int(int); F f; int f(int x=1); F g; int main(){return g();}' \
     'int f() noexcept; int f();' 'int f(); int f() noexcept;' \
     'int n; int f() noexcept(n);' 'int f() noexcept(2);' \
     'int f(); static_assert(noexcept(f()));' \
@@ -690,6 +690,21 @@ for code in 'int f() throw(int);' 'int f() throw(); int f();' \
     'static_assert(noexcept(unknown()));' 'int f() noexcept();'; do
     echo "$code" >bad.cpp
     reject_source "$code"
+done
+# Defaults belong to a declaration, not to decltype(f). Some GCC versions
+# retain them on g. Keep that disagreement visible and enforce the rule here.
+echo 'int f(int x=1); decltype(f) g; int main(){return g();}' >bad.cpp
+for compiler in "$tcpp" clang++ g++; do
+    status=0
+    set -- -std=c++17 -fsyntax-only bad.cpp
+    if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
+    timeout 10 "$compiler" "$@" >out 2>log || status=$?
+    if test "$compiler" = g++ && test "$status" -eq 0; then
+        echo 'G++ accepted a missing argument via decltype(f)'
+    else
+        test "$status" -eq 1 || { cat log >&2; exit 1; }
+        if test "$compiler" = "$tcpp"; then grep -Fq '[ERROR]' log; fi
+    fi
 done
 echo 'Noexcept declarations, unevaluated operands and function pointer conversions OK'
 
