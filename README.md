@@ -32,7 +32,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [decltype 示例](tests/cxx17/decltype.cpp) 展示未加括号的名字、成员访问、结构化绑定、引用别名、decltype(auto) 和尾置返回类型。[右值引用和转发](tests/cxx17/rvalue-main.cpp) 演示引用折叠、具名右值引用作为左值、static_cast<T&&>、重载、转发引用、移动构造函数的直接初始化。成员函数支持 `&`、`&&`、`const &` 和 `const &&` 限定，可按调用对象的值类别选择重载。尚未覆盖全部值类别传播和隐式移动规则。
 
-同一示例还演示了对象指针通过 `__UINTPTR_TYPE__` 往返转换、`reinterpret_cast` 后立即调用成员，以及通过 `const_cast` 恢复原本可写对象的访问权限。目标采用 LP64。请勿通过去除 const 的指针或引用修改原本定义为常量的对象。
+同一示例还演示了对象指针通过 `__UINTPTR_TYPE__` 往返转换、`reinterpret_cast` 后立即调用成员，以及通过 `const_cast` 恢复原本可写对象的访问权限。目标采用 LP64。即使源文件没有包含头文件，编译器也会预定义 `__INTPTR_TYPE__` 和 `__UINTPTR_TYPE__`。请勿通过去除 const 的指针或引用修改原本定义为常量的对象。
 
 [noexcept 示例](tests/cxx17/noexcept.cpp) 覆盖函数、成员、Lambda 和函数指针的异常说明，支持常量条件和不执行操作数的 noexcept 查询。目前没有 throw、try/catch 或异常展开运行时。
 

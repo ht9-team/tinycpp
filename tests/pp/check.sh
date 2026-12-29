@@ -5,6 +5,16 @@ root=$PWD/tests/pp
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
+for macro in __UINTPTR_TYPE__ __INTPTR_TYPE__; do
+    echo "static_assert(sizeof($macro) == sizeof(void *)); int main(){return 0;}" > address.cpp
+    "$tcpp" -c address.cpp -o direct.o
+    "$tcpp" -E address.cpp -o address.ii
+    "$tcpp" -c address.ii -o expanded.o
+    cmp direct.o expanded.o
+    if "$tcpp" -U"$macro" -fsyntax-only address.cpp 2>err; then exit 1; fi
+    grep -qF '[ERROR]' err
+    "$tcpp" -U"$macro" -D"$macro=long" -fsyntax-only address.cpp
+done
 for pair in '3 42' '8 88'; do
     set -- $pair
     "$tcpp" -E "$root/input.cpp" -I "$root/include" -DENABLED -D COUNT="$1" > main.ii

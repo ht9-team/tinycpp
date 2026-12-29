@@ -5,13 +5,13 @@
 
 static bool needs_preprocessing(Source source) {
     if (memchr(source.data, '#', source.size)) return true;
-    for (size_t i = 1; i < source.size; ++i)
+    // All predefined macro names start with __. A headerless source can
+    // still depend on them, even without a single preprocessor directive.
+    for (size_t i = 1; i < source.size; ++i) {
+        if (source.data[i - 1] == '_' && source.data[i] == '_') return true;
         if (source.data[i - 1] == 92 && (source.data[i] == '\n' || source.data[i] == '\r'))
             return true;
-    const char *name = "__cplusplus";
-    for (size_t i = 0; i + 11 <= source.size; ++i)
-        if (source.data[i] == '_' && !memcmp(source.data + i, name, 11))
-            return true;
+    }
     return false;
 }
 
