@@ -140,6 +140,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 
 ## 变更记录
 
+- 2026-12-29　静态内存模块探针复现启动崩溃，新增 ELF 未定义符号与静态启动检查。
+
 - 2026-12-29　[指针转换和 libc 调用](https://github.com/ht9-team/tinycpp/actions/runs/52469255296) 通过。接入类内外成员、隐式 this、访问控制和 const 方法，扩展局部自举到内存模块。
 - 2026-12-29　[双模块自举 CI](https://github.com/ht9-team/tinycpp/actions/runs/52468667230) 通过。补充无符号类型、基础显式转换、最小 stdint.h、stdlib.h 与 string.h 声明，供内存模块使用。
 - 2026-12-29　[运行模式 CI](https://github.com/ht9-team/tinycpp/actions/runs/52467946030) 通过。将局部自举扩大到词法模块，加入 LP64 整数、结构体复制、内部链接与常量默认参数。

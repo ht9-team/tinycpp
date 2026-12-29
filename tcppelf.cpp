@@ -77,7 +77,7 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
         unsigned char *entry = h + sym + SYM_SIZE * s->index;
         put(entry, pos, 4);
         pos += length;
-        entry[4] = s->literal ? 0x01 : s->arity >= 0 ? 0x12 : 0x11;
+        entry[4] = !s->defined ? 0x10 : s->literal ? 0x01 : s->arity >= 0 ? 0x12 : 0x11;
         if (s->internal)
             entry[4] &= 0x0f;
         if (s->defined)

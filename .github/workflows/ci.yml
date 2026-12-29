@@ -21,6 +21,11 @@ jobs:
         if: failure()
         run: |
           command -v gdb || (sudo apt-get update && sudo apt-get install -y --no-install-recommends gdb)
+          if test -x build/probe/memory; then
+            readelf -rWs build/probe/tcppmem.o
+            readelf -rW build/probe/memory
+            gdb -q -batch -ex run -ex 'bt 16' -ex 'x/8i $pc' -ex 'info registers' --args build/probe/memory || true
+          fi
           if test -x build/probe/tcpp; then
             gdb -q -batch -ex run -ex 'bt 16' -ex 'x/8i $pc' -ex 'info registers' --args build/probe/tcpp -I include -c tcpptype.cpp -o build/probe/diagnose.o || true
             for module in tcpptype tcpplex tcppmem; do

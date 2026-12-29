@@ -64,3 +64,5 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp` �
 各平台制品包含 `libtcpp.h` 和 `libtcpp.a`。使用 `tcpp_compile_buffer` 从内存编译，调用方负责输入与输出缓冲区。详见 [C 调用示例](tests/embed.c) 和 [架构与接口](docs/architecture.md)。自举、WebDAV、配置导入导出和 GUI 仍在规划中。
 
 详见 [功能进度](features.md) 和 [CI 工作流](.github/workflows/ci.yml)。
+
+自举探针还检查生成的 ELF 未定义符号，并用静态宿主单独运行内存模块的分配、扩容与析构用例。

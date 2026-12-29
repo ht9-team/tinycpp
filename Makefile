@@ -65,6 +65,7 @@ build/probe/%.o: %.cpp build/plain/tcpp
 
 bootstrap-probe: build/plain/tcpp build/passes/tcpp build/embed $(PROBE_OBJECTS)
 	$(CXX) $(LDFLAGS) -g -I. tests/bootstrap/memory.cpp build/probe/tcppmem.o -o build/probe/memory
+	readelf -sW build/probe/tcppmem.o | grep -E "NOTYPE +GLOBAL +DEFAULT +UND +memset$$"
 	build/probe/memory
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) build/plain/tcpp.o build/plain/tcpplink.o $(PROBE_OBJECTS) $(HOST_REMAINDER) $(LDLIBS) -o build/probe/tcpp
 	set -e; for file in $(PROBE_SOURCES); do \
