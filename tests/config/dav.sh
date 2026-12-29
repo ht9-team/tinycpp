@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+root=$PWD
 bin=$PWD/build/config/tcpp-config
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -66,3 +67,4 @@ sudo systemctl start apache2
 cmp a b
 if grep -Fq "$TCPP_DAV_PASSWORD" a b a.dav b.dav b.remote; then exit 1; fi
 echo 'Apache WebDAV HTTPS, conflict, offline recovery and credential exclusion OK'
+python3 "$root/tests/config/concurrency.py" "$bin"

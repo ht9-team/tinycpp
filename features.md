@@ -59,11 +59,11 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 - **实现**　include 提供基础类型和可变参数头，libcxx/include 提供六个 C 包装头、new、utility 中的 pair、array、vector 和 string 子集。vector 使用显式复制和移动。
 - **风险与验收**　容器测试覆盖扩容、拷贝、移动、析构次数和分配失败。异常、RTTI、完整 iostream 和系统 libstdc++ 兼容暂缓，避免扩大自举依赖。
 
-### F07 可选代码生成扩展 · in progress
+### F07 可选代码生成扩展 · implemented
 
 - **结果**　普通构建不加载扩展。显式启用后，同一个模块可以提供跨平台处理和目标平台处理，两层可分别测试。提供统计和显式索引的函数布局测试。
 - **实现**　由 `TCPPState` 持有当前编译实例的选项。扩展接口放在 `tcpppass.h`，可选模块放在 `passes/`。采用编译期选配、运行时显式启用，先不引入动态库加载器、插件 ABI 或 LLVM 依赖。
-- **进展**　`passes/stats.cpp` 已验证扩展未编入、编入未开启和开启统计时目标文件逐字节一致。布局实验由 tests/passes/check.sh 验证。接口和验收矩阵见下文。
+- **进展**　`passes/stats.cpp` 已验证扩展未编入、编入未开启和开启统计时目标文件逐字节一致。布局实验通过 [tests/passes/check.sh 的远端验证](https://github.com/ht9-team/tinycpp/actions/runs/52480469036/job/162353510938)。接口和验收矩阵见下文。
 
 ### F08 固定字节码虚拟机 · deferred
 
@@ -139,6 +139,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-29　[0.7.0 七项验收](https://github.com/ht9-team/tinycpp/actions/runs/52480469036) 通过，独立版 290816 字节。增加真实条件写竞争、写确认丢失、弱 ETag、无效远端配置与共享设置内存检查。
 - 2026-12-29　M4 与双端应用验证通过。增加显式布局测试、嵌套构造诊断、Win32 系统主题跟随与打包后示例回归。
 - 2026-12-29　[容器与独立自举](https://github.com/ht9-team/tinycpp/actions/runs/52478994863/job/162348616140) 通过。增加 array、pair、第二模板参数、C 包装头和引用 ABI 双向用例。
 - 2026-12-29　动态数组正反向生命周期通过。修复类内声明的 const 自引用未刷新完整字段列表，增加前后字段及 sizeof 回归。

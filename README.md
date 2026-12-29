@@ -81,7 +81,7 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 
 各平台内核包包含 `libtcpp.h` 和 `libtcpp.a`。使用 `tcpp_compile_buffer` 从内存编译，调用方负责输入与输出缓冲区。详见 [C 调用示例](tests/embed.c) 和 [架构与接口](docs/architecture.md)。各平台使用相同的编译目标与配置模型。
 
-详见 [功能进度](features.md) 和 [CI 工作流](.github/workflows/ci.yml)。
+详见 [功能进度](features.md) 和 [CI 工作流](.github/workflows/ci.yml)。[0.7.0 验收记录](https://github.com/ht9-team/tinycpp/actions/runs/52480469036) 包括自举、30 万次同进程编译、跨平台静态库、Windows 窗口、Android 模拟器与 HTTPS WebDAV。ASan、LeakSanitizer 和 UBSan 只能覆盖实际执行的路径。
 
 自举探针还检查生成的 ELF 未定义符号，并用静态宿主单独运行内存模块的分配、扩容与析构用例。
 
@@ -117,7 +117,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 ./tcpp-config settings.json --rollback
 ```
 
-使用 TCPP_DAV_USER、TCPP_DAV_PASSWORD 环境变量提供临时凭据，TCPP_DAV_CA 可指定受信任的 CA 文件。URL 必须是 HTTPS 文件地址，不能含账号、查询串或片段。弱 ETag 会重读一次，仍无强 ETag 则停止。推送发生冲突时退出 3 并保存 .remote。主动拉取会替换当前值并保留 .bak。只导出主题和两项诊断配置，配置上限 4096 字节。CLI 默认不读配置，着色仍需显式 -color、配置允许且终端支持。
+使用 TCPP_DAV_USER、TCPP_DAV_PASSWORD 环境变量提供临时凭据，TCPP_DAV_CA 可指定受信任的 CA 文件。URL 必须是 HTTPS 文件地址，不能含账号、查询串或片段。弱 ETag 会重读一次，仍无强 ETag 则停止。推送发生版本冲突时退出 3，将有效的远端版本保存为 .remote。若已跟踪的远端文件被删除，也返回 3，此时没有新副本。写入后丢失响应时，可再次推送，客户端会先读取远端确认结果。主动拉取会替换当前值并保留 .bak。只导出主题和两项诊断配置，配置上限 4096 字节。CLI 默认不读配置，着色仍需显式 -color、配置允许且终端支持。
 
 ## Windows 原生应用
 

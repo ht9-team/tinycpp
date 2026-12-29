@@ -104,6 +104,15 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: make -j2 check CXXFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-pie" CFLAGS="-O1 -g -fsanitize=address,undefined -fno-pie" LDFLAGS="-fsanitize=address,undefined -no-pie"
+      - name: Exercise shared configuration, persistence and synchronization with sanitizers
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          g++ -I. -std=c++17 -Wall -Wextra -Werror -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -no-pie tests/config/repeat.cpp -o build/repeat-config
+          mkdir build/config-cycles
+          cd build/config-cycles
+          ../repeat-config
   portable-core:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
