@@ -443,6 +443,9 @@ bool preprocess(TCPPState *state, Source source, ObjectImage *out) {
     state->error = {};
     state->error_file[0] = 0;
     out->size = 0;
+    const char *standard = "__cplusplus=201703L";
+    if (!pp.file({"<built-in>", {standard, strlen(standard)}}, out, 0, true))
+        return false;
     for (size_t i = 0; i < state->pp.define_count; ++i) {
         const char *d = state->pp.defines[i];
         if (!pp.file({"<command line>", {d, strlen(d)}}, out, 0, true))

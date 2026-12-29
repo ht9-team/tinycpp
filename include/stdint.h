@@ -11,6 +11,9 @@ typedef long int64_t;
 typedef unsigned long uint64_t;
 typedef long intptr_t;
 typedef unsigned long uintptr_t;
+#define INT64_MAX 9223372036854775807L
+#define INT64_MIN (-INT64_MAX - 1L)
+#define UINT64_MAX 18446744073709551615UL
 #define INT32_MAX 2147483647
 #define INT32_MIN (-2147483647 - 1)
 #define SIZE_MAX ((size_t)-1)

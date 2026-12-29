@@ -41,6 +41,10 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
         *p++ = t->kind == UINT_TYPE ? 'j' : 'h';
         return p;
     }
+    if (!qualified && (t->kind == LLONG_TYPE || t->kind == ULLONG_TYPE)) {
+        *p++ = t->kind == LLONG_TYPE ? 'x' : 'y';
+        return p;
+    }
     if (!qualified && (t->kind == LONG_TYPE || t->kind == ULONG_TYPE || t->kind == VOID_TYPE)) {
         *p++ = t->kind == LONG_TYPE ? 'l' : t->kind == ULONG_TYPE ? 'm' : 'v';
         return p;

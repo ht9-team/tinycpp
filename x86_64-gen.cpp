@@ -242,8 +242,14 @@ void Generator::expr(Node *n) {
         pair(0x48, 16);
         return;
     case NUM:
-        emit(0xb8);
-        word(n->value);
+        if (n->type->size == 8 && (uint64_t)n->value > UINT32_MAX) {
+            pair(0x48, 0xb8);
+            word((uint32_t)n->value);
+            word((uint32_t)((uint64_t)n->value >> 32));
+        } else {
+            emit(0xb8);
+            word((uint32_t)n->value);
+        }
         return;
     case CONVERT:
         expr(n->left);
@@ -407,12 +413,11 @@ void Generator::calculate(Kind kind, Type *left, Type *right) {
     }
     bool wide = left->size == 8 || right->size == 8 ||
                 pointer_like(left) || pointer_like(right);
-    bool unsign = left->kind == ULONG_TYPE || right->kind == ULONG_TYPE ||
-                  left->kind == UINT_TYPE || right->kind == UINT_TYPE ||
+    bool unsign = unsigned_integer(left) || unsigned_integer(right) ||
                   pointer_like(left) || pointer_like(right);
     if (kind == SHL || kind == SHR) {
         wide = left->size == 8;
-        unsign = left->kind == UINT_TYPE || left->kind == ULONG_TYPE;
+        unsign = unsigned_integer(left);
     }
     if (wide && kind != DIVIDE && kind != MOD)
         emit(0x48);

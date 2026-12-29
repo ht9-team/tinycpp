@@ -9,11 +9,17 @@ Type ushort_type = {USHORT_TYPE, 2, 2, nullptr, nullptr, nullptr, nullptr, false
 Type bool_type = {BOOL_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr};
 Type long_type = {LONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr};
 Type ulong_type = {ULONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr};
+Type llong_type = {LLONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr};
+Type ullong_type = {ULLONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr};
 Type void_type = {VOID_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr};
 Type char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr};
 
 Type const_int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, true, nullptr};
 Type const_char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, true, nullptr};
+
+bool unsigned_integer(Type *t) {
+    return t->kind == UINT_TYPE || t->kind == ULONG_TYPE || t->kind == ULLONG_TYPE;
+}
 
 bool same_type(Type *a, Type *b) {
     while (a != b) {

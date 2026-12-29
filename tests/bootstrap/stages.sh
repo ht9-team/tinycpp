@@ -9,7 +9,7 @@ for generation in 1 2 3; do
     for source in "$@"; do
         object="$dir/${source%.cpp}.o"
         echo "stage$generation compiling $source with $compiler"
-        "$compiler" -D__cplusplus=201703 -I include -c "$source" -o "$object"
+        "$compiler" -std=c++17 -I include -c "$source" -o "$object"
         objects="$objects $object"
     done
     # No host compiler objects. Only the host linker, startup and libc are used.

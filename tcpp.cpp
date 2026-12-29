@@ -32,6 +32,8 @@ static void help() {
     puts("TinyCPP " TCPP_VERSION "  (Linux x86-64 ELF)\n"
          "Usage: tcpp [options] FILE... [-o OUTPUT]\n"
          "  FILE...              link source and ELF64 objects (default: a.out, max 64)\n"
+         "  -std=c++17           select C++17 mode (default, partial language support)\n"
+         "  -fsyntax-only        check sources without writing or linking (default: off)\n"
          "  -static              link a static executable (default)\n"
          "  -run FILE [ARGS...]  execute a trusted program, remaining arguments go to it\n"
          "  -nostdlib            omit built-in runtime, require _start\n"
@@ -50,6 +52,7 @@ static void help() {
          "  -fseed=N             layout index, decimal 0..2147483647 (no default)\n"
          "Examples:\n"
          "  tcpp main.cpp -o hello\n"
+         "  tcpp -std=c++17 -fsyntax-only main.cpp library.cpp\n"
          "  tcpp -run main.cpp first second\n"
          "  tcpp -c main.cpp\n"
          "  tcpp -c library.cpp -fpass=layout -fseed=1 -o layout.o\n"
@@ -237,7 +240,7 @@ int main(int argc, char **argv) {
 #endif
     Options opt = {};
     char **run_args = nullptr;
-    bool compile = false, pp_only = false, explicit_link = false;
+    bool compile = false, pp_only = false, explicit_link = false, syntax_only = false;
     Settings settings = {};
     bool configured = false;
     for (int i = 1; i < argc; ++i) {
@@ -274,6 +277,10 @@ int main(int argc, char **argv) {
             opt.inputs[opt.count++] = argv[i];
             run_args = &argv[i];
             break;
+        } else if (!strcmp(arg, "-std=c++17")) {
+            continue;
+        } else if (!strcmp(arg, "-fsyntax-only")) {
+            syntax_only = true;
         } else if (!strcmp(arg, "-static")) {
             explicit_link = true;
         } else if (!strcmp(arg, "-nostdlib")) {
@@ -319,11 +326,15 @@ int main(int argc, char **argv) {
         return 2;
     }
     if (configured && !settings.color) opt.color = false;
-    opt.link = !compile && !pp_only;
+    if (syntax_only && (run_args || opt.output || pp_only || explicit_link || opt.no_runtime)) {
+        log_line(&opt, "ERROR", "-fsyntax-only expects sources without linking or output");
+        return 2;
+    }
+    opt.link = !compile && !pp_only && !syntax_only;
     if (!opt.output && !pp_only)
         opt.output = opt.link ? "a.out" : "a.o";
     if (!opt.count || (compile && pp_only) || (opt.output && !*opt.output) ||
-        (pp_only && (opt.stats || opt.layout)) || (!opt.link && (opt.count != 1 || explicit_link || opt.no_runtime))) {
+        (pp_only && (opt.stats || opt.layout)) || (!opt.link && !syntax_only && (opt.count != 1 || explicit_link || opt.no_runtime))) {
         log_line(&opt, "ERROR", "expected FILE... or one -c / -E input (see -h)");
         return 2;
     }
@@ -374,6 +385,10 @@ int main(int argc, char **argv) {
             log_line(&opt, "STATS", "functions=%zu text_bytes=%zu",
                      state.stats.functions, state.stats.text_bytes);
 #endif
+    }
+    if (syntax_only) {
+        log_line(&opt, "INFO", "checked %zu translation units", opt.count);
+        return 0;
     }
     if (opt.link) {
         const char *message = nullptr;

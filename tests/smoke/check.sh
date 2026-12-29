@@ -62,7 +62,7 @@ printf 'int main() {\n  return 42\n}\n' >bad.cpp
 reject "$plain" -c bad.cpp -o a.o
 grep -qF "bad.cpp:3:1: expected ';'" err
 cmp a.o stats.o
-for body in '' 'int main(){return 010;}' 'int main(){return 2147483648;}' \
+for body in '' 'int main(){return 018;}' 'int main(){return 18446744073709551616ULL;}' \
             'int main(){return 0;} extra' '/* bad' 'int main(){return 1+;}'; do
     printf '%s' "$body" >bad.cpp
     reject "$plain" -c bad.cpp -o bad.o

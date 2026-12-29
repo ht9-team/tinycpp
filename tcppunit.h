@@ -19,7 +19,7 @@ struct Parameter {
     Type *type;
     Parameter *next;
     bool has_default, reference;
-    int32_t default_value;
+    int64_t default_value;
     int abi_slot; // 0..5 register, 6+ stack word
     Token name;
 };

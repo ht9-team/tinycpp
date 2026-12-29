@@ -51,6 +51,7 @@ check: tcpp build/plain/tcpp build/passes/tcpp build/repeat build/embed
 	sh tests/abi/check.sh
 	sh tests/passes/check.sh
 	sh tests/cpp/check.sh
+	sh tests/cxx17/check.sh
 	sh tests/libcxx/check.sh
 	sh tests/pp/check.sh
 	sh tests/link/check.sh
@@ -63,7 +64,7 @@ HOST_REMAINDER := $(filter-out $(PROBE_SOURCES:%.cpp=build/plain/%.o),$(PLAIN))
 
 build/probe/%.o: %.cpp build/plain/tcpp
 	@mkdir -p $(@D)
-	build/plain/tcpp -D__cplusplus=201703 -I include -c $< -o $@
+	build/plain/tcpp -std=c++17 -I include -c $< -o $@
 
 bootstrap-probe: build/plain/tcpp build/passes/tcpp build/embed $(PROBE_OBJECTS)
 	$(CXX) $(LDFLAGS) -g -I. tests/bootstrap/memory.cpp build/probe/tcppmem.o -o build/probe/memory
@@ -75,10 +76,10 @@ bootstrap-probe: build/plain/tcpp build/passes/tcpp build/embed $(PROBE_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) build/plain/tcpp.o $(PROBE_OBJECTS) $(HOST_REMAINDER) $(LDLIBS) -o build/probe/tcpp
 	set -e; for file in $(PROBE_SOURCES); do \
 	    echo "Verifying $$file with hybrid compiler"; \
-	    build/probe/tcpp -D__cplusplus=201703 -I include -c $$file -o build/probe/second.o; \
+	    build/probe/tcpp -std=c++17 -I include -c $$file -o build/probe/second.o; \
 	    cmp build/probe/$${file%.cpp}.o build/probe/second.o; \
 	done
-	set -e; for suite in smoke abi cpp libcxx pp link; do \
+	set -e; for suite in smoke abi cpp cxx17 libcxx pp link; do \
 	    CC="$(CC)" TCPP_PLAIN="$(CURDIR)/build/probe/tcpp" sh tests/$$suite/check.sh; \
 	done
 

@@ -29,7 +29,7 @@ done
 sha256sum "$first/tcpp" "$second/tcpp"
 for dir in "$first" "$second"; do
     echo "Running suites with $dir/tcpp"
-    for suite in smoke abi cpp libcxx pp link; do
+    for suite in smoke abi cpp cxx17 libcxx pp link; do
         TCPP_PLAIN="$PWD/$dir/tcpp" sh "tests/$suite/check.sh"
     done
 done

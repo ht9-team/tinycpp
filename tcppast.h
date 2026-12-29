@@ -17,7 +17,7 @@ struct Label {
 struct Node {
     Kind kind;
     Type *type;
-    int32_t value; // immediate, local slot or increment
+    int64_t value; // immediate, local slot or increment
     Symbol *symbol;
     Node *left, *right, *third, *fourth, *next;
     unsigned height;

@@ -169,7 +169,7 @@ include/elf.h 只定义链接器实际读取和写入的 Linux x86-64 ELF 类型
 
 ### 宿主辅助三代自举
 
-tests/bootstrap/stages.sh 使用固定顺序编译九个内核模块、链接器和命令行驱动，每代输出独立目录。最终链接使用 cc -static，禁止混入宿主编译的项目对象。compare.sh 比较 stage2 与 stage3 的目标文件及整机，失败定位首个差异对应的 ELF 节并在 CI 保留产物。后两代各跑 smoke、abi、cpp、libcxx、pp、link。
+tests/bootstrap/stages.sh 使用固定顺序编译九个内核模块、链接器和命令行驱动，每代输出独立目录。最终链接使用 cc -static，禁止混入宿主编译的项目对象。compare.sh 比较 stage2 与 stage3 的目标文件及整机，失败定位首个差异对应的 ELF 节并在 CI 保留产物。后两代各跑 smoke、abi、cpp、cxx17、libcxx、pp、link。
 
 目标头覆盖 CLI 实际用到的 Linux x86-64 文件、时间、进程与错误接口。SysV 整数可变参数保留六个通用寄存器槽，va_start 初始化寄存器偏移和栈上溢出区，借助 vfprintf 校验跨寄存器与栈的取参。
 
@@ -222,3 +222,7 @@ tests/external/run.py 只在 Linux Actions 运行。固定版本的 Sandler 测�
 GCC 上游用例使用原始源文件，在需要时补充目标大小类型宏。调用系统库的程序借用宿主链接器。三个 putchar 用例与栈对齐汇编通过 tests/external/abi.S 作尾跳转，保留 C++ 名称修饰和调用现场。其余 Sandler 程序由两版内置链接器分别链接。测试集只供 Actions 使用，不随制品分发。
 
 tests/external/cpp-differences.txt 逐项固定语言分歧。跳过初始化和 for 最外层重复声明共 6 组按 C++ 反例检验。12 组 C 反例在 C++ 下合法，另 1 组缺少返回值，不作为 TinyCPP 通过项。tests/external/cpp_cases.py 以四种窄整数、四种更新表达式和四种退出路径组合 64 个程序，比较模板下标、引用参数和析构轨迹产生的完整十六进制输出。Clang 对这部分开启优化和 UBSan。布局版使用索引 1 比对运行结果。用例数变化、清单外的跳过、异常退出或行为不一致均使 CI 失败。
+
+### C++17 整数与构建模式
+
+宿主与目标数据模型分离。整数词法保留进制、后缀和分隔符，按 LP64 选择可表示的类型，long long 与 long 在 Itanium 修饰中独立。解析器以 64 位保存立即数，x86-64 视值域选择 32 位立即数或 movabs。常量求值、预处理条件与 static_assert 共用检查，尺寸和枚举值另有 32 位上限。内建 __cplusplus 在命令行宏之前定义。-fsyntax-only 复用完整编译路径，跳过文件写入和链接。tests/cxx17/check.sh 通过 Make 进行双文件构建并与 G++ 交叉链接。

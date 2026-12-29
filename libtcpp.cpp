@@ -3,6 +3,15 @@
 #include "version.h"
 #include <string.h>
 
+static bool needs_preprocessing(Source source) {
+    if (memchr(source.data, '#', source.size)) return true;
+    const char *name = "__cplusplus";
+    for (size_t i = 0; i + 11 <= source.size; ++i)
+        if (source.data[i] == '_' && !memcmp(source.data + i, name, 11))
+            return true;
+    return false;
+}
+
 bool tcpp_compile(TCPPState *state, Source source, ObjectImage *out) {
     state->error = {};
     out->size = 0;
@@ -11,7 +20,7 @@ bool tcpp_compile(TCPPState *state, Source source, ObjectImage *out) {
 #endif
     state->error_file[0] = 0;
     ObjectImage expanded = {};
-    if (state->pp.define_count || memchr(source.data, '#', source.size)) {
+    if (state->pp.define_count || needs_preprocessing(source)) {
         if (!preprocess(state, source, &expanded))
             return false;
         source = {expanded.size ? (const char *)expanded.data : "", expanded.size};

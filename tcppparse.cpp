@@ -38,6 +38,7 @@ struct Enumerator {
     Enumerator *next;
 };
 
+static bool evaluate(Node *n, int64_t *result);
 static bool constant(Node *n, int32_t *result);
 static bool decode(Token token, ObjectImage *bytes);
 
@@ -60,14 +61,14 @@ static const Operator operators[] = {
 };
 
 struct Keyword {
-    char text[12];
+    char text[16];
 };
 
 static const Keyword reserved[] = {
     {"int"}, {"return"}, {"if"}, {"else"}, {"while"}, {"for"}, {"break"}, {"continue"},
     {"extern"}, {"void"}, {"true"}, {"false"}, {"class"}, {"struct"}, {"switch"}, {"do"},
     {"goto"}, {"case"}, {"default"}, {"char"}, {"long"}, {"short"}, {"signed"}, {"unsigned"}, {"const"},
-    {"bool"}, {"static"}, {"double"}, {"float"}, {"enum"}, {"sizeof"}, {"nullptr"}
+    {"bool"}, {"static_assert"}, {"static"}, {"double"}, {"float"}, {"enum"}, {"sizeof"}, {"nullptr"}
 };
 
 struct PendingBody {
@@ -230,32 +231,17 @@ struct Parser {
         return true;
     }
 
+    bool literal(int64_t *result, Type **type);
     bool number(int32_t *result) {
-        if (tok.kind != TK_DECIMAL)
-            return fail("expected decimal integer");
-        bool hex = tok.length > 1 && tok.text[0] == '0' &&
-                   (tok.text[1] == 'x' || tok.text[1] == 'X');
-        if (!hex && tok.length > 1 && tok.text[0] == '0')
-            return fail("octal integer literals are unsupported");
-        if (hex && tok.length == 2)
-            return fail("expected hexadecimal digits");
-        int base = hex ? 16 : 10;
-        int32_t value = 0;
-        for (size_t i = hex ? 2 : 0; i < tok.length; ++i) {
-            char c = tok.text[i];
-            int digit = c >= '0' && c <= '9' ? c - '0' :
-                        c >= 'a' && c <= 'f' ? c - 'a' + 10 :
-                        c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
-            if (digit < 0 || digit >= base)
-                return fail("invalid integer literal");
-            if (value > (INT32_MAX - digit) / base)
-                return fail("integer literal exceeds INT32_MAX");
-            value = value * base + digit;
-        }
-        *result = value;
-        next();
+        int64_t value;
+        Type *type;
+        if (!literal(&value, &type)) return false;
+        if (value < 0 || value > INT32_MAX)
+            return fail("integer exceeds supported bound");
+        *result = (int32_t)value;
         return true;
     }
+    bool assertion();
 
     Type *base_type();
     Type *callback(Type *result, Token *name);
@@ -306,6 +292,87 @@ struct Parser {
     bool nested_constructor(Type *type, int level);
     Node *member_initializers();
 };
+
+// The target uses LP64 even when the host is Windows. Select the first
+// representable standard type for each radix and suffix, before unary minus.
+bool Parser::literal(int64_t *result, Type **type) {
+    if (tok.kind != TK_DECIMAL) return fail("expected integer");
+    const char *p = tok.text;
+    size_t len = tok.length, i = 0;
+    int radix = 10;
+    if (p[0] == '0') {
+        radix = 8;
+        if (len > 1 && (p[1] == 'x' || p[1] == 'X')) {
+            radix = 16;
+            i = 2;
+        } else if (len > 1 && (p[1] == 'b' || p[1] == 'B')) {
+            radix = 2;
+            i = 2;
+        }
+    }
+    uint64_t value = 0;
+    bool previous_digit = false;
+    for (; i < len; ++i) {
+        char c = p[i];
+        if (c == 39) {
+            if (!previous_digit) return fail("misplaced digit separator");
+            previous_digit = false;
+            continue;
+        }
+        int d = c >= '0' && c <= '9' ? c - '0' :
+                c >= 'a' && c <= 'f' ? c - 'a' + 10 :
+                c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (d < 0) break;
+        if (d >= radix) return fail("invalid digit for integer base");
+        if (value > (UINT64_MAX - (uint64_t)d) / (uint64_t)radix)
+            return fail("integer literal exceeds 64 bits");
+        value = value * (uint64_t)radix + (uint64_t)d;
+        previous_digit = true;
+    }
+    if (!previous_digit) return fail("expected digits in integer literal");
+    bool u = false;
+    int rank = 0;
+    while (i < len) {
+        char c = p[i++];
+        if (!u && (c == 'u' || c == 'U')) {
+            u = true;
+        } else if (!rank && (c == 'l' || c == 'L')) {
+            rank = 1;
+            if (i < len && p[i] == c) {
+                ++i;
+                rank = 2;
+            }
+        } else {
+            return fail("invalid integer suffix");
+        }
+    }
+    if (!rank && !u && value <= INT32_MAX)
+        *type = &int_type;
+    else if (!rank && (u || radix != 10) && value <= UINT32_MAX)
+        *type = &uint_type;
+    else if (!u && value <= INT64_MAX)
+        *type = rank == 2 ? &llong_type : &long_type;
+    else if (u || radix != 10)
+        *type = rank == 2 ? &ullong_type : &ulong_type;
+    else
+        return fail("decimal literal exceeds signed 64 bits");
+    *result = (int64_t)value;
+    next();
+    return true;
+}
+
+bool Parser::assertion() {
+    if (!expect("(", "expected '(' after static_assert")) return false;
+    Node *test = expr();
+    int64_t value;
+    if (!evaluate(test, &value)) return fail("expected a constant assertion");
+    if (take(",")) {
+        ObjectImage message = {};
+        if (!strings(&message)) return fail("expected assertion message string");
+    }
+    if (!close() || !semi()) return false;
+    return value != 0 || fail("static assertion failed");
+}
 
 bool Parser::combine(Token *out, Token prefix, Token suffix) {
     if (prefix.length + suffix.length > 1024)
@@ -659,8 +726,9 @@ Type *Parser::base_type() {
         return &void_type;
     bool explicit_signed = take("signed");
     if (take("long")) {
+        bool twice = take("long");
         take("int");
-        return &long_type;
+        return twice ? &llong_type : &long_type;
     }
     if (take("short")) {
         take("int");
@@ -673,8 +741,9 @@ Type *Parser::base_type() {
     }
     if (take("unsigned")) {
         if (take("long")) {
+            bool twice = take("long");
             take("int");
-            return &ulong_type;
+            return twice ? &ullong_type : &ulong_type;
         }
         if (take("char"))
             return &uchar_type;
@@ -733,6 +802,10 @@ Type *Parser::base_type() {
         }
         int size = 0;
         while (!take("}")) {
+            if (take("static_assert")) {
+                if (!assertion()) return nullptr;
+                continue;
+            }
             if (is("public") || is("private")) {
                 restricted = is("private");
                 next();
@@ -870,7 +943,17 @@ static bool accepts(Type *to, Node *n) {
 }
 
 static bool wide_integer(Type *t) {
-    return t->kind == LONG_TYPE || t->kind == ULONG_TYPE;
+    return t->kind == LONG_TYPE || t->kind == ULONG_TYPE ||
+           t->kind == LLONG_TYPE || t->kind == ULLONG_TYPE;
+}
+
+static Type *wide_common(Type *a, Type *b) {
+    bool twice = a->kind == LLONG_TYPE || a->kind == ULLONG_TYPE ||
+                 b->kind == LLONG_TYPE || b->kind == ULLONG_TYPE;
+    bool u = a->kind == ULONG_TYPE || a->kind == ULLONG_TYPE ||
+             b->kind == ULONG_TYPE || b->kind == ULLONG_TYPE;
+    if (twice) return u ? &ullong_type : &llong_type;
+    return u ? &ulong_type : &long_type;
 }
 
 Node *Parser::convert(Type *to, Node *value) {
@@ -920,8 +1003,7 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
             return bad("invalid pointer operation");
         }
     } else if (wide_integer(a->type) || wide_integer(b->type)) {
-        Type *common = (a->type->kind == ULONG_TYPE || b->type->kind == ULONG_TYPE) ?
-                       &ulong_type : &long_type;
+        Type *common = wide_common(a->type, b->type);
         if (kind == SHL || kind == SHR)
             common = wide_integer(a->type) || a->type->kind == UINT_TYPE ? a->type : &int_type;
         n->left = convert(common, a);
@@ -1058,6 +1140,7 @@ Node *Parser::call(Symbol *sym, Node *object, bool implicit) {
         if (!arg)
             return nullptr;
         arg->value = param->default_value;
+        arg->type = &long_type;
         arg = convert(param->type, arg);
         if (!arg)
             return nullptr;
@@ -1277,7 +1360,7 @@ Node *Parser::unary() {
         if (!n)
             return nullptr;
         if (tok.kind == TK_DECIMAL) {
-            if (!number(&n->value))
+            if (!literal(&n->value, &n->type))
                 return nullptr;
         } else {
             n->value = is("true");
@@ -1461,8 +1544,7 @@ Node *Parser::expr(int minimum) {
                 } else {
                     if (!compatible(a, b))
                         return bad("incompatible conditional operands");
-                    lhs->type = a->kind == ULONG_TYPE || b->kind == ULONG_TYPE ? &ulong_type :
-                                wide_integer(a) || wide_integer(b) ? &long_type :
+                    lhs->type = wide_integer(a) || wide_integer(b) ? wide_common(a, b) :
                                 a->kind == UINT_TYPE || b->kind == UINT_TYPE ? &uint_type : a;
                     lhs->right = convert(lhs->type, yes);
                     no = convert(lhs->type, no);
@@ -1763,7 +1845,7 @@ Node *Parser::case_label() {
     next();
     Node *label = node(fallback ? DEFAULT_LABEL : CASE_LABEL);
     if (!label) return nullptr;
-    if (!fallback && !constant(expr(), &label->value))
+    if (!fallback && !evaluate(expr(), &label->value))
         return bad("expected constant case value");
     if (!expect(":", "expected ':' after case")) return nullptr;
     // The dispatch list is independent of the statement tree. A label may
@@ -1809,7 +1891,10 @@ Node *Parser::statement() {
         Token sep;
         named = next_token(&look, &sep, &state->error) && matches(sep, ":");
     }
-    if (named) {
+    if (take("static_assert")) {
+        if (!assertion()) return nullptr;
+        n = node(BLOCK);
+    } else if (named) {
         n = named_jump(true);
     } else if (take("goto")) {
         n = named_jump(false);
@@ -2005,6 +2090,8 @@ bool Parser::enumeration() {
 }
 
 bool Parser::top_level() {
+    if (take("static_assert")) return assertion();
+    if (take(";")) return true;
     if (take("namespace")) return namespace_body();
     if (take("template")) return generic_definition();
     if (take("enum"))
@@ -2140,7 +2227,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                     if (named)
                         (*tail)->name = param_name;
                     if (take("=")) {
-                        if (!constant(expr(), &(*tail)->default_value))
+                        if (!evaluate(expr(), &(*tail)->default_value))
                             return fail("expected constant default argument");
                         if (pt->kind == POINTER && (*tail)->default_value)
                             return fail("invalid pointer default");
@@ -2439,63 +2526,107 @@ bool parse_unit(TCPPState *state, Source source, Unit *unit) {
     return !state->error.message;
 }
 
-// Preprocessor conditions use the same precedence and short-circuit rules as
-// source expressions. This subset limits integer constants to signed 32 bits.
-static bool constant(Node *n, int32_t *result) {
-    if (!n)
-        return false;
+// Evaluate integers in target widths. Use unsigned arithmetic for raw bits
+// and check division, shifts and signed overflow before evaluating them.
+static int64_t narrowed(Type *type, int64_t value) {
+    if (type->kind == BOOL_TYPE) return value != 0;
+    if (type->kind == CHAR_TYPE || type->kind == SCHAR_TYPE) return (int8_t)value;
+    if (type->kind == UCHAR_TYPE) return (uint8_t)value;
+    if (type->kind == SHORT_TYPE) return (int16_t)value;
+    if (type->kind == USHORT_TYPE) return (uint16_t)value;
+    if (type->kind == UINT_TYPE) return (uint32_t)value;
+    if (type->kind == INT_TYPE) return (int32_t)value;
+    return value;
+}
+
+static bool evaluate(Node *n, int64_t *result) {
+    if (!n) return false;
     if (n->kind == NUM) {
-        *result = n->value;
+        *result = narrowed(n->type, n->value);
         return true;
     }
-    int32_t a, b;
-    if (!constant(n->left, &a))
-        return false;
+    int64_t a, b;
+    if (!evaluate(n->left, &a)) return false;
+    bool wide = wide_integer(n->type);
+    bool u = unsigned_integer(n->type);
+    int64_t low = wide ? INT64_MIN : INT32_MIN;
+    int64_t high = wide ? INT64_MAX : INT32_MAX;
     switch (n->kind) {
     case CONVERT:
-        if (n->type->kind == BOOL_TYPE) a = a != 0;
-        if (n->type->kind == CHAR_TYPE || n->type->kind == SCHAR_TYPE) a = (int8_t)a;
-        if (n->type->kind == UCHAR_TYPE) a = (uint8_t)a;
-        if (n->type->kind == SHORT_TYPE) a = (int16_t)a;
-        if (n->type->kind == USHORT_TYPE) a = (uint16_t)a;
-        *result = a;
+        if (n->type->kind == VOID_TYPE || pointer_like(n->type)) return false;
+        *result = narrowed(n->type, a);
         return true;
-    case NEG: *result = (int32_t)((uint32_t)0 - (uint32_t)a); return true;
-    case INV: *result = ~a; return true;
+    case NEG:
+        if (!u && a == low) return false;
+        *result = narrowed(n->type, (int64_t)((uint64_t)0 - (uint64_t)a));
+        return true;
+    case INV: *result = narrowed(n->type, ~a); return true;
     case NOT: *result = !a; return true;
-    case CHOOSE: return constant(a ? n->right : n->third, result);
+    case CHOOSE: return evaluate(a ? n->right : n->third, result);
     case LAND: if (!a) { *result = 0; return true; } break;
     case LOR: if (a) { *result = 1; return true; } break;
     default: break;
     }
-    if (!constant(n->right, &b))
-        return false;
+    if (!evaluate(n->right, &b)) return false;
+    uint64_t x = (uint64_t)a, y = (uint64_t)b;
+    bool compare_unsigned = unsigned_integer(n->left->type) || unsigned_integer(n->right->type);
+    if (compare_unsigned && !wide_integer(n->left->type) && !wide_integer(n->right->type)) {
+        x = (uint32_t)x;
+        y = (uint32_t)y;
+    }
+    uint64_t raw = 0;
     switch (n->kind) {
-    case ADD: *result = (int32_t)((uint32_t)a + (uint32_t)b); break;
-    case SUB: *result = (int32_t)((uint32_t)a - (uint32_t)b); break;
-    case MUL: *result = (int32_t)((uint32_t)a * (uint32_t)b); break;
+    case ADD:
+        if (!u && ((b > 0 && a > high - b) || (b < 0 && a < low - b))) return false;
+        raw = x + y;
+        break;
+    case SUB:
+        if (!u && ((b < 0 && a > high + b) || (b > 0 && a < low + b))) return false;
+        raw = x - y;
+        break;
+    case MUL: {
+        uint64_t ax = a < 0 ? (uint64_t)0 - x : x;
+        uint64_t ay = b < 0 ? (uint64_t)0 - y : y;
+        uint64_t limit = (uint64_t)high + ((a < 0) != (b < 0));
+        if (!u && ay && ax > limit / ay) return false;
+        raw = x * y;
+        break;
+    }
     case DIVIDE: case MOD:
-        if (!b || (a == INT32_MIN && b == -1))
-            return false;
-        *result = n->kind == MOD ? a % b : a / b;
+        if (!b || (!u && a == low && b == -1)) return false;
+        if (u) raw = n->kind == MOD ? x % y : x / y;
+        else raw = (uint64_t)(n->kind == MOD ? a % b : a / b);
         break;
     case SHL: case SHR:
-        if (b < 0 || b >= 32)
-            return false;
-        *result = n->kind == SHL ? (int32_t)((uint32_t)a << b) : a >> b;
+        if (b < 0 || b >= (wide ? 64 : 32)) return false;
+        if (n->kind == SHL) {
+            if (!u && (a < 0 || x > ((wide ? UINT64_MAX : UINT32_MAX) >> b))) return false;
+            raw = x << b;
+        } else {
+            raw = u ? x >> b : (uint64_t)(a >> b);
+        }
         break;
-    case BAND: *result = a & b; break;
-    case BOR: *result = a | b; break;
-    case BXOR: *result = a ^ b; break;
-    case LT: *result = a < b; break;
-    case LE: *result = a <= b; break;
-    case GT: *result = a > b; break;
-    case GE: *result = a >= b; break;
-    case EQ: *result = a == b; break;
-    case NE: *result = a != b; break;
-    case LAND: case LOR: *result = !!b; break;
+    case BAND: raw = x & y; break;
+    case BOR: raw = x | y; break;
+    case BXOR: raw = x ^ y; break;
+    case LT: raw = compare_unsigned ? x < y : a < b; break;
+    case LE: raw = compare_unsigned ? x <= y : a <= b; break;
+    case GT: raw = compare_unsigned ? x > y : a > b; break;
+    case GE: raw = compare_unsigned ? x >= y : a >= b; break;
+    case EQ: raw = x == y; break;
+    case NE: raw = x != y; break;
+    case LAND: case LOR: raw = b != 0; break;
     default: return false;
     }
+    *result = narrowed(n->type, (int64_t)raw);
+    return true;
+}
+
+static bool constant(Node *n, int32_t *result) {
+    int64_t value;
+    if (!evaluate(n, &value) || value < INT32_MIN || value > INT32_MAX)
+        return false;
+    *result = (int32_t)value;
     return true;
 }
 
@@ -2510,8 +2641,8 @@ bool condition_value(Source source, bool *value) {
     p.unit = &unit;
     p.next();
     Node *n = p.expr();
-    int32_t result;
-    if (p.tok.kind != TK_END || state.error.message || !constant(n, &result))
+    int64_t result;
+    if (p.tok.kind != TK_END || state.error.message || !evaluate(n, &result))
         return false;
     *value = result != 0;
     return true;
@@ -2617,8 +2748,8 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
     if (type->kind == RECORD && nontrivial(type, 0))
         return bad("nontrivial copy initialization is unsupported");
     if (global) {
-        int32_t value;
-        if (!constant(n, &value) || (type->kind == POINTER && value))
+        int64_t value;
+        if (!evaluate(n, &value) || (type->kind == POINTER && value))
             return bad("global initializer must be a constant integer or null");
         if (type->kind == BOOL_TYPE)
             value = value != 0;

@@ -74,15 +74,9 @@ bool next_token(Lexer *l, Token *token, Diagnostic *error) {
             advance(l);
     } else if (digit(peek(l))) {
         token->kind = TK_DECIMAL;
-        if (peek(l) == '0' && (peek(l, 1) == 'x' || peek(l, 1) == 'X')) {
+        // Keep the suffix and C++14 digit separators in the same token.
+        while (digit(peek(l)) || letter(peek(l)) || peek(l) == 39)
             advance(l);
-            advance(l);
-            while (digit(peek(l)) || letter(peek(l)))
-                advance(l);
-        } else {
-            while (digit(peek(l)))
-                advance(l);
-        }
     } else {
         token->kind = TK_PUNCT;
         char first = peek(l);

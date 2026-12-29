@@ -22,7 +22,7 @@ done
 "$tcpp" -run "$root/tests/cpp/literals.cpp"
 
 for body in 'Counter x; x.value = 3;' 'Counter x; x.adjust(1);' \
-    'Counter x; const Counter *p=&x; p->add(3);' 'Counter x; x.unknown();' 'int x=0x;' 'int x=0x1g;' 'int x=0x80000000;'; do
+    'Counter x; const Counter *p=&x; p->add(3);' 'Counter x; x.unknown();' 'int x=0x;' 'int x=0x1g;' 'int x=0x10000000000000000;'; do
     printf '#include "counter.h"\nint main() { %s return 0; }\n' "$body" >error.cpp
     if "$tcpp" -I "$root/tests/cpp" -c error.cpp -o bad.o 2>log; then exit 1; fi
     grep -qF '[ERROR]' log
