@@ -210,7 +210,14 @@ for row in capture_rows:
             raise SystemExit(f"lost init-capture decltype coverage: {row}")
     if name in capture_runtime and row["status"] != "accepted":
         raise SystemExit(f"lost init-capture coverage for {name}: {row['diagnostics']}")
-    if name in {"lambda-init6.C", "lambda-init7.C", "lambda-init9.C", "lambda-init15a.C", "lambda-init19.C"}:
+    # Some G++ versions only warn about repeated captures. Check the
+    # required diagnostic directly on both generations, even when -w
+    # suppresses the reference warning.
+    if name in {"lambda-init2.C", "lambda-init19.C"}:
+        reason = "duplicate lambda capture" if name == "lambda-init19.C" else "redundant lambda capture"
+        if row["accepted"][2:] != [False, False] or not all(reason in d for d in row["diagnostics"][2:]):
+            raise SystemExit(f"missing capture diagnostic for {name}: {row}")
+    if name in {"lambda-init6.C", "lambda-init7.C", "lambda-init9.C", "lambda-init15a.C", "lambda-init16.C"}:
         if row["status"] != "all-rejected":
             raise SystemExit(f"expected rejection of {name}: {row['diagnostics']}")
 checkout = sources / "cpp1y"
