@@ -9,6 +9,11 @@ struct Ticket {
 using TicketRow = Ticket[2];
 struct Defaults { int value = 42; };
 struct Pair { int left, right; };
+struct Child : Pair { int tag; };
+struct Self { int value = 40; int &alias = value; };
+struct Alias { int &link; };
+int calls;
+Pair make_pair(int x) { ++calls; return Pair{x, 42 - x}; }
 struct A { static int *data; };
 struct B { static int *data; };
 int *A::data = new int{17};
@@ -43,6 +48,29 @@ int main() {
     Pair *pair = new Pair{19, 23};
     if (pair->left + pair->right != 42) return 2;
     delete pair;
+    for (int i = 0; i < 2; ++i) {
+        Pair *choice = new Pair(i ? make_pair(17) : make_pair(25));
+        if (calls != i + 1 || choice->left != (i ? 17 : 25) ||
+            choice->left + choice->right != 42) return 18;
+        delete choice;
+    }
+    Child child{{19, 23}, 7};
+    Pair *slice = new Pair(child);
+    child.left = 0;
+    if (slice->left != 19 || Pair(*slice).right != 23) return 19;
+    delete slice;
+    Self *first = new Self();
+    Self *second = new Self{41};
+    if (&first->alias != &first->value || &second->alias != &second->value ||
+        first->alias != 40 || second->alias != 41) return 20;
+    delete first;
+    delete second;
+    int external = 41;
+    Alias alias{external};
+    Alias *copied = new Alias(alias);
+    ++copied->link;
+    if (external != 42 || &copied->link != &external) return 21;
+    delete copied;
     Ticket *single = new Ticket(7);
     Ticket *list = new Ticket[2]{};
     if (count != 3 || single->n != 7 || list[0].n != 2 || list[1].n != 3) return 3;

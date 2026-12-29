@@ -737,6 +737,7 @@ struct Parser {
     Node *selection_head(Node **init);
     Node *quoted();
     bool strings(ObjectImage *out);
+    Node *record_operand(Node *object);
     Node *temporary_record(Type *type, bool copy_list = false);
     Node *initializer(Type *type, int slot, Symbol *global, int offset, int level, ClassInit *parsed = nullptr);
     bool data_address(Symbol *global, int offset, Symbol *target, int addend);
@@ -7091,7 +7092,7 @@ Node *Parser::storage(bool create) {
         if (!result_type) return nullptr;
         while (element->kind == ARRAY) element = element->base;
         per_row = result_type->base->size / element->size;
-        if (reference_fields(element) && !special(element, true) &&
+        if ((array || (!is("(") && !is("{"))) && reference_fields(element) && !special(element, true) &&
             !constructor_template(element) && !has_defaults(element))
             return bad("expected complete object type after new");
         if (element->read_only) {
@@ -7140,10 +7141,17 @@ Node *Parser::storage(bool create) {
         object->type = element;
         Node *init = nullptr;
         if (method || has_template) init = construct(method, object, false);
-        else if (element->kind == RECORD) {
+        else if (element->kind == RECORD && take("(")) {
+            // calloc has already zeroed the destination. Default references
+            // must bind to this storage, never to a temporary copy.
+            init = take(")") ? fill_defaults(element, object, node(BLOCK)) : record_operand(object);
+        } else if (element->kind == RECORD) {
             Node *source = temporary_record(element);
             if (!source) return nullptr;
-            init = copy_part(object, source, false, false, 0);
+            if (source->kind == TEMPORARY && !initializer_list_type(element)) {
+                init = node(INITIALIZE_INTO, source->left, object);
+                if (init) init->result_slot = source->value;
+            } else init = copy_part(object, source, false, false, 0);
         } else {
             Node *input = functional(element);
             if (!input) return nullptr;
@@ -8637,48 +8645,41 @@ Node *Parser::postfix(Node *n) {
     return n;
 }
 
+// With no declared constructors, T(arg) in C++17 copies or moves a
+// single class operand. Arbitrary parenthesized aggregate lists are C++20.
+Node *Parser::record_operand(Node *object) {
+    Node *source = expr();
+    if (!source || !close()) return nullptr;
+    if (source->type->kind != RECORD) return bad("expected class object for copy initialization");
+    source = base_object(source, object->type);
+    if (!source) return nullptr;
+    return copy_part(object, source, false, false, 0);
+}
+
 Node *Parser::temporary_record(Type *t, bool copy_list) {
     if (is("{") && initializer_list_type(t)) return list_literal(t);
-    if (!t->size || t->size > 16777216 - fn.frame)
-        return bad("invalid temporary size");
-    if (nontrivial(t, 0)) {
-        Node *object = hidden(t);
-        if (!object) return nullptr;
-        Node *init = nullptr;
-        Symbol *ctor = special(t, true);
-        if (ctor || constructor_template(t)) {
-            if (!is("(") && !is("{")) return bad("expected object initializer");
-            init = construct(ctor, object, copy_list);
-        } else if (take("(")) {
-            if (!close()) return nullptr;
-            init = fill_defaults(t, nullptr, node(BLOCK, node(ZERO_FILL, object)), object->value);
-        } else if (is("{")) {
-            init = initializer(t, object->value, nullptr, 0, 0);
-        }
-        if (!init) return bad("expected object initializer");
-        return object_expression(object, init, object);
-    }
-    fn.frame = align_to(fn.frame + t->size, t->align);
-    int slot = fn.frame;
+    Node *object = hidden(t);
+    if (!object) return nullptr;
     Node *init = nullptr;
-    if (take("(")) {
-        if (!close()) return nullptr;
-        Node *object = node(VAR);
-        if (!object) return nullptr;
-        object->type = t;
-        object->value = slot;
-        Node *zero = node(ZERO_FILL, object);
-        if (!zero) return nullptr;
-        init = fill_defaults(t, nullptr, node(BLOCK, zero), slot);
+    Symbol *ctor = special(t, true);
+    if (ctor || constructor_template(t)) {
+        if (!is("(") && !is("{")) return bad("expected object initializer");
+        init = construct(ctor, object, copy_list);
+    } else if (take("(")) {
+        if (take(")")) {
+            Node *zero = node(ZERO_FILL, object);
+            if (!zero) return nullptr;
+            init = fill_defaults(t, nullptr, node(BLOCK, zero), object->value);
+        } else init = record_operand(object);
     } else {
         if (!is("{")) return bad("expected record initializer");
-        init = initializer(t, slot, nullptr, 0, 0);
+        init = initializer(t, object->value, nullptr, 0, 0);
     }
-    if (!init)
-        return nullptr;
+    if (!init) return nullptr;
+    if (nontrivial(t, 0)) return object_expression(object, init, object);
     Node *value = node(TEMPORARY, init);
     if (value) {
-        value->value = slot;
+        value->value = object->value;
         value->type = t;
     }
     return value;

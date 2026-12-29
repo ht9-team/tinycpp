@@ -168,6 +168,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　补齐聚合类单对象括号复制、基类切片和动态对象默认引用的目标地址。GCC new10.C 检查语法，allocation.cpp 检查条件求值次数、字段和引用身份。
+- 2026-12-30　[模板序列反推](https://github.com/ht9-team/tinycpp/actions/runs/52639276888) 与 [noexcept 反推](https://github.com/ht9-team/tinycpp/actions/runs/52639683608) 七项通过，后者 112 份 GCC 运行用例中 109 份四方通过。
 - 2026-12-30　多维动态类数组按行分配，按元素构造并逆序析构。tests/cxx17/allocation.cpp 覆盖三维数组、行别名、零行、空指针和默认成员值。GCC new15.C 加入语法验收。
 - 2026-12-30　[模板模板参数包](https://github.com/ht9-team/tinycpp/actions/runs/52638827988) 七项通过，110 份 GCC 原例在两代 TinyCPP 上运行通过，107 份四方通过。
 - 2026-12-30　支持从带参数包的函数类型偏特化推导 noexcept(B)，重建成员函数类型别名。tests/cxx17/callback-packs.cpp 及 GCC cpp1z/using8.C 检查异常说明和运行结果。
