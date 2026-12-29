@@ -693,7 +693,7 @@ struct Parser {
     Type *array(Type *base, int level = 0);
     Type *bounded_array(Type *base, int count);
     bool starts_type();
-    bool type_expression();
+    bool type_expression(bool expression_only = false);
     Node *functional(Type *type);
     bool type_alias(Token name, Type *type, bool reference = false, bool rvalue = false, bool repeat = false);
     bool enumeration();
@@ -4256,7 +4256,7 @@ bool Parser::qualified_expression() {
 
 // Disambiguate a simple type followed by a functional cast from a
 // declaration. Leave grouped pointer and reference declarators intact.
-bool Parser::type_expression() {
+bool Parser::type_expression(bool expression_only) {
     if (is("decltype") || is("auto") || is("const") || is("constexpr") || is("struct") || is("class")) return false;
     Lexer look = lexer;
     Token marker;
@@ -4276,7 +4276,8 @@ bool Parser::type_expression() {
                (matches(marker, "::") ? qualified_expression() : matches(marker, "{") || matches(marker, "("));
     }
     if (!matches(marker, "(") || !next_token(&look, &marker, &state->error)) return false;
-    return !matches(marker, "*") && !matches(marker, "&");
+    // After an operator, T(*p) and T(&x) cannot declare a pointer or reference.
+    return expression_only || (!matches(marker, "*") && !matches(marker, "&"));
 }
 
 static bool qualified_function(Type *type) {
@@ -8305,7 +8306,7 @@ Node *Parser::unary() {
     }
     Node *n = nullptr;
     if (take("(")) {
-        if (starts_type() && !type_expression()) {
+        if (starts_type() && !type_expression(true)) {
             Type *target = stars(base_type());
             bool ref = take("&");
             if (!target || !close())
@@ -8336,7 +8337,7 @@ Node *Parser::unary() {
         if (!n || !close())
             return nullptr;
         n->declared_type = nullptr;
-    } else if (starts_type() && (type_expression() || generic(tok))) {
+    } else if (starts_type() && (type_expression(true) || generic(tok))) {
         Generic *primary = class_placeholder(nullptr);
         if (primary) {
             ClassInit init = {};

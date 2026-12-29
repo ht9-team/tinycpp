@@ -58,6 +58,8 @@ int main() {
     Pair *slice = new Pair(child);
     child.left = 0;
     if (slice->left != 19 || Pair(*slice).right != 23) return 19;
+    using Ptr = Pair *;
+    if ((Pair(*slice)).left != 19 || Ptr(&child)->right != 23) return 22;
     delete slice;
     Self *first = new Self();
     Self *second = new Self{41};
