@@ -852,6 +852,8 @@ Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *v
     return type;
 }
 
+static bool lvalue(Node *n);
+
 Node *Parser::template_call(Generic *g) {
     if (template_depth >= 16) return bad("template nesting limit exceeded");
     next();
@@ -1280,8 +1282,6 @@ Type *Parser::qualified_type(Type *type, bool read_only) {
     }
     return qualified;
 }
-
-static bool lvalue(Node *n);
 
 static Type *expression_type(Node *value, bool *reference, bool *rvalue = nullptr) {
     if (!value) return nullptr;
