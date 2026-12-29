@@ -1,6 +1,8 @@
 #ifndef TCPP_WEBDAV_H
 #define TCPP_WEBDAV_H
 #include "../config/store.h"
+#include <thread>
+#include <chrono>
 
 struct DavReply {
     int status = 0;
@@ -48,7 +50,17 @@ SyncResult sync_settings(const SettingsStore &store, const std::string &url,
         return replace_file(store.path + TCPP_PATH(".remote"), settings_json(other))
             ? SyncResult::conflict : SyncResult::storage;
     };
-    DavReply get = request(nullptr, "");
+    auto fetch = [&]() {
+        DavReply result = request(nullptr, "");
+        // Some DAV servers publish a weak validator for files younger than
+        // one second. Refresh only the read, never duplicate a PUT.
+        if (result.status == 200 && result.tag.compare(0, 2, "W/") == 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+            result = request(nullptr, "");
+        }
+        return result;
+    };
+    DavReply get = fetch();
     if (get.status == 200) {
         if (!parse_settings(get.body, remote) || !strong_tag(get.tag)) return SyncResult::invalid;
         if (!upload) {
@@ -65,7 +77,7 @@ SyncResult sync_settings(const SettingsStore &store, const std::string &url,
     DavReply put = request(&local, get.status == 404 ? "*" : get.tag);
     if (put.status != 200 && put.status != 201 && put.status != 204 && put.status != 412)
         return SyncResult::network;
-    DavReply verify = request(nullptr, "");
+    DavReply verify = fetch();
     if (verify.status != 200) return SyncResult::network;
     if (!strong_tag(verify.tag) || !parse_settings(verify.body, remote)) return SyncResult::invalid;
     if (put.status == 412 || settings_json(remote) != local) return conflict(remote);

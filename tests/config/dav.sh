@@ -32,10 +32,12 @@ Listen 127.0.0.1:9443
 </VirtualHost>
 CONF
 sudo systemctl restart apache2
+trap 'sudo find /var/lib/tcpp-dav -type f -printf "%f %s bytes\n"; sudo tail -12 /var/log/apache2/error.log' ERR
 url=https://localhost:9443/settings.json
 "$bin" a --theme ocean
 if "$bin" a --push "$url"; then exit 1; fi
 export TCPP_DAV_CA="$tmp/ca.pem"
+trap 'curl -sS --cacert "$TCPP_DAV_CA" -u "fixture:$TCPP_DAV_PASSWORD" -D - "$url" | grep -iE "^(HTTP/|ETag:|Content-Length:)" || true' ERR
 "$bin" a --push "$url"
 "$bin" b --pull "$url"
 cmp a b
