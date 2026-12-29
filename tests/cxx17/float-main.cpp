@@ -38,5 +38,22 @@ int main() {
     int value = 40;
     value += 2.75;
     if (value != 42 || (x > 2 ? .25 : 10) != .25) return 12;
+    Vec3 original = {{1.25f, 2.5f, 3.75f}};
+    Vec3 rev = reverse_vec(original);
+    if (rev.values[0] != 3.75f || rev.values[1] != 2.5f || rev.values[2] != 1.25f) return 13;
+    Numbers nums{4., 6.};
+    Numbers scaled = scale_pair(.5, nums, 7);
+    if (scaled.first != 2 || scaled.second != 42) return 14;
+    Sample s{10, 20.};
+    Reversed r = flip(s);
+    Sample result = flip(r);
+    if (r.tag != 11 || r.value != 21 || result.tag != 12 || result.value != 42) return 15;
+    Packed packed = step(Packed{1.5f, 41});
+    if (packed.value != 2 || packed.tag != 42) return 16;
+    Block block = {{1., 10.}, 21.};
+    Block moved = shifted(block, 2.);
+    if (moved.point.first != 3 || moved.point.second != 8 || moved.scale != 42) return 17;
+    if (rollback_gp(1, 2, 3, 4, 5, 6, s, 11.) != 42) return 18;
+    if (rollback_fp(1, 2, 3, 4, 5, 6, 7, r, nums, 4) != 62) return 19;
     return 0;
 }

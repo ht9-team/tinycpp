@@ -2728,6 +2728,7 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw) {
             arg = convert(param->type, arg);
             if (!arg) return nullptr;
             arg->abi_slot = param->abi_slot;
+            arg->abi_tail = param->abi_tail;
             param = param->next;
         }
         arg->next = args;
@@ -5142,16 +5143,17 @@ bool Parser::parameter_slots(Symbol *sym) {
     sym->registers = sym->arity >= 0 && indirect_result(sym->type) ? 1 : 0;
     sym->stack_words = 0;
     sym->vector_registers = 0;
-    // All supported fields have INTEGER class. If the complete record
-    // cannot fit, no register is consumed by any of its eightbytes.
+    // Make the register decision for the whole aggregate before
+    // consuming any slots. A later scalar may still use the free bank.
     for (Parameter *p = sym->params; p; p = p->next) {
         int words = (p->type->size + 7) / 8;
-        if (floating(p->type)) {
-            if (sym->vector_registers < 8) p->abi_slot = -(++sym->vector_registers);
-            else p->abi_slot = 6 + sym->stack_words++;
-        } else if (words <= 2 && sym->registers + words <= 6) {
-            p->abi_slot = sym->registers;
-            sym->registers += words;
+        int mask = vector_mask(p->type);
+        int vectors = (mask & 1) + ((mask >> 1) & 1);
+        if (words <= 2 && sym->registers + words - vectors <= 6 &&
+            sym->vector_registers + vectors <= 8) {
+            p->abi_slot = (mask & 1) ? -(++sym->vector_registers) : sym->registers++;
+            if (words == 2)
+                p->abi_tail = (mask & 2) ? -(++sym->vector_registers) : sym->registers++;
         } else {
             p->abi_slot = 6 + sym->stack_words;
             sym->stack_words += words;

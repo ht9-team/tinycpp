@@ -27,7 +27,7 @@ struct Parameter {
     bool has_default, reference, rvalue;
     int64_t default_value;
     int local_slot;
-    int abi_slot; // 0..5 GP register, -1..-8 XMM, 6+ stack word
+    int abi_slot, abi_tail; // 0..5 GP register, -1..-8 XMM, 6+ stack word
     Token name;
 };
 

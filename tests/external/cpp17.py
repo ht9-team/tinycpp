@@ -109,7 +109,7 @@ variadic_cases = [f"variadic{i}" for i in range(1, 21)] + [
 variadic_rows = survey("cpp0x", variadic_cases, "variadic.json")
 for row in variadic_rows:
     name = row["name"]
-    if name in {"variadic1.C", "variadic11.C", "variadic-sizeof2.C", "variadic-sizeof3.C", "variadic-explicit2.C"} and row["status"] != "accepted":
+    if name in {"variadic1.C", "variadic3.C", "variadic4.C", "variadic5.C", "variadic-sizeof4.C", "variadic11.C", "variadic-sizeof2.C", "variadic-sizeof3.C", "variadic-explicit2.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost variadic coverage for {name}: {row['diagnostics']}")
     if name == "variadic2.C" and row["status"] != "all-rejected":
         raise SystemExit(f"expected rejection of invalid pack declarations in {name}")
@@ -147,7 +147,7 @@ for row in ref_rows:
 
 # Keep verified C++17 milestones as per-file regressions, independent of the
 # exploratory counts and of changes in acceptance elsewhere in the corpus.
-required = {"cplusplus.C", "cplusplus_1z.C", "decomp18.C", "decomp20.C", "decomp33.C", "decomp40.C", "decomp53.C",
+required = {"decomp1.C", "decomp7.C", "cplusplus.C", "cplusplus_1z.C", "decomp18.C", "decomp20.C", "decomp33.C", "decomp40.C", "decomp53.C",
             "constexpr-if2.C", "constexpr-if34.C", "constexpr-if3.C", "constexpr-if10.C", "constexpr-if12.C", "constexpr-if14.C", "constexpr-if19.C", "constexpr-if21.C",
             "constexpr-if29.C", "constexpr-if6.C", "constexpr-if7.C", "init-statement1.C",
             "fallthrough1.C", "fallthrough2.C", "init-statement5.C", "constexpr-if18.C",

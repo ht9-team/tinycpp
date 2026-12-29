@@ -300,12 +300,20 @@ void Generator::call(Node *n) {
         if (arg->type->kind == RECORD) {
             pair(0x48, 0x89);
             emit(0xc6); // mov rsi, rax
-            pair(0x48, 0x8d);
-            pair(0xbc, 0x24); // lea rdi, [rsp+disp32]
-            word(8 * pos);
-            emit(0xb9);
-            word(arg->type->size);
-            pair(0xf3, 0xa4);
+            int remaining = arg->type->size;
+            bool split = remaining > 8 && arg->abi_slot < 6;
+            do {
+                int bytes = split ? 8 : remaining;
+                pair(0x48, 0x8d);
+                pair(0xbc, 0x24); // lea rdi, [rsp+disp32]
+                word(8 * pos);
+                emit(0xb9);
+                word(bytes);
+                pair(0xf3, 0xa4);
+                remaining -= bytes;
+                split = false;
+                pos = arg->abi_tail < 0 ? count - 1 - arg->abi_tail : arg->abi_tail;
+            } while (remaining);
         } else {
             pair(0x48, 0x89);
             pair(0x84, 0x24);
@@ -444,14 +452,19 @@ void Generator::expr(Node *n) {
         if (floating(n->type)) xmm(n->type, true);
         if (n->type->kind == RECORD) {
             if (!indirect_result(n->type)) {
-                // Caller slots are rounded up to a full eightbyte.
-                pair(0x48, 0x89);
-                emit(0x85);
-                word(-n->result_slot);
-                if (n->type->size > 8) {
-                    pair(0x48, 0x89);
-                    emit(0x95);
-                    word(8 - n->result_slot);
+                // Return banks advance independently (RAX/RDX, XMM0/XMM1).
+                int mask = vector_mask(n->type);
+                int gp = 0, fp = 0;
+                for (int i = 0; i < n->type->size; i += 8) {
+                    if (mask & 1) {
+                        pair(0x66, 0x0f);
+                        pair(0xd6, 0x85 + 8 * fp++);
+                    } else {
+                        pair(0x48, 0x89);
+                        emit(gp++ ? 0x95 : 0x85);
+                    }
+                    word(i - n->result_slot);
+                    mask >>= 1;
                 }
             }
             pair(0x48, 0x8d);
@@ -716,6 +729,16 @@ void Generator::statement(Node *n) {
             emit(0x58); // pop rax
             emit(0x5a); // pop rdx
             depth -= 2;
+            int mask = vector_mask(result);
+            if (mask & 1) xmm(&double_type, false);
+            if (mask & 2) {
+                pair(0x66, 0x48);
+                pair(0x0f, 0x6e);
+                emit(mask == 3 ? 0xca : 0xc2); // movq xmm1 or xmm0, rdx
+            } else if (mask == 1 && result->size > 8) {
+                pair(0x48, 0x89);
+                emit(0xd0); // second eightbyte is the first integer
+            }
         }
         if (floating(result)) xmm(result, false);
         pair(0xc9, 0xc3); // leave, ret
@@ -870,12 +893,12 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
             else
                 offset = align_to(offset + type->size, type->align);
             for (int part = 0; part < words; ++part) {
-                int slot = param->abi_slot + part;
+                int slot = part && param->abi_slot < 6 ? param->abi_tail : param->abi_slot + part;
                 unsigned reg = 0;
                 if (slot < 0) {
-                    g.pair(type->size == 8 ? 0xf2 : 0xf3, 0x0f);
+                    g.pair(record || type->size == 8 ? 0xf2 : 0xf3, 0x0f);
                     g.pair(0x11, 0x85 + 8 * (-slot - 1));
-                    g.word(-offset);
+                    g.word(-offset + 8 * part);
                     continue;
                 }
                 if (slot >= 6) {

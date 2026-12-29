@@ -60,7 +60,31 @@ bool same_type(Type *a, Type *b) {
     return true;
 }
 
-// SysV AMD64, for the naturally aligned INTEGER-class aggregates we support.
+// For naturally aligned scalars, arrays and records, any integer or
+// pointer in an eightbyte overrides its SSE classification. Padding does
+// not participate. Record layouts here are never packed or over-aligned.
+static void classify_fields(Type *type, int offset, int *integer, int *sse) {
+    if (type->kind == RECORD) {
+        for (Field *f = type->fields; f; f = f->next)
+            classify_fields(f->type, offset + f->offset, integer, sse);
+    } else if (type->kind == ARRAY) {
+        for (int i = 0; i < type->size; i += type->base->size)
+            classify_fields(type->base, offset + i, integer, sse);
+    } else if (floating(type)) {
+        *sse |= 1 << (offset / 8);
+    } else {
+        *integer |= 1 << (offset / 8);
+    }
+}
+
+int vector_mask(Type *type) {
+    if (type->kind != RECORD) return floating(type) ? 1 : 0;
+    if (type->size > 16) return 0;
+    int integer = 0, sse = 0;
+    classify_fields(type, 0, &integer, &sse);
+    return sse & ~integer;
+}
+
 bool indirect_result(Type *type) {
     return type->kind == RECORD && type->size > 16;
 }
