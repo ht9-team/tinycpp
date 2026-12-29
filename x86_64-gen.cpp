@@ -95,7 +95,7 @@ struct Generator {
             pair(0x0f, t->kind == BOOL_TYPE ? 0xb6 : 0xbe);
             emit(0x00); // movsx eax, byte [rax]
         } else {
-            if (t->kind == POINTER)
+            if (t->size == 8)
                 emit(0x48);
             pair(0x8b, 0x00);
         }
@@ -103,7 +103,7 @@ struct Generator {
 
     void store(Type *t) {
         // RCX holds the address, RAX the value of the assignment expression.
-        if (t->kind == POINTER)
+        if (t->size == 8)
             emit(0x48);
         if (t->kind == BOOL_TYPE) {
             pair(0x85, 0xc0);
@@ -117,7 +117,7 @@ struct Generator {
     }
 
     void test(Type *t) {
-        if (pointer_like(t))
+        if (pointer_like(t) || t->size == 8)
             emit(0x48);
         pair(0x85, 0xc0);
     }
@@ -175,6 +175,17 @@ void Generator::expr(Node *n) {
         emit(0xb8);
         word(n->value);
         return;
+    case CONVERT:
+        expr(n->left);
+        if (n->left->type->size < 8)
+            pair(0x48, 0x98); // sign extend EAX into RAX
+        return;
+    case TEMPORARY:
+        statement(n->left);
+        pair(0x48, 0x8d);
+        emit(0x85);
+        word(-n->value);
+        return;
     case ADDR:
         address(n->left);
         return;
@@ -196,6 +207,16 @@ void Generator::expr(Node *n) {
         address(n->left);
         --depth;
         emit(0x59); // pop rcx
+        if (n->type->kind == RECORD) {
+            pair(0x48, 0x89);
+            emit(0xc7); // mov rdi, rax
+            pair(0x48, 0x89);
+            emit(0xce); // mov rsi, rcx
+            emit(0xb9);
+            word(n->type->size);
+            pair(0xf3, 0xa4); // rep movsb
+            return;
+        }
         if (n->kind == ASSIGN) {
             pair(0x48, 0x91); // xchg rax, rcx
         } else {
@@ -214,7 +235,7 @@ void Generator::expr(Node *n) {
             pair(0x48, 0x89);
             emit(0xc2); // save old value in rdx
         }
-        if (n->type->kind == POINTER)
+        if (n->type->size == 8)
             emit(0x48);
         emit(0x05);
         word(n->value * (n->type->kind == POINTER ? n->type->base->size : 1));
@@ -231,6 +252,8 @@ void Generator::expr(Node *n) {
             test(n->left->type);
             boolean(0x94);
         } else {
+            if (n->type->size == 8)
+                emit(0x48);
             pair(0xf7, n->kind == NEG ? 0xd8 : 0xd0);
         }
         return;
@@ -281,8 +304,10 @@ void Generator::calculate(Kind kind, Type *left, Type *right) {
             pair(0x48, 0xf7);
             emit(0xf9); // idiv rcx
         } else {
-            pair(0x48, 0x63);
-            emit(0xc9); // sign extend index
+            if (right->size < 8) {
+                pair(0x48, 0x63);
+                emit(0xc9); // sign extend index
+            }
             pair(0x48, 0x69);
             emit(0xc9);
             word(left->base->size);
@@ -291,29 +316,43 @@ void Generator::calculate(Kind kind, Type *left, Type *right) {
         }
         return;
     }
+    bool wide = left->size == 8 || right->size == 8 ||
+                pointer_like(left) || pointer_like(right);
+    bool unsign = left->kind == ULONG_TYPE || right->kind == ULONG_TYPE ||
+                  pointer_like(left) || pointer_like(right);
+    if (wide && kind != DIVIDE && kind != MOD)
+        emit(0x48);
     switch (kind) {
     case ADD: pair(0x01, 0xc8); break;
     case SUB: pair(0x29, 0xc8); break;
     case MUL: pair(0x0f, 0xaf); emit(0xc1); break;
     case DIVIDE: case MOD:
-        emit(0x99); // cdq
-        pair(0xf7, 0xf9); // idiv ecx
-        if (kind == MOD)
+        if (unsign) {
+            pair(0x31, 0xd2);
+        } else {
+            if (wide)
+                emit(0x48);
+            emit(0x99);
+        }
+        if (wide)
+            emit(0x48);
+        pair(0xf7, unsign ? 0xf1 : 0xf9);
+        if (kind == MOD) {
+            if (wide)
+                emit(0x48);
             pair(0x89, 0xd0);
+        }
         break;
     case BAND: pair(0x21, 0xc8); break;
     case BXOR: pair(0x31, 0xc8); break;
     case BOR: pair(0x09, 0xc8); break;
     case SHL: pair(0xd3, 0xe0); break;
-    case SHR: pair(0xd3, 0xf8); break;
+    case SHR: pair(0xd3, unsign ? 0xe8 : 0xf8); break;
     case LT: case LE: case GT: case GE: case EQ: case NE: {
         static const unsigned cc[] = {0x9c, 0x9e, 0x9f, 0x9d, 0x94, 0x95};
         static const unsigned ptr_cc[] = {0x92, 0x96, 0x97, 0x93, 0x94, 0x95};
-        bool wide = pointer_like(left) || pointer_like(right);
-        if (wide)
-            emit(0x48);
         pair(0x39, 0xc8);
-        boolean((wide ? ptr_cc : cc)[kind - LT]);
+        boolean((unsign ? ptr_cc : cc)[kind - LT]);
         break;
     }
     default: failed = true;
@@ -408,7 +447,7 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
             offset = align_to(offset + type->size, type->align);
             unsigned reg = 0;
             if (i >= 6) {
-                if (type->kind == POINTER)
+                if (type->size == 8)
                     g.emit(0x48);
                 g.pair(0x8b, 0x85);
                 g.word(16 + 8 * (i - 6));
@@ -416,7 +455,7 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
                 reg = regs[i];
             }
             unsigned rex = 0x40;
-            if (type->kind == POINTER)
+            if (type->size == 8)
                 rex |= 8;
             if (i >= 4 && i < 6)
                 rex |= 4;

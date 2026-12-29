@@ -140,6 +140,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 
 ## 变更记录
 
+- 2026-12-29　[运行模式 CI](https://github.com/ht9-team/tinycpp/actions/runs/52467946030) 通过。将局部自举扩大到词法模块，加入 LP64 整数、结构体复制、内部链接与常量默认参数。
 - 2026-12-29　[静态链接 CI](https://github.com/ht9-team/tinycpp/actions/runs/52467623230) 通过，覆盖宿主只读 NOTE、BSS、入口与可执行文件权限。新增 main 参数和子进程 -run 路径。
 - 2026-12-29　[类型模块局部自举](https://github.com/ht9-team/tinycpp/actions/runs/52466790034) 通过。开始实现静态 ELF 链接、进程入口和最小输出运行时。
 - 2026-12-29　[初始化与多文件示例 CI](https://github.com/ht9-team/tinycpp/actions/runs/52466328520) 通过。加入 bool、非限定枚举、类型别名和 tcpptype.cpp 局部自举检查。

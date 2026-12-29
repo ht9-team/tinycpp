@@ -30,13 +30,13 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
     size_t strings = sizeof(names);
     size_t count = 1;
     for (Symbol *s = unit->symbols; s; s = s->next) {
-        if (s->literal)
+        if (s->literal || s->internal)
             s->index = count++;
         strings += strlen(s->link_name) + 1;
     }
     size_t first_global = count;
     for (Symbol *s = unit->symbols; s; s = s->next)
-        if (!s->literal)
+        if (!s->literal && !s->internal)
             s->index = count++;
     size_t relsize = 0;
     for (Relocation *r = unit->relocs; r; r = r->next)
@@ -78,6 +78,8 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
         put(entry, pos, 4);
         pos += length;
         entry[4] = s->literal ? 0x01 : s->arity >= 0 ? 0x12 : 0x11;
+        if (s->internal)
+            entry[4] &= 0x0f;
         if (s->defined)
             put(entry + 6, s->literal ? RODATA : s->arity >= 0 ? TEXT : DATA, 2);
         put(entry + 8, s->offset, 8);

@@ -1,40 +1,8 @@
 #ifndef TCPP_H
 #define TCPP_H
 
-#include <stddef.h>
+#include "tcpplex.h"
 #include <stdint.h>
-
-struct Source {
-    const char *data;
-    size_t size;
-};
-
-struct Location {
-    size_t line;
-    size_t column;
-};
-
-struct Diagnostic {
-    Location at;
-    const char *message;
-};
-
-enum TokenKind {
-    TK_END, TK_WORD, TK_DECIMAL, TK_QUOTED, TK_PUNCT
-};
-
-struct Token {
-    TokenKind kind;
-    Location at;
-    const char *text;
-    size_t length;
-};
-
-struct Lexer {
-    Source source;
-    size_t offset;
-    Location at;
-};
 
 // Zero-filled blocks. No pointer into the function arena may outlive codegen.
 struct Block;
@@ -64,6 +32,8 @@ struct Field {
 struct Parameter {
     Type *type;
     Parameter *next;
+    bool has_default;
+    int32_t default_value;
 };
 
 struct Symbol {
@@ -72,7 +42,7 @@ struct Symbol {
     Type *type;
     Parameter *params;
     int arity; // -1 for objects
-    bool defined, literal;
+    bool defined, literal, internal;
     size_t offset, size, index;
     Symbol *next;
 };
@@ -93,7 +63,7 @@ struct Unit {
 };
 
 enum Kind {
-    NUM, VAR, ADDR, DEREF, MEMBER, CALL, NEG, NOT, INV, PREINC, POSTINC,
+    NUM, VAR, ADDR, DEREF, MEMBER, CALL, CONVERT, TEMPORARY, NEG, NOT, INV, PREINC, POSTINC,
     MUL, DIVIDE, MOD, ADD, SUB, SHL, SHR, LT, LE, GT, GE, EQ, NE,
     BAND, BXOR, BOR, LAND, LOR, CHOOSE, ASSIGN, COMPOUND,
     BLOCK, RETURN, IF, LOOP, BREAK, CONTINUE, EXPR, ZERO_FILL
@@ -147,7 +117,6 @@ struct TCPPState {
 #endif
 };
 
-bool next_token(Lexer *lexer, Token *token, Diagnostic *error);
 bool preprocess(TCPPState *state, Source source, ObjectImage *out);
 bool condition_value(Source source, bool *value);
 char *linkage_name(Arena *a, Symbol *symbol, bool mangle);

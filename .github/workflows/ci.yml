@@ -15,7 +15,7 @@ jobs:
           persist-credentials: false
       - name: Build and exercise static CLI variants
         run: make -j2 check CXXFLAGS="-Os -Werror" LDFLAGS="-static -s"
-      - name: Rebuild the production type module with TinyCPP and exercise the hybrid compiler
+      - name: Rebuild the production type and lexer modules with TinyCPP and exercise the hybrid compiler
         run: make bootstrap-probe CXXFLAGS="-Os -Werror" LDFLAGS="-static -s"
       - name: Verify static linkage and package
         run: |

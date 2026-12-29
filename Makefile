@@ -58,9 +58,12 @@ check: tcpp build/plain/tcpp build/passes/tcpp build/repeat build/embed
 bootstrap-probe: build/plain/tcpp build/passes/tcpp build/embed
 	mkdir -p build/probe
 	build/plain/tcpp -c tcpptype.cpp -o build/probe/tcpptype.o
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) build/plain/tcpp.o build/plain/tcpplink.o build/probe/tcpptype.o $(filter-out build/plain/tcpptype.o,$(PLAIN)) $(LDLIBS) -o build/probe/tcpp
+	build/plain/tcpp -I include -c tcpplex.cpp -o build/probe/tcpplex.o
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) build/plain/tcpp.o build/plain/tcpplink.o build/probe/tcpptype.o build/probe/tcpplex.o $(filter-out build/plain/tcpptype.o build/plain/tcpplex.o,$(PLAIN)) $(LDLIBS) -o build/probe/tcpp
 	build/probe/tcpp -c tcpptype.cpp -o build/probe/second.o
 	cmp build/probe/tcpptype.o build/probe/second.o
+	build/probe/tcpp -I include -c tcpplex.cpp -o build/probe/second-lex.o
+	cmp build/probe/tcpplex.o build/probe/second-lex.o
 	CC="$(CC)" TCPP_PLAIN="$(CURDIR)/build/probe/tcpp" sh tests/smoke/check.sh
 	TCPP_PLAIN="$(CURDIR)/build/probe/tcpp" sh tests/abi/check.sh
 	TCPP_PLAIN="$(CURDIR)/build/probe/tcpp" sh tests/pp/check.sh

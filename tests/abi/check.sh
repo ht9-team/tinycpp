@@ -126,3 +126,18 @@ for input in 'enum A { X, X };' 'enum A { X = 2147483647, Y };' \
     grep -qF '[ERROR]' log
 done
 echo 'Type aliases, enumerators and bool conversion OK'
+
+"$tcpp" -c "$root/tests/abi/wide.cpp" -o wide.o
+readelf -sW wide.o | grep -E 'FUNC +LOCAL.*update'
+c++ wide.o -o wide
+./wide
+c++ "$root/tests/abi/wide.cpp" -o wide-host
+./wide-host
+for input in 'void f(){return 1;}' 'int f(int x=1,int y){return y;}' \
+    'struct S{int x;}; int f(const S *p){p->x=1;return 0;}' \
+    'struct S{int x;}; struct T{int x;}; int main(){S s; T t; s=t;}'; do
+    echo "$input" >invalid.cpp
+    if "$tcpp" -c invalid.cpp -o invalid.o 2>log; then exit 1; fi
+    grep -qF '[ERROR]' log
+done
+echo 'Wide arithmetic, default arguments, internal linkage and record copies OK'

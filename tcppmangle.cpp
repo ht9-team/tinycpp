@@ -20,6 +20,10 @@ struct Substitution {
 };
 
 static char *write_type(Arena *a, char *p, Type *t, Substitution **list) {
+    if (t->kind == LONG_TYPE || t->kind == ULONG_TYPE || t->kind == VOID_TYPE) {
+        *p++ = t->kind == LONG_TYPE ? 'l' : t->kind == ULONG_TYPE ? 'm' : 'v';
+        return p;
+    }
     if (t->kind == INT_TYPE || t->kind == CHAR_TYPE || t->kind == BOOL_TYPE) {
         *p++ = t->kind == INT_TYPE ? 'i' : t->kind == BOOL_TYPE ? 'b' : 'c';
         return p;

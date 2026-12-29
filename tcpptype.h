@@ -3,7 +3,7 @@
 
 struct Token;
 struct Field;
-enum TypeKind { INT_TYPE, CHAR_TYPE, BOOL_TYPE, POINTER, ARRAY, RECORD };
+enum TypeKind { INT_TYPE, CHAR_TYPE, BOOL_TYPE, LONG_TYPE, ULONG_TYPE, VOID_TYPE, POINTER, ARRAY, RECORD };
 
 struct Type;
 struct Type {
@@ -19,6 +19,9 @@ struct Type {
 extern Type int_type;
 extern Type char_type;
 extern Type bool_type;
+extern Type long_type;
+extern Type ulong_type;
+extern Type void_type;
 extern Type const_int_type;
 extern Type const_char_type;
 bool same_type(Type *a, Type *b);
