@@ -1,0 +1,48 @@
+#ifndef TCPP_TUPLE
+#define TCPP_TUPLE
+#include <utility>
+#include <type_traits>
+
+namespace std {
+template<class... Types> struct tuple {
+    static constexpr unsigned long __tc_size = 0;
+    tuple() {}
+};
+
+template<class Head, class... Rest> struct tuple<Head, Rest...> {
+    using __tc_type = Head;
+    using __tc_tail_type = tuple<Rest...>;
+    static constexpr unsigned long __tc_size = 1 + sizeof...(Rest);
+    Head __tc_head;
+    __tc_tail_type __tc_tail;
+
+    tuple(Head first, Rest... rest)
+        : __tc_head(static_cast<Head &&>(first)), __tc_tail(static_cast<Rest &&>(rest)...) {}
+};
+
+template<class... T> tuple(T...) -> tuple<T...>;
+
+template<class T> struct tuple_size {
+    static constexpr unsigned long value = T::__tc_size;
+};
+template<class T> inline constexpr unsigned long tuple_size_v = tuple_size<T>::value;
+
+template<unsigned long I, class T> struct tuple_element {
+    using tail = typename T::__tc_tail_type;
+    using next = tuple_element<I - 1, tail>;
+    using type = typename next::type;
+    static type &read(T &value) { return next::read(value.__tc_tail); }
+};
+template<class T> struct tuple_element<0, T> {
+    using type = typename T::__tc_type;
+    static type &read(T &value) { return value.__tc_head; }
+};
+template<unsigned long I, class T> using tuple_element_t = typename tuple_element<I, T>::type;
+template<unsigned long I, class T> decltype(auto) get(T &value) {
+    return tuple_element<I, T>::read(value);
+}
+template<class... T> auto make_tuple(T... values) {
+    return tuple<T...>{values...};
+}
+}
+#endif

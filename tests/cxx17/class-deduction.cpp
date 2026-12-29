@@ -63,5 +63,6 @@ int main() {
     if (r.n != 42 || other.n != 42) return 7;
     std::pair p{20, 22L};
     static_assert(std::is_same_v<decltype(p), std::pair<int, long>>);
-    return p.first + p.second != 42;
+    if (Box check{p.first + p.second}; check.value != 42) return 8;
+    return 0;
 }

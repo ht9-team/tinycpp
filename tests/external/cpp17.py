@@ -27,7 +27,8 @@ compilers = ["g++", "clang++", root / "build/plain/tcpp", root / "build/standalo
 def compiler_flags(index, name):
     flags = ["-std=c++17"]
     if index >= 2 and (name.startswith("constexpr-initlist") or
-                       name in {"fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C"}):
+                       name in {"fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
+                                "class-deduction16.C", "decomp12.C", "decomp17.C", "decomp23.C", "decomp29.C"}):
         flags += ["-I", root / "libcxx/include"]
     return flags
 
@@ -196,12 +197,12 @@ for name, body in [
 
 deduction = survey("cpp1z", [f"class-deduction{i}" for i in range(1, 21)], "deduction.json")
 for i, row in enumerate(deduction, 1):
-    if i in {1, 5, 6, 15, 18, 19} and row["status"] != "accepted":
+    if i in {1, 5, 6, 15, 16, 18, 19} and row["status"] != "accepted":
         raise SystemExit(f"lost class template deduction: {row}")
     if i in {7, 8, 10, 11} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid deduction guide accepted: {row}")
 checkout = sources / "cpp1z"
-for number in (5, 6, 15, 18, 19):
+for number in (5, 6, 15, 16, 18, 19):
     name = f"class-deduction{number}.C"
     source = checkout / name
     if number in (5, 6):
@@ -280,9 +281,10 @@ required = {"auto1.C", "decomp1.C", "decomp11.C", "decomp7.C", "cplusplus.C", "c
             "constexpr-if29.C", "constexpr-if6.C", "constexpr-if7.C", "init-statement1.C",
             "fallthrough1.C", "fallthrough2.C", "init-statement5.C", "constexpr-if18.C",
             "init-statement3.C", "init-statement7.C"}
-runtime_cases = ["decomp27.C", "range-for1.C", "eval-order10.C", "eval-order11.C", "constexpr-if1.C", "constexpr-if22.C", "constexpr-if26.C", "constexpr-if37.C", "init-statement3.C", "init-statement7.C", "decomp1.C", "decomp5.C", "decomp7.C", "decomp8.C", "decomp19.C", "decomp47.C", "decomp48.C", "decomp49.C", "decomp56.C"] + [
+runtime_cases = ["decomp12.C", "decomp27.C", "range-for1.C", "eval-order10.C", "eval-order11.C", "constexpr-if1.C", "constexpr-if22.C", "constexpr-if26.C", "constexpr-if37.C", "init-statement3.C", "init-statement7.C", "decomp1.C", "decomp5.C", "decomp7.C", "decomp8.C", "decomp19.C", "decomp47.C", "decomp48.C", "decomp49.C", "decomp56.C"] + [
     f"eval-order{i}.C" for i in range(4, 9)]
 required.update(runtime_cases)
+required.update({"decomp17.C", "decomp23.C", "decomp29.C"})
 required.add("constexpr-if33.C")
 limited = {f"constexpr-if{i}.C" for i in (4, 5, 8, 9)}
 for row in rows:
@@ -322,6 +324,16 @@ for name in runtime_cases + ["auto1.C", "fold1.C", "fold-lambda.C", "constexpr-i
         program = checkout / f"selection-{i}"
         exercise(i, name, program, source, extra)
     print("GCC cpp1z runtime OK", name)
+
+# decomp17 binds a reference to a temporary and is syntax-only.
+for name, body in [
+        ("decomp23.C", "int main(){std::tuple<int> t{42};return foo(t)!=42;}"),
+        ("decomp29.C", "A f(){return A{42, 7, 9};}")]:
+    source = checkout / f"execute-{name}"
+    source.write_text(f'#include "{name}"\n{body}\n')
+    for i in range(len(compilers)):
+        exercise(i, name, checkout / f"tuple-{name}-{i}", source)
+    print("GCC cpp1z tuple runtime OK", name, flush=True)
 
 # C++14 init-captures remain part of the C++17 language. Include the
 # negative companion to the single-argument pack case in the same manifest.
@@ -511,7 +523,7 @@ for number, source in [(2, checkout / "elide2.C"), (5, bases), (6, constructed),
         exercise(i, row["name"], checkout / f"elide-{number}-{i}", source, skip=gcc_rejects and i == 0)
     print("GCC cpp1z runtime", row["name"], runtime["cpp1z/" + row["name"]], flush=True)
 
-if len(runtime) < 79 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 83 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

@@ -815,3 +815,9 @@ using_item 和 base_list 共用 base_pattern 定位最外层省略号，逐项�
 class_placeholder 区分没有显式实参的类模板与已有的 template-id。主模板保留构造函数头的词法位置，用户编写的推导指引另外记录参数模式和结果类型位置。deduce_class 将初始化表达式解析到 ClassInit，复用函数模板参数推导、候选签名和转换排序。类模板自身的 T&& 不作转发引用。guide_result 将胜出的绑定交给 instantiate，用户指引则在声明环境内重放目标类型。复制候选查找原始模板身份以及唯一的基类实例，复制前检查访问并调整地址。
 
 init_class 将同一组表达式交给构造函数、复制或聚合初始化，保留列表顺序和全局对象生存期。tests/cxx17/class-deduction.cpp 检查全局和局部对象、constexpr、不同类型参数、显式构造、临时对象、复制切片及 std::pair。tests/external/cpp17.py 使用固定 GCC 版本的 20 份原例，将语法与运行证据分开。暂未支持构造函数模板、一般非类型推导指引、完整的列表候选选择及复杂偏序。
+
+## 精简元组
+
+libcxx/include/tuple 用非空参数包偏特化保存首元素与递归尾部。显式推导指引把实参类型包传给 tuple，tuple_element 以索引 0 为终点，get 和 make_tuple 复用模板实例化。字段声明器处理类型别名中的引用及引用折叠。decompose 核对主模板身份与每一层的首尾字段，再累加实际偏移并复用原有结构化绑定路径。普通二字段类不参与这个布局约定。该约定仅覆盖自带元组，尚未实现用户类型的完整 tuple_size 与 ADL get 协议。
+
+tests/cxx17/tuple.cpp 覆盖复制、引用、传参次序和可写索引。GCC 的 class-deduction16.C 和 decomp12.C 使用原始入口。decomp23.C 追加调用驱动，decomp29.C 补外部函数，decomp17.C 的引用涉及临时对象，仅检查语法，运行时用例使用存活的引用目标。

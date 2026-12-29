@@ -67,14 +67,19 @@ cmake --build ninja --verbose
 ctest --test-dir ninja --output-on-failure
 ./ninja/demo >reference
 cmp actual reference
-cp "$root/tests/cxx17/class-deduction.cpp" .
+cp "$root/tests/cxx17/class-deduction.cpp" "$root/tests/cxx17/tuple.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     set -- -pedantic-errors
     if test "$compiler" = "$tcpp"; then set -- -I "$root/libcxx/include"; fi
     "$compiler" -std=c++17 "$@" class-deduction.cpp -o class-deduction
     timeout 5 ./class-deduction
+    "$compiler" -std=c++17 "$@" tuple.cpp -o tuple
+    timeout 5 ./tuple
 done
+echo 'Tuple construction, indexing, references and structured bindings OK'
 for code in \
+    'using Ref=int&; struct D{Ref *p;};' \
+    'using Ref=int&; struct D{Ref value;}; int f(){D d{3};return d.value;}' \
     'template<class T> struct A{T n;}; A a{1};' \
     'template<class T> struct A{A(T,T);}; A a(1,2L);' \
     'template<class T> struct A{explicit A(T);}; A a=1;' \

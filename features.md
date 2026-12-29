@@ -166,6 +166,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　[类模板实参推导](https://github.com/ht9-team/tinycpp/actions/runs/52616850821) 通过。增加递归 tuple、下标访问、别名字段引用折叠和元组解构，自研用例见 tests/cxx17/tuple.cpp，接入四份上游运行检查。
 - 2026-12-30　[成员模板类外定义](https://github.com/ht9-team/tinycpp/actions/runs/52614688232) 通过。接入构造函数、复制候选与用户推导指引，扩展 utility 的 pair 和 GCC class-deduction1 至 20。
 - 2026-12-30　新增普通类成员函数模板的前置声明、类外定义与一元嵌套类模板实参推导。tests/cxx17/member-templates.cpp 覆盖先调用后定义及 cv/ref 选择，GCC ref-qual12.C 和 inherit/using8.C 纳入运行检查。
 - 2026-12-30　[类内 using 和间接调用](https://github.com/ht9-team/tinycpp/actions/runs/52613041316) 通过。扩展类内 using 到模板基类包、逐层公开与嵌套类型模板，保留模板身份和原声明位置。tests/cxx17/member-using.cpp 核对重载、指针互用和别名引用，check.sh 拒绝越权与错误展开。

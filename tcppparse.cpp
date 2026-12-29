@@ -4474,15 +4474,21 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 return nullptr;
             }
             bool infer = take("auto");
-            Type *base = infer ? &void_type : base_type();
+            bool alias_ref = false, alias_rv = false;
+            Type *base = infer ? &void_type : base_type(&alias_ref, &alias_rv);
             if (!base)
                 return nullptr;
             bool method = false;
             Type *inferred_member = nullptr;
             do {
+                if (alias_ref && is("*")) {
+                    fail("cannot form pointer to reference member type");
+                    return nullptr;
+                }
                 Type *field = stars(base);
-                bool rvalue = take("&&");
-                bool reference = rvalue || take("&");
+                bool two = take("&&"), one = !two && take("&");
+                bool reference = alias_ref || two || one;
+                bool rvalue = !one && (alias_ref ? alias_rv : two);
                 if (reference)
                     field = pointer(field);
                 Token name = tok;
@@ -8237,6 +8243,16 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
         offset += data->offset;
         field = declaring->fields;
     }
+    // The bundled tuple stores each element followed by the remaining
+    // tuple. Only unwrap that primary, never an unrelated two-field class.
+    bool tuple = false;
+    if (!array) {
+        for (ClassArguments *a = unit->class_arguments; a; a = a->next) {
+            if (!same(a->key, *type->name)) continue;
+            tuple = matches(a->primary, "std$tuple") && a->has_pack;
+            break;
+        }
+    }
     for (Local *l = names_list; l; l = l->next) {
         if (array ? offset >= type->size : !field) return bad("too many structured binding names");
         if (!array && (!check_base(type, declaring, type) ||
@@ -8263,7 +8279,14 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
         locals->rvalue = ref_member && field->rvalue;
         tail = &(*tail)->next;
         if (array) offset += part->type->size;
-        else field = field->next;
+        else if (tuple) {
+            Field *rest = field->next;
+            if (!matches(field->name, "__tc_head") || !rest || rest->next ||
+                !matches(rest->name, "__tc_tail") || rest->type->kind != RECORD)
+                return bad("incompatible tuple storage");
+            offset += rest->offset;
+            field = rest->type->fields;
+        } else field = field->next;
     }
     if (array ? offset != type->size : field != nullptr)
         return bad("too few structured binding names");
@@ -8388,7 +8411,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
     bool inferred = exact || placeholder(&read_only);
     Generic *primary = inferred ? nullptr : class_placeholder(&read_only);
     if (primary) {
-        if (persistent || decision) return bad("unsupported deduced class declaration");
+        if (persistent) return bad("unsupported static local class declaration");
         ClassInit init = {};
         Token name = {};
         Type *type = deduce_class(primary, &init, &name);
