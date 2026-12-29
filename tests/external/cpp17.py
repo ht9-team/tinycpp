@@ -1,0 +1,90 @@
+"""Compare acceptance of pinned GCC C++17 sources without running their code."""
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+import urllib.request
+
+revision = "04696df09633baf97cdbbdd6e9929b9d472161d3"
+base = f"https://raw.githubusercontent.com/gcc-mirror/gcc/{revision}/gcc/testsuite/g++.dg/cpp1z/"
+cases = ["auto1", "bool-increment1", "cplusplus", "cplusplus_1z", "static_assert-nomsg",
+         "range-for1", "fallthrough1", "fallthrough2"]
+for group, first, last in [("decomp", 1, 59), ("constexpr-if", 1, 38),
+                           ("init-statement", 1, 10), ("eval-order", 2, 11)]:
+    cases.extend(f"{group}{i}" for i in range(first, last + 1))
+if len(set(cases)) != 125 or len(cases) != 125:
+    raise RuntimeError("unexpected GCC cpp1z manifest")
+
+root = Path.cwd()
+checkout = root / "build/gcc-cases/cpp1z"
+checkout.mkdir(parents=True, exist_ok=True)
+compilers = ["g++", "clang++", root / "build/plain/tcpp", root / "build/standalone/tcpp2"]
+
+
+def inspect(name):
+    src = checkout / (name + ".C")
+    accepted, details = [], []
+    try:
+        for i in range(4):
+            try:
+                with urllib.request.urlopen(base + src.name, timeout=15) as response:
+                    data = response.read()
+                if not data.strip() or b"<html" in data[:100].lower():
+                    raise ValueError("unexpected response")
+                src.write_bytes(data)
+                break
+            except OSError:
+                if i == 3:
+                    raise
+                time.sleep(1 << i)
+        for index, compiler in enumerate(compilers):
+            cmd = [compiler, "-std=c++17", "-fsyntax-only"]
+            if index < 2:
+                cmd += ["-pedantic-errors", "-w"]
+            p = subprocess.run([*cmd, src.name], cwd=checkout, timeout=10, capture_output=True,
+                               stdin=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+            msg = p.stderr.decode(errors="replace")
+            details.append(msg.splitlines()[0][:300] if msg else "")
+            if p.returncode not in (0, 1) or (p.returncode and index >= 2 and "[ERROR]" not in msg):
+                raise RuntimeError(f"{compiler} returned {p.returncode}: {msg[:200]}")
+            accepted.append(p.returncode == 0)
+        gcc, clang, host, own = accepted
+        if host != own:
+            status = "self-host-disagreement"
+        elif gcc != clang:
+            status = "reference-disagreement"
+        elif gcc:
+            status = "accepted" if own else "unsupported"
+        else:
+            status = "unexpected-accept" if own else "all-rejected"
+    except (ValueError, OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        status = "error"
+        details.append(str(exc))
+    return dict(name=src.name, status=status, accepted=accepted, diagnostics=details)
+
+
+with ThreadPoolExecutor(max_workers=5) as pool:
+    rows = list(pool.map(inspect, cases))
+counts = Counter(row["status"] for row in rows)
+result = dict(revision=revision, compilers=["g++", "clang++", "plain", "standalone"], results=rows)
+out = root / "build/comparison"
+out.mkdir(exist_ok=True)
+(out / "cpp17.json").write_text(json.dumps(result, indent=2) + "\n")
+print("GCC cpp1z", len(rows), dict(counts))
+for status in sorted(counts):
+    print(status, " ".join(r["name"] for r in rows if r["status"] == status))
+for row in rows:
+    if row["status"] in ("error", "self-host-disagreement", "unsupported"):
+        print(row["name"], row["diagnostics"][-1])
+with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+    print("\n### GCC cpp1z syntax survey\n", file=summary)
+    print("Acceptance only. Shared rejections do not establish diagnostic correctness.\n", file=summary)
+    print("| Classification | Files |\n|---|---:|", file=summary)
+    for key, value in sorted(counts.items()):
+        print(f"| {key} | {value} |", file=summary)
+    print(f"| Total | {len(rows)} |", file=summary)
+if counts["error"] or counts["self-host-disagreement"]:
+    raise SystemExit("Incomplete or inconsistent C++17 survey, see cpp17.json")
