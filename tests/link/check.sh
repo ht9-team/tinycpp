@@ -51,6 +51,7 @@ int main(int argc, char **argv) {
 }
 EOF_C
 cc -fno-stack-protector -fno-asynchronous-unwind-tables -c args.c -o args.o
+readelf -SWsr args.o
 "$tcpp" args.o -o args
 ./args Zebra X
 cat >start.S <<'EOF_S'

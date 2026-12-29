@@ -62,7 +62,10 @@ struct InputObject {
             }
             if (s->sh_flags & SHF_ALLOC) {
                 uint64_t alignment = s->sh_addralign;
-                if ((s->sh_type != SHT_NOBITS && s->sh_type != SHT_PROGBITS) ||
+                // GCC may add an allocated read-only .note.gnu.property.
+                bool note = s->sh_type == SHT_NOTE &&
+                            !(s->sh_flags & (SHF_EXECINSTR | SHF_WRITE));
+                if ((!note && s->sh_type != SHT_NOBITS && s->sh_type != SHT_PROGBITS) ||
                     (s->sh_flags & (SHF_TLS | SHF_COMPRESSED)) ||
                     ((s->sh_flags & SHF_WRITE) && (s->sh_flags & SHF_EXECINSTR)) ||
                     alignment > page || (alignment && (alignment & (alignment - 1))) ||
