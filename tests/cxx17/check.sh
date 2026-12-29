@@ -995,6 +995,10 @@ for compiler in g++ clang++; do
     timeout 5 ./template-addresses
 done
 for code in \
+    'template<auto> struct X; template<class R,class...A,R(*F)(A...)> struct X<F>{}; X<3> x;' \
+    'template<auto> struct X; template<class R,class...A,R(*F)(A...) noexcept> struct X<F>{}; int f(); X<f> x;' \
+    'template<auto> struct X; template<class R,class...A,R(*F)(A...)> struct X<F>{}; template<class T,class...B,T(*G)(B...)> struct X<G>{};' \
+    'template<class R,class...A,R(*F)(A...)> struct X{};' \
     'int f(int); constexpr int (*p)(int) noexcept = f;' \
     'int f(int); constexpr int (*p)(int)=f; static_assert(p(0)==0);' \
     'constexpr int f(int i){return i;} auto p=f; static_assert(p(0)==0);' \

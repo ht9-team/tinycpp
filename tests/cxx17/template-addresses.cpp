@@ -45,7 +45,40 @@ template<int (*F)(int)> struct Typed {};
 static_assert(std::is_same_v<Typed<known>, Typed<relaxed>>);
 static_assert(std::is_same_v<Typed<none>, Typed<nullptr>>);
 
+template<auto> struct Dispatch { static constexpr int arity = -1; };
+template<class R, class... A, R (*F)(A...)> struct Dispatch<F> {
+    using result = R;
+    static constexpr int arity = sizeof...(A);
+    static constexpr bool present = F != nullptr;
+    static constexpr R run(A... a) { return (*F)(a...); }
+};
+template<auto> struct SafeCall { static constexpr bool matched = false; };
+template<class R, class... A, R (*F)(A...) noexcept> struct SafeCall<F> {
+    static constexpr bool matched = true;
+    static constexpr R run(A... a) noexcept { return F(a...); }
+};
+constexpr int answer() { return 42; }
+constexpr long join(int a, long b) { return a + b; }
+int &select_left() { return left; }
+void store(int &a, int b) { a = b; }
+static_assert(Dispatch<0>::arity == -1 && Dispatch<&right>::arity == -1);
+static_assert(Dispatch<answer>::arity == 0 && Dispatch<answer>::run() == 42);
+static_assert(Dispatch<join>::arity == 2 && Dispatch<join>::run(20, 22L) == 42);
+static_assert(std::is_same_v<Dispatch<&join>::result, long>);
+static_assert(std::is_same_v<Dispatch<select_left>::result, int &>);
+static_assert(!Dispatch<none>::present && Dispatch<inc>::present);
+static_assert(SafeCall<known>::matched && !SafeCall<inc>::matched);
+static_assert(SafeCall<known>::run(41) == 42);
+static_assert(!std::is_same_v<Dispatch<inc>, Dispatch<dec>>);
+constexpr int invoke_explicit(int (*p)(int), int x) { return (*p)(x); }
+static_assert(invoke_explicit(known, 41) == 42);
+
 int main() {
+    if (Dispatch<inc>::run(41) != 42 || Dispatch<dec>::run(43) != 42) return 7;
+    Dispatch<select_left>::run() = 21;
+    if (left != 21) return 8;
+    Dispatch<store>::run(left, 20);
+    if (left != 20) return 9;
     constexpr auto local = known;
     static constexpr Callback stored = local;
     constexpr int (*explicit_ptr)(int) noexcept = &plus_one;

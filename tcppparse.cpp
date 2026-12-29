@@ -281,7 +281,7 @@ struct ClassInit {
 
 struct Generic {
     Token name, parameter, second, first, area;
-    Token pack, pack_argument, exception_parameter;
+    Token pack, pack_argument, exception_parameter, callback_parameter;
     bool first_pack;
     bool extent, function, value_parameter, automatic_value, forward;
     bool variable, dependent_value, dependent_pointer, dependent_member, alias_template;
@@ -440,6 +440,7 @@ struct Parser {
     Symbol *substitute_function(Generic *g, FunctionBinding *args, bool declare);
     bool nested_pattern(Generic *g, Pattern *p);
     bool nested_specialization(Generic *prior, Generic *g);
+    bool signature_pattern(Generic *g, bool named);
     bool signature_specialization(Generic *prior, Generic *g);
     bool signature_pack(Symbol *signature, PackItem **items, int *count, bool bound);
     Generic *pack_container(Generic *g);
@@ -1295,7 +1296,7 @@ Generic *Parser::pack_container(Generic *g) {
 
 // A function type in a class argument retains its cv/ref qualifiers.
 // R(A...) &, R(&)(A...) and R(*)(A...) are distinct patterns.
-bool Parser::signature_specialization(Generic *prior, Generic *g) {
+bool Parser::signature_pattern(Generic *g, bool named) {
     next();
     if (!expect("(", "expected function type in specialization")) return false;
     Pattern *pattern = &g->result;
@@ -1305,8 +1306,15 @@ bool Parser::signature_specialization(Generic *prior, Generic *g) {
         pattern->forwarding = is("&&");
         next();
         if (pattern->pointer) pattern->read_only = take("const");
+        if (named) {
+            if (!pattern->pointer || !identifier() || same(tok, g->parameter) || same(tok, g->pack))
+                return fail("expected distinct function pointer parameter");
+            g->callback_parameter = tok;
+            pattern->read_only = false;
+            next();
+        }
         if (!close() || !expect("(", "expected function parameters")) return false;
-    }
+    } else if (named) return fail("expected function pointer parameter");
     if (!same(tok, g->pack)) return fail("expected function parameter pack");
     next();
     if (!expect("...", "expected function parameter pack expansion")) return false;
@@ -1322,7 +1330,15 @@ bool Parser::signature_specialization(Generic *prior, Generic *g) {
             next();
         }
     }
-    if (!exception_spec(&pattern->callback_noexcept)) return false;
+    return exception_spec(&pattern->callback_noexcept);
+}
+
+bool Parser::signature_specialization(Generic *prior, Generic *g) {
+    if (g->callback_parameter.length) {
+        if (!same(tok, g->callback_parameter)) return fail("expected callback template argument");
+        next();
+    } else if (!signature_pattern(g, false)) return false;
+    Pattern *pattern = &g->result;
     for (Generic *c = prior->signature_cases; c; c = c->next_case) {
         if (c->result.pointer == pattern->pointer && c->result.read_only == pattern->read_only &&
             c->result.reference == pattern->reference && c->result.forwarding == pattern->forwarding &&
@@ -1462,12 +1478,18 @@ bool Parser::generic_definition(Type *owner, int access) {
     // A type pack in a function template may precede a parameter
     // that can be deduced from the function parameter list.
     if (!g->value_parameter && !g->extent && g->pack.length && take(",")) {
-        if (!take("bool") || !identifier() || same(tok, g->parameter) || same(tok, g->pack))
-            return fail("expected a distinct boolean parameter after the type pack");
-        g->exception_parameter = tok;
-        next();
+        if (!g->first_pack && same(tok, g->parameter)) {
+            if (!signature_pattern(g, true)) return false;
+        } else {
+            if (!take("bool") || !identifier() || same(tok, g->parameter) || same(tok, g->pack))
+                return fail("expected a distinct boolean parameter after the type pack");
+            g->exception_parameter = tok;
+            next();
+        }
     }
     if (!expect(">", "expected '>' after template parameters")) return false;
+    if (g->callback_parameter.length && !is("class") && !is("struct"))
+        return fail("expected class partial specialization for callback");
     if (g->exception_parameter.length && (is("class") || is("struct") || is("using")))
         return fail("class and alias templates require a trailing pack");
     g->captured = aliases;
@@ -1477,8 +1499,8 @@ bool Parser::generic_definition(Type *owner, int access) {
     g->cursor = lexer;
     if (owner) {
         for (Generic *outer = g->enclosing; outer; outer = outer->enclosing) {
-            Token inner[4] = {param, g->second, g->pack, g->exception_parameter};
-            for (int i = 0; i < 4; ++i) {
+            Token inner[5] = {param, g->second, g->pack, g->exception_parameter, g->callback_parameter};
+            for (int i = 0; i < 5; ++i) {
                 Token n = inner[i];
                 if (!n.length || n.text[0] == '$') continue;
                 if (same(n, outer->parameter) || (outer->second.length && same(n, outer->second)) ||
@@ -1531,9 +1553,14 @@ bool Parser::generic_definition(Type *owner, int access) {
     if (prior && (prior->imported_type || prior->alias_template || prior->access != access))
         return fail("conflicting class template or access");
     next();
+    if (g->callback_parameter.length && (!is("<") || !prior || !prior->value_parameter ||
+        !prior->automatic_value || prior->auto_pointers > 1 || prior->pack.length || prior->second.length))
+        return fail("expected unary auto primary for callback specialization");
     if (take("<")) {
         if (g->first_default || g->second_default) return fail("default on partial specialization");
-        if (prior && !prior->value_parameter && !prior->extent && !prior->pack.length &&
+        if (g->callback_parameter.length) {
+            if (!signature_specialization(prior, g)) return false;
+        } else if (prior && !prior->value_parameter && !prior->extent && !prior->pack.length &&
             !g->value_parameter && !g->extent && g->pack.length) {
             if (!prior->second.length && !g->first_pack && same(tok, param)) {
                 if (!signature_specialization(prior, g)) return false;
@@ -2357,7 +2384,16 @@ static void integer_key(int64_t value, char *digits) {
 
 // Keep symbolic addresses out of the integer evaluator. No host address
 // enters a specialization key or a target instruction.
+static Node *function_operand(Node *arg) {
+    // Dereferencing a function pointer produces a designator. When the
+    // designator decays again, it still denotes the same symbolic address.
+    while (arg->kind == CONVERT && arg->function_designator && arg->type->signature &&
+           arg->type == arg->left->type) arg = arg->left;
+    return arg;
+}
+
 static bool static_address(Node *arg, Symbol **address) {
+    arg = function_operand(arg);
     if (arg->kind == VAR && arg->constant_function) {
         *address = arg->constant_function->target;
         return true;
@@ -3802,12 +3838,15 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         else if (subject->kind == POINTER) unary_case = g->pointer_case;
     }
     Generic *signature_case = nullptr;
-    if (!known && !definition && arg && arg->signature &&
-        (arg->kind == FUNCTION_TYPE || arg->kind == POINTER)) {
-        Symbol *sig = arg->signature;
+    // A value specialization decomposes the declared pointer type, not
+    // the target symbol. A constexpr pointer may have dropped noexcept.
+    Type *signature_type = g->value_parameter ? value_type : arg;
+    if (!known && !definition && signature_type && signature_type->signature &&
+        (signature_type->kind == FUNCTION_TYPE || signature_type->kind == POINTER)) {
+        Symbol *sig = signature_type->signature;
         for (Generic *c = g->signature_cases; c; c = c->next_case) {
             Pattern *pattern = &c->result;
-            if (pattern->pointer != (arg->kind == POINTER) || pattern->read_only != arg->read_only ||
+            if (pattern->pointer != (signature_type->kind == POINTER) || pattern->read_only != signature_type->read_only ||
                 pattern->reference != ref || (ref && pattern->forwarding != rv) ||
                 c->is_const != sig->is_const || c->ref_qualifier != sig->ref_qualifier ||
                 c->ellipsis != sig->variadic || pattern->callback_noexcept != sig->nonthrowing) continue;
@@ -3898,7 +3937,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             return nullptr;
         }
         g = signature_case;
-        Symbol *sig = arg->signature;
+        Symbol *sig = signature_type->signature;
         if (!signature_pack(sig, &items, &count, false)) return nullptr;
         ref = sig->returns_reference;
         rv = sig->returns_rvalue;
@@ -3987,7 +4026,8 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             fail("out of memory");
             return nullptr;
         }
-        *count = {g->extent ? g->second : g->parameter, bound, g->captured_values, value_type, address};
+        Token name = g->callback_parameter.length ? g->callback_parameter : g->extent ? g->second : g->parameter;
+        *count = {name, bound, g->captured_values, value_type, address};
         child.enumerators = count;
     }
     if (second && !child.type_alias(g->second, second, second_ref, second_rv)) return nullptr;
@@ -8208,7 +8248,8 @@ Node *Parser::unary() {
         bool template_value = instantiating &&
             ((instantiating->value_parameter && same(name, instantiating->parameter)) ||
              (instantiating->extent && same(name, instantiating->second)) ||
-             (instantiating->exception_parameter.length && same(name, instantiating->exception_parameter)));
+             (instantiating->exception_parameter.length && same(name, instantiating->exception_parameter)) ||
+             (instantiating->callback_parameter.length && same(name, instantiating->callback_parameter)));
         Symbol *sym = local || implicit || template_value ? nullptr : lookup(name);
         if (sym && sym->block_only)
             sym = nullptr;
@@ -11716,6 +11757,7 @@ ConstantCell *ConstantEvaluation::dereference(Node *n) {
 // Function symbols are independent of evaluator frame storage. Forward
 // them across constexpr calls without creating integer or host addresses.
 bool ConstantEvaluation::resolve_address(Node *n, Symbol **address) {
+    n = function_operand(n);
     if (static_address(n, address)) return true;
     if (!frame || n->kind != VAR || n->symbol || !n->type->signature) return false;
     ConstantCell *source = frame->cell(n->value, false);

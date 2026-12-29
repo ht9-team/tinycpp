@@ -561,6 +561,7 @@ value_drivers = {
     10: "A<0>::B<42> b; return sizeof(b) != 1;",
     11: "Outer<0>::Inner<1> x; return sizeof(x) != 1;",
     12: "type v; val<0> *a = &v; val<0u> *b = &v; return !a || !b;",
+    13: "return test() != 3 || X<func>::call(19,23) != 42;",
     15: "f0_call();",
     19: "int n = 42; type r = n; r = 7; return n != 7;",
 }
@@ -636,7 +637,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 107 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 108 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

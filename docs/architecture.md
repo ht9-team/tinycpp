@@ -911,3 +911,9 @@ CLI 将 -imacros FILE 和 -include FILE 按序存入 PPOptions 的只读列表�
 signature_specialization 解析以 R 和 A... 表示结果与完整参数表的一元偏特化。函数本身的 const、引用限定、异常说明和变参标志来自签名。外层指针、指针的 const 和函数引用是另一组条件。例如 R(A...) & 与 R(&)(A...) 匹配不同的实参。匹配后复用函数模板调用的 signature_pack，按值的形参去除顶层 const，参数及返回值的引用类别保持原样。实例标识沿用原始函数类型。
 
 tests/external/traits.py 将 32 种函数签名与 5 种外层形式交叉，对每种组合验证偏特化标记、结果类型及参数类型列表。GCC ref-qual13 使用上游静态断言和附加入口。tests/cxx17/callback-packs.cpp 验证带引用结果的偏特化及未匹配回退。目前不支持 volatile、参数表中的多层依赖模式及完整的偏特化偏序。
+
+## 函数地址作为偏特化的实参
+
+单个 auto 值主模板可用 R (*F)(A...) 或带 noexcept 的同形参数声明偏特化。signature_pattern 读取函数指针声明，在偏特化实参位置核对 F。匹配读取实参的指针类型，不从目标符号恢复已经转换掉的异常说明。signature_pack 绑定参数包，结果类型和返回引用独立绑定，F 沿用静态符号或已知空值。缓存键仍包含转换后的类型和符号名，同签名的不同函数不会合并。
+
+function_operand 在常量求值前识别函数指针解引用后再次退化的表达式。静态符号和调用帧都能求解 (*F)(args...)，空指针仍不可调用。tests/cxx17/template-addresses.cpp 验证空包、同签名不同目标、引用写回及 constexpr 结果。GCC nontype-auto13.C 由附加入口调用上游 test 和第二组参数。未支持成员函数指针及多个独立函数地址的联合推导。
