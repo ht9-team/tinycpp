@@ -1,6 +1,6 @@
 # TinyCPP
 
-TinyCPP 是一个参考 TCC 设计的 C++ 编译器项目。当前内核从整数 C++ 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 int、long、unsigned long、char、bool、非限定枚举、typedef 和 using 别名、指针、一维定长数组、命名结构体、sizeof、alignof、多函数、递归、函数声明、全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、分支、while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。int 为 32 位，long 为 64 位，十进制字面量上限 2147483647，不支持多位前导零。内置 Linux x86-64 静态链接器，可直接输出可执行文件。尚不支持通用 C++ 或完整自举。
+TinyCPP 是一个参考 TCC 设计的 C++ 编译器项目。当前内核从整数 C++ 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 int、unsigned int、long、unsigned long、char、unsigned char、bool、非限定枚举、typedef 和 using 别名、指针、一维定长数组、命名结构体、sizeof、alignof、多函数、递归、函数声明、全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、分支、while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。int 为 32 位，long 为 64 位，十进制字面量上限 2147483647，不支持多位前导零。内置 Linux x86-64 静态链接器，可直接输出可执行文件。尚不支持通用 C++ 或完整自举。
 
 示例见 [控制流](tests/abi/flow.cpp) 和 [多文件调用](tests/abi/caller.cpp)。[结构体与指针](tests/abi/record-main.cpp) 展示自引用类型、数组参数和字段访问。聚合类型暂不支持按值传参和返回。可以传入多个源文件或先用 `-c` 分别生成目标文件。
 
@@ -28,6 +28,10 @@ echo "$?"
 - `-d` 开启详细日志，`-color` 独立控制颜色。两者默认关闭。日志写入标准错误，重定向、设置 `NO_COLOR` 或终端不支持时使用纯文本。
 - `-fpass=stats` 在扩展版中输出函数数量和代码字节数，默认关闭。普通版明确拒绝此选项。
 - 编译成功返回 0，源文件或输出失败返回 1，参数错误返回 2。运行模式返回子程序退出码，被信号终止时返回 128 加信号编号。
+
+## 最小目标头文件
+
+通过 `-I include` 可使用项目提供的 stddef.h、stdint.h、stdlib.h、string.h 子集。[内存示例](tests/abi/storage.cpp) 展示指针转换、无符号整数和缓冲区操作。当前 malloc、calloc、memcpy 等仍需使用宿主 libc 链接，头文件只提供声明。
 
 ## 自举进度
 

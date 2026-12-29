@@ -92,7 +92,7 @@ struct Generator {
         if (t->kind == ARRAY || t->kind == RECORD)
             return;
         if (t->size == 1) {
-            pair(0x0f, t->kind == BOOL_TYPE ? 0xb6 : 0xbe);
+            pair(0x0f, t->kind == CHAR_TYPE ? 0xbe : 0xb6);
             emit(0x00); // movsx eax, byte [rax]
         } else {
             if (t->size == 8)
@@ -110,8 +110,8 @@ struct Generator {
             boolean(0x95);
         }
         pair(t->size == 1 ? 0x88 : 0x89, 0x01);
-        if (t->kind == CHAR_TYPE) {
-            pair(0x0f, 0xbe);
+        if (t->kind == CHAR_TYPE || t->kind == UCHAR_TYPE) {
+            pair(0x0f, t->kind == CHAR_TYPE ? 0xbe : 0xb6);
             emit(0xc0);
         }
     }
@@ -177,8 +177,21 @@ void Generator::expr(Node *n) {
         return;
     case CONVERT:
         expr(n->left);
-        if (n->left->type->size < 8)
-            pair(0x48, 0x98); // sign extend EAX into RAX
+        if (n->type->kind == BOOL_TYPE) {
+            test(n->left->type);
+            boolean(0x95);
+        } else if (n->type->size == 1) {
+            pair(0x0f, n->type->kind == UCHAR_TYPE ? 0xb6 : 0xbe);
+            emit(0xc0);
+        } else if (n->type->size == 4) {
+            pair(0x89, 0xc0);
+        } else if (n->type->size == 8 && n->left->type->size < 8 &&
+                   !pointer_like(n->left->type)) {
+            if (n->left->type->kind == UINT_TYPE)
+                pair(0x89, 0xc0);
+            else
+                pair(0x48, 0x98);
+        }
         return;
     case TEMPORARY:
         statement(n->left);
@@ -196,7 +209,7 @@ void Generator::expr(Node *n) {
     case CALL:
         call(n);
         if (n->type->size == 1) {
-            pair(0x0f, n->type->kind == BOOL_TYPE ? 0xb6 : 0xbe);
+            pair(0x0f, n->type->kind == CHAR_TYPE ? 0xbe : 0xb6);
             emit(0xc0);
         }
         return;
@@ -304,7 +317,7 @@ void Generator::calculate(Kind kind, Type *left, Type *right) {
             pair(0x48, 0xf7);
             emit(0xf9); // idiv rcx
         } else {
-            if (right->size < 8) {
+            if (right->size < 8 && right->kind != UINT_TYPE) {
                 pair(0x48, 0x63);
                 emit(0xc9); // sign extend index
             }
@@ -319,6 +332,7 @@ void Generator::calculate(Kind kind, Type *left, Type *right) {
     bool wide = left->size == 8 || right->size == 8 ||
                 pointer_like(left) || pointer_like(right);
     bool unsign = left->kind == ULONG_TYPE || right->kind == ULONG_TYPE ||
+                  left->kind == UINT_TYPE || right->kind == UINT_TYPE ||
                   pointer_like(left) || pointer_like(right);
     if (wide && kind != DIVIDE && kind != MOD)
         emit(0x48);

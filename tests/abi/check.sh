@@ -141,3 +141,17 @@ for input in 'void f(){return 1;}' 'int f(int x=1,int y){return y;}' \
     grep -qF '[ERROR]' log
 done
 echo 'Wide arithmetic, default arguments, internal linkage and record copies OK'
+
+"$tcpp" -I "$root/include" -c "$root/tests/abi/storage.cpp" -o storage.o
+c++ storage.o -o storage
+./storage
+c++ "$root/tests/abi/storage.cpp" -o host-storage
+./host-storage
+for input in 'void bad(void x);' 'int main(){void x;}' \
+    'int main(){const char *p="x";void *q=p;}' \
+    'struct A{int x;}; int main(){A a; return (int)a;}'; do
+    echo "$input" >invalid.cpp
+    if "$tcpp" -c invalid.cpp -o invalid.o 2>log; then exit 1; fi
+    grep -qF '[ERROR]' log
+done
+echo 'Unsigned integers, pointer casts and host libc calls OK'

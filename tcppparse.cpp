@@ -239,33 +239,37 @@ Type *Parser::array(Type *base) {
 
 Type *Parser::base_type() {
     if (take("const")) {
-        if (take("int"))
-            return &const_int_type;
-        if (take("char"))
-            return &const_char_type;
-        Type *rec = record(tok);
-        if (rec && rec->size) {
-            Type *qualified = (Type *)unit->persistent.alloc(sizeof(Type));
-            if (!qualified) {
-                fail("out of memory");
-                return nullptr;
-            }
-            *qualified = *rec;
-            qualified->read_only = true;
-            next();
-            return qualified;
+        if (is("const")) {
+            fail("duplicate type qualifier");
+            return nullptr;
         }
-        fail("unsupported const type");
-        return nullptr;
+        Type *type = base_type();
+        if (!type)
+            return nullptr;
+        if (type == &int_type)
+            return &const_int_type;
+        if (type == &char_type)
+            return &const_char_type;
+        Type *qualified = (Type *)unit->persistent.alloc(sizeof(Type));
+        if (!qualified) {
+            fail("out of memory");
+            return nullptr;
+        }
+        *qualified = *type;
+        qualified->read_only = true;
+        return qualified;
     }
     if (take("void"))
         return &void_type;
     if (take("long"))
         return &long_type;
     if (take("unsigned")) {
-        if (!expect("long", "expected long after unsigned"))
-            return nullptr;
-        return &ulong_type;
+        if (take("long"))
+            return &ulong_type;
+        if (take("char"))
+            return &uchar_type;
+        take("int");
+        return &uint_type;
     }
     if (take("bool"))
         return &bool_type;
@@ -383,7 +387,8 @@ static bool wide_integer(Type *t) {
 }
 
 Node *Parser::convert(Type *to, Node *value) {
-    if (!value || !wide_integer(to) || value->type == to)
+    if (!value || value->type == to || (!wide_integer(to) &&
+        to->kind != UINT_TYPE && to->kind != UCHAR_TYPE && to->kind != CHAR_TYPE))
         return value;
     Node *c = node(CONVERT, value);
     if (c)
@@ -428,11 +433,15 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
         Type *common = (a->type == &ulong_type || b->type == &ulong_type) ?
                        &ulong_type : &long_type;
         if (kind == SHL || kind == SHR)
-            common = wide_integer(a->type) ? a->type : &int_type;
+            common = wide_integer(a->type) || a->type->kind == UINT_TYPE ? a->type : &int_type;
         n->left = convert(common, a);
         n->right = convert(common, b);
         if (!(kind >= LT && kind <= NE) && kind != LAND && kind != LOR)
             n->type = common;
+    } else if (a->type->kind == UINT_TYPE || b->type->kind == UINT_TYPE) {
+        if (!(kind >= LT && kind <= NE) && kind != LAND && kind != LOR &&
+            ((kind != SHL && kind != SHR) || a->type->kind == UINT_TYPE))
+            n->type = &uint_type;
     }
     return n;
 }
@@ -487,7 +496,7 @@ Node *Parser::unary() {
         if ((kind == INV || kind == NEG) && pointer_like(operand->type))
             return bad("invalid unary operator for pointer");
         Node *n = node(kind, operand);
-        if (n && (kind == PREINC || (kind != NOT && wide_integer(operand->type))))
+        if (n && (kind == PREINC || (kind != NOT && (wide_integer(operand->type) || operand->type->kind == UINT_TYPE))))
             n->type = operand->type;
         if (n)
             n->value = delta;
@@ -495,6 +504,21 @@ Node *Parser::unary() {
     }
     Node *n = nullptr;
     if (take("(")) {
+        if (starts_type()) {
+            Type *target = stars(base_type());
+            if (!target || !close())
+                return nullptr;
+            Node *operand = expr(13);
+            if (!operand)
+                return nullptr;
+            if (target->kind == RECORD || operand->type->kind == RECORD ||
+                (operand->type->kind == VOID_TYPE && target->kind != VOID_TYPE))
+                return bad("unsupported cast");
+            Node *cast = node(CONVERT, operand);
+            if (cast)
+                cast->type = target;
+            return cast;
+        }
         n = expr();
         if (!n || !close())
             return nullptr;
@@ -964,9 +988,13 @@ bool Parser::top_level() {
             return fail("aggregate return by value is unsupported");
         arity = 0;
         if (!take(")")) {
-            if (!take("void")) {
+            {
                 do {
                     Type *pt = stars(base_type());
+                    if (pt == &void_type && !arity && is(")"))
+                        break;
+                    if (pt == &void_type)
+                        return fail("invalid void parameter");
                     if (!pt || pt->kind == RECORD)
                         return fail("expected scalar parameter");
                     if (++arity > 1024)

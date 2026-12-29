@@ -16,7 +16,7 @@ TinyCPP（命令名 `tcpp`）是一个参考 TCC 风格的小型自举 C++ 编�
 
 ## 当前能力
 
-M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/52462321646)。[M1 首轮 CI](https://github.com/ht9-team/tinycpp/actions/runs/52464464562) 已验证整数表达式、局部与全局变量、控制流、递归、跨文件函数调用和 ELF64 重定位。Windows x64、Android arm64 静态内核已交叉编译并链接 C 调用程序。已验证类型模块局部自举，完整 C++ 前端、自举和 GUI 尚未完成。
+M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/52462321646)。[M1 首轮 CI](https://github.com/ht9-team/tinycpp/actions/runs/52464464562) 已验证整数表达式、局部与全局变量、控制流、递归、跨文件函数调用和 ELF64 重定位。Windows x64、Android arm64 静态内核已交叉编译并链接 C 调用程序。已验证类型、词法模块局部自举，完整 C++ 前端、自举和 GUI 尚未完成。
 
 [架构设计](docs/architecture.md) 描述数据所有权、扩展接口、配置同步和平台边界。所有构建和测试只在 GitHub Actions 运行。
 
@@ -140,6 +140,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 
 ## 变更记录
 
+- 2026-12-29　[双模块自举 CI](https://github.com/ht9-team/tinycpp/actions/runs/52468667230) 通过。补充无符号类型、基础显式转换、最小 stdint.h、stdlib.h 与 string.h 声明，供内存模块使用。
 - 2026-12-29　[运行模式 CI](https://github.com/ht9-team/tinycpp/actions/runs/52467946030) 通过。将局部自举扩大到词法模块，加入 LP64 整数、结构体复制、内部链接与常量默认参数。
 - 2026-12-29　[静态链接 CI](https://github.com/ht9-team/tinycpp/actions/runs/52467623230) 通过，覆盖宿主只读 NOTE、BSS、入口与可执行文件权限。新增 main 参数和子进程 -run 路径。
 - 2026-12-29　[类型模块局部自举](https://github.com/ht9-team/tinycpp/actions/runs/52466790034) 通过。开始实现静态 ELF 链接、进程入口和最小输出运行时。
