@@ -685,3 +685,25 @@ status=0
 timeout 10 "$tcpp" -std=c++17 -fsyntax-only bad.cpp >out 2>log || status=$?
 test "$status" -eq 1 && grep -Fq '[ERROR]' log || { cat log >&2; exit 1; }
 echo 'Rvalue references, qualified members, pointer casts, forwarding, move constructors and mixed ABI OK'
+
+cp "$root/tests/cxx17/packs.cpp" .
+"$tcpp" -I "$root/libcxx/include" -std=c++17 packs.cpp -o packs
+timeout 5 ./packs
+for compiler in g++ clang++; do
+    "$compiler" -pedantic-errors -std=c++17 packs.cpp -o reference-packs
+    timeout 5 ./reference-packs
+done
+for code in 'template<class... T> auto f(T... xs){return (... + xs);} int g(){return f();}' \
+    'template<class... T> auto f(T... xs){return (xs + ... * 1);} int g(){return f(1);}' \
+    'template<class... T> auto f(T... xs){return (xs + ... + xs);} int g(){return f(1);}' \
+    'template<class... T> auto f(T... xs){return (1 + ... + 2);} int g(){return f(1);}' \
+    'template<class... T> auto f(T... xs){return (xs * 2 + ...);} int g(){return f(1);}' \
+    'template<class... T> int f(T... xs){return xs;} int g(){return f(1);}' \
+    'template<class... T> int f(T... xs){return sizeof...(unknown);} int g(){return f(1);}' \
+    'template<class... T> int f(T... xs){return 1;} int g(){return f<int,int>(1);}' \
+    'template<class... T> int f(T &... xs){return 1;} int g(){return f(1);}' \
+    'template<class... T> int f(T... xs){return (1 + ... + xs);} int g(){return f(1, (void)0);}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Variadic templates, forwarding, constexpr folds, short circuit and expansion order OK'

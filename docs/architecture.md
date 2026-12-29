@@ -403,3 +403,11 @@ libtcpp.cpp 对没有指令的源文件也检查双下划线。遇到预定义�
 预处理器在用户 -D、-U 之前定义 __INTPTR_TYPE__ 为 long、__UINTPTR_TYPE__ 为 unsigned long，与目标 include/stdint.h 一致。pointer_cast 读取目标类型、引用类别和操作数。reinterpret_cast 支持对象指针与目标字长整数往返、对象指针间转换及已有对象的引用视图，拒绝指针转窄整数与移除 const。const_cast 要求底层对象类型一致。引用转换沿用原地址，保留目标值类别。转换结果可以继续下标或访问成员。
 
 REINTERPRET 与 CONVERT 共用 x86-64 生成路径，常量解释器拒绝已求值的 REINTERPRET。当前不支持函数指针、成员指针、volatile 和完整的多级限定转换。类型检查不能保证整数恢复的地址有效，也不能保证目标对象的对齐和生命周期。tests/cxx17/rvalue-main.cpp 验证合法对象的指针往返、成员访问和别名，GCC ref-qual17.C 验证原始语法。
+
+### 变长模板实参与 C++17 折叠
+
+Generic 保存尾部参数包的名字和声明边界，Pattern 区分函数参数展开与 C 风格省略号。template_call 将显式指定和推导出的实参依次保存为 PackItem。每项的类型、引用类别或转换后的整数值进入特化键。子解析器为每项创建唯一的类型别名或整数常量，展开后的形参按普通函数规则分配寄存器与栈槽。数量上限为 256，另受既有的名字长度、表达式高度和嵌套深度限制。
+
+arguments 在重载及模板推导之前展开调用实参。fold 拆分最外层省略号，逐项重读 cast-expression，再通过 apply_operator 构造左结合或右结合的普通语法树。带初值的折叠只解析一次初值。空的一元折叠只允许逻辑与、逻辑或和逗号。常量求值和 x86-64 生成沿用现有节点，保留短路、引用写回和逗号顺序。当前没有类模板包、多包同步展开、成员指针或完整的未实例化模板语义检查。
+
+tests/cxx17/packs.cpp 对照 G++ 与 Clang++，覆盖多种类型、空包、超过六个整数形参、转发、常量计算和副作用。tests/external/cpp17.py 另取 GCC cpp1z 中的 fold1 至 fold13、fold-ice1、四份 fold-lambda 和 fold-mangle。fold1.C 使用精简 cassert 运行，fold3.C 与 fold6.C 检查指定拒绝原因。未实例化模板被接受不代表其实例化可用。

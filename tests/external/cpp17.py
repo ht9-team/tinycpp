@@ -23,6 +23,13 @@ sources = root / "build/gcc-cases"
 compilers = ["g++", "clang++", root / "build/plain/tcpp", root / "build/standalone/tcpp2"]
 
 
+def compiler_flags(index, name):
+    flags = ["-std=c++17"]
+    if index >= 2 and name == "fold1.C":
+        flags += ["-I", root / "libcxx/include"]
+    return flags
+
+
 def inspect(checkout, name):
     src = checkout / (name + ".C")
     accepted, details = [], []
@@ -40,7 +47,7 @@ def inspect(checkout, name):
                     raise
                 time.sleep(1 << i)
         for index, compiler in enumerate(compilers):
-            cmd = [compiler, "-std=c++17", "-fsyntax-only"]
+            cmd = [compiler, *compiler_flags(index, src.name), "-fsyntax-only"]
             if index < 2:
                 cmd += ["-pedantic-errors", "-w"]
             p = subprocess.run([*cmd, src.name], cwd=checkout, timeout=10, capture_output=True,
@@ -75,14 +82,15 @@ def survey(suite, cases, report):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    print("GCC", suite, len(rows), dict(counts))
+    label = "cpp1z folds" if report == "folds.json" else suite
+    print("GCC", label, len(rows), dict(counts))
     for status in sorted(counts):
         print(status, " ".join(r["name"] for r in rows if r["status"] == status))
     for row in rows:
         if row["status"] in ("error", "self-host-disagreement", "unsupported"):
             print(row["name"], row["diagnostics"][-1])
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-        print(f"\n### GCC {suite} syntax survey\n", file=summary)
+        print(f"\n### GCC {label} syntax survey\n", file=summary)
         print("Acceptance only. Shared rejections do not establish diagnostic correctness.\n", file=summary)
         print("| Classification | Files |\n|---|---:|", file=summary)
         for key, value in sorted(counts.items()):
@@ -99,6 +107,18 @@ ref_cases = [f"ref-qual{i}" for i in range(1, 22)] + [
     "ref-qual-mangle1", "ref-qual-multi-neg", "rv-cast", "rv-this", "rv-this2"]
 ref_rows = survey("cpp0x", ref_cases, "references.json")
 rows = survey("cpp1z", cases, "cpp17.json")
+fold_cases = [f"fold{i}" for i in range(1, 14)] + [
+    "fold-ice1", "fold-lambda", "fold-lambda2", "fold-lambda3", "fold-lambda4", "fold-mangle"]
+fold_rows = survey("cpp1z", fold_cases, "folds.json")
+for row in fold_rows:
+    name = row["name"]
+    if name in {"fold1.C", "fold5.C", "fold7.C", "fold11.C"} and row["status"] != "accepted":
+        raise SystemExit(f"lost fold coverage for {name}")
+    if name in {"fold3.C", "fold6.C"}:
+        reason = "empty unary fold" if name == "fold3.C" else "expected cast-expression in fold"
+        if row["status"] != "all-rejected" or not all(reason in d for d in row["diagnostics"][2:]):
+            raise SystemExit(f"missing fold diagnostic for {name}: {row['diagnostics']}")
+
 
 ref_diagnostics = {
     "ref-qual4.C": "invalid ref-qualifier on function",
@@ -141,11 +161,11 @@ for row in rows:
 # Execute unchanged dg-do run fixtures. A normal zero exit is required
 # from every compiler, including the self-hosted standalone compiler.
 checkout = sources / "cpp1z"
-for name in runtime_cases:
+for name in runtime_cases + ["fold1.C"]:
     print("GCC cpp1z runtime checking", name, flush=True)
     for i, compiler in enumerate(compilers):
         program = checkout / f"selection-{i}"
-        subprocess.run([compiler, "-std=c++17", checkout / name, "-o", program],
+        subprocess.run([compiler, *compiler_flags(i, name), checkout / name, "-o", program],
                        timeout=10, check=True)
         subprocess.run([program], timeout=5, check=True)
     print("GCC cpp1z runtime OK", name)

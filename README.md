@@ -2,6 +2,8 @@
 
 TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重建自身，内置 x86-64 代码生成器、ELF 静态链接器和最小 Linux 运行时。所有宿主目前都生成 **Linux x86-64 ELF**。仅 Linux CLI 支持链接和直接运行。
 
+[可变参数模板示例](tests/cxx17/packs.cpp) 展示了类型参数包、整数参数包、`sizeof...`、调用参数展开及四种 C++17 折叠形式。例如 `template<class... T> constexpr auto sum(T... xs) { return (0 + ... + xs); }` 对空包返回 0。当前支持单个尾部包，函数参数包前可有固定参数。暂不支持类模板参数包、嵌套包展开和成员指针运算。
+
 ## 下载与选择
 
 打开 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml?query=branch%3Amain)，选择 main 上最近一次成功运行，在 Artifacts 区域下载。GitHub 可能要求登录，制品有保留期限。各端版本取自 [version.h](version.h)。
@@ -174,3 +176,6 @@ GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/
 另有 125 个 GCC cpp1z 原始文件作为 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。其中 12 份原始样例还会逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
 
 另从 GCC cpp0x 目录选取 23 份成员函数引用限定样例和 3 份右值样例，同样按 C++17 模式检查，结果单列于 `references.json`。自研 [Cell 示例](tests/cxx17/rvalue.h) 通过 TinyCPP、G++ 和 Clang++ 交叉编译调用端与实现端，验证符号兼容性与重载结果。
+
+
+GCC 14.2 的 19 份 C++17 折叠表达式样例独立记录在 `folds.json`。其中 `fold1.C` 还用四个编译器分别编译并运行，TinyCPP 使用自带的精简 `<cassert>`。该头文件支持 NDEBUG 和失败终止，尚未输出断言源码信息。

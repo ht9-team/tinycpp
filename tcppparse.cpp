@@ -128,12 +128,25 @@ struct QualifiedRecord {
 };
 
 struct Pattern {
-    bool dependent, reference, pointer, read_only, second, forwarding;
+    bool dependent, reference, pointer, read_only, second, forwarding, expansion;
     Pattern *next;
+};
+
+struct PackItem {
+    Type *type;
+    bool reference, rvalue;
+    int64_t value;
+    Token type_name, argument;
+    PackItem *next;
 };
 
 struct Generic {
     Token name, parameter, second, first, area;
+    Token pack, pack_argument, pack_close;
+    bool first_pack;
+    Pattern *expansion;
+    const char *pack_start;
+    Lexer pack_end;
     bool extent, function, value_parameter, automatic_value, forward;
     bool variable, dependent_value;
     Type *value_type;
@@ -188,6 +201,8 @@ struct Parser {
     Import *imports;
     QualifiedRecord *incomplete;
     Generic *generics, *instantiating;
+    PackItem *pack, *expanding;
+    int pack_size;
     int template_depth;
     bool discarded, declaration_only;
 
@@ -199,6 +214,10 @@ struct Parser {
     bool function_template(Generic *g);
     bool template_condition(Generic *g, Lexer start);
     Node *template_call(Generic *g);
+    bool arguments(Node **out, const char *end, Symbol *sym = nullptr, Parameter *hint = nullptr);
+    bool pack_name(Token name);
+    Node *fold(bool *found);
+    Node *apply_operator(const Operator *op, Node *lhs, Node *rhs);
     Type *template_value(Generic *g, Type *first, bool reference, int64_t *value);
     bool capture(Closure *closure, Token name, bool reference, bool automatic);
     Node *lambda();
@@ -226,6 +245,16 @@ struct Parser {
         }
         if (tok.kind != TK_WORD)
             return;
+        if (expanding && instantiating) {
+            if (same(tok, instantiating->pack)) {
+                tok = expanding->type_name;
+                return;
+            }
+            if (same(tok, instantiating->pack_argument)) {
+                tok = expanding->argument;
+                return;
+            }
+        }
         if (area.length) {
             for (ScopeName *s = names; s; s = s->next)
                 if (same(s->area, area) && same(s->spelling, tok)) {
@@ -609,23 +638,31 @@ bool Parser::generic_definition() {
                 return fail("expected integral template parameter");
         }
     }
+    g->first_pack = take("...");
     Token param = tok;
     if (identifier()) next();
     else if (is(">") || is(",")) param = {TK_WORD, tok.at, "$first", 6};
     else return fail("expected template parameter name");
+    if (g->first_pack) g->pack = param;
     if (take(",")) {
+        if (g->first_pack) return fail("expected trailing template parameter pack");
         if (g->value_parameter) return fail("expected a single integral parameter");
         g->dependent_value = same(tok, param);
         if (g->dependent_value) next();
         g->extent = g->dependent_value || take("int");
         if (!g->extent && !take("class") && !take("typename"))
             return fail("expected a second type or integer parameter");
+        bool variadic = !g->extent && take("...");
         if (identifier() && !same(tok, param)) {
             g->second = tok;
             next();
         } else if (is(">")) {
             g->second = {TK_WORD, tok.at, "$second", 7};
         } else return fail("invalid second template parameter");
+        if (variadic) {
+            g->pack = g->second;
+            g->second = {};
+        }
     }
     if (!expect(">", "expected '>' after template parameters")) return false;
     g->parameter = param;
@@ -635,6 +672,7 @@ bool Parser::generic_definition() {
     g->area = area;
     g->cursor = lexer;
     if (!is("struct") && !is("class")) return function_template(g);
+    if (g->pack.length) return fail("class template packs are unsupported");
     next();
     if (!identifier() || !qualify() || record(tok))
         return fail("invalid class template name");
@@ -708,6 +746,25 @@ bool Parser::template_condition(Generic *g, Lexer start) {
     return fail("overloaded function used as a condition");
 }
 
+static const Operator *operator_token(Token token);
+
+// A conditional expression must be parenthesized when it is used as a
+// fold operand. This syntax error does not depend on substitution.
+static bool conditional_fold(Lexer look, Diagnostic *error) {
+    int level = 0;
+    bool conditional = false;
+    Token part, prior = {};
+    while (next_token(&look, &part, error)) {
+        if (part.kind == TK_END || (!level && (matches(part, ")") || matches(part, ";")))) break;
+        if (!level && matches(part, "?")) conditional = true;
+        if (!level && matches(part, "...") && conditional && operator_token(prior)) return true;
+        if (matches(part, "(") || matches(part, "[") || matches(part, "{")) ++level;
+        if (matches(part, ")") || matches(part, "]") || matches(part, "}")) --level;
+        prior = part;
+    }
+    return false;
+}
+
 // Save patterns for deduction. Parse each body on first use of its specialization.
 bool Parser::function_template(Generic *g) {
     g->function = true;
@@ -743,15 +800,30 @@ bool Parser::function_template(Generic *g) {
         do {
             Pattern *p = (Pattern *)unit->persistent.alloc(sizeof(Pattern));
             if (!p) return fail("out of memory");
+            const char *start_token = tok.text;
             p->read_only = take("const");
+            p->expansion = g->pack.length && !g->value_parameter && same(tok, g->pack);
             p->second = g->second.length && !g->extent && same(tok, g->second);
-            p->dependent = p->second || (!g->value_parameter && same(tok, g->parameter));
+            p->dependent = p->expansion || p->second || (!g->value_parameter && same(tok, g->parameter));
             if (p->dependent) next();
             else if (!base_type()) return false;
+            if (!p->read_only) p->read_only = take("const");
             p->pointer = take("*");
             p->forwarding = take("&&");
             p->reference = p->forwarding || take("&");
-            if (identifier()) next();
+            if (p->expansion) {
+                if (!expect("...", "unexpanded type parameter pack")) return false;
+                g->expansion = p;
+                g->pack_start = start_token;
+                if (identifier()) {
+                    if (same(tok, g->pack)) return fail("parameter shadows template pack");
+                    g->pack_argument = tok;
+                    next();
+                }
+                if (!is(")")) return fail("expected trailing function parameter pack");
+                g->pack_close = tok;
+                g->pack_end = lexer;
+            } else if (identifier()) next();
             *tail = p;
             tail = &p->next;
         } while (take(","));
@@ -782,6 +854,8 @@ bool Parser::function_template(Generic *g) {
     int nesting = 1;
     while (nesting) {
         if (tok.kind == TK_END || state->error.message) return fail("unterminated function template");
+        if (g->pack.length && is("(") && conditional_fold(lexer, &state->error))
+            return fail("expected cast-expression in fold");
         if ((is("if") || is("while") || is("static_assert")) && !template_condition(g, start))
             return false;
         if (is("{")) ++nesting;
@@ -863,12 +937,26 @@ Node *Parser::template_call(Generic *g) {
     Type *value_type = nullptr;
     int64_t value = 0;
     bool ref = false, second_ref = false, rv = false, second_rv = false;
+    PackItem *items = nullptr;
+    PackItem **append = &items;
+    int count = 0;
     if (take("<")) {
-        if (!is(">") && !g->value_parameter) {
+        if (!g->first_pack && !is(">") && !g->value_parameter) {
             type = declaration_type(&ref, &rv);
             if (!type) return nullptr;
         }
-        if (g->value_parameter || (g->second.length && take(","))) {
+        if (g->pack.length && (g->first_pack ? !is(">") && !is(">>") : take(","))) {
+            do {
+                if (++count > 256) return bad("template parameter pack too large");
+                PackItem *item = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
+                if (!item) return bad("out of memory");
+                if (g->value_parameter) item->type = template_value(g, nullptr, false, &item->value);
+                else item->type = declaration_type(&item->reference, &item->rvalue);
+                if (!item->type) return nullptr;
+                *append = item;
+                append = &item->next;
+            } while (take(","));
+        } else if (!g->pack.length && (g->value_parameter || (g->second.length && take(",")))) {
             if (g->value_parameter || g->extent) {
                 value_type = template_value(g, type, ref, &value);
                 if (!value_type) return nullptr;
@@ -884,40 +972,51 @@ Node *Parser::template_call(Generic *g) {
         } else if (!expect(">", "expected '>' after template argument")) return nullptr;
     } else if (g->variable) return bad("expected variable template arguments");
     bool explicit_type = type != nullptr, explicit_second = second != nullptr;
-    if (!g->variable && !expect("(", "expected template call")) return nullptr;
     Node *raw = nullptr;
-    Node **tail = &raw;
+    if (!g->variable && (!expect("(", "expected template call") || !arguments(&raw, ")")))
+        return nullptr;
     Pattern *p = g->parameters;
-    if (!g->variable && !take(")")) {
-        do {
-            Node *arg = expr();
-            if (!arg || !p) return bad("invalid function template arguments");
-            if (p->dependent && !(p->second ? explicit_second : explicit_type)) {
-                Type *part = arg->type;
-                if (!p->reference && part->kind == ARRAY) part = pointer(part->base);
-                if (!part) return nullptr;
-                if (p->pointer) {
-                    if (part->kind != POINTER) return bad("expected pointer argument");
-                    part = part->base;
-                }
-                if (p->read_only || (!p->reference && !p->pointer))
-                    part = qualified_type(part, false);
-                Type **binding = p->second ? &second : &type;
-                bool *by_ref = p->second ? &second_ref : &ref;
-                bool folded = p->forwarding && !p->read_only && !p->pointer && lvalue(arg);
-                if (*binding && *by_ref != folded) return bad("inconsistent reference deduction");
-                *by_ref = folded;
-                if (!part || (*binding && !same_type(*binding, part)))
-                    return bad("inconsistent function template deduction");
-                *binding = part;
+    PackItem *specified = items;
+    for (Node *arg = raw; arg; arg = arg->next) {
+        if (!p) return bad("invalid function template arguments");
+        if (p->expansion && specified) {
+            specified = specified->next;
+            continue;
+        }
+        if (p->expansion || (p->dependent && !(p->second ? explicit_second : explicit_type))) {
+            Type *part = arg->type;
+            if (!p->reference && part->kind == ARRAY) part = pointer(part->base);
+            if (!part) return nullptr;
+            if (p->pointer) {
+                if (part->kind != POINTER) return bad("expected pointer argument");
+                part = part->base;
             }
-            *tail = arg;
-            tail = &arg->next;
-            p = p->next;
-        } while (take(","));
-        if (!close()) return nullptr;
+            if (p->read_only || (!p->reference && !p->pointer))
+                part = qualified_type(part, false);
+            if (!part) return nullptr;
+            bool folded = p->forwarding && !p->read_only && !p->pointer && lvalue(arg);
+            if (p->expansion) {
+                if (++count > 256) return bad("template parameter pack too large");
+                PackItem *item = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
+                if (!item) return bad("out of memory");
+                item->type = part;
+                item->reference = folded;
+                *append = item;
+                append = &item->next;
+                continue;
+            }
+            Type **binding = p->second ? &second : &type;
+            bool *by_ref = p->second ? &second_ref : &ref;
+            if (*binding && (*by_ref != folded || !same_type(*binding, part)))
+                return bad("inconsistent function template deduction");
+            *by_ref = folded;
+            *binding = part;
+        }
+        p = p->next;
     }
-    if (p || (!g->value_parameter && !type) || ((g->value_parameter || g->extent) && !value_type) ||
+    if ((p && (!p->expansion || specified)) ||
+        (!g->first_pack && ((!g->value_parameter && !type) ||
+         ((g->value_parameter || g->extent) && !value_type))) ||
         (g->second.length && !g->extent && !second)) return bad("cannot deduce function template argument");
     Token unique = g->name;
     Token tag = {TK_WORD, tok.at, "fn", 2};
@@ -933,6 +1032,16 @@ Node *Parser::template_call(Generic *g) {
         if (!type_key(value_type, &unique) || !combine(&unique, unique, key))
             return nullptr;
     }
+    for (PackItem *item = items; item; item = item->next) {
+        Token marker = {TK_WORD, tok.at, item->rvalue ? "O" : item->reference ? "R" : "V", 1};
+        if (!combine(&unique, unique, marker) || !type_key(item->type, &unique)) return nullptr;
+        if (g->value_parameter) {
+            char digits[16];
+            integer_key(item->value, digits);
+            Token key = {TK_WORD, tok.at, digits, 16};
+            if (!combine(&unique, unique, key)) return nullptr;
+        }
+    }
     Symbol *sym = lookup(unique);
     if (!sym || (!sym->defined && !discarded)) {
         Parser child = {};
@@ -943,6 +1052,24 @@ Node *Parser::template_call(Generic *g) {
         if (type && !child.type_alias(g->parameter, type, ref, rv)) return nullptr;
         if (second && !child.type_alias(g->second, second, second_ref, second_rv)) return nullptr;
         child.enumerators = g->captured_values;
+        child.pack = items;
+        child.pack_size = count;
+        int index = 0;
+        for (PackItem *item = items; item; item = item->next) {
+            char digits[16];
+            integer_key(index++, digits);
+            Token suffix = {TK_WORD, tok.at, digits, 4};
+            if (!combine(&item->type_name, g->pack, suffix) ||
+                (g->pack_argument.length && !combine(&item->argument, g->pack_argument, suffix)))
+                return nullptr;
+            if (g->value_parameter) {
+                Enumerator *e = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
+                if (!e) return bad("out of memory");
+                *e = {item->type_name, item->value, child.enumerators, item->type};
+                child.enumerators = e;
+            } else if (!child.type_alias(item->type_name, item->type, item->reference, item->rvalue))
+                return nullptr;
+        }
         if (value_type) {
             Enumerator *param = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
             if (!param) return bad("out of memory");
@@ -1983,6 +2110,72 @@ static bool better(Symbol *a, Symbol *b, Node *object, Node *raw) {
     return wins;
 }
 
+bool Parser::pack_name(Token name) {
+    return instantiating && instantiating->pack.length && name.kind == TK_WORD &&
+           (same(name, instantiating->pack) || same(name, instantiating->pack_argument));
+}
+
+// Expand a trailing ellipsis in one argument before overload selection or
+// template deduction. Keep the argument nodes in source order, including
+// the zero-argument case, and leave nested calls to their own parser.
+bool Parser::arguments(Node **out, const char *end, Symbol *sym, Parameter *hint) {
+    if (take(end)) return true;
+    do {
+        Token first = tok;
+        Lexer resume = lexer;
+        bool expansion = false;
+        if (instantiating && instantiating->pack.length && !expanding) {
+            Token part = first;
+            int nesting = 0;
+            bool found = false;
+            bool size_query = false;
+            while (part.kind != TK_END) {
+                if (!nesting && (matches(part, ",") || matches(part, end) || matches(part, ";"))) break;
+                if (!nesting && matches(part, "...") && !size_query) {
+                    if (!found) return fail("argument expansion requires a parameter pack");
+                    expansion = true;
+                    break;
+                }
+                if (pack_name(part)) found = true;
+                size_query = matches(part, "sizeof");
+                if (matches(part, "(") || matches(part, "[") || matches(part, "{")) ++nesting;
+                if (matches(part, ")") || matches(part, "]") || matches(part, "}")) --nesting;
+                if (nesting < 0 || !next_token(&resume, &part, &state->error)) break;
+            }
+        }
+        Lexer start = lexer;
+        PackItem *item = expansion ? pack : nullptr;
+        if (!expansion || item) {
+            do {
+                if (expansion) {
+                    lexer = start;
+                    expanding = item;
+                    tok = first;
+                    if (same(first, instantiating->pack)) tok = item->type_name;
+                    if (same(first, instantiating->pack_argument)) tok = item->argument;
+                }
+                if (sym && sym->overload && is("{"))
+                    return fail("overloaded braced argument is unsupported");
+                Node *arg = hint && hint->type->kind == RECORD && is("{") ?
+                            temporary_record(hint->type) : expr();
+                if (!arg) return false;
+                if (expansion && (!is("...") || lexer.offset != resume.offset))
+                    return fail("invalid argument pack pattern");
+                *out = arg;
+                out = &arg->next;
+                if (hint) hint = hint->next;
+                if (item) item = item->next;
+            } while (item);
+        }
+        if (expansion) {
+            expanding = nullptr;
+            lexer = resume;
+            next();
+        }
+    } while (take(","));
+    return expect(end, "unterminated argument list");
+}
+
 Node *Parser::call(Symbol *sym, Node *object, bool implicit) {
     bool index = !implicit && matches(sym->name, "__index") && take("[");
     bool braces = !implicit && sym->constructor && take("{");
@@ -1990,20 +2183,8 @@ Node *Parser::call(Symbol *sym, Node *object, bool implicit) {
     if (!implicit && !braces && !index && !expect("(", "expected '(' after function name"))
         return nullptr;
     Node *raw = nullptr;
-    Node **tail = &raw;
     Parameter *hint = object && sym->params ? sym->params->next : sym->params;
-    if (!implicit && !take(end)) {
-        do {
-            if (sym->overload && is("{")) return bad("overloaded braced argument is unsupported");
-            Node *arg = hint && hint->type->kind == RECORD && is("{") ?
-                        temporary_record(hint->type) : expr();
-            if (!arg) return nullptr;
-            *tail = arg;
-            tail = &arg->next;
-            if (hint) hint = hint->next;
-        } while (take(","));
-        if (!expect(end, "unterminated argument list")) return nullptr;
-    }
+    if (!implicit && !arguments(&raw, end, sym, hint)) return nullptr;
     return finish_call(sym, object, raw);
 }
 
@@ -2315,16 +2496,7 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
 Node *Parser::lambda_call(Closure *closure, Node *object) {
     if (!expect("(", "expected lambda call")) return nullptr;
     Node *raw = nullptr;
-    Node **tail = &raw;
-    if (!take(")")) {
-        do {
-            Node *arg = expr();
-            if (!arg) return nullptr;
-            *tail = arg;
-            tail = &arg->next;
-        } while (take(","));
-        if (!close()) return nullptr;
-    }
+    if (!arguments(&raw, ")")) return nullptr;
     Symbol *method = lambda_method(closure, raw);
     return method ? finish_call(method, object, raw) : nullptr;
 }
@@ -2569,7 +2741,119 @@ Node *Parser::pointer_cast(bool change_const) {
     return postfix(result);
 }
 
+static const Operator *operator_token(Token token) {
+    for (size_t i = 0; i < sizeof(operators) / sizeof(*operators); ++i)
+        if (matches(token, operators[i].text)) return &operators[i];
+    return nullptr;
+}
+
+Node *Parser::apply_operator(const Operator *op, Node *lhs, Node *rhs) {
+    if (op->kind == SEQUENCE) {
+        Node *seq = node(SEQUENCE, node(EXPR, lhs), rhs);
+        if (seq) {
+            seq->type = rhs->type;
+            seq->xvalue = rhs->xvalue;
+        }
+        return seq;
+    }
+    if (op->precedence != 1 || op->kind == ASSIGN) return binary(op->kind, lhs, rhs);
+    if (!writable(lhs) || lhs->type->kind == RECORD) return bad("assignment requires a variable");
+    Node *operation = binary(op->kind, lhs, rhs);
+    if (!operation || !accepts(lhs->type, operation) || operation->left != lhs)
+        return bad("invalid compound assignment");
+    Node *n = node(COMPOUND, lhs, operation->right);
+    if (n) {
+        n->type = lhs->type;
+        n->value = op->kind;
+    }
+    return n;
+}
+
+// Locate only the ellipsis at this parenthesis level. Reparse the pattern
+// as a cast-expression for each binding, then build the ordinary operator
+// tree in the requested direction. The initializer is parsed exactly once.
+Node *Parser::fold(bool *found) {
+    Lexer look = lexer, right = {};
+    Token previous = tok, part = {}, left_op = {}, right_op = {};
+    bool before = false, after = false, query = false;
+    int nesting = 0;
+    while (next_token(&look, &part, &state->error)) {
+        if (part.kind == TK_END || (!nesting && matches(part, ";"))) return bad("unterminated expression");
+        if (!nesting && matches(part, ")")) break;
+        if (matches(part, "...") && matches(previous, "sizeof")) {
+            query = true;
+        } else if (!nesting && matches(part, "...")) {
+            if (*found) return bad("multiple fold operators");
+            *found = true;
+            if (!matches(previous, "(")) left_op = previous;
+            if (!next_token(&look, &part, &state->error)) return nullptr;
+            if (matches(part, ")")) break;
+            right_op = part;
+            right = look;
+        } else if (pack_name(part) && !query) {
+            if (*found) after = true;
+            else before = true;
+        }
+        if (matches(part, "(") || matches(part, "[") || matches(part, "{")) ++nesting;
+        if (matches(part, ")") || matches(part, "]") || matches(part, "}")) {
+            if (--nesting < 0) return bad("unbalanced fold expression");
+            query = false;
+        }
+        previous = part;
+    }
+    if (!*found || state->error.message) return nullptr;
+    if (before == after) return bad("fold requires one unexpanded parameter pack");
+    if (left_op.length && right_op.length && !same(left_op, right_op))
+        return bad("mismatched fold operators");
+    const Operator *op = operator_token(left_op.length ? left_op : right_op);
+    if (!op || op->kind == CHOOSE) return bad("invalid fold operator");
+    Lexer left = lexer;
+    Node **values = (Node **)temporary.alloc(sizeof(Node *) * (pack_size + 1));
+    if (!values) return bad("out of memory");
+    int size = 0;
+    for (int side = 0; side < 2; ++side) {
+        if (side ? !right_op.length : !left_op.length) continue;
+        bool pattern = side ? after : before;
+        PackItem *item = pattern ? pack : nullptr;
+        if (pattern && !item) continue;
+        do {
+            lexer = side ? right : left;
+            expanding = item;
+            next();
+            Node *value = expr(13);
+            expanding = nullptr;
+            if (!value || tok.text != (side ? part.text : left_op.text))
+                return bad("expected cast-expression in fold");
+            values[size++] = value;
+            if (item) item = item->next;
+        } while (item);
+    }
+    lexer = look;
+    next();
+    if (!size) {
+        if (op->kind != LAND && op->kind != LOR && op->kind != SEQUENCE)
+            return bad("empty unary fold has no identity");
+        Node *identity = node(NUM);
+        if (identity) {
+            identity->type = op->kind == SEQUENCE ? &void_type : &bool_type;
+            identity->value = op->kind == LAND;
+        }
+        return identity;
+    }
+    Node *result = values[before ? size - 1 : 0];
+    for (int i = 1; result && i < size; ++i)
+        result = before ? apply_operator(op, values[size - 1 - i], result) :
+                          apply_operator(op, result, values[i]);
+    if (result) result->declared_type = nullptr;
+    return result;
+}
+
 Node *Parser::unary() {
+    if (is("(") && instantiating && instantiating->pack.length && !expanding) {
+        bool found = false;
+        Node *result = fold(&found);
+        if (found || state->error.message) return postfix(result);
+    }
     if (is("reinterpret_cast") || is("const_cast")) return pointer_cast(is("const_cast"));
     if (is("__is_trivial") || is("__is_class")) {
         bool record_test = is("__is_class");
@@ -2674,6 +2958,19 @@ Node *Parser::unary() {
     if (is("sizeof") || is("alignof")) {
         bool align = is("alignof");
         next();
+        if (!align && take("...")) {
+            if (!expect("(", "expected '(' after sizeof...")) return nullptr;
+            if (!pack_name(tok) && !(expanding && (same(tok, expanding->type_name) ||
+                same(tok, expanding->argument)))) return bad("sizeof... requires a parameter pack");
+            next();
+            if (!close()) return nullptr;
+            Node *count = node(NUM);
+            if (count) {
+                count->value = pack_size;
+                count->type = &ulong_type;
+            }
+            return count;
+        }
         bool paren = take("(");
         Type *type = nullptr;
         if (paren && starts_type() && !type_expression()) {
@@ -2978,12 +3275,7 @@ Node *Parser::expr(int minimum) {
         return bad("expression nesting limit exceeded");
     Node *lhs = unary();
     while (lhs && tok.kind == TK_PUNCT) {
-        const Operator *op = nullptr;
-        for (size_t i = 0; i < sizeof(operators) / sizeof(*operators); ++i)
-            if (is(operators[i].text)) {
-                op = &operators[i];
-                break;
-            }
+        const Operator *op = operator_token(tok);
         if (!op || op->precedence < minimum)
             break;
         bool assignment = op->precedence == 1;
@@ -3043,25 +3335,7 @@ Node *Parser::expr(int minimum) {
             }
             if (!rhs)
                 return nullptr;
-            if (op->kind == SEQUENCE) {
-                lhs = node(SEQUENCE, node(EXPR, lhs), rhs);
-                if (lhs) {
-                    lhs->type = rhs->type;
-                    lhs->xvalue = rhs->xvalue;
-                }
-            } else if (assignment && op->kind != ASSIGN) {
-                Node *opnode = binary(op->kind, lhs, rhs);
-                if (!opnode || !accepts(lhs->type, opnode) || opnode->left != lhs)
-                    return bad("invalid compound assignment");
-                lhs = node(COMPOUND, lhs, rhs);
-                if (lhs) {
-                    lhs->type = lhs->left->type;
-                    lhs->value = op->kind;
-                    lhs->right = opnode->right;
-                }
-            } else {
-                lhs = binary(op->kind, lhs, rhs);
-            }
+            lhs = apply_operator(op, lhs, rhs);
         }
     }
     --depth;
@@ -4332,6 +4606,34 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         if (!take(")")) {
             {
                 do {
+                    if (instantiating && instantiating->expansion && tok.text == instantiating->pack_start) {
+                        Pattern *pattern = instantiating->expansion;
+                        if (saw_default && pack) return fail("missing trailing default argument");
+                        for (PackItem *item = pack; item; item = item->next) {
+                            Type *pt = item->type;
+                            if (pattern->read_only && !item->reference) pt = qualified_type(pt, true);
+                            if (pattern->pointer) {
+                                if (item->reference) return fail("cannot form pointer to reference");
+                                pt = pointer(pt);
+                            }
+                            bool ref = pattern->reference || item->reference;
+                            if (!pt || pt->kind == VOID_TYPE || (!ref && pt->kind == RECORD &&
+                                (!pt->size || nontrivial(pt, 0)))) return fail("invalid expanded parameter type");
+                            if (++arity > 1024) return fail("too many parameters");
+                            *tail = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
+                            if (!*tail) return fail("out of memory");
+                            (*tail)->type = ref ? pointer(pt) : pt;
+                            if (!(*tail)->type) return false;
+                            (*tail)->reference = ref;
+                            (*tail)->rvalue = pattern->reference ?
+                                pattern->forwarding && (!item->reference || item->rvalue) : item->rvalue;
+                            (*tail)->name = item->argument;
+                            tail = &(*tail)->next;
+                        }
+                        tok = instantiating->pack_close;
+                        lexer = instantiating->pack_end;
+                        break;
+                    }
                     if (take("...")) {
                         variadic = true;
                         break;
@@ -4741,7 +5043,7 @@ bool Parser::definition(Symbol *sym) {
     }
     fn.body = block();
     if (sym->infer_return) sym->return_known = true;
-    if (sym->is_constexpr && sym->type->kind >= VOID_TYPE)
+    if (sym->is_constexpr && sym->type->kind > VOID_TYPE)
         return fail("expected constexpr integer result");
     if (!fn.body || state->error.message || !resolve_branches())
         return false;
