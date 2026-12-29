@@ -102,7 +102,7 @@ chmod +x tcpp-standalone
 
 [函数模板示例](tests/cxx17/functions.cpp) 支持一到两个类型参数、按值或按引用及指针推导、显式指定类型、递归与 auto 返回类型。[非类型参数示例](tests/cxx17/template-values.cpp) 包含整数、布尔、auto 常量、类型加整数参数组合和 if constexpr 递归。嵌套实例化允许不同模板使用同名类型形参。定义时检查简单布尔条件中无目标类型的重载函数名。普通隐式实例使用内部链接，显式实例化可跨文件共享。
 
-[自由函数模板重载](tests/cxx17/template-overload.cpp) 支持按参数数量、固定类型、指针、引用、重复类型和尾部包选择候选。普通函数和模板可以同名，转换同样好时优先普通函数。可用 `f<>(x)` 只考虑模板。默认类型参数中缺少依赖别名、默认非类型参数中函数地址有歧义时，可通过 SFINAE 淘汰候选。当前仅覆盖部分形参偏序和替换规则，尚未覆盖任意依赖表达式、复杂嵌套包和按目标类型选择重载函数地址。
+[自由函数模板重载](tests/cxx17/template-overload.cpp) 支持按参数数量、固定类型、指针、引用、重复类型和尾部包选择候选。对形如 `Cell<T>`、`Cell<T>*` 和 `const Other<U>&` 的形参，可以从一元类模板提取第一或第二个类型参数，保留内部引用。普通函数和模板可以同名，转换同样好时优先普通函数。可用 `f<>(x)` 只考虑模板。默认类型参数中缺少依赖别名、默认非类型参数中函数地址有歧义时，可通过 SFINAE 淘汰候选。当前仅覆盖部分形参偏序和替换规则，尚未覆盖任意依赖表达式、复杂嵌套包和按目标类型选择重载函数地址。
 
 [条件重载示例](tests/libcxx/sfinae.cpp) 使用自研 `<type_traits>` 中的 `std::enable_if_t`、`std::void_t`、`is_integral`、`is_floating_point` 和 `is_arithmetic`。例如 `template<class T, std::enable_if_t<std::is_integral_v<T>, int> = 0> int f(T);` 可限制候选只接受整数。支持形如 `template<int N, class T = int>` 的类、别名和函数模板，并允许对固定整数值偏特化类模板。暂不支持任意多个混合参数及完整表达式 SFINAE。
 
@@ -232,7 +232,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 [可写变量模板](tests/cxx17/state.h) 支持零初始化、静态初始化和跨文件共享状态。例如 `template<class T> T cell;` 为每个 T 保留独立对象。固定非类型形参后可接另一种类型的值包，如 `template<int Start, unsigned char... Tail>`。
 
-[成员函数模板](tests/cxx17/member-templates.cpp) 支持普通类和类模板内的定义、静态调用、参数推导与显式实参，也可写 `obj.template add<int>(2)` 和 `T::template width<long>()`。支持按对象的 const、& 和 && 限定区分相同参数模式的成员。普通类可以先声明成员函数模板再在类外定义，也可以从 `Cell<T>&` 推导类型，包含由 using 引入的嵌套类模板。尚不支持一般成员模板重载、双层模板头及模板构造函数。
+[成员函数模板](tests/cxx17/member-templates.cpp) 支持普通类和类模板内的定义、静态调用、参数推导与显式实参，也可写 `obj.template add<int>(2)` 和 `T::template width<long>()`。支持按对象的 const、& 和 && 限定区分相同参数模式的成员。普通类可以先声明成员函数模板再在类外定义，也可以从 `Cell<T>&` 推导类型，包含由 using 引入的嵌套类模板。尚不支持一般成员模板重载和双层模板头。
 
 [函数模板前置声明](tests/cxx17/template-forward.cpp) 支持先调用后定义。调用方也可以只包含[声明头文件](tests/cxx17/explicit.h)，把定义和显式实例化集中在独立的源文件里。暂不支持只有占位返回类型的前置声明。
 
@@ -268,7 +268,7 @@ GCC cpp0x 目录下的 30 份变参模板原始样例按 C++17 模式单独统�
 
 8 份 GCC cpp1z 的 `lambda-this` 样例单独记录在 `lambda-this.json`。其中 `lambda-this2.C` 直接运行，检查普通类和类模板的复制构造。`lambda-this7.C` 由驱动创建对象并调用成员函数，验证泛型 Lambda 复制接收对象。
 
-另有 22 份 GCC cpp1y 的 `lambda-init` 原始样例按 C++17 模式调查，逐例结果保存在 `captures.json`。其中 11 份由四种编译器配置分别运行，包括用 lambda-init8.C 检查两次复制和四次析构，以及用独立驱动核对嵌套 Lambda 对外部函数的两次调用。另对 lambda-init20.C 单列参考编译器的 decltype 差异，两代 TinyCPP 都必须编译并运行原例。
+另有 22 份 GCC cpp1y 的 `lambda-init` 原始样例按 C++17 模式调查，逐例结果保存在 `captures.json`。其中 12 份由四种编译器配置分别运行，包括用 lambda-init8.C 检查两次复制和四次析构，以及用独立驱动核对嵌套 Lambda 对外部函数的两次调用。lambda-init12.C 直接执行，lambda-init13.C 仅声明 get，检查语法。另对 lambda-init20.C 单列参考编译器的 decltype 差异，两代 TinyCPP 都必须编译并运行原例。
 
 另有 24 份 GCC cpp1z 的 `nontype-auto` 用例，结果存放在 `nontype-auto.json`。对其中 9 份无 main 的原例另写驱动，并为第 4 例补齐三个模板定义，分别编译、链接和运行。另有 8 份复制消除原例，语法结果见 `elision.json`。其中 `elide2.C` 直接运行，`elide5.C`、`elide6.C` 和 `elide8.C` 用独立驱动检查带基类的聚合初始化、不可复制子对象的常量构造与不可移动对象的返回。另有 21 份 GCC init 目录的动态分配原例，见 allocation.json。new3.C 和 new4.C 使用独立驱动检查进入 main 前的静态成员和全局数组初始化，再释放数组。另有 18 份 GCC inherit 原例，见 inheritance.json。access1、4、7、9 各附独立驱动，using1 直接编译链接并运行，using8 由驱动补全类外定义，分别传入基类和派生类限定的嵌套模板实例。GCC cpp1z 另选 class-deduction1 至 30，结果见 deduction.json。第 5、6 例补充复制检查驱动，第 15、16、18、19 例直接运行。第 20 例通过驱动调用两个函数。第 2、13、24 例只声明了构造函数，语法检查保留上游原文。第 27、29、30 例补入口验证推导类型。全部 GCC 专项调查共 343 份，互有分歧的参考结果单列。
 

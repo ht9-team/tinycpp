@@ -348,7 +348,7 @@ for name, body in [
 # negative companion to the single-argument pack case in the same manifest.
 capture_cases = ["lambda-init"] + [f"lambda-init{i}" for i in range(1, 21)] + ["lambda-init15a"]
 capture_rows = survey("cpp1y", capture_cases, "captures.json")
-capture_runtime = ["lambda-init8.C", "lambda-init10.C", "lambda-init.C", "lambda-init1.C", "lambda-init3.C", "lambda-init4.C", "lambda-init5.C", "lambda-init11.C", "lambda-init14.C", "lambda-init15.C", "lambda-init18.C"]
+capture_runtime = ["lambda-init8.C", "lambda-init10.C", "lambda-init.C", "lambda-init1.C", "lambda-init3.C", "lambda-init4.C", "lambda-init5.C", "lambda-init11.C", "lambda-init12.C", "lambda-init14.C", "lambda-init15.C", "lambda-init18.C"]
 for row in capture_rows:
     name = row["name"]
     # The Ubuntu G++ and Clang releases can disagree on the declared
@@ -358,7 +358,9 @@ for row in capture_rows:
         print("Init-capture decltype", row, flush=True)
         if row["accepted"][2:] != [True, True]:
             raise SystemExit(f"lost init-capture decltype coverage: {row}")
-    if name in capture_runtime and row["status"] != "accepted":
+    # lambda-init13 only declares get(). The writer regression provides
+    # a real referent and definition for the runtime write-back check.
+    if (name in capture_runtime or name == "lambda-init13.C") and row["status"] != "accepted":
         raise SystemExit(f"lost init-capture coverage for {name}: {row['diagnostics']}")
     # Some G++ versions only warn about repeated captures. Check the
     # required diagnostic directly on both generations, even when -w
@@ -532,7 +534,7 @@ for number, source in [(2, checkout / "elide2.C"), (5, bases), (6, constructed),
         exercise(i, row["name"], checkout / f"elide-{number}-{i}", source, skip=gcc_rejects and i == 0)
     print("GCC cpp1z runtime", row["name"], runtime["cpp1z/" + row["name"]], flush=True)
 
-if len(runtime) < 87 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 88 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

@@ -41,6 +41,22 @@ template<class = int> int fallback() { return 42; }
 template<class T> int inc(T n) { return n + 1; }
 template<class T = int, decltype(auto) F = &inc<T>> int apply() { return F(41); }
 
+template<class T> struct Cell {
+    T data;
+    T &get() const { return data; }
+};
+template<class T> struct Other { T data; };
+template<class T> int identify(T) { return 1; }
+template<class T> int identify(Cell<T>) { return 2; }
+template<class T> int identify(Other<T>) { return 3; }
+template<class T, class U> int join(Cell<T> &a, const Other<U> &b) {
+    return a.data + b.data;
+}
+template<class T> int unwrap(Cell<T> *p) { return p->data; }
+template<class T> auto writer(Cell<T> c) {
+    return [&out = c.get()](auto n) { out += n; return out; };
+}
+
 int calls;
 int *once(int *p) { ++calls; return p; }
 int main() {
@@ -56,6 +72,12 @@ int main() {
     if (inspect(&yes) != 8 || inspect(&no) != -1 || inspect(&n) != -1) return 6;
     if (lazy(&n) != 20 || choose(n) != 2 || choose(1) != 1) return 7;
     auto callback = &inc<int>;
+    Cell<int &> cell{n};
+    Other<long> other{22L};
+    if (identify(cell) != 2 || identify(other) != 3 || identify(7) != 1) return 9;
+    if (join(cell, other) != 42 || unwrap(&cell) != 20) return 10;
+    auto write = writer(cell);
+    if (write(22) != 42 || n != 42) return 11;
     if (callback(41) != 42 || apply() != 42 || fallback() != 42) return 8;
     return 0;
 }

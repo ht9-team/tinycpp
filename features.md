@@ -168,6 +168,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　扩展自由函数形参中一元类模板的引用推导和重载排序。tests/cxx17/template-overload.cpp 验证闭包写回，GCC lambda-init12.C 增加运行检查，lambda-init13.C 增加语法检查。
 - 2026-12-30　增加普通类构造函数模板的类外定义、非常量默认实参、引用临时对象和省略号指引。新增 tests/cxx17/default-expressions.cpp 和 GCC class-deduction21 至 30。
 - 2026-12-30　[包内 CMake 工具链](https://github.com/ht9-team/tinycpp/actions/runs/52620246903) 通过。增加类内构造函数模板与嵌套类推导，tests/cxx17/constructor-templates.cpp 和 GCC class-deduction2、13 覆盖。
 - 2026-12-30　新增 Linux 包内的 CMake 工具链和 examples/records，使用 Ninja、Unix Makefiles 验证静态库、可执行文件、CTest 和间接头文件增量重建。入口为 tests/cxx17/toolchain.sh。

@@ -725,6 +725,8 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./overload-link
 done
 for code in \
+    'template<class T> struct A{}; template<class T> struct B{}; template<class T> void f(A<T>){} void g(){f(B<int>{});}' \
+    'template<class T> struct A{}; template<class T> void f(A<T>, A<T>){} void g(){f(A<int>{},A<int&>{});}' \
     'template<class T> void f(T,int){} template<class T> void f(int,T){} void g(){f(1,2);}' \
     'template<class T> void f(T*){} template<class T> void f(T,T){} void g(){f(1);}' \
     'template<class T> void f(T){} template<class U> void f(U){}' \

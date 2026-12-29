@@ -1518,16 +1518,18 @@ static bool conditional_fold(Lexer look, Diagnostic *error) {
 // and Seq<int, I...>. The full parameter type is checked on replay.
 bool Parser::nested_pattern(Generic *g, Pattern *p) {
     Generic *container = generic(tok);
-    // A member parameter such as Cell<T>& names a particular class
-    // template, even if it was made visible through a using-declaration.
-    if ((g->owner || matches(tok, "std$initializer_list")) && !g->value_parameter && !g->pack.length && container &&
+    // A parameter such as Cell<T>& names a particular class template,
+    // even if it was made visible through a using-declaration.
+    if (!g->value_parameter && !g->pack.length && container &&
         !container->alias_template && !container->value_parameter &&
         !container->pack.length && !container->second.length) {
         Lexer look = lexer;
         Token angle, param, end;
         if (next_token(&look, &angle, &state->error) && matches(angle, "<") &&
-            next_token(&look, &param, &state->error) && same(param, g->parameter) &&
+            next_token(&look, &param, &state->error) &&
+            (same(param, g->parameter) || (!g->extent && g->second.length && same(param, g->second))) &&
             next_token(&look, &end, &state->error) && matches(end, ">")) {
+            p->second = same(param, g->second);
             if (container->owner && !accessible(container->owner, container->access)) return false;
             p->wrapper = container->imported_type ? container->imported_type : container;
             lexer = look;
@@ -2446,12 +2448,15 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
         (g->alias_pattern.length && !combine(key, *key, g->alias_pattern))) return false;
     if (g->auto_pointers && !value_key(key, g->auto_pointers, nullptr)) return false;
     for (Pattern *p = g->parameters; p; p = p->next) {
-        head[0] = p->fixed ? 'F' : p->nested_pack ? 'N' : p->second ? 'U' : 'T';
+        head[0] = p->fixed ? 'F' : p->nested_pack ? 'N' : p->wrapper ? (p->second ? 'W' : 'C') :
+                  p->second ? 'U' : 'T';
         head[1] = p->array_bound ? 'A' : p->pointer ? 'P' : '_';
         head[2] = p->forwarding ? 'O' : p->reference ? 'R' : '_';
         head[3] = p->read_only && (p->pointer || p->reference) ? 'K' : '_';
         head[4] = p->expansion ? 'Z' : '_';
         if (!combine(key, *key, part) || (p->fixed && !type_key(p->fixed, key))) return false;
+        if (p->wrapper && ((p->wrapper->owner && !type_key(p->wrapper->owner, key)) ||
+                           !combine(key, *key, p->wrapper->name))) return false;
     }
     part.text = g->ellipsis ? "Z" : "E";
     part.length = 1;
@@ -2498,16 +2503,23 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
         }
         if (p->wrapper) {
             Type *actual = argument;
-            if (p->pointer && actual->kind == POINTER) actual = actual->base;
+            if (p->pointer) {
+                if (!pointer_like(actual)) return fail("expected pointer to class template");
+                actual = actual->base;
+            }
             if (actual->kind != RECORD) return fail("expected class template argument");
             ClassArguments *list = unit->class_arguments;
             while (list && !same(list->key, *actual->name)) list = list->next;
+            Type **inner = p->second ? &second : &type;
+            bool *inner_ref = p->second ? &second_ref : &ref;
+            bool *inner_rv = p->second ? &second_rv : &rv;
             if (!list || list->source != p->wrapper || !list->first ||
-                (type && (ref != list->reference || rv != list->rvalue || !same_type(type, list->first))))
+                (*inner && (*inner_ref != list->reference || *inner_rv != list->rvalue ||
+                            !same_type(*inner, list->first))))
                 return fail("inconsistent class template argument");
-            type = list->first;
-            ref = list->reference;
-            rv = list->rvalue;
+            *inner = list->first;
+            *inner_ref = list->reference;
+            *inner_rv = list->rvalue;
             p = p->next;
             continue;
         }
@@ -2663,8 +2675,14 @@ bool Parser::candidate_signature(CallCandidate *choice) {
         Type *type = p->fixed;
         bool ref = false, rv = false;
         if (p->wrapper) {
-            if (!args->type || args->ref) return false;
-            type = instantiate(p->wrapper, nullptr, nullptr, nullptr, args->type);
+            // A reference inside Wrapper<int&> belongs to its type argument,
+            // independently of the parameter's own reference qualifier.
+            FunctionBinding inner = {};
+            inner.type = p->second ? args->second : args->type;
+            inner.ref = p->second ? args->second_ref : args->ref;
+            inner.rv = p->second ? args->second_rv : args->rv;
+            if (!inner.type) return false;
+            type = instantiate(p->wrapper, nullptr, nullptr, nullptr, nullptr, &inner);
         } else if (p->expansion) {
             type = item->type;
             ref = item->reference;
@@ -2706,6 +2724,7 @@ static bool covers(Pattern *broad, Pattern *narrow, Node *raw) {
         if (!broad || !narrow) return false;
         if (narrow->expansion && !broad->expansion) return false;
         if (broad->array_bound && !narrow->array_bound) return false;
+        if (broad->wrapper && broad->wrapper != narrow->wrapper) return false;
         if (broad->pointer && !narrow->pointer) return false;
         if (broad->pointer && broad->read_only && !narrow->read_only) return false;
         if (broad->reference && narrow->reference) {
@@ -2718,7 +2737,8 @@ static bool covers(Pattern *broad, Pattern *narrow, Node *raw) {
         } else if (!broad->expansion) {
             int index = broad->second ? 1 : 0;
             Pattern *old = seen[index];
-            if (old && (old->second != narrow->second || old->pointer != narrow->pointer ||
+            if (old && (old->second != narrow->second || old->wrapper != narrow->wrapper ||
+                old->pointer != narrow->pointer ||
                 old->expansion || narrow->expansion || !old->fixed != !narrow->fixed ||
                 (old->fixed && !same_type(old->fixed, narrow->fixed)))) return false;
             seen[index] = narrow;
