@@ -168,6 +168,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　[局部对齐首次回归](https://github.com/ht9-team/tinycpp/actions/runs/52641443102) 发现 G++ 接受函数对齐扩展，改为单独断言 TinyCPP 必须拒绝。
 - 2026-12-30　增加局部对象与按值结构化绑定的 alignas，最高 16 字节。tests/cxx17/range.cpp 检查地址、不可复制对象和析构次数，加入 GCC decomp15.C 语法和运行回归。
 - 2026-12-30　修复 [首次括号复制回归](https://github.com/ht9-team/tinycpp/actions/runs/52640703047) 中 Pair(*slice) 被误判为分组指针声明的问题。[多维数组回归](https://github.com/ht9-team/tinycpp/actions/runs/52640194441) 七项通过。
 - 2026-12-30　补齐聚合类单对象括号复制、基类切片和动态对象默认引用的目标地址。GCC new10.C 检查语法，allocation.cpp 检查条件求值次数、字段和引用身份。

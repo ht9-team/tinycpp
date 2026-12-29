@@ -238,11 +238,12 @@ for code in 'auto [a] = v;' 'auto [a,b,c] = v;' 'auto [a,a] = v;' \
     done
 done
 for code in 'alignas(3) int n;' 'alignas(-8) char c;' 'int n=8; alignas(n) int x;' \
-    'alignas(void) int n;' 'alignas(16) int f();'; do
+    'alignas(void) int n;'; do
     echo "int main(){ $code }" >bad.cpp
     reject_source "$code"
 done
-for code in 'alignas(1) int n;' 'alignas(32) char c;' 'alignas(2) auto [a,b] = v;'; do
+# GCC accepts alignment on a local function declaration as an extension.
+for code in 'alignas(16) int f();' 'alignas(1) int n;' 'alignas(32) char c;' 'alignas(2) auto [a,b] = v;'; do
     echo "int main(){int v[2]={}; $code }" >bad.cpp
     if "$tcpp" -std=c++17 -fsyntax-only bad.cpp 2>log; then exit 1; fi
     grep -Fq 'alignment' log
