@@ -1,0 +1,25 @@
+#include "libtcpp.h"
+#include <stdio.h>
+
+int main(void) {
+    const char source[] = "int main(){return 42;}";
+    const size_t len = sizeof(source) - 1;
+    unsigned char data[1024] = {0};
+    TCPPResult result;
+    if (!tcpp_version()[0] ||
+        tcpp_compile_buffer(NULL, 0, NULL, 0, &result) != TCPP_INVALID_ARGUMENT ||
+        tcpp_compile_buffer(source, len, NULL, 0, &result) != TCPP_BUFFER_TOO_SMALL)
+        return 1;
+    size_t required = result.size;
+    if (!required || required > sizeof(data) ||
+        tcpp_compile_buffer(source, len, data, required - 1, &result) != TCPP_BUFFER_TOO_SMALL ||
+        data[0] != 0)
+        return 2;
+    if (tcpp_compile_buffer(source, len - 1, data, required, &result) != TCPP_SOURCE_ERROR ||
+        !result.message || result.line != 1 || result.column != len || data[0] != 0)
+        return 3;
+    if (tcpp_compile_buffer(source, len, data, required, &result) != TCPP_OK ||
+        result.size != required || result.message)
+        return 4;
+    return fwrite(data, 1, result.size, stdout) == result.size ? 0 : 5;
+}

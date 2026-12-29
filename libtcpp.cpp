@@ -1,4 +1,7 @@
 #include "tcpp.h"
+#include "libtcpp.h"
+#include "version.h"
+#include <string.h>
 
 bool tcpp_compile(TCPPState *state, Source source, ObjectImage *out) {
     state->error = {};
@@ -28,4 +31,35 @@ bool tcpp_compile(TCPPState *state, Source source, ObjectImage *out) {
         return false;
     }
     return true;
+}
+
+const char *tcpp_version(void) {
+    return TCPP_VERSION;
+}
+
+TCPPStatus tcpp_compile_buffer(const char *source, size_t length,
+                               unsigned char *output, size_t capacity,
+                               TCPPResult *result) {
+    if (!result)
+        return TCPP_INVALID_ARGUMENT;
+    *result = {};
+    if (!source || (!output && capacity)) {
+        result->message = "invalid buffer";
+        return TCPP_INVALID_ARGUMENT;
+    }
+    TCPPState state = {};
+    ObjectImage image = {};
+    if (!tcpp_compile(&state, {source, length}, &image)) {
+        result->message = state.error.message;
+        result->line = state.error.at.line;
+        result->column = state.error.at.column;
+        return TCPP_SOURCE_ERROR;
+    }
+    result->size = image.size;
+    if (capacity < image.size) {
+        result->message = "output buffer too small";
+        return TCPP_BUFFER_TOO_SMALL;
+    }
+    memcpy(output, image.data, image.size);
+    return TCPP_OK;
 }

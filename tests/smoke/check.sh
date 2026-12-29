@@ -37,6 +37,8 @@ readelf -h a.o | grep -q 'Advanced Micro Devices X86-64'
 readelf -SW a.o | grep -qF '.note.GNU-stack'
 readelf -sW a.o | grep -Eq '6 FUNC +GLOBAL +DEFAULT +1 main$'
 run_object a.o 42
+"$root/build/embed" >embed.o
+cmp a.o embed.o
 "$passes" -c main.cpp -o off.o 2>off.log
 if grep -qF '[STATS]' off.log; then exit 1; fi
 "$passes" -c main.cpp -fpass=stats -o stats.o 2>stats.log
