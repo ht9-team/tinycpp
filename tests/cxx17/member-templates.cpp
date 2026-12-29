@@ -58,7 +58,39 @@ static_assert(Box<int>::width<long>() == 12);
 static_assert(Box<long>::width<long>() == 16);
 static_assert(noexcept(Box<int>::width<int>()));
 
+struct Channel {
+    int base;
+    template<class T> int pick(T) &;
+    template<class T> int pick(T) const &;
+    template<class T> int pick(T) &&;
+    template<class T> static T twice(T);
+};
+int before(Channel &c) { return c.pick(2); }
+template<class U> int Channel::pick(U n) && { return base + n + 2; }
+template<class U> int Channel::pick(U n) & { return base + n; }
+template<class U> int Channel::pick(U n) const & { return base + n + 1; }
+template<class U> U Channel::twice(U n) { return n + n; }
+
+struct Parent {
+    template<class T> struct Value { T n; };
+};
+struct Reader : private Parent {
+    using Parent::Value;
+    template<class T> T &get(Value<T> &);
+};
+template<class U> U &Reader::get(Value<U> &v) { return v.n; }
+
 int main() {
+    Channel ch{40};
+    const Channel &ro = ch;
+    if (before(ch) != 42 || ch.pick(2L) != 42 || ro.pick(1) != 42) return 15;
+    if (Channel{40}.pick(0) != 42 || Channel::twice(21L) != 42) return 16;
+    Reader reader;
+    Parent::Value<int> small{40};
+    Reader::Value<long> big{41};
+    reader.get(small) += 2;
+    ++reader.get(big);
+    if (small.n != 42 || big.n != 42) return 17;
     Box<int> b{40};
     Box<long> large{4000000000L};
     if (read(b) != 42 || b.via(2L) != 42 || large.add(1) != 4000000001L) return 1;

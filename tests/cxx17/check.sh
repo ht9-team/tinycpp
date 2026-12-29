@@ -577,6 +577,13 @@ for code in \
     'struct A{template<int> void f() && {} }; void g(){A a; a.f<2>();}' \
     'struct A{template<class T> void f(T){} }; void g(){A::f(1);}' \
     'struct A{template<class T> static void f(T) const {} };' \
+    'struct A{}; template<class T> void A::f(T){}' \
+    'struct A{template<class T> void f(T) &;}; template<class T> void A::f(T) &&{}' \
+    'struct A{template<class T> int f(T);}; template<class T> void A::f(T){}' \
+    'struct A{template<class T> int f(T);}; template<class T> int A::f(T*){return 1;}' \
+    'struct A{template<class T> void f(T);}; template<class T> void A::f(T){} template<class T> void A::f(T){}' \
+    'class A{template<class T> void f(T);}; template<class T> void A::f(T){} void g(A &a){a.f(1);}' \
+    'struct A{template<class T> struct V{}; template<class T> void f(V<T>&){} }; struct B{template<class T> struct V{};}; void g(A &a,B::V<int>&v){a.f(v);}' \
     'struct A{template<class T> void f(T){} template<class U> void f(U){} };' \
     'template<class T> struct A{template<class T> void f(T){} }; A<int> a;' \
     'void g(){struct A{template<class T> void f(T){} };}' \

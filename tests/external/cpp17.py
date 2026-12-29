@@ -172,7 +172,7 @@ inheritance_cases = [f"access{i}" for i in range(1, 10)] + ["protected1"] + [
     f"using{i}" for i in range(1, 9)]
 inheritance = survey("inherit", inheritance_cases, "inheritance.json")
 for row in inheritance:
-    if row["name"] in {"access1.C", "access4.C", "access7.C", "access9.C", "using1.C", "using7.C"} and row["status"] != "accepted":
+    if row["name"] in {"access1.C", "access4.C", "access7.C", "access9.C", "using1.C", "using7.C", "using8.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost inherited member lookup: {row}")
     if row["name"] in {"access2.C", "access6.C", "using4.C", "using5.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid inherited member access: {row}")
@@ -183,7 +183,9 @@ for name, body in [
                       "int main(){ INetContentTypeParameterList x; x.Clear(); return calls!=1; }"),
         ("access7.C", "int calls; void B::f(){++calls;} int main(){ h(); return calls!=1; }"),
         ("access9.C", "int BaseClass::x=3; int main(){ DerivedB b; return 0; }"),
-        ("using1.C", None)]:
+        ("using1.C", None),
+        ("using8.C", "int calls; template<class U> void D::doIt(S<U>&){++calls;} "
+                     "int main(){ D d; B::S<int> a; D::S<long> b; d.doIt(a); d.doIt(b); return calls!=2; }")]:
     source = checkout / name
     if body:
         source = checkout / f"execute-{name}"
@@ -234,7 +236,7 @@ ref_diagnostics = {
 }
 for row in ref_rows:
     name = row["name"]
-    if name in {"ref-qual1.C", "ref-qual6.C", "ref-qual9.C", "ref-qual15.C", "ref-qual17.C", "ref-qual18.C", "ref-qual21.C", "rv-cast.C", "rv-this.C", "rv-this2.C"} and row["status"] != "accepted":
+    if name in {"ref-qual1.C", "ref-qual6.C", "ref-qual9.C", "ref-qual12.C", "ref-qual15.C", "ref-qual17.C", "ref-qual18.C", "ref-qual21.C", "rv-cast.C", "rv-this.C", "rv-this2.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost reference coverage for {name}")
     if name in ref_diagnostics and (row["status"] != "all-rejected" or
                                     not all(ref_diagnostics[name] in d for d in row["diagnostics"][2:])):
@@ -248,6 +250,10 @@ for i, compiler in enumerate(compilers):
     program = ref_driver.with_name(f"operator-rvalue-{i}")
     exercise(i, "ref-qual6.C", program, ref_driver)
 print("GCC cpp0x runtime OK ref-qual6.C", flush=True)
+ref_source = sources / "cpp0x" / "ref-qual12.C"
+for i in range(len(compilers)):
+    exercise(i, ref_source.name, ref_source.with_name(f"qualified-template-{i}"), ref_source)
+print("GCC cpp0x runtime OK ref-qual12.C", flush=True)
 
 # Keep verified C++17 milestones as per-file regressions, independent of the
 # exploratory counts and of changes in acceptance elsewhere in the corpus.
@@ -487,7 +493,7 @@ for number, source in [(2, checkout / "elide2.C"), (5, bases), (6, constructed),
         exercise(i, row["name"], checkout / f"elide-{number}-{i}", source, skip=gcc_rejects and i == 0)
     print("GCC cpp1z runtime", row["name"], runtime["cpp1z/" + row["name"]], flush=True)
 
-if len(runtime) < 72 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 74 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

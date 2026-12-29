@@ -165,7 +165,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
-- 2026-12-30　扩展类内 using 到模板基类包、逐层公开与嵌套类型模板，保留模板身份和原声明位置。tests/cxx17/member-using.cpp 核对重载、指针互用和别名引用，check.sh 拒绝越权与错误展开。
+- 2026-12-30　新增普通类成员函数模板的前置声明、类外定义与一元嵌套类模板实参推导。tests/cxx17/member-templates.cpp 覆盖先调用后定义及 cv/ref 选择，GCC ref-qual12.C 和 inherit/using8.C 纳入运行检查。
+- 2026-12-30　[类内 using 和间接调用](https://github.com/ht9-team/tinycpp/actions/runs/52613041316) 通过。扩展类内 using 到模板基类包、逐层公开与嵌套类型模板，保留模板身份和原声明位置。tests/cxx17/member-using.cpp 核对重载、指针互用和别名引用，check.sh 拒绝越权与错误展开。
 - 2026-12-30　[非公开继承](https://github.com/ht9-team/tinycpp/actions/runs/52610710169) 通过。新增类内 using 基类成员、类型、静态成员取址和指针调用、调用与下标运算符、重载合并和直接基类包展开。tests/cxx17/member-using.cpp 配合访问冲突反例，GCC inherit 加入 18 份语法调查和 5 份运行样例。
 - 2026-12-30　[全局静态成员与动态数组](https://github.com/ht9-team/tinycpp/actions/runs/52609168978) 通过。新增 class 默认私有继承、protected 与 private 路径检查，扩展 inheritance 跨编译器回归和 GCC decomp38.C 语法验收。
 - 2026-12-30　扩展全局静态成员的动态初始化，以及带括号的分配类型、const 对象和平凡多维数组。tests/cxx17/allocation.cpp 增加跨类同名指针、运行期行数与错误边界检查。GCC init 增加 21 份语法对照和两份运行驱动。

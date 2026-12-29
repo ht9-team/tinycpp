@@ -191,6 +191,7 @@ struct Pattern {
     Type *fixed;
     Token name;
     Pattern *next;
+    Generic *wrapper;
 };
 
 struct PackItem {
@@ -211,6 +212,7 @@ struct ClassArguments {
     PackItem *items;
     ClassArguments *next;
     Token primary;
+    Generic *source;
     bool has_pack;
     Type *value_type;
     int64_t value;
@@ -269,7 +271,7 @@ struct Generic {
     Token value_alias, alias_pattern;
     Lexer alias_cursor;
     int64_t case_value;
-    bool replaced, exact_value;
+    bool replaced, exact_value, outside;
 };
 
 // Candidate signatures are transient. Only the winning binding can cause
@@ -1418,6 +1420,23 @@ static bool conditional_fold(Lexer look, Diagnostic *error) {
 // and Seq<int, I...>. The full parameter type is checked on replay.
 bool Parser::nested_pattern(Generic *g, Pattern *p) {
     Generic *container = generic(tok);
+    // A member parameter such as Cell<T>& names a particular class
+    // template, even if it was made visible through a using-declaration.
+    if (g->owner && !g->value_parameter && !g->pack.length && container &&
+        !container->alias_template && !container->value_parameter &&
+        !container->pack.length && !container->second.length) {
+        Lexer look = lexer;
+        Token angle, param, end;
+        if (next_token(&look, &angle, &state->error) && matches(angle, "<") &&
+            next_token(&look, &param, &state->error) && same(param, g->parameter) &&
+            next_token(&look, &end, &state->error) && matches(end, ">")) {
+            if (container->owner && !accessible(container->owner, container->access)) return false;
+            p->wrapper = container->imported_type ? container->imported_type : container;
+            lexer = look;
+            next();
+            return true;
+        }
+    }
     if (!g->pack.length || !container || !container->pack.length) return false;
     Lexer probe = lexer;
     Token part;
@@ -1487,7 +1506,7 @@ static bool same_template_head(Generic *a, Generic *b) {
 
 static bool matching_pattern(Pattern *a, Pattern *b) {
     while (a && b) {
-        if (a->dependent != b->dependent || a->second != b->second ||
+        if (a->wrapper != b->wrapper || a->dependent != b->dependent || a->second != b->second ||
             a->reference != b->reference || a->forwarding != b->forwarding ||
             a->pointer != b->pointer || ((a->pointer || a->reference) && a->read_only != b->read_only) ||
             a->expansion != b->expansion || a->nested_pack != b->nested_pack || a->array_bound != b->array_bound ||
@@ -1525,6 +1544,17 @@ bool Parser::function_template(Generic *g) {
     result->pointer = take("*");
     result->forwarding = take("&&");
     result->reference = result->forwarding || take("&");
+    if (!g->owner && record(tok)) {
+        Lexer look = lexer;
+        Token sep;
+        if (next_token(&look, &sep, &state->error) && matches(sep, "::")) {
+            g->owner = record(tok);
+            g->outside = true;
+            class_scope = g->owner;
+            lexer = look;
+            next();
+        }
+    }
     if (!identifier() || (!g->owner && !qualify())) return fail("invalid function template name");
     Symbol *ordinary = lookup(tok, g->owner);
     if (ordinary && (g->owner || ordinary->arity < 0)) return fail("invalid function template name");
@@ -1649,6 +1679,20 @@ bool Parser::function_template(Generic *g) {
             next();
         }
     }
+    if (g->outside) {
+        class_scope = nullptr;
+        for (Generic *m = unit->member_templates; m; m = m->next) {
+            if (m->owner == g->owner && same(m->name, g->name) && m->is_const == g->is_const &&
+                m->ref_qualifier == g->ref_qualifier && same_template_head(g, m) &&
+                matching_pattern(g->parameters, m->parameters)) {
+                prior = m;
+                break;
+            }
+        }
+        if (!prior || !prior->forward || is(";")) return fail("no matching member template declaration");
+        g->access = prior->access;
+        g->is_static = prior->is_static;
+    }
     // Merge only a matching declaration. Other same-name templates
     // participate independently in deduction and partial ordering.
     while (prior && (prior->replaced || !same_template_head(g, prior) ||
@@ -1664,27 +1708,29 @@ bool Parser::function_template(Generic *g) {
         g->pending_calls = prior->pending_calls;
     }
     if (take(";")) {
-        if (g->owner) return fail("expected in-class member template definition");
         if (g->placeholder_result) return fail("forward declaration requires explicit result");
         g->forward = true;
-        g->next = generics;
-        generics = g;
-        return true;
+    } else {
+        if (!expect("{", "expected function template definition")) return false;
+        int nesting = 1;
+        while (nesting) {
+            if (tok.kind == TK_END || state->error.message) return fail("unterminated function template");
+            if (g->pack.length && is("(") && conditional_fold(lexer, &state->error))
+                return fail("expected cast-expression in fold");
+            if (nesting == 1 && is("constexpr") && !template_constant(g)) return false;
+            if ((is("if") || is("while") || is("static_assert")) && !template_condition(g, start))
+                return false;
+            if (is("{")) ++nesting;
+            if (is("}")) --nesting;
+            next();
+        }
     }
-    if (!expect("{", "expected function template definition")) return false;
-    int nesting = 1;
-    while (nesting) {
-        if (tok.kind == TK_END || state->error.message) return fail("unterminated function template");
-        if (g->pack.length && is("(") && conditional_fold(lexer, &state->error))
-            return fail("expected cast-expression in fold");
-        if (nesting == 1 && is("constexpr") && !template_constant(g)) return false;
-        if ((is("if") || is("while") || is("static_assert")) && !template_condition(g, start))
-            return false;
-        if (is("{")) ++nesting;
-        if (is("}")) --nesting;
-        next();
-    }
-    if (g->owner) {
+    if (g->outside) {
+        // Keep the declaration's position in the cv/ref overload set.
+        g->next = prior->next;
+        *prior = *g;
+        g = prior;
+    } else if (g->owner) {
         for (Generic *other = unit->member_templates; other; other = other->next) {
             if (other->owner != g->owner || !same(other->name, g->name)) continue;
             if (g->is_static || other->is_static || !matching_pattern(g->parameters, other->parameters) ||
@@ -1695,13 +1741,15 @@ bool Parser::function_template(Generic *g) {
         g->next = unit->member_templates;
         unit->member_templates = g;
         return true;
+    } else {
+        g->next = generics;
+        generics = g;
     }
-    g->next = generics;
-    generics = g;
+    if (g->forward) return true;
     // Revisit calls made while only the declaration was visible. A
     // definition can rename template parameters, so bind by position.
     for (FunctionBinding *args = g->pending_calls; args; args = args->next) {
-        Symbol *sym = lookup(args->unique);
+        Symbol *sym = lookup(args->unique, g->owner);
         if (sym && !sym->defined && !sym->extern_template &&
             !substitute_function(g, args, false)) return false;
     }
@@ -2037,6 +2085,11 @@ bool Parser::member_instance(Generic *g) {
     bool reference = false, rv = false;
     Type *result = infer ? &void_type : declaration_type(&reference, &rv);
     if (reference && result) result = pointer(result);
+    if (g->outside) {
+        if (!same(tok, *g->owner->name)) return fail("expected member template owner");
+        next();
+        if (!expect("::", "expected qualified template name")) return false;
+    }
     if (!result || !same(tok, instance_name)) return fail("invalid member template result");
     next();
     if (!is("(") || !declarator(result, instance_name, g->owner, true, g->access,
@@ -2270,6 +2323,21 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
                 return fail("inconsistent deduced array bounds");
             array_length = length;
             argument = argument->base;
+        }
+        if (p->wrapper) {
+            Type *actual = argument;
+            if (p->pointer && actual->kind == POINTER) actual = actual->base;
+            if (actual->kind != RECORD) return fail("expected class template argument");
+            ClassArguments *list = unit->class_arguments;
+            while (list && !same(list->key, *actual->name)) list = list->next;
+            if (!list || list->source != p->wrapper || !list->first ||
+                (type && (ref != list->reference || rv != list->rvalue || !same_type(type, list->first))))
+                return fail("inconsistent class template argument");
+            type = list->first;
+            ref = list->reference;
+            rv = list->rvalue;
+            p = p->next;
+            continue;
         }
         if (p->nested_pack) {
             Type *actual = argument;
@@ -2731,14 +2799,14 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         return nullptr;
     }
     Type *known = record(unique);
-    if (!known && (g->pack.length || (g->value_parameter && !g->second.length)) && !g->alias_template) {
+    if (!known && (g->pack.length || !g->second.length) && !g->alias_template) {
         ClassArguments *list = (ClassArguments *)unit->persistent.alloc(sizeof(ClassArguments));
         if (!list) {
             fail("out of memory");
             return nullptr;
         }
         *list = {unique, arg, ref, rv, g->value_parameter || g->extent, items, unit->class_arguments,
-                 g->name, g->pack.length != 0, value_type, bound, address};
+                 g->name, g, g->pack.length != 0, value_type, bound, address};
         unit->class_arguments = list;
     }
     // Keep the full argument in the key, but bind T to the type left
