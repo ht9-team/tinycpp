@@ -14,7 +14,16 @@ struct Local {
     Type *type;
     int slot, scope;
     Local *next;
-    bool reference;
+    bool reference, barrier;
+    Symbol *prototype;
+};
+
+// Keep immutable scope snapshots until all forward branches are resolved.
+struct JumpSite {
+    Token name;
+    Local *locals;
+    Node *cleanups, *statement;
+    JumpSite *next;
 };
 
 struct Alias {
@@ -33,12 +42,13 @@ static bool constant(Node *n, int32_t *result);
 static bool decode(Token token, ObjectImage *bytes);
 
 struct Operator {
-    char text[3];
+    char text[4];
     Kind kind;
     int precedence;
 };
 
 static const Operator operators[] = {
+    {",", SEQUENCE, 0}, {"<<=", SHL, 1}, {">>=", SHR, 1},
     {"=", ASSIGN, 1}, {"+=", ADD, 1}, {"-=", SUB, 1}, {"*=", MUL, 1},
     {"&=", BAND, 1}, {"|=", BOR, 1}, {"^=", BXOR, 1},
     {"/=", DIVIDE, 1}, {"%=", MOD, 1}, {"?", CHOOSE, 2},
@@ -56,7 +66,7 @@ struct Keyword {
 static const Keyword reserved[] = {
     {"int"}, {"return"}, {"if"}, {"else"}, {"while"}, {"for"}, {"break"}, {"continue"},
     {"extern"}, {"void"}, {"true"}, {"false"}, {"class"}, {"struct"}, {"switch"}, {"do"},
-    {"goto"}, {"case"}, {"default"}, {"char"}, {"long"}, {"short"}, {"unsigned"}, {"const"},
+    {"goto"}, {"case"}, {"default"}, {"char"}, {"long"}, {"short"}, {"signed"}, {"unsigned"}, {"const"},
     {"bool"}, {"static"}, {"double"}, {"float"}, {"enum"}, {"sizeof"}, {"nullptr"}
 };
 
@@ -97,7 +107,9 @@ struct Parser {
     int scope, loops, depth;
     PendingBody *pending;
     Node *cleanups, *loop_base, *break_base;
-    int switches;
+    Node *current_switch;
+    Local *switch_locals;
+    JumpSite *branches, *labels;
     Token area, instance_name;
     ScopeName *names;
     QualifiedRecord *incomplete;
@@ -213,7 +225,7 @@ struct Parser {
         Local *l = (Local *)temporary.alloc(sizeof(Local));
         if (!l)
             return fail("out of memory");
-        *l = {name, type, fn.frame, scope, locals, false};
+        *l = {name, type, fn.frame, scope, locals, false, false, nullptr};
         locals = l;
         return true;
     }
@@ -264,6 +276,11 @@ struct Parser {
     Node *runtime_call(const char *name, Node *a, Node *b = nullptr);
     Node *statement();
     Node *selection();
+    Node *case_label();
+    Node *named_jump(bool definition);
+    bool resolve_branches();
+    bool can_enter(Local *from, Local *to);
+    Node *prototype(Type *type, Token name);
     Node *block();
     Node *scoped_statement();
     Node *declaration(Type *base);
@@ -274,7 +291,7 @@ struct Parser {
     Node *init_value(Type *type, int slot, Symbol *global, int offset, Node *n);
     bool top_level();
     bool declarator(Type *type, Token name, Type *owner, bool in_class,
-                    bool restricted, bool internal, bool external, bool c_linkage);
+                    bool restricted, bool internal, bool external, bool c_linkage, bool local_decl = false);
     bool definition(Symbol *sym);
     bool finish_pending();
     bool accessible(Type *owner, bool restricted);
@@ -471,7 +488,7 @@ Type *Parser::record(Token name) {
 }
 
 bool Parser::starts_type() {
-    return is("long") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("struct") || is("class") || record(tok) || alias(tok) || generic(tok);
+    return is("long") || is("short") || is("signed") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("struct") || is("class") || record(tok) || alias(tok) || generic(tok);
 }
 
 Type *Parser::pointer(Type *base) {
@@ -640,11 +657,25 @@ Type *Parser::base_type() {
     }
     if (take("void"))
         return &void_type;
-    if (take("long"))
+    bool explicit_signed = take("signed");
+    if (take("long")) {
+        take("int");
         return &long_type;
+    }
+    if (take("short")) {
+        take("int");
+        return &short_type;
+    }
+    if (explicit_signed) {
+        if (take("char")) return &schar_type;
+        take("int");
+        return &int_type;
+    }
     if (take("unsigned")) {
-        if (take("long"))
+        if (take("long")) {
+            take("int");
             return &ulong_type;
+        }
         if (take("char"))
             return &uchar_type;
         if (take("short")) {
@@ -844,7 +875,8 @@ static bool wide_integer(Type *t) {
 
 Node *Parser::convert(Type *to, Node *value) {
     if (!value || value->type == to || (!wide_integer(to) &&
-        to->kind != UINT_TYPE && to->kind != UCHAR_TYPE && to->kind != USHORT_TYPE && to->kind != CHAR_TYPE))
+        to->kind != UINT_TYPE && to->kind != UCHAR_TYPE && to->kind != USHORT_TYPE &&
+        to->kind != SCHAR_TYPE && to->kind != SHORT_TYPE && to->kind != CHAR_TYPE))
         return value;
     Node *c = node(CONVERT, value);
     if (c)
@@ -1169,7 +1201,7 @@ Node *Parser::unary() {
         if (paren && starts_type())
             type = array(stars(base_type()));
         else {
-            Node *operand = expr(paren ? 1 : 13);
+            Node *operand = expr(paren ? 0 : 13);
             if (operand)
                 type = operand->type;
         }
@@ -1233,7 +1265,7 @@ Node *Parser::unary() {
                 cast->type = target;
             return cast;
         }
-        n = expr();
+        n = expr(0);
         if (!n || !close())
             return nullptr;
     } else if (tok.kind == TK_QUOTED) {
@@ -1267,6 +1299,10 @@ Node *Parser::unary() {
                     implicit = true;
         }
         Symbol *sym = local || implicit ? nullptr : lookup(name);
+        if (sym && sym->block_only)
+            sym = nullptr;
+        if (local && local->prototype)
+            sym = local->prototype;
         if (!local && !sym && !implicit) {
             Enumerator *e = enumerator(name);
             if (!e)
@@ -1323,7 +1359,7 @@ Node *Parser::unary() {
             n = member(n, subscript);
             if (!n) return nullptr;
         } else if (take("[")) {
-            Node *index = expr();
+            Node *index = expr(0);
             if (!index || !expect("]", "expected ']'"))
                 return nullptr;
             Node *sum = binary(ADD, n, index);
@@ -1400,7 +1436,7 @@ Node *Parser::expr(int minimum) {
             return bad("assignment requires a variable");
         next();
         if (op->kind == CHOOSE) {
-            Node *yes = expr();
+            Node *yes = expr(0);
             if (!yes || !expect(":", "expected ':'"))
                 return nullptr;
             Node *no = expr();
@@ -1442,7 +1478,10 @@ Node *Parser::expr(int minimum) {
             }
             if (!rhs)
                 return nullptr;
-            if (assignment && op->kind != ASSIGN) {
+            if (op->kind == SEQUENCE) {
+                lhs = node(SEQUENCE, node(EXPR, lhs), rhs);
+                if (lhs) lhs->type = rhs->type;
+            } else if (assignment && op->kind != ASSIGN) {
                 Node *opnode = binary(op->kind, lhs, rhs);
                 if (!opnode || !accepts(lhs->type, opnode) || opnode->left != lhs)
                     return bad("invalid compound assignment");
@@ -1562,6 +1601,19 @@ bool Parser::schedule(Node *object, int level) {
     return true;
 }
 
+Node *Parser::prototype(Type *type, Token name) {
+    for (Local *l = locals; l && l->scope == scope; l = l->next)
+        if (same(l->name, name) && !l->prototype)
+            return bad("local object conflicts with function declaration");
+    if (!declarator(type, name, nullptr, false, false, false, true, false, true))
+        return nullptr;
+    Local *entry = (Local *)temporary.alloc(sizeof(Local));
+    if (!entry) return bad("out of memory");
+    *entry = {name, type, 0, scope, locals, false, false, lookup(name)};
+    locals = entry;
+    return node(BLOCK);
+}
+
 Node *Parser::declaration(Type *base) {
     Node *group = node(BLOCK);
     if (!group)
@@ -1573,6 +1625,13 @@ Node *Parser::declaration(Type *base) {
             return bad("expected local variable name");
         Token name = tok;
         next();
+        if (is("(") && !group->left && !special(type, true)) {
+            Lexer look = lexer;
+            Token first;
+            if (!next_token(&look, &first, &state->error)) return nullptr;
+            if (matches(first, ")") || first.kind == TK_WORD)
+                return prototype(type, name);
+        }
         type = array(type);
         if (!type || !add_local(name, type))
             return nullptr;
@@ -1581,6 +1640,7 @@ Node *Parser::declaration(Type *base) {
             return nullptr;
         object->type = type;
         object->value = locals->slot;
+        locals->barrier = is("=") || is("{") || nontrivial(type, 0);
         if (nested_constructor(type, 0))
             return bad("unsupported nested constructor");
         Symbol *ctor = special(type, true);
@@ -1636,61 +1696,124 @@ Node *Parser::scoped_statement() {
     return leave_scope(n, stop);
 }
 
+bool Parser::can_enter(Local *from, Local *to) {
+    for (Local *l = to; l; l = l->next) {
+        for (Local *p = from; p; p = p->next)
+            if (p == l) return true;
+        if (l->barrier)
+            return fail("jump crosses variable initialization");
+    }
+    return true;
+}
+
+Node *Parser::named_jump(bool definition) {
+    if (!identifier()) return bad("expected label name");
+    Token name = tok;
+    next();
+    if (definition) {
+        for (JumpSite *p = labels; p; p = p->next)
+            if (same(p->name, name)) return bad("duplicate label");
+        if (!expect(":", "expected ':'")) return nullptr;
+    } else if (!semi()) return nullptr;
+    Node *n = node(definition ? NAMED_LABEL : GOTO_STMT);
+    JumpSite *site = (JumpSite *)temporary.alloc(sizeof(JumpSite));
+    if (!site || !n) return bad("out of memory");
+    *site = {name, locals, cleanups, n, definition ? labels : branches};
+    if (definition) {
+        labels = site;
+        n->left = statement();
+        if (!n->left) return nullptr;
+    } else {
+        branches = site;
+    }
+    return n;
+}
+
+bool Parser::resolve_branches() {
+    for (JumpSite *b = branches; b; b = b->next) {
+        JumpSite *dest = labels;
+        while (dest && !same(dest->name, b->name)) dest = dest->next;
+        if (!dest) {
+            state->error = {b->name.at, "undefined label"};
+            return false;
+        }
+        if (!can_enter(b->locals, dest->locals)) {
+            state->error.at = b->name.at;
+            return false;
+        }
+        // The target cleanup list must be a suffix of the source list.
+        if (b->cleanups != dest->cleanups) {
+            Node *p = b->cleanups;
+            while (p && p != dest->cleanups) p = p->next;
+            if (p != dest->cleanups) return fail("jump enters object lifetime");
+            b->statement->left = node(BLOCK, b->cleanups, dest->cleanups);
+            if (!b->statement->left) return false;
+        }
+        b->statement->right = dest->statement;
+    }
+    return true;
+}
+
+Node *Parser::case_label() {
+    if (!current_switch) return bad("case outside switch");
+    if (!can_enter(switch_locals, locals)) return nullptr;
+    bool fallback = is("default");
+    next();
+    Node *label = node(fallback ? DEFAULT_LABEL : CASE_LABEL);
+    if (!label) return nullptr;
+    if (!fallback && !constant(expr(), &label->value))
+        return bad("expected constant case value");
+    if (!expect(":", "expected ':' after case")) return nullptr;
+    // The dispatch list is independent of the statement tree. A label may
+    // appear in a nested loop, including a Duff's device fallthrough.
+    for (Node *prev = current_switch->right; prev; prev = prev->third)
+        if (prev->kind == label->kind && prev->value == label->value)
+            return bad("duplicate switch label");
+    label->third = current_switch->right;
+    current_switch->right = label;
+    label->left = statement();
+    return label->left ? label : nullptr;
+}
+
 Node *Parser::selection() {
     if (!expect("(", "expected '(' after switch"))
         return nullptr;
-    Node *value = expr();
+    Node *value = expr(0);
     if (!value || value->type->size > 4 || value->type->kind == VOID_TYPE ||
         value->type->kind == RECORD || pointer_like(value->type))
         return bad("expected switch value of at most 32 bits");
-    if (!close() || !expect("{", "expected switch block"))
-        return nullptr;
+    if (!close()) return nullptr;
     Node *n = node(SWITCH, value);
-    if (!n)
-        return nullptr;
-    Node **tail = &n->right;
-    Node *outer = break_base;
+    if (!n) return nullptr;
+    Node *outer = break_base, *saved = current_switch;
+    Local *saved_locals = switch_locals;
     break_base = cleanups;
-    ++switches;
-    while (!take("}")) {
-        bool fallback = take("default");
-        if (!fallback && !take("case"))
-            return bad("expected case or default");
-        Node *label = node(fallback ? DEFAULT_LABEL : CASE_LABEL);
-        if (!label)
-            return nullptr;
-        if (!fallback && !constant(expr(), &label->value))
-            return bad("expected constant case value");
-        if (!expect(":", "expected ':' after case"))
-            return nullptr;
-        for (Node *prev = n->right; prev; prev = prev->next)
-            if (prev->kind == label->kind && prev->value == label->value)
-                return bad("duplicate switch label");
-        *tail = label;
-        tail = &label->next;
-        label->left = node(BLOCK);
-        if (!label->left)
-            return nullptr;
-        Node **body = &label->left->left;
-        while (!is("case") && !is("default") && !is("}")) {
-            if (starts_type())
-                return bad("use a nested block for case declarations");
-            *body = statement();
-            if (!*body)
-                return nullptr;
-            body = &(*body)->next;
-        }
-    }
-    --switches;
+    current_switch = n;
+    switch_locals = locals;
+    n->third = scoped_statement();
+    current_switch = saved;
+    switch_locals = saved_locals;
     break_base = outer;
-    return n;
+    return n->third ? n : nullptr;
 }
 
 Node *Parser::statement() {
     if (++depth > 192)
         return bad("statement nesting limit exceeded");
     Node *n = nullptr;
-    if (take("{")) {
+    bool named = false;
+    if (identifier()) {
+        Lexer look = lexer;
+        Token sep;
+        named = next_token(&look, &sep, &state->error) && matches(sep, ":");
+    }
+    if (named) {
+        n = named_jump(true);
+    } else if (take("goto")) {
+        n = named_jump(false);
+    } else if (is("case") || is("default")) {
+        n = case_label();
+    } else if (take("{")) {
         Local *saved = locals;
         ++scope;
         n = block();
@@ -1705,7 +1828,7 @@ Node *Parser::statement() {
                 return nullptr;
             return node(RETURN, node(NUM), cleanup(nullptr));
         }
-        Node *value = expr();
+        Node *value = expr(0);
         if (value && fn.symbol->returns_reference) {
             if (!lvalue(value) || (value->kind == VAR && !value->symbol))
                 return bad("cannot return a reference to a local or temporary");
@@ -1722,7 +1845,7 @@ Node *Parser::statement() {
     } else if (take("if")) {
         if (!expect("(", "expected '('"))
             return nullptr;
-        Node *cond = expr();
+        Node *cond = expr(0);
         if (!cond || !close())
             return nullptr;
         Node *yes = scoped_statement();
@@ -1747,7 +1870,7 @@ Node *Parser::statement() {
         if (!n->fourth || !expect("while", "expected while after do") ||
             !expect("(", "expected '('"))
             return nullptr;
-        n->right = expr();
+        n->right = expr(0);
         if (!n->right || !close() || !semi())
             return nullptr;
     } else if (take("switch")) {
@@ -1767,19 +1890,19 @@ Node *Parser::statement() {
             if (starts_type())
                 n->left = declaration(base_type());
             else if (!take(";")) {
-                n->left = node(EXPR, expr());
+                n->left = node(EXPR, expr(0));
                 if (!semi())
                     return nullptr;
             }
             if (!take(";")) {
-                n->right = expr();
+                n->right = expr(0);
                 if (!semi())
                     return nullptr;
             }
             if (!is(")"))
-                n->third = expr();
+                n->third = expr(0);
         } else {
-            n->right = expr();
+            n->right = expr(0);
         }
         if (!close())
             return nullptr;
@@ -1797,7 +1920,7 @@ Node *Parser::statement() {
         locals = saved;
     } else if (is("break") || is("continue")) {
         bool stop = is("break");
-        if (!loops && !(stop && switches))
+        if (!loops && !(stop && current_switch))
             return bad("invalid break or continue");
         n = node(stop ? BREAK : CONTINUE, cleanup(stop ? break_base : loop_base));
         next();
@@ -1806,7 +1929,7 @@ Node *Parser::statement() {
     } else if (take(";")) {
         n = node(BLOCK);
     } else {
-        Node *value = expr();
+        Node *value = expr(0);
         if (value && semi())
             n = node(EXPR, value);
     }
@@ -1954,7 +2077,7 @@ bool Parser::top_level() {
 }
 
 bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
-                        bool restricted, bool internal, bool external, bool c_linkage) {
+                        bool restricted, bool internal, bool external, bool c_linkage, bool local_decl) {
     bool constructor = owner && same(*owner->name, name);
     bool destructor = owner && matches(name, "~");
     if (owner && !is("("))
@@ -1989,10 +2112,14 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         return fail("too many parameters");
                     Token param_name = tok;
                     bool named = identifier();
-                    if (named)
+                    if (named) {
+                        for (Parameter *prev = params; prev; prev = prev->next)
+                            if (prev->name.text && same(prev->name, param_name))
+                                return fail("duplicate parameter name");
                         next();
-                    else
+                    } else {
                         unnamed = true;
+                    }
                     if (take("[")) {
                         int32_t ignored;
                         if (!is("]") && !number(&ignored))
@@ -2027,6 +2154,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                 return false;
         }
     }
+    if (local_decl && (!is(";") || saw_default))
+        return fail("expected block-scope function prototype without defaults");
     bool is_const = owner && take("const");
     if (owner) {
         if ((constructor || destructor) && is_const)
@@ -2062,7 +2191,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         for (Parameter *param = params; param; param = param->next) {
             if (param->reference != old->reference || !same_type(param->type, old->type))
                 return fail("conflicting parameter type");
-            if (param->name.text)
+            if (param->name.text && !local_decl)
                 old->name = param->name;
             if (param->has_default) {
                 old->has_default = true;
@@ -2085,6 +2214,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->destructor = destructor;
         sym->restricted = restricted;
         sym->internal = internal;
+        sym->block_only = local_decl;
         sym->type = type;
         sym->params = params;
         if (variadic) {
@@ -2113,6 +2243,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->next = unit->symbols;
         unit->symbols = sym;
     }
+    if (!local_decl) sym->block_only = false;
     if (arity >= 0 && take(";")) return true;
     if (arity < 0 && external && (is(";") || is(","))) return true;
     if (sym->defined)
@@ -2235,6 +2366,8 @@ Node *Parser::member_initializers() {
 
 bool Parser::definition(Symbol *sym) {
     fn = {};
+    labels = nullptr;
+    branches = nullptr;
     locals = nullptr;
     cleanups = nullptr;
     loop_base = nullptr;
@@ -2261,7 +2394,7 @@ bool Parser::definition(Symbol *sym) {
         }
     }
     fn.body = block();
-    if (!fn.body || state->error.message)
+    if (!fn.body || state->error.message || !resolve_branches())
         return false;
     if (initial) {
         initial->next = fn.body->left;
@@ -2317,7 +2450,14 @@ static bool constant(Node *n, int32_t *result) {
     if (!constant(n->left, &a))
         return false;
     switch (n->kind) {
-    case CONVERT: *result = a; return true;
+    case CONVERT:
+        if (n->type->kind == BOOL_TYPE) a = a != 0;
+        if (n->type->kind == CHAR_TYPE || n->type->kind == SCHAR_TYPE) a = (int8_t)a;
+        if (n->type->kind == UCHAR_TYPE) a = (uint8_t)a;
+        if (n->type->kind == SHORT_TYPE) a = (int16_t)a;
+        if (n->type->kind == USHORT_TYPE) a = (uint16_t)a;
+        *result = a;
+        return true;
     case NEG: *result = (int32_t)((uint32_t)0 - (uint32_t)a); return true;
     case INV: *result = ~a; return true;
     case NOT: *result = !a; return true;

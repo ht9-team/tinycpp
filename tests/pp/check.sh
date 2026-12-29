@@ -33,3 +33,27 @@ echo '#include "inner.h"' >outer.cpp
 if "$tcpp" -c outer.cpp 2>err; then exit 1; fi
 grep -qF 'inner.h:1:1:' err
 echo 'Preprocessing, includes, defines and conditional branches OK'
+cat >stack.cpp <<'EOF_STACK'
+#define F(n) ((n)+2)
+#pragma push_macro("F")
+#pragma push_macro("M")
+#undef F
+#define F 1
+#define M 5
+#pragma push_macro("F")
+#undef F
+#pragma pop_macro("M")
+#ifdef M
+#error M should be undefined
+#endif
+#pragma pop_macro("F")
+#if F != 1
+#error inner F
+#endif
+#pragma pop_macro("F")
+int main() { return F(40) != 42; }
+EOF_STACK
+"$tcpp" -run stack.cpp
+echo '#pragma push_macro("not a name")' > fail.cpp
+if "$tcpp" -E fail.cpp 2>err; then exit 1; fi
+grep -qF 'invalid macro name' err

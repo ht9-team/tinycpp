@@ -16,7 +16,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言范围
 
-当前内核从整数 C++ 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 int、unsigned int、unsigned short、long、unsigned long、char、unsigned char、bool、非限定枚举、typedef 和 using 别名、指针、一维定长数组、命名结构体、sizeof、alignof、多函数、递归、函数声明、逗号分隔的全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、分支、32 位整数 switch、while、do…while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。int 为 32 位，long 为 64 位，十进制与十六进制字面量上限 2147483647，不支持多位前导零。内置 Linux x86-64 静态链接器，可直接输出可执行文件。已通过独立自举，语言范围仍是受限 C++ 子集。
+当前内核从整数 C++ 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 int、unsigned int、short、unsigned short、long、unsigned long、char、signed char、unsigned char、bool、非限定枚举、typedef 和 using 别名、指针、一维定长数组、命名结构体、sizeof、alignof、多函数、递归、函数声明、逗号分隔的全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、逗号表达式、复合移位、块内函数原型、函数内 goto、分支、32 位整数 switch、while、do…while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。int 为 32 位，long 为 64 位，十进制与十六进制字面量上限 2147483647，不支持多位前导零。内置 Linux x86-64 静态链接器，可直接输出可执行文件。已通过独立自举，语言范围仍是受限 C++ 子集。
 
 示例见 [控制流](tests/abi/flow.cpp) 和 [多文件调用](tests/abi/caller.cpp)。[结构体与指针](tests/abi/record-main.cpp) 展示自引用类型、数组参数和字段访问。支持仅含整数和指针的平凡结构体按值传参，暂不支持聚合返回。可以传入多个源文件或先用 `-c` 分别生成目标文件。
 
@@ -39,7 +39,7 @@ echo "$?"
 
 - `-run FILE [ARGS...]` 直接编译运行受信任程序，后续参数原样传给程序。可在 `-run` 前放置其他输入文件和编译选项。程序可使用 `int main(int argc, char **argv)`。此模式需要可执行的 /tmp，使用独立子进程，无沙箱隔离。
 - `-static` 显式选择静态链接，最多接受 64 个输入文件。内置启动代码、简化的 write 和 puts，暂不搜索系统库或归档。指定 `-nostdlib` 时需要输入提供 `_start`。
-- `-E` 只预处理，默认输出到标准输出。`-I DIR` 增加头文件目录，`-D NAME[=VALUE]` 预定义宏。支持单行对象宏、基础函数宏、条件编译、文件包含与 `#pragma once`。不支持字符串化、拼接和可变参数宏。
+- `-E` 只预处理，默认输出到标准输出。`-I DIR` 增加头文件目录，`-D NAME[=VALUE]` 预定义宏。支持单行对象宏、基础函数宏、条件编译、文件包含、#pragma once 和 push_macro/pop_macro。不支持字符串化、拼接和可变参数宏。
 - `-c` 编译一个文件，`-o` 指定目标文件，默认 `a.o`。首次运行示例预期退出码为 42。直接传入源文件或目标文件时，默认静态链接到 `a.out`。
 - `-h` 或 `--help` 查看参数，`--version` 和兼容拼写 `--verison` 输出相同版本。
 - `-d` 开启详细日志，`-color` 独立控制颜色。两者默认关闭。日志写入标准错误，重定向、设置 `NO_COLOR` 或终端不支持时使用纯文本。
@@ -136,3 +136,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 ```sh
 ./tcpp-standalone -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/main.cpp
 ```
+
+## 外部测试
+
+GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。详细规则见 [架构](docs/architecture.md)。

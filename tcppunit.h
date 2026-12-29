@@ -31,7 +31,7 @@ struct Symbol {
     Parameter *params;
     int arity; // -1 for objects
     int registers, stack_words;
-    bool defined, literal, internal, variadic;
+    bool defined, literal, internal, variadic, block_only;
     Type *owner;
     bool restricted, is_const, constructor, destructor, returns_reference;
     size_t offset, size, index;

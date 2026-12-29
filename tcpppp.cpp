@@ -13,6 +13,12 @@ struct Macro {
     Macro *next;
 };
 
+struct SavedMacro {
+    Token name;
+    Macro *definition;
+    SavedMacro *next;
+};
+
 struct Guard {
     bool parent, selected, seen_else;
 };
@@ -48,6 +54,7 @@ struct Preprocessor {
     TCPPState *state;
     Arena arena;
     Macro *macros;
+    SavedMacro *saved_macros;
     Once *once;
     const char *path;
     Location at;
@@ -100,11 +107,43 @@ struct Preprocessor {
         }
     }
 
+    bool macro_stack(Item *arg);
     bool define(Item *i, bool command_line);
     bool expand(Item *i, ObjectImage *out, int depth, bool condition);
     bool include(Item *i, ObjectImage *out, int depth);
     bool file(IncludeFile input, ObjectImage *out, int depth, bool command_line = false);
 };
+
+bool Preprocessor::macro_stack(Item *arg) {
+    if (!match(arg->next, "(")) return error("expected '(' after macro pragma");
+    Item *item = arg->next->next;
+    if (!item || item->token.kind != TK_QUOTED || item->token.text[0] != '"' ||
+        !match(item->next, ")") || item->next->next)
+        return error("expected quoted macro name");
+    Lexer input = {{item->token.text + 1, item->token.length - 2}, 0, at};
+    Token name;
+    if (!next_token(&input, &name, &state->error) || name.kind != TK_WORD ||
+        name.length != input.source.size) return error("invalid macro name");
+    if (match(arg, "push_macro")) {
+        SavedMacro *s = (SavedMacro *)arena.alloc(sizeof(SavedMacro));
+        if (!s) return error("out of memory");
+        *s = {name, find(name), saved_macros};
+        saved_macros = s;
+    } else {
+        SavedMacro **link = &saved_macros;
+        while (*link && !equal((*link)->name, name))
+            link = &(*link)->next;
+        if (!*link) return true;
+        Macro *m = (*link)->definition;
+        *link = (*link)->next;
+        remove(name);
+        if (m) {
+            m->next = macros;
+            macros = m;
+        }
+    }
+    return true;
+}
 
 bool Preprocessor::define(Item *i, bool command_line) {
     if (!word(i))
@@ -378,6 +417,8 @@ bool Preprocessor::file(IncludeFile input, ObjectImage *out, int depth, bool com
             } else if (match(dir, "include")) {
                 if (!include(arg, out, depth))
                     return false;
+            } else if (match(dir, "pragma") && (match(arg, "push_macro") || match(arg, "pop_macro"))) {
+                if (!macro_stack(arg)) return false;
             } else if (match(dir, "pragma") && match(arg, "once") && !arg->next) {
                 Once *o = (Once *)arena.alloc(sizeof(Once));
                 if (!o)

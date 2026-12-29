@@ -78,3 +78,17 @@ struct Data {
 int main(){Data v = {10, 24}; return v.total(v) != 42;}
 EOF_SELF
 "$tcpp" -run const-self.cpp
+"$tcpp" -run "$root/tests/cpp/jump.cpp"
+c++ -std=c++17 "$root/tests/cpp/jump.cpp" -o jumps
+./jumps
+for code in 'int main(){goto absent;}' 'int main(){x: ; x: ;}' \
+    'int main(){goto k; int a=1; k: return 0;}' \
+    'struct T { ~T(){} }; int main(){goto k; { T t; k: return 0; }}' \
+    'int main(){switch(1){int a=1; case 1: return a;}}' \
+    'int f(int a, int a);' 'int main(){{int f();}return f();}' \
+    'int main(){int x; int x();}' 'int main(){int f(){return 0;}}'; do
+    echo "$code" >bad.cpp
+    if "$tcpp" -c bad.cpp -o bad.o 2>log; then exit 1; fi
+    grep -qF '[ERROR]' log
+    test ! -e bad.o
+done

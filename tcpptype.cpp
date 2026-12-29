@@ -2,6 +2,8 @@
 
 Type int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr};
 Type uint_type = {UINT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr};
+Type schar_type = {SCHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr};
+Type short_type = {SHORT_TYPE, 2, 2, nullptr, nullptr, nullptr, nullptr, false, nullptr};
 Type uchar_type = {UCHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr};
 Type ushort_type = {USHORT_TYPE, 2, 2, nullptr, nullptr, nullptr, nullptr, false, nullptr};
 Type bool_type = {BOOL_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr};

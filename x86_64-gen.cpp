@@ -39,11 +39,16 @@ struct Generator {
         else
             emit(0xe9);
         size_t pos = text->size;
+        if (label->position) {
+            word((uint32_t)(label->position - 1 - pos - 4));
+            return;
+        }
         word((uint32_t)label->head);
         label->head = pos;
     }
 
     void bind(Label *label) {
+        label->position = text->size + 1;
         while (label->head && !failed) {
             size_t pos = label->head;
             unsigned char *p = text->data + pos;
@@ -92,10 +97,10 @@ struct Generator {
         if (t->kind == ARRAY || t->kind == RECORD)
             return;
         if (t->size == 2) {
-            pair(0x0f, 0xb7);
+            pair(0x0f, t->kind == SHORT_TYPE ? 0xbf : 0xb7);
             emit(0x00);
         } else if (t->size == 1) {
-            pair(0x0f, t->kind == CHAR_TYPE ? 0xbe : 0xb6);
+            pair(0x0f, t->kind == CHAR_TYPE || t->kind == SCHAR_TYPE ? 0xbe : 0xb6);
             emit(0x00); // movsx eax, byte [rax]
         } else {
             if (t->size == 8)
@@ -116,11 +121,11 @@ struct Generator {
             emit(0x66);
         pair(t->size == 1 ? 0x88 : 0x89, 0x01);
         if (t->size == 2) {
-            pair(0x0f, 0xb7);
+            pair(0x0f, t->kind == SHORT_TYPE ? 0xbf : 0xb7);
             emit(0xc0);
         }
-        if (t->kind == CHAR_TYPE || t->kind == UCHAR_TYPE) {
-            pair(0x0f, t->kind == CHAR_TYPE ? 0xbe : 0xb6);
+        if (t->kind == CHAR_TYPE || t->kind == SCHAR_TYPE || t->kind == UCHAR_TYPE) {
+            pair(0x0f, t->kind == CHAR_TYPE || t->kind == SCHAR_TYPE ? 0xbe : 0xb6);
             emit(0xc0);
         }
     }
@@ -246,7 +251,7 @@ void Generator::expr(Node *n) {
             test(n->left->type);
             boolean(0x95);
         } else if (n->type->size == 2) {
-            pair(0x0f, 0xb7);
+            pair(0x0f, n->type->kind == SHORT_TYPE ? 0xbf : 0xb7);
             emit(0xc0);
         } else if (n->type->size == 1) {
             pair(0x0f, n->type->kind == UCHAR_TYPE ? 0xb6 : 0xbe);
@@ -277,10 +282,10 @@ void Generator::expr(Node *n) {
     case CALL:
         call(n);
         if (n->type->size == 2) {
-            pair(0x0f, 0xb7);
+            pair(0x0f, n->type->kind == SHORT_TYPE ? 0xbf : 0xb7);
             emit(0xc0);
         } else if (n->type->size == 1) {
-            pair(0x0f, n->type->kind == CHAR_TYPE ? 0xbe : 0xb6);
+            pair(0x0f, n->type->kind == CHAR_TYPE || n->type->kind == SCHAR_TYPE ? 0xbe : 0xb6);
             emit(0xc0);
         }
         return;
@@ -405,6 +410,10 @@ void Generator::calculate(Kind kind, Type *left, Type *right) {
     bool unsign = left->kind == ULONG_TYPE || right->kind == ULONG_TYPE ||
                   left->kind == UINT_TYPE || right->kind == UINT_TYPE ||
                   pointer_like(left) || pointer_like(right);
+    if (kind == SHL || kind == SHR) {
+        wide = left->size == 8;
+        unsign = left->kind == UINT_TYPE || left->kind == ULONG_TYPE;
+    }
     if (wide && kind != DIVIDE && kind != MOD)
         emit(0x48);
     switch (kind) {
@@ -491,7 +500,7 @@ void Generator::statement(Node *n) {
         loop = &inner;
         expr(n->left);
         Label *fallback = &inner.stop;
-        for (Node *entry = n->right; entry; entry = entry->next) {
+        for (Node *entry = n->right; entry; entry = entry->third) {
             if (entry->kind == DEFAULT_LABEL) {
                 fallback = &entry->target;
             } else {
@@ -501,14 +510,19 @@ void Generator::statement(Node *n) {
             }
         }
         jump(fallback);
-        for (Node *entry = n->right; entry; entry = entry->next) {
-            bind(&entry->target);
-            statement(entry->left);
-        }
+        statement(n->third);
         bind(&inner.stop);
         loop = inner.outer;
         break;
     }
+    case GOTO_STMT:
+        statement(n->left);
+        jump(&n->right->target);
+        break;
+    case CASE_LABEL: case DEFAULT_LABEL: case NAMED_LABEL:
+        bind(&n->target);
+        statement(n->left);
+        break;
     case LOOP: {
         Loop inner = {{}, {}, loop, false};
         loop = &inner;

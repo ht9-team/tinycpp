@@ -70,12 +70,24 @@ def diagnostic(p):
 def compare(name, sources, cwd):
     negative = "/invalid" in name
     gcc = name.startswith("gcc/")
+    extra = []
+    if not negative and (name.endswith("/stack_alignment.c") or
+                         any(b"putchar(" in src.read_bytes() for src in sources)):
+        flags = []
+        if name.endswith("/stack_alignment.c"):
+            flags.append("-DCHECK_STACK")
+            extra.append(sources[0].with_name("stack_alignment_check_linux.s"))
+        adapter = cwd / "abi.o"
+        p = run(["cc", "-c", ROOT / "tests/external/abi.S", *flags, "-o", adapter], cwd)
+        if p.returncode:
+            raise RuntimeError(diagnostic(p))
+        extra.append(adapter)
     oracle = []
     for host in ("g++", "clang++"):
-        args = [host, "-x", "c++", "-std=c++17", "-pedantic-errors", "-fwrapv", "-w"]
+        args = [host, "-x", "c++", "-std=c++17", "-pedantic-errors", "-fwrapv", "-Werror=return-type"]
         args += ["-fsyntax-only"] if negative else ["-o", "reference"]
-        p = run(args + sources, cwd)
-        if p.returncode not in (0, 1):
+        p = run(args + sources + (["-x", "none", *extra] if extra else []), cwd)
+        if p.returncode not in (0, 1) or b"undefined reference" in p.stderr:
             raise RuntimeError(diagnostic(p))
         oracle.append(None if p.returncode else True if negative else execute("./reference", cwd))
     if oracle[0] != oracle[1]:
@@ -109,8 +121,8 @@ def compare(name, sources, cwd):
             if negative:
                 results.append(("accepted-invalid", "both references diagnosed the input"))
                 continue
-            # GCC fixtures use libc abort and memcmp. Sandler programs use the built-in linker.
-            p = run(["cc" if gcc else compiler, *objects, "-o", "program"], cwd)
+            # Only fixtures with system calls or an external ABI checker use host linking.
+            p = run(["cc" if gcc or extra else compiler, *objects, *extra, "-o", "program"], cwd)
             if p.returncode:
                 results.append(("link-error", diagnostic(p)))
                 continue

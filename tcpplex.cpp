@@ -96,6 +96,8 @@ bool next_token(Lexer *l, Token *token, Diagnostic *error) {
                                first == '&' || first == '|' || first == '^' ||
                                first == '*' || first == '/' || first == '%')))
             advance(l);
+        if ((first == '<' || first == '>') && first == second && peek(l) == '=')
+            advance(l);
     }
     token->length = l->offset - start;
     return true;

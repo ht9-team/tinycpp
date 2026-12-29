@@ -174,3 +174,13 @@ c++ "$root/tests/abi/elf-layout.cpp" -o host-layout
 c++ varargs.o -o varargs
 ./varargs >formatted
 test "$(cat formatted)" = "numbers 1 2 3 4 5 6 7"
+for src in narrow narrow-main; do
+    "$tcpp" -I "$root/include" -c "$root/tests/abi/$src.cpp" -o "$src.o"
+    c++ -std=c++17 -c "$root/tests/abi/$src.cpp" -o "host-$src.o"
+done
+for main in narrow-main.o host-narrow-main.o; do
+    for lib in narrow.o host-narrow.o; do
+        c++ "$main" "$lib" -o narrow-test
+        ./narrow-test
+    done
+done
