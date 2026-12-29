@@ -39,7 +39,7 @@ echo "$?"
 
 ## 自举进度
 
-Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`、`tcpplex.cpp`、`tcppmem.cpp`、`tcppmangle.cpp`、`tcppelf.cpp` 和 `x86_64-gen.cpp`，替换宿主生成的同名目标文件，再用混合编译器重编这些模块并逐字节比较，随后复跑语言与 ABI 测试。其余模块和链接仍使用宿主工具链。
+Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`、`tcpplex.cpp`、`tcppmem.cpp`、`tcppmangle.cpp`、`tcppelf.cpp`、`x86_64-gen.cpp`、`tcpppp.cpp` 和 `libtcpp.cpp`，替换宿主生成的同名目标文件，再用混合编译器重编这些模块并逐字节比较，随后复跑语言与 ABI 测试。其余模块和链接仍使用宿主工具链。
 
 ## 开发
 
@@ -68,3 +68,5 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 自举探针还检查生成的 ELF 未定义符号，并用静态宿主单独运行内存模块的分配、扩容与析构用例。
 
 [生命周期示例](tests/cpp/lifetime.cpp) 覆盖局部对象的直接构造、标量成员初始化列表和逆序析构，包含提前返回、break、continue 与析构型成员数组。暂不支持带构造函数的数组、全局动态初始化、异常展开和自定义拷贝语义。
+
+[回调示例](tests/cpp/callback.cpp) 使用结构体内的函数指针字段，支持标量参数、赋值时的签名检查与间接调用。自举使用目标头文件和显式的 C++ 预处理宏。

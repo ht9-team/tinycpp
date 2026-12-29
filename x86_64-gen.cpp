@@ -169,14 +169,24 @@ void Generator::call(Node *n) {
             word(8 * pos);
         }
     }
+    if (n->right) {
+        expr(n->right);
+        pair(0x49, 0x89);
+        emit(0xc3); // mov r11, rax
+    }
     for (int i = 0; i < count; ++i) {
         if (i >= 4)
             emit(0x41);
         emit(0x58 + regs[i]);
         --depth;
     }
-    emit(0xe8);
-    relocate(n->symbol, 4); // R_X86_64_PLT32
+    if (n->right) {
+        pair(0x41, 0xff);
+        emit(0xd3); // call r11
+    } else {
+        emit(0xe8);
+        relocate(n->symbol, 4); // R_X86_64_PLT32
+    }
     if (stack + pad) {
         pair(0x48, 0x81);
         emit(0xc4);

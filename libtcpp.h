@@ -4,7 +4,9 @@
 #include <stddef.h>
 
 #ifdef __cplusplus
-extern "C" {
+#define TCPP_API extern "C"
+#else
+#define TCPP_API extern
 #endif
 
 enum TCPPStatus {
@@ -21,15 +23,13 @@ typedef struct TCPPResult {
     const char *message;  /* static text owned by the library, NULL on success */
 } TCPPResult;
 
-const char *tcpp_version(void);
+TCPP_API const char *tcpp_version(void);
 
 /* Synchronous. Source need not be NUL-terminated. Pass NULL, 0 for sizing.
    No output bytes are written on failure. All buffers remain caller-owned. */
-enum TCPPStatus tcpp_compile_buffer(const char *source, size_t length,
+TCPP_API enum TCPPStatus tcpp_compile_buffer(const char *source, size_t length,
                                     unsigned char *output, size_t capacity,
                                     TCPPResult *result);
 
-#ifdef __cplusplus
-}
-#endif
+#undef TCPP_API
 #endif

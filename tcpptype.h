@@ -3,6 +3,7 @@
 
 struct Token;
 struct Field;
+struct Symbol;
 enum TypeKind { INT_TYPE, UINT_TYPE, CHAR_TYPE, UCHAR_TYPE, BOOL_TYPE, LONG_TYPE, ULONG_TYPE, VOID_TYPE, POINTER, ARRAY, RECORD };
 
 struct Type;
@@ -14,6 +15,7 @@ struct Type {
     Field *fields;
     Type *next;
     bool read_only;
+    Symbol *signature;
 };
 
 extern Type int_type;

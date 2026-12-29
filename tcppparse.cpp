@@ -186,6 +186,7 @@ struct Parser {
     }
 
     Type *base_type();
+    Type *callback(Type *result, Token *name);
     Type *record(Token name);
     Type *pointer(Type *base);
     Type *stars(Type *base);
@@ -244,7 +245,7 @@ Type *Parser::pointer(Type *base) {
         fail("out of memory");
         return nullptr;
     }
-    *type = {POINTER, 8, 8, base, {}, nullptr, nullptr, false};
+    *type = {POINTER, 8, 8, base, {}, nullptr, nullptr, false, nullptr};
     return type;
 }
 
@@ -287,7 +288,57 @@ Type *Parser::array(Type *base) {
         fail("out of memory");
         return nullptr;
     }
-    *type = {ARRAY, count * base->size, base->align, base, {}, nullptr, nullptr, false};
+    *type = {ARRAY, count * base->size, base->align, base, {}, nullptr, nullptr, false, nullptr};
+    return type;
+}
+
+// Function-pointer fields carry a signature, never an implicit receiver.
+Type *Parser::callback(Type *result, Token *name) {
+    if (!expect("*", "expected function pointer") || !identifier() ||
+        result->kind == RECORD) {
+        fail("invalid function pointer field");
+        return nullptr;
+    }
+    *name = tok;
+    next();
+    if (!close() || !expect("(", "expected callback parameters"))
+        return nullptr;
+    Type *type = pointer(&void_type);
+    Symbol *sym = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+    if (!type || !sym) {
+        fail("out of memory");
+        return nullptr;
+    }
+    type->signature = sym;
+    sym->type = result;
+    Parameter **tail = &sym->params;
+    if (!take(")")) {
+        do {
+            Type *pt = stars(base_type());
+            if (pt == &void_type && !sym->arity && is(")"))
+                break;
+            if (!pt || pt->kind == VOID_TYPE || pt->kind == RECORD || sym->arity >= 1024) {
+                fail("expected scalar callback parameter");
+                return nullptr;
+            }
+            if (identifier())
+                next();
+            *tail = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
+            if (!*tail) {
+                fail("out of memory");
+                return nullptr;
+            }
+            (*tail)->type = pt;
+            (*tail)->abi_slot = sym->arity++;
+            if (sym->registers < 6)
+                ++sym->registers;
+            else
+                ++sym->stack_words;
+            tail = &(*tail)->next;
+        } while (take(","));
+        if (!close())
+            return nullptr;
+    }
     return type;
 }
 
@@ -331,6 +382,10 @@ Type *Parser::base_type() {
         return &int_type;
     if (take("char"))
         return &char_type;
+    if (take("enum") && !alias(tok)) {
+        fail("unknown enum");
+        return nullptr;
+    }
     Type *named = alias(tok);
     if (named) {
         next();
@@ -351,7 +406,7 @@ Type *Parser::base_type() {
             return nullptr;
         }
         *name = tok;
-        *t = {RECORD, 0, 1, nullptr, name, nullptr, unit->records, false};
+        *t = {RECORD, 0, 1, nullptr, name, nullptr, unit->records, false, nullptr};
         unit->records = t;
     }
     if (!t) {
@@ -399,12 +454,17 @@ Type *Parser::base_type() {
             bool method = false;
             do {
                 Type *field = stars(base);
-                if (!field || !identifier()) {
+                Token name = tok;
+                if (field && take("(")) {
+                    field = callback(field, &name);
+                    if (!field)
+                        return nullptr;
+                } else if (field && identifier()) {
+                    next();
+                } else {
                     fail("expected member name");
                     return nullptr;
                 }
-                Token name = tok;
-                next();
                 if (is("(")) {
                     if (!declarator(field, name, t, true, restricted, false, false, false))
                         return nullptr;
@@ -581,6 +641,12 @@ Node *Parser::member(Node *object, Token name) {
         return nullptr;
     n->type = f->type;
     n->value = f->offset;
+    if (n->type->signature && is("(")) {
+        Node *indirect = call(n->type->signature, nullptr);
+        if (indirect)
+            indirect->right = n;
+        return indirect;
+    }
     return n;
 }
 
@@ -773,7 +839,18 @@ Node *Parser::unary() {
         }
         next();
         if (sym && sym->arity >= 0) {
-            n = call(sym, nullptr);
+            if (is("(")) {
+                n = call(sym, nullptr);
+            } else {
+                Node *target = node(VAR);
+                if (!target)
+                    return nullptr;
+                target->symbol = sym;
+                n = node(ADDR, target);
+                if (!n || !(n->type = pointer(&void_type)))
+                    return nullptr;
+                n->type->signature = sym;
+            }
         } else if (implicit) {
             n = member(receiver(), name);
         } else {
@@ -882,9 +959,29 @@ Node *Parser::expr(int minimum) {
                 return nullptr;
             lhs = node(CHOOSE, lhs, yes);
             if (lhs) {
-                if (!compatible(yes->type, no->type))
-                    return bad("incompatible conditional operands");
-                lhs->type = yes->type;
+                Type *a = yes->type, *b = no->type;
+                if (a->kind == ARRAY)
+                    a = pointer(a->base);
+                if (b->kind == ARRAY)
+                    b = pointer(b->base);
+                if (!a || !b)
+                    return nullptr;
+                if (pointer_like(a) || pointer_like(b)) {
+                    if (accepts(a, no))
+                        lhs->type = a;
+                    else if (accepts(b, yes))
+                        lhs->type = b;
+                    else
+                        return bad("incompatible conditional pointers");
+                } else {
+                    if (!compatible(a, b))
+                        return bad("incompatible conditional operands");
+                    lhs->type = a->kind == ULONG_TYPE || b->kind == ULONG_TYPE ? &ulong_type :
+                                wide_integer(a) || wide_integer(b) ? &long_type :
+                                a->kind == UINT_TYPE || b->kind == UINT_TYPE ? &uint_type : a;
+                    lhs->right = convert(lhs->type, yes);
+                    no = convert(lhs->type, no);
+                }
                 lhs->third = no;
             }
         } else {
@@ -1240,6 +1337,8 @@ Enumerator *Parser::enumerator(Token name) {
 bool Parser::type_alias(Token name, Type *type) {
     if (!type)
         return false;
+    if (type->kind == RECORD && record(name) == type)
+        return true;
     if (alias(name) || record(name) || lookup(name))
         return fail("duplicate type name");
     Alias *a = (Alias *)unit->persistent.alloc(sizeof(Alias));
@@ -1805,7 +1904,7 @@ Node *Parser::quoted() {
     if (!s || !type || !unit->rodata.resize(offset + bytes.size))
         return bad("cannot store string literal");
     memcpy(unit->rodata.data + offset, bytes.data, bytes.size);
-    *type = {ARRAY, (int)bytes.size, 1, &const_char_type, {}, nullptr, nullptr, true};
+    *type = {ARRAY, (int)bytes.size, 1, &const_char_type, {}, nullptr, nullptr, true, nullptr};
     s->name = tok;
     s->link_name = ".Lstring";
     s->arity = -1;

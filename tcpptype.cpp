@@ -1,21 +1,33 @@
-#include "tcpptype.h"
+#include "tcppunit.h"
 
-Type int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false};
-Type uint_type = {UINT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false};
-Type uchar_type = {UCHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false};
-Type bool_type = {BOOL_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false};
-Type long_type = {LONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false};
-Type ulong_type = {ULONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false};
-Type void_type = {VOID_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false};
-Type char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false};
+Type int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr};
+Type uint_type = {UINT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr};
+Type uchar_type = {UCHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr};
+Type bool_type = {BOOL_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr};
+Type long_type = {LONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr};
+Type ulong_type = {ULONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr};
+Type void_type = {VOID_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr};
+Type char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr};
 
-Type const_int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, true};
-Type const_char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, true};
+Type const_int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, true, nullptr};
+Type const_char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, true, nullptr};
 
 bool same_type(Type *a, Type *b) {
     while (a != b) {
         if (a->kind != b->kind || a->size != b->size || a->read_only != b->read_only)
             return false;
+        if (a->signature || b->signature) {
+            Symbol *x = a->signature, *y = b->signature;
+            if (!x || !y || x->arity != y->arity || !same_type(x->type, y->type))
+                return false;
+            Parameter *q = y->params;
+            for (Parameter *p = x->params; p; p = p->next) {
+                if (!same_type(p->type, q->type))
+                    return false;
+                q = q->next;
+            }
+            return true;
+        }
         if (!a->base)
             return a->name == b->name;
         a = a->base;
@@ -33,6 +45,8 @@ bool compatible(Type *dst, Type *src) {
         return false;
     if (dst->kind == RECORD || src->kind == RECORD)
         return dst->kind == RECORD && src->kind == RECORD && dst->name == src->name;
+    if (dst->signature || src->signature)
+        return same_type(dst, src);
     if (dst->kind == POINTER) {
         if (!pointer_like(src))
             return false;

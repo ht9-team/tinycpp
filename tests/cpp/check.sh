@@ -51,3 +51,7 @@ for body in 'case 1: case 1: break;' 'default: default: break;' 'case 1: continu
     grep -qF '[ERROR]' log
 done
 echo 'Switch dispatch, fallthrough, nested break and continue OK'
+"$tcpp" -run "$root/tests/cpp/callback.cpp"
+echo 'struct A { int (*f)(int); }; int g(long x) {return 0;} int main(){A a; a.f=g;}' > bad.cpp
+if "$tcpp" -c bad.cpp -o bad.o 2>log; then exit 1; fi
+grep -qF '[ERROR]' log
