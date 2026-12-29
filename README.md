@@ -139,7 +139,7 @@ echo "$?"
 - [CMake 示例](examples/cxx17/CMakeLists.txt) 用 `cmake -S examples/cxx17 -B out -G Ninja -DCMAKE_CXX_COMPILER="$PWD/plain/tcpp"` 配置，执行 `cmake --build out && ctest --test-dir out` 构建并运行。需要 CMake、Ninja、ar 和 ranlib。CMake 将编译器标为 unknown，可探测目标指针宽度。TinyCPP 负责源码编译和可执行文件链接。
 - `-static` 显式选择静态链接，最多接受 64 个输入文件。内置启动代码、简化的 write、puts 和 abort，支持 GNU/LLVM 普通静态归档。用 `tcpp main.o -Llib -lwide -o demo` 按顺序链接，库只在显式 `-L` 目录中查找。指定 `-nostdlib` 时需要输入提供 `_start`。
 - `-E` 只预处理，默认输出到标准输出。`-I DIR` 增加头文件目录，`-D NAME[=VALUE]` 预定义宏。支持对象宏、函数宏、条件编译、文件包含、[C++17 头文件探测](tests/pp/availability.cpp)、[替代运算符与双字符记号](tests/pp/alternatives.cpp)、#pragma once 和 push_macro/pop_macro。[宏示例](tests/pp/macros.cpp) 覆盖字符串化、记号拼接、可变参数、嵌套展开、跨行调用和由宏指定的头文件。`#if __has_include(<value.h>)` 使用与包含指令相同的搜索目录，只探测的文件不会写入依赖清单。预处理条件的整数字面量使用 64 位有符号或无符号类型，浮点字面量会报错。暂不支持 GNU 省略逗号扩展和完整递归重扫描规则。
-- @FILE 展开响应文件中的编译或链接参数，支持单双引号、反斜线转义和嵌套。相对路径基于当前工作目录。-D 与 -U 按传入顺序定义或取消宏。例如 tcpp @flags.rsp -UDEBUG -c main.cpp -o main.o。-run 后的参数原样传给程序。
+- @FILE 展开响应文件中的编译或链接参数，支持单双引号、反斜线转义和嵌套。相对路径基于当前工作目录。选项单独接收的值以 @ 开头时按字面量处理。-D 与 -U 按传入顺序定义或取消宏。例如 tcpp @flags.rsp -UDEBUG -c main.cpp -o main.o。-run 后的参数原样传给程序。
 - `tcpp -MM src/main.cpp -MQ "build dir/main.o" -MF main.d` 只预处理并生成 Make 依赖，不编译或链接。每次读取一个源文件，默认目标为 `main.o`，默认输出到标准输出。可用 `-MF` 或 `-o` 选择输出文件。
 - `tcpp -c main.cpp -MMD -MP -o main.o` 同时写入 main.d。`-MF -` 将规则写到标准输出。`-MT` 原样输出目标，`-MQ` 为 Make 转义空格、井号和美元号，二者可按顺序重复，共计最多 64 个。`-MP` 为头文件补空规则。没有隐式系统搜索路径，`-M` 与 `-MM`、`-MD` 与 `-MMD` 各自追踪相同的头文件。
 - `-c` 编译一个文件，`-o` 指定目标文件，默认 `a.o`。首次运行示例预期退出码为 42。直接传入源文件或目标文件时，默认静态链接到 `a.out`。

@@ -102,6 +102,10 @@ printf "%s\n" "@flags.rsp -c 'response file.cpp' -MMD -o response\\ file.o" >com
 "$plain" @compile.rsp
 "$plain" -DOFF -D VALUE=3 -UOFF -U VALUE -DVALUE=42 -I'include dir' -c 'response file.cpp' -o direct.o
 cmp direct.o 'response file.o'
+"$plain" @compile.rsp -o '@direct.o' -MF '@direct.d'
+cmp direct.o '@direct.o'
+grep -Fq '@direct.o:' '@direct.d'
+
 grep -F 'include\ dir/val.h' 'response file.d'
 if grep -Fq '.rsp' 'response file.d'; then exit 1; fi
 echo '"response file.o" -o program' >link.rsp

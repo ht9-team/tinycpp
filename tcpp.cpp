@@ -135,7 +135,7 @@ struct Arguments {
     bool run, option_value;
 
     bool add(Options *opt, char *arg, int depth) {
-        if (run || arg[0] != '@' || !arg[1]) {
+        if (run || option_value || arg[0] != '@' || !arg[1]) {
             if (count == 4096) return false;
             items[count++] = arg;
             if (option_value) option_value = false;
