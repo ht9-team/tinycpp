@@ -5,6 +5,8 @@ static_assert(prefix + 1 == 0x1'0000'0000'0001ULL);
 static_assert(sizeof(sizeof(int)) == sizeof(unsigned long));
 static_assert(static_cast<unsigned char>(257) == 1);
 static_assert(static_cast<bool>(1ULL << 40));
+struct check { int value; };
+int check(int x) { return x; }
 int visits;
 int ignored();
 struct Point { int x; };
@@ -21,6 +23,8 @@ int dispatch(unsigned long long value) {
     }
 }
 int main() {
+    struct check probe = {42};
+    if (check(probe.value) != 42) return 6;
     constexpr auto n = extent + 1;
     const int length{n * 2};
     static_assert(length == 8);

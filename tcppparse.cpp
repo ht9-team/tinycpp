@@ -562,7 +562,15 @@ Type *Parser::record(Token name) {
 }
 
 bool Parser::starts_type() {
-    return is("auto") || is("constexpr") || is("long") || is("short") || is("signed") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("struct") || is("class") || record(tok) || alias(tok) || generic(tok);
+    // Ordinary names hide class names. "struct stat" remains available even
+    // when an expression starts with a call to the POSIX stat function.
+    if (record(tok)) {
+        if (lookup(tok)) return false;
+        for (Local *l = locals; l; l = l->next)
+            if (same(l->name, tok)) return false;
+        return true;
+    }
+    return is("auto") || is("constexpr") || is("long") || is("short") || is("signed") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("struct") || is("class") || alias(tok) || generic(tok);
 }
 
 Type *Parser::pointer(Type *base) {

@@ -238,4 +238,4 @@ examples/cxx17 使用同一组源码验证 Make 直接链接和 CMake/Ninja 的 
 
 auto 按初始化表达式的类型推导，按值时移除顶层 const 并使数组退化，引用保留数组大小和限定。局部引用用地址槽表示，读取经过 DEREF，绑定的整数临时量存放在当前栈帧。const 与 constexpr 整数常量独立保存在所属作用域的 Arena 中，变量保留可寻址的存储。sizeof 和 alignof 使用目标 unsigned long。当前仅支持无模板依赖的 if constexpr，两个分支都检查语法和类型，仅生成选中分支。选择语句初始化对象的清理覆盖正常退出、return 与 break。64 位 switch 使用完整立即数比较。预处理先拼接反斜线续行，再切分注释和词法单元，诊断使用逻辑行号。
 
-tests/cxx17/deduction.cpp 和反例分别用 TinyCPP、G++ 和 Clang++ 验证。静态库与多代 CTest 的[首次 Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/52493480709/job/162397234376)成功，CMake 对未知编译器的 ABI 探测需要单独核对。
+tests/cxx17/deduction.cpp 和反例分别用 TinyCPP、G++ 和 Clang++ 验证。静态库与多代 CTest 的[首次 Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/52493480709/job/162397234376)成功，续行和后置 const 接入后，CMake 已能自动探测目标 ABI。测试还核对生成配置的指针宽度。遇到类名与函数同名时，选择语句优先按普通名字查找解析调用，显式 struct 仍可指定类型。

@@ -41,7 +41,7 @@ echo "$?"
 
 - 默认语言模式为 C++17，可显式传入 -std=c++17，预定义 __cplusplus 为 201703L。当前实现为子集。-fsyntax-only 检查一个或多个翻译单元，不写入目标文件。支持整数 static_assert。参见 [多文件 Make 示例](examples/cxx17/)，在解压目录使用 make -C examples/cxx17 CXX="$PWD/plain/tcpp" 构建。
 - `-run FILE [ARGS...]` 直接编译运行受信任程序，后续参数原样传给程序。可在 `-run` 前放置其他输入文件和编译选项。程序可使用 `int main(int argc, char **argv)`。此模式需要可执行的 /tmp，使用独立子进程，无沙箱隔离。
-- [CMake 示例](examples/cxx17/CMakeLists.txt) 用 `cmake -S examples/cxx17 -B out -G Ninja -DCMAKE_CXX_COMPILER="$PWD/plain/tcpp"` 配置，执行 `cmake --build out && ctest --test-dir out` 构建并运行。需要 CMake、Ninja、ar 和 ranlib。TinyCPP 负责源码编译和可执行文件链接。
+- [CMake 示例](examples/cxx17/CMakeLists.txt) 用 `cmake -S examples/cxx17 -B out -G Ninja -DCMAKE_CXX_COMPILER="$PWD/plain/tcpp"` 配置，执行 `cmake --build out && ctest --test-dir out` 构建并运行。需要 CMake、Ninja、ar 和 ranlib。CMake 将编译器标为 unknown，可探测目标指针宽度。TinyCPP 负责源码编译和可执行文件链接。
 - `-static` 显式选择静态链接，最多接受 64 个输入文件。内置启动代码、简化的 write 和 puts，支持 GNU/LLVM 普通静态归档。用 `tcpp main.o -Llib -lwide -o demo` 按顺序链接，库只在显式 `-L` 目录中查找。指定 `-nostdlib` 时需要输入提供 `_start`。
 - `-E` 只预处理，默认输出到标准输出。`-I DIR` 增加头文件目录，`-D NAME[=VALUE]` 预定义宏。支持单行对象宏、基础函数宏、条件编译、文件包含、#pragma once 和 push_macro/pop_macro。不支持字符串化、拼接和可变参数宏。
 - `-c` 编译一个文件，`-o` 指定目标文件，默认 `a.o`。首次运行示例预期退出码为 42。直接传入源文件或目标文件时，默认静态链接到 `a.out`。

@@ -44,7 +44,10 @@ if "$tcpp" -fsyntax-only main.cpp -o demo 2>log; then exit 1; fi
 cmp actual reference
 unset MAKEFLAGS MAKEOVERRIDES MFLAGS CXXFLAGS LDFLAGS
 cmake -G Ninja -S . -B ninja -DCMAKE_CXX_COMPILER="$tcpp"
-if ! grep -q "set(CMAKE_CXX_SIZEOF_DATA_PTR \"8\")" ninja/CMakeFiles/*/CMakeCXXCompiler.cmake; then grep -C 8 -E "\[ERROR\]|CMakeCXXCompilerABI.cpp" ninja/CMakeFiles/CMakeConfigureLog.yaml | tail -80 || true; fi
+if ! grep -Fq 'set(CMAKE_CXX_SIZEOF_DATA_PTR "8")' ninja/CMakeFiles/*/CMakeCXXCompiler.cmake; then
+    grep -C 8 -E '\[ERROR\]|CMakeCXXCompilerABI.cpp' ninja/CMakeFiles/CMakeConfigureLog.yaml | tail -80 || true
+    exit 1
+fi
 cmake --build ninja --verbose
 ctest --test-dir ninja --output-on-failure
 ./ninja/demo >reference
