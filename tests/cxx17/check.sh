@@ -260,6 +260,42 @@ for code in 'struct T { explicit T(int) {} }; T t = 1;' \
 done
 echo 'Explicit constructor selection, sequenced list arguments and member operator ABI OK'
 
+cp "$root"/tests/cxx17/operators* .
+for part in operators operators-main; do
+    "$tcpp" -std=c++17 -c "$part.cpp" -o "$part.o"
+    g++ -std=c++17 -pedantic-errors -c "$part.cpp" -o "host-$part.o"
+done
+for lib in operators.o host-operators.o; do
+    for app in operators-main.o host-operators-main.o; do
+        g++ "$app" "$lib" -o operator-mixed
+        timeout 5 ./operator-mixed
+    done
+done
+"$tcpp" operators-main.o operators.o -o operator-native
+timeout 5 ./operator-native
+clang++ -std=c++17 -pedantic-errors operators-main.cpp operators.cpp -o operator-clang
+timeout 5 ./operator-clang
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 "$root/tests/cxx17/operator-lookup.cpp" -o operator-lookup
+    timeout 5 ./operator-lookup
+done
+for code in 'int operator+(int, int);' \
+    'struct A{}; int operator*(A*, int);' \
+    'struct A{}; int operator=(A&, int);' \
+    'struct A{}; int operator->(A&);' \
+    'struct A{}; int operator++(A&, long);' \
+    'struct A{}; int operator+(A, int=3);' \
+    'struct A{int operator+(int, int);};' \
+    'struct A{int operator/();};' \
+    'struct A{int operator+(int) const;}; int operator+(const A&,int); int f(const A &a){return a+1;}' \
+    'struct A{int operator+(long);}; int operator+(const A&,int); int f(A &a){return a+1;}' \
+    'class A{int operator+(int);}; int f(A &a){return a+1;}' \
+    'struct A{A &operator->();}; int f(A &a){return a->n;}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Member/free operator overloads, lookup, sequencing and mixed ABI OK'
+
 cp "$root/tests/cxx17/conditions.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 conditions.cpp -o conditions

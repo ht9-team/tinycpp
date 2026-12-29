@@ -357,9 +357,13 @@ struct Parser {
     Node *lambda();
     Symbol *lambda_method(Closure *closure, Node *raw);
     Node *lambda_call(Closure *closure, Node *object);
-    Node *finish_call(Symbol *sym, Node *object, Node *raw, bool braces = false, bool converting = false);
+    Node *finish_call(Symbol *sym, Node *object, Node *raw, bool braces = false, bool converting = false, bool selected = false);
     Node *construct(Symbol *ctor, Node *object, bool copy);
     bool operator_name(Token *name);
+    bool free_operator_name(Token *name);
+    bool operator_parameters(Token name, Type *owner, Parameter *params, int arity,
+                             bool variadic, bool defaults, bool c_linkage, bool is_static);
+    Node *operator_call(const char *code, Node *lhs, Node *rhs = nullptr, bool assign = false);
     Node *increment_method(Node *object, int delta, bool post);
     bool type_key(Type *type, Token *key);
     Type *instantiate(Generic *g, Generic *definition = nullptr,
@@ -3541,26 +3545,99 @@ bool Parser::base_list(Type *type, bool private_default, int *size, int *extent)
     return true;
 }
 
-// Internal names use the ABI operator code with a prefix that cannot
-// appear in a C++ identifier.
+// Keep one lookup name for the unary and binary forms of +, -, * and &.
+// Mangling distinguishes the two forms after the arity is known.
+struct OperatorId {
+    char spelling[4], code[4];
+};
+
+static const OperatorId operator_ids[] = {
+    {"+", "@pl"}, {"-", "@mi"}, {"*", "@ml"}, {"/", "@dv"}, {"%", "@rm"},
+    {"&", "@an"}, {"|", "@or"}, {"^", "@eo"}, {"~", "@co"}, {"!", "@nt"},
+    {"&&", "@aa"}, {"||", "@oo"}, {"==", "@eq"}, {"!=", "@ne"},
+    {"<", "@lt"}, {"<=", "@le"}, {">", "@gt"}, {">=", "@ge"},
+    {"<<", "@ls"}, {">>", "@rs"}, {"=", "@aS"}, {"+=", "@pL"},
+    {"-=", "@mI"}, {"*=", "@mL"}, {"/=", "@dV"}, {"%=", "@rM"},
+    {"&=", "@aN"}, {"|=", "@oR"}, {"^=", "@eO"}, {"<<=", "@lS"},
+    {">>=", "@rS"}, {",", "@cm"}, {"++", "@pp"}, {"--", "@mm"},
+    {"->", "@pt"}, {"->*", "@pm"}
+};
+
+static const char *operator_code(const char *spelling) {
+    for (size_t i = 0; i < sizeof(operator_ids) / sizeof(*operator_ids); ++i)
+        if (!strcmp(spelling, operator_ids[i].spelling)) return operator_ids[i].code;
+    return nullptr;
+}
+
+static bool operator_type(Type *type) {
+    return type->kind == RECORD || type->kind == SCOPED_ENUM;
+}
+
 bool Parser::operator_name(Token *name) {
     if (!matches(*name, "operator")) return true;
-    if (take("++")) name->text = "@pp";
-    else if (take("--")) name->text = "@mm";
-    else if (take("[") && take("]")) name->text = "@ix";
-    else if (take("(") && take(")")) name->text = "@cl";
-    else return fail("unsupported member operator");
+    if (take("[")) {
+        if (!expect("]", "expected ']' after operator[")) return false;
+        name->text = "@ix";
+    } else if (take("(")) {
+        if (!close()) return false;
+        name->text = "@cl";
+    } else {
+        const char *code = nullptr;
+        for (size_t i = 0; i < sizeof(operator_ids) / sizeof(*operator_ids); ++i)
+            if (is(operator_ids[i].spelling)) code = operator_ids[i].code;
+        if (!code) return fail("unsupported operator name");
+        name->text = code;
+        next();
+    }
     name->length = 3;
     return is("(") || fail("expected operator parameter list");
 }
 
+bool Parser::free_operator_name(Token *name) {
+    if (!operator_name(name)) return false;
+    if (!area.length) return true;
+    Token resume = tok;
+    tok = *name;
+    if (!qualify()) return false;
+    *name = tok;
+    tok = resume;
+    return true;
+}
+
+bool Parser::operator_parameters(Token name, Type *owner, Parameter *params, int arity,
+                                 bool variadic, bool defaults, bool c_linkage, bool is_static) {
+    if (name.length < 3 || name.text[name.length - 3] != '@') return true;
+    name.text += name.length - 3;
+    name.length = 3;
+    if (is_static || c_linkage) return fail("invalid operator linkage or static member");
+    if (!owner) {
+        if (matches(name, "@cl") || matches(name, "@ix") || matches(name, "@pt") || matches(name, "@aS"))
+            return fail("operator must be a member");
+        bool found = false;
+        for (Parameter *p = params; p; p = p->next)
+            if (operator_type(p->reference ? p->type->base : p->type)) found = true;
+        if (!found) return fail("non-member operator needs a class or enum operand");
+    }
+    if (matches(name, "@cl")) return true;
+    if (variadic || defaults) return fail("invalid operator parameter list");
+    int count = arity + (owner != nullptr);
+    if (count != 1 && count != 2) return fail("invalid operator arity");
+    if (matches(name, "@pp") || matches(name, "@mm")) {
+        if (count == 1) return true;
+        Parameter *dummy = owner ? params : params->next;
+        return dummy->type->kind == INT_TYPE || fail("postfix operator requires an int parameter");
+    }
+    if (matches(name, "@pl") || matches(name, "@mi") || matches(name, "@ml") || matches(name, "@an"))
+        return true;
+    bool unary_only = matches(name, "@nt") || matches(name, "@co") || matches(name, "@pt");
+    return count == (unary_only ? 1 : 2) || fail("wrong number of operator operands");
+}
+
 Node *Parser::increment_method(Node *object, int delta, bool post) {
-    Token key = {TK_WORD, tok.at, delta > 0 ? "@pp" : "@mm", 3};
-    Symbol *method = member_symbol(object->type, key);
-    if (!method) return bad("no matching increment or decrement operator");
     Node *dummy = post ? node(NUM) : nullptr;
     if (post && !dummy) return nullptr;
-    return finish_call(method, object, dummy);
+    Node *call_node = operator_call(delta > 0 ? "@pp" : "@mm", object, dummy);
+    return call_node ? call_node : bad("no matching increment or decrement operator");
 }
 
 Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
@@ -4460,6 +4537,90 @@ static bool better(Symbol *a, Symbol *b, Node *object, Node *raw, bool *equivale
     return wins;
 }
 
+// Present the implicit object parameter as a reference for comparison with
+// a non-member's first parameter. Do not mutate the symbol or its ABI slots.
+struct OperatorView {
+    Symbol signature;
+    Parameter self;
+    Type pointer, record;
+};
+
+static Symbol *operator_view(OperatorView *view, Symbol *s, Node *lhs) {
+    if (!s->owner) return s;
+    view->signature = *s;
+    view->record = *s->owner;
+    view->record.read_only = s->is_const;
+    view->pointer = *s->params->type;
+    view->pointer.base = &view->record;
+    view->self = *s->params;
+    view->self.type = &view->pointer;
+    view->self.reference = true;
+    view->self.rvalue = s->ref_qualifier == 'O' || (!s->ref_qualifier && !lvalue(lhs));
+    view->signature.params = &view->self;
+    return &view->signature;
+}
+
+static bool operator_better(Symbol *a, Symbol *b, Node *args) {
+    if (a->owner && b->owner) return better(a, b, args, args->next, nullptr);
+    OperatorView x, y;
+    return better(operator_view(&x, a, args), operator_view(&y, b, args), nullptr, args, nullptr);
+}
+
+// Look up ordinary declarations and operators in the namespaces of the
+// operand classes/enums. An empty result permits built-in operators.
+Node *Parser::operator_call(const char *code, Node *lhs, Node *rhs, bool assign) {
+    if (!code || (!operator_type(lhs->type) && (!rhs || !operator_type(rhs->type)))) return nullptr;
+    Token key = {TK_WORD, tok.at, code, 3};
+    Symbol *sets[4] = {};
+    sets[0] = member_symbol(lhs->type, key);
+    if (state->error.message) return nullptr;
+    if (!matches(key, "@aS") && !matches(key, "@pt")) {
+        Token scopes[3] = {};
+        scopes[0] = area;
+        for (ScopeName *s = names; s; s = s->next) {
+            if (lhs->type->name && same(*lhs->type->name, s->qualified)) scopes[1] = s->area;
+            if (rhs && rhs->type->name && same(*rhs->type->name, s->qualified)) scopes[2] = s->area;
+        }
+        for (int i = 0; i < 3; ++i) {
+            if (!scopes[i].length) continue;
+            for (ScopeName *s = names; s; s = s->next) {
+                if (!same(s->area, scopes[i]) || !same(s->spelling, key)) continue;
+                sets[i + 1] = lookup(s->qualified);
+                break;
+            }
+        }
+        if (!sets[1]) sets[1] = lookup(key);
+    }
+    Node args = *lhs;
+    args.next = rhs;
+    Symbol *best = nullptr;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int i = 0; i < 4; ++i) {
+            for (Symbol *s = sets[i]; s; s = s->overload) {
+                if (s == best || !viable(s, s->owner ? lhs : nullptr, s->owner ? rhs : &args)) continue;
+                if (!pass) {
+                    if (!best || operator_better(s, best, &args)) best = s;
+                } else if (!operator_better(best, s, &args)) return bad("ambiguous overloaded operator");
+            }
+        }
+        if (!best) return nullptr;
+    }
+    if (!best->owner) lhs->next = rhs;
+    Node *value = finish_call(best, best->owner ? lhs : nullptr, best->owner ? rhs : lhs, false, false, true);
+    if (!value || !rhs) return value;
+    // Operator notation inherits the built-in sequencing rules. Assignment
+    // evaluates the right side first, shifts and comma the left side first.
+    // Explicit operator-function calls retain ordinary call sequencing.
+    if ((best->owner != nullptr) == assign) {
+        Node *invoke = best->returns_reference ? value->left : value;
+        Node *first = invoke->left;
+        invoke->left = first->next;
+        first->next = nullptr;
+        invoke->left->next = first;
+    }
+    return value;
+}
+
 bool Parser::pack_name(Token name) {
     return name.kind == TK_WORD && name.length && (same(name, pack_type) || same(name, pack_argument));
 }
@@ -4551,8 +4712,8 @@ Node *Parser::construct(Symbol *ctor, Node *object, bool copy) {
     return invoke;
 }
 
-Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, bool converting) {
-    if (sym->overload) {
+Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, bool converting, bool selected) {
+    if (sym->overload && !selected) {
         Symbol *best = nullptr;
         for (Symbol *s = sym; s; s = s->overload)
             if ((!converting || !s->direct_only) && viable(s, object, raw) &&
@@ -5392,6 +5553,10 @@ Node *Parser::member_access(Node *object, Node *offset, bool arrow) {
 }
 
 Node *Parser::apply_operator(const Operator *op, Node *lhs, Node *rhs) {
+    if (operator_type(lhs->type) || operator_type(rhs->type)) {
+        Node *result = operator_call(operator_code(op->text), lhs, rhs, op->precedence == 1);
+        if (result || state->error.message) return result;
+    }
     if (op->kind == MEMBER) return member_access(lhs, rhs, op->text[0] == '-');
     if (op->kind == SEQUENCE) {
         Node *seq = node(SEQUENCE, node(EXPR, lhs), rhs);
@@ -5701,6 +5866,10 @@ Node *Parser::unary() {
         Node *operand = expr(14);
         if (!operand)
             return nullptr;
+        if (operator_type(operand->type)) {
+            Node *result = operator_call(address ? "@an" : "@ml", operand);
+            if (result || state->error.message) return result;
+        }
         if (address && operand->function_designator) {
             if (operand->kind == VAR) {
                 Node *address_value = node(CONVERT, operand);
@@ -5730,6 +5899,11 @@ Node *Parser::unary() {
     }
     if (take("+")) {
         Node *positive = expr(14);
+        if (positive && operator_type(positive->type)) {
+            Node *overloaded = operator_call("@pl", positive);
+            if (overloaded || state->error.message) return overloaded;
+            positive = scalar(positive, &int_type);
+        }
         if (!positive || positive->type->kind == MEMBER_POINTER || positive->type->kind == SCOPED_ENUM ||
             positive->type->kind == VOID_TYPE || positive->type->kind == RECORD)
             return bad("invalid unary plus");
@@ -5748,7 +5922,11 @@ Node *Parser::unary() {
         Node *operand = expr(14);
         if (!operand)
             return nullptr;
-        if (kind == PREINC && operand->type->kind == RECORD) return increment_method(operand, delta, false);
+        if (operator_type(operand->type)) {
+            if (kind == PREINC) return increment_method(operand, delta, false);
+            Node *result = operator_call(kind == NEG ? "@mi" : kind == INV ? "@co" : "@nt", operand);
+            if (result || state->error.message) return result;
+        }
         if (kind != PREINC) operand = scalar(operand, kind == NOT ? &bool_type : &int_type, kind == NOT);
         if (!operand) return nullptr;
         if (operand->type->kind == MEMBER_POINTER) return bad("invalid unary operator on data member pointer");
@@ -5837,6 +6015,13 @@ Node *Parser::unary() {
                 n->null_literal = true;
             next();
         }
+    } else if (is("operator")) {
+        Token name = tok;
+        next();
+        if (!operator_name(&name)) return nullptr;
+        Symbol *function = lookup(name);
+        if (!function) return bad("unknown operator function");
+        n = call(function, nullptr);
     } else if (identifier()) {
         Token name = tok;
         Local *local = locals;
@@ -6009,6 +6194,11 @@ Node *Parser::postfix(Node *n) {
                 continue;
             }
             if (arrow) {
+                for (int i = 0; n->type->kind == RECORD; ++i) {
+                    if (i >= 64) return bad("operator-> recursion limit exceeded");
+                    n = operator_call("@pt", n);
+                    if (!n) return bad("no matching operator->");
+                }
                 if (!pointer_like(n->type))
                     return bad("expected pointer to record");
                 n = node(DEREF, n);
@@ -6035,7 +6225,7 @@ Node *Parser::postfix(Node *n) {
         }
     }
     if (is("++") || is("--")) {
-        if (n->type->kind == RECORD) {
+        if (operator_type(n->type)) {
             int change = is("--") ? -1 : 1;
             next();
             return increment_method(n, change, true);
@@ -6091,8 +6281,7 @@ Node *Parser::expr(int minimum) {
         if (!op || op->precedence < minimum)
             break;
         bool assignment = op->precedence == 1;
-        if (assignment && (!writable(lhs) ||
-            (lhs->type->kind == RECORD && op->kind != ASSIGN)))
+        if (assignment && !operator_type(lhs->type) && !writable(lhs))
             return bad("assignment requires a variable");
         next();
         if (op->kind == CHOOSE) {
@@ -7734,9 +7923,10 @@ bool Parser::top_level() {
     }
     bool read_only = false, exact = exact_placeholder();
     if (exact || placeholder(&read_only)) {
-        if (!identifier() || !qualify()) return fail("expected variable name");
+        if (!identifier() || (!is("operator") && !qualify())) return fail("expected variable name");
         Token var = tok;
         next();
+        if (matches(var, "operator") && !free_operator_name(&var)) return false;
         if (is("(")) {
             if (read_only) return fail("invalid deduced return type");
             return declarator(&void_type, var, nullptr, false, false, internal, external,
@@ -7787,9 +7977,11 @@ bool Parser::top_level() {
         if (!type) return false;
     }
     Type *owner = nullptr;
-    if (identifier() && !qualify()) return false;
+    if (identifier() && !is("operator") && !qualify()) return false;
     Token name = tok;
-    if (!reference && take("(")) {
+    if (take("operator")) {
+        if (!free_operator_name(&name)) return false;
+    } else if (!reference && take("(")) {
         type = callback(type, &name, true);
         if (!type) return false;
     } else if (type->kind == RECORD && take("::")) {
@@ -8030,16 +8222,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         (!type->size || nontrivial(type, 0)))
         return fail("expected complete trivial record result");
     if (conversion && (arity || variadic)) return fail("conversion function cannot take arguments");
-    if (owner && name.length == 3 && name.text[0] == '@') {
-        if (is_static) return fail("expected non-static member operator");
-        if (!matches(name, "@cl")) {
-            if (variadic || saw_default) return fail("unexpected member operator arguments");
-            if (matches(name, "@ix")) {
-                if (arity != 1) return fail("subscript requires one argument");
-            } else if (arity && (arity != 1 || params->type->kind != INT_TYPE))
-                return fail("postfix operator requires an int parameter");
-        }
-    }
+    if (!operator_parameters(name, owner, params, arity, variadic, saw_default, c_linkage, is_static))
+        return false;
     if (owner && !is_static) {
         if ((constructor || destructor) && is_const)
             return fail("invalid const qualifier");

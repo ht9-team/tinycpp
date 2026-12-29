@@ -142,11 +142,21 @@ ref_diagnostics = {
 }
 for row in ref_rows:
     name = row["name"]
-    if name in {"ref-qual1.C", "ref-qual9.C", "ref-qual15.C", "ref-qual17.C", "ref-qual18.C", "ref-qual21.C", "rv-cast.C", "rv-this.C", "rv-this2.C"} and row["status"] != "accepted":
+    if name in {"ref-qual1.C", "ref-qual6.C", "ref-qual9.C", "ref-qual15.C", "ref-qual17.C", "ref-qual18.C", "ref-qual21.C", "rv-cast.C", "rv-this.C", "rv-this2.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost reference coverage for {name}")
     if name in ref_diagnostics and (row["status"] != "all-rejected" or
                                     not all(ref_diagnostics[name] in d for d in row["diagnostics"][2:])):
         raise SystemExit(f"missing ref-qualifier diagnostic for {name}")
+
+# The original main must choose the && member. Define only that candidate
+# so a reference to the competing non-member also fails at link time.
+ref_driver = sources / "cpp0x" / "operator-rvalue.cpp"
+ref_driver.write_text('#include "ref-qual6.C"\nint A::operator+(int n) && {return n - 42;}\n')
+for i, compiler in enumerate(compilers):
+    program = ref_driver.with_name(f"operator-rvalue-{i}")
+    subprocess.run([compiler, "-std=c++17", ref_driver, "-o", program], timeout=10, check=True)
+    subprocess.run([program], timeout=5, check=True)
+print("GCC cpp0x runtime OK ref-qual6.C", flush=True)
 
 # Keep verified C++17 milestones as per-file regressions, independent of the
 # exploratory counts and of changes in acceptance elsewhere in the corpus.

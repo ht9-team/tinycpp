@@ -700,6 +700,14 @@ tests/cpp/subobjects.cpp 和 tests/cpp/check.sh 对照 G++ 与 Clang++ 验证多
 
 construct 处理声明、数组元素和聚合字段。表达式复制初始化先排除 explicit 构造函数，再比较候选。复制列表初始化先选最优候选，再拒绝 explicit 结果。缺省元素从空列表复制初始化时同样检查。finish_call 在确定整型和浮点形参后检查列表窄化。花括号调用分配 ABI 槽后恢复实参的源码顺序，后端据此逐个求值并保存，保持接收者在最前。普通圆括号调用保留原求值策略。
 
-成员 ++、--、() 和 [] 复用成员查找、限定符、访问控制、重载选择和返回引用处理。后置自增自减传入 int 零，显式调用保留所给参数。类内声明与类外定义使用内部运算符名，tcppmangle.cpp 输出 Itanium 的 pp、mm、cl、ix。支持相同底层类型的左值引用 C 风格转换和平凡类成员从同类对象初始化。暂不支持一般非成员运算符与任意引用重解释。
+成员 ++、--、() 和 [] 复用成员查找、限定符、访问控制、重载选择和返回引用处理。后置自增自减传入 int 零，显式调用保留所给参数。类内声明与类外定义使用内部运算符名，tcppmangle.cpp 输出 Itanium 的 pp、mm、cl、ix。支持相同底层类型的左值引用 C 风格转换和平凡类成员从同类对象初始化。暂不支持任意引用重解释。
 
 tests/cxx17/construct.cpp 检查跨寄存器与栈的七个实参、全局和局部对象以及显式重载。overload.cpp 与 overload-main.cpp 在两套工具链间交换对象文件。tests/external/cpp17.py 将 GCC cpp1z/eval-order11.C 纳入原样编译、链接和运行对照。
+
+## 成员与非成员运算符的共同选择
+
+operator_name 将运算符拼写映射到内部名称。operator_parameters 检查元数、成员限制、后置占位参数和类或枚举操作数。相同拼写的一元和二元运算符共用查找入口，tcppmangle.cpp 根据包含隐式对象的总参数数目区分 Itanium 的 ps/pl、ng/mi、de/ml 和 ad/an。
+
+operator_call 同时考虑左操作数的成员、普通非成员和两侧类或枚举直接所属的单层命名空间。先过滤不可行候选，比较成员与非成员时以临时 OperatorView 表示隐式对象的引用和 const 限定，不改写原声明。候选必须优于所有其他可行项，访问检查在选定后执行。选中后复用 finish_call 的参数转换、返回引用和 ABI 槽。运算符写法下，赋值和复合赋值先求右操作数，移位、逗号和逻辑运算先求左操作数，重载逻辑运算两边都求值。显式调用成员函数时先计算接收者。operator-> 逐层求值，递归上限为 64。
+
+tests/cxx17/operators-main.cpp 与 operators.cpp 交换 TinyCPP 和 G++ 的目标文件，operator-lookup.cpp 对照三套编译器验证枚举、命名空间、继承和副作用。GCC cpp0x/ref-qual6.C 的驱动仅定义右值限定的成员候选，误选非成员会链接失败。尚无完整隐藏友元、模板运算符、内置候选排名、一般关联命名空间集合和命名空间类的跨工具链 ABI。

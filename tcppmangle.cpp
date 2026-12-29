@@ -144,6 +144,20 @@ static bool type_capacity(Type *t, size_t *cap, int depth) {
     return true;
 }
 
+static char *write_function_name(char *p, Token *name, int arity) {
+    if (name->length != 3 || name->text[0] != '@') return write_name(p, name);
+    const char *code = name->text + 1;
+    if (arity == 1) {
+        if (!memcmp(code, "pl", 2)) code = "ps";
+        else if (!memcmp(code, "mi", 2)) code = "ng";
+        else if (!memcmp(code, "ml", 2)) code = "de";
+        else if (!memcmp(code, "an", 2)) code = "ad";
+    }
+    *p++ = code[0];
+    *p++ = code[1];
+    return p;
+}
+
 char *linkage_name(Arena *a, Symbol *symbol, bool mangle, bool subobject) {
     Token name = symbol->name;
     size_t cap = name.length + 24;
@@ -177,14 +191,11 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle, bool subobject) {
             *p++ = 'c';
             *p++ = 'v';
             *p++ = symbol->type->kind == BOOL_TYPE ? 'b' : 'i';
-        } else if (name.length == 3 && name.text[0] == '@') {
-            *p++ = name.text[1];
-            *p++ = name.text[2];
         } else if (symbol->constructor || symbol->destructor) {
             *p++ = symbol->constructor ? 'C' : 'D';
             *p++ = subobject ? '2' : '1';
         } else {
-            p = write_name(p, &name);
+            p = write_function_name(p, &name, symbol->arity);
         }
         *p++ = 'E';
         list = (Substitution *)a->alloc(sizeof(Substitution));
@@ -194,13 +205,13 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle, bool subobject) {
     } else if (symbol->namespace_name.length) {
         *p++ = 'N';
         p = write_name(p, &symbol->namespace_name);
-        p = write_name(p, &symbol->spelling);
+        p = write_function_name(p, &symbol->spelling, symbol->arity);
         *p++ = 'E';
         // A namespace prefix occupies the first substitution index.
         list = (Substitution *)a->alloc(sizeof(Substitution));
         if (!list) return nullptr;
     } else {
-        p = write_name(p, &name);
+        p = write_function_name(p, &name, symbol->arity);
     }
     if (symbol->arity >= 0 && !explicit_params && !symbol->variadic)
         *p++ = 'v';
