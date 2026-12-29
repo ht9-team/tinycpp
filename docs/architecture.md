@@ -875,3 +875,9 @@ signature_parameter 记录不占栈槽的原型形参。后续形参类型与 no
 Closure 保存参数列表之后的词法位置、别名和命名空间环境。lambda_method 推导形参、展开参数包后，在子解析器的原型作用域中解析 noexcept 和尾置结果，再按最终结果分配 ABI 参数槽。返回大型对象时的隐藏地址排在闭包对象之前。普通 Lambda 立即检查，泛型 Lambda 按调用签名缓存。尚未实现所有未实例化模板的非依赖诊断。
 
 普通函数可以通过函数类型别名或 decltype(f) 声明。declarator 复制参数类型和引用类别，独立计算 ABI，不继承 f 的默认实参或形参名。函数类型比较和模板缓存区分 const、&、&& 和 noexcept，禁止为限定函数类型生成普通指针。GCC 的 26 份 noexcept-type 文件以 C++17 统一检查，11 和 11a 不检查旧标准告警，16 不检查上游汇编指令。运行与诊断回归见 tests/cxx17/lambda-signatures.cpp 和 tests/cxx17/check.sh。
+
+## 常量回调与符号重定位
+
+FunctionAddress 保存目标函数的符号。无记录表示值未知，有记录且目标为空表示已知空指针。全局与静态变量的记录分配在翻译单元中，自动变量沿用函数的临时内存。static_address 同时供模板实参、相等比较和常量调用使用。间接调用的 ABI 及 noexcept 依赖指针类型，常量求值必须另行确认目标及其 constexpr 函数体。可写指针不能借用初始化函数的常量结果。
+
+全局指针副本直接生成指向目标函数的 ELF 重定位，空指针保持零初始化。tests/cxx17/template-addresses.cpp 和 GCC noexcept-type2、5、13 分别检验模板身份、转换与实际调用。尚未实现一般指针运算及在常量求值帧中传递任意回调。

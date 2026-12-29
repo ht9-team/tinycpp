@@ -26,6 +26,7 @@ struct Node {
     int abi_slot, abi_tail, result_slot;
     Label target;
     int64_t *constant_value;
+    FunctionAddress *constant_function;
     ConstantObject *constant_object;
     bool null_literal, declared_reference, declared_rvalue, xvalue, mutable_member, function_designator, captured_name;
     bool deferred_member; // dependent member in a discarded template arm

@@ -21,6 +21,7 @@ struct Local {
     Symbol *linkage; // block function declaration or local static storage
     int64_t *constant_value;
     ConstantObject *constant_object;
+    FunctionAddress *constant_function;
 };
 
 // Keep immutable scope snapshots until all forward branches are resolved.
@@ -614,7 +615,7 @@ struct Parser {
         Local *l = (Local *)temporary.alloc(sizeof(Local));
         if (!l)
             return fail("out of memory");
-        *l = {name, type, existing ? existing : fn.frame, scope, locals, false, false, false, false, false, false, nullptr, nullptr, nullptr};
+        *l = {name, type, existing ? existing : fn.frame, scope, locals, false, false, false, false, false, false, nullptr, nullptr, nullptr, nullptr};
         locals = l;
         return true;
     }
@@ -2134,6 +2135,10 @@ static void integer_key(int64_t value, char *digits) {
 // Keep symbolic addresses out of the integer evaluator. No host address
 // enters a specialization key or a target instruction.
 static bool static_address(Node *arg, Symbol **address) {
+    if (arg->kind == VAR && arg->constant_function) {
+        *address = arg->constant_function->target;
+        return true;
+    }
     if (arg->kind == NUM && !arg->value && !floating(arg->type) && arg->type->kind != MEMBER_POINTER) {
         *address = nullptr;
         return true;
@@ -7855,6 +7860,7 @@ Node *Parser::unary() {
             if (local && !local->type) return bad("variable used before deduction");
             n->type = local ? local->type : sym->type;
             n->constant_value = local ? local->constant_value : sym->constant_value;
+            n->constant_function = local ? local->constant_function : sym->constant_function;
             n->constant_object = local ? local->constant_object :
                                  sym == initializing_record ? nullptr : sym->constant_object;
             if (local)
@@ -8544,7 +8550,7 @@ Node *Parser::prototype(Type *type, Token name) {
         return nullptr;
     Local *entry = (Local *)temporary.alloc(sizeof(Local));
     if (!entry) return bad("out of memory");
-    *entry = {name, type, 0, scope, locals, false, false, false, false, false, false, lookup(name), nullptr, nullptr};
+    *entry = {name, type, 0, scope, locals, false, false, false, false, false, false, lookup(name), nullptr, nullptr, nullptr};
     locals = entry;
     return node(BLOCK);
 }
@@ -9140,7 +9146,8 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required) {
     Symbol *storage = static_storage(type, false);
     Local *entry = (Local *)temporary.alloc(sizeof(Local));
     if (!storage || !entry) return bad("cannot allocate static local");
-    *entry = {name, type, 0, scope, locals, false, false, false, false, false, false, storage, nullptr, nullptr};
+    storage->is_constexpr = required;
+    *entry = {name, type, 0, scope, locals, false, false, false, false, false, false, storage, nullptr, nullptr, nullptr};
     locals = entry;
     if (initializer_list_type(type)) {
         if (required) {
@@ -9189,6 +9196,7 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required) {
         Node *init = init_value(type, 0, storage, 0, value);
         if (required || (!floating(type) && type->kind != MEMBER_POINTER))
             entry->constant_value = storage->constant_value;
+        entry->constant_function = storage->constant_function;
         return init;
     }
     if (required) return bad("expected constant initializer");
@@ -9291,7 +9299,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
             bool braces = !equal && take("{");
             bool parens = !equal && !braces && take("(");
             if (!equal && !braces && !parens) return bad("expected initializer");
-            Local pending_name = {name, nullptr, 0, scope, locals, false, false, false, false, false, false, nullptr, nullptr, nullptr};
+            Local pending_name = {name, nullptr, 0, scope, locals, false, false, false, false, false, false, nullptr, nullptr, nullptr, nullptr};
             locals = &pending_name;
             Node *value = equal && is("{") && inferred && !exact ? list_literal(nullptr, persistent) : expr();
             locals = pending_name.next;
@@ -9308,7 +9316,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
                 deduced = part;
             }
             if (required) {
-                if (reference || (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER &&
+                if (reference || (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER && !type->signature &&
                     !(persistent && initializer_list_type(type)) &&
                     !(literal_record(type) && !initializer_list_type(type)))) return bad("expected constexpr scalar or record");
                 type = qualified_type(type, true);
@@ -9328,15 +9336,16 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
             *tail = binding(type, name, value, reference, rvalue);
             if (!*tail) return nullptr;
             if (!required && (floating(type) || type->kind == MEMBER_POINTER)) locals->constant_value = nullptr;
+            if (!required) locals->constant_function = nullptr;
             if (required && type->kind == RECORD) {
                 locals->constant_object = constant_record(&temporary, *tail, locals->slot);
                 if (!locals->constant_object) return bad("expected constant record initializer");
-            } else if (required && !locals->constant_value) return bad("expected constant initializer");
+            } else if (required && !locals->constant_value && !locals->constant_function) return bad("expected constant initializer");
             tail = &(*tail)->next;
             continue;
         }
         if (required) {
-            if (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER &&
+            if (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER && !type->signature &&
                 !literal_record(type))
                 return bad("expected constexpr scalar or literal record");
             type = qualified_type(type, true);
@@ -9400,10 +9409,11 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
             return bad("variable requires an initializer");
         }
         if (!required && (floating(type) || type->kind == MEMBER_POINTER)) locals->constant_value = nullptr;
+        if (!required) locals->constant_function = nullptr;
         if (required && type->kind == RECORD) {
             locals->constant_object = constant_record(&temporary, *initial, locals->slot);
             if (!locals->constant_object) return bad("expected constant aggregate initializer");
-        } else if (required && !locals->constant_value) return bad("expected constant initializer");
+        } else if (required && !locals->constant_value && !locals->constant_function) return bad("expected constant initializer");
         if (!schedule(object, 0))
             return nullptr;
     } while (take(","));
@@ -10209,7 +10219,7 @@ bool Parser::top_level() {
         return ok && semi();
     }
     if (required && ((type->kind > VOID_TYPE && type->kind != MEMBER_POINTER &&
-                     !literal_record(type)) || matches(name, "main")))
+                     !type->signature && !literal_record(type)) || matches(name, "main")))
         return fail("expected constexpr integer declaration");
     if (owner || type->kind == FUNCTION_TYPE || (is("(") && !direct_global(type)))
         return declarator(type, name, owner, false, false, internal, external,
@@ -10221,7 +10231,7 @@ bool Parser::top_level() {
     }
     for (;;) {
         if (required) {
-            if (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER && !integer_record(type)) return fail("expected constexpr integer or record");
+            if (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER && !type->signature && !integer_record(type)) return fail("expected constexpr integer, callback or record");
             type = qualified_type(type, true);
             if (!type) return false;
         }
@@ -11317,6 +11327,9 @@ bool ConstantEvaluation::bind_address(Node *n, ConstantCell *cell, Arena *storag
 
 bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target, Arena *storage) {
     Symbol *sym = n->symbol;
+    // An indirect call carries the pointer's signature for ABI and
+    // noexcept, but only the proven target supplies a constexpr body.
+    if (n->right && !static_address(n->right, &sym)) return false;
     if (!sym || !sym->constant_body || depth >= 64) return false;
     if ((sym->constructor || sym->type->kind == RECORD) != (target != nullptr)) return false;
     ConstantFrame callee = {};
@@ -11894,6 +11907,24 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
             if (global) global->constant_value = saved;
             else locals->constant_value = saved;
         }
+    }
+    if (type->kind == POINTER && type->signature) {
+        Symbol *target = nullptr;
+        if (static_address(n, &target)) {
+            if (type->read_only && (global ? global->is_constexpr && global->type == type :
+                locals && locals->slot == slot && locals->type == type)) {
+                Arena *arena = global ? &unit->persistent : &temporary;
+                FunctionAddress *address = (FunctionAddress *)arena->alloc(sizeof(FunctionAddress));
+                if (!address) return bad("out of memory");
+                address->target = target;
+                if (global) global->constant_function = address;
+                else locals->constant_function = address;
+            }
+            if (global && !global->constant_object) {
+                if (target && !data_address(global, offset, target, 0)) return nullptr;
+                return node(BLOCK);
+            }
+        } else if (global && global->is_constexpr) return bad("expected constant function address");
     }
     if (global) {
         if (type->kind == POINTER && (n->kind == ADDR || n->type->kind == ARRAY)) {

@@ -46,6 +46,11 @@ struct FriendAccess {
     FriendAccess *next;
 };
 
+// The wrapper distinguishes a known null callback from a runtime value.
+struct FunctionAddress {
+    Symbol *target;
+};
+
 struct Symbol {
     Token name, namespace_name, spelling;
     const char *link_name;
@@ -64,6 +69,7 @@ struct Symbol {
     size_t offset, size, index;
     Symbol *next;
     int64_t *constant_value;
+    FunctionAddress *constant_function;
     ConstantObject *constant_object;
     Symbol *overload, *base_variant;
     FriendAccess *friends;

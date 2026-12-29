@@ -944,13 +944,22 @@ done
 echo 'Explicit class, member and function instantiations, extern templates and ten ELF imports OK'
 
 cp "$root/tests/cxx17/template-addresses.cpp" .
-"$tcpp" -std=c++17 -I "$root/libcxx/include" template-addresses.cpp -o template-addresses
+if ! "$tcpp" -std=c++17 -I "$root/libcxx/include" template-addresses.cpp -o template-addresses; then
+    "$tcpp" -E -I "$root/libcxx/include" template-addresses.cpp | nl -ba
+    exit 1
+fi
 timeout 5 ./template-addresses
 for compiler in g++ clang++; do
     "$compiler" -std=c++17 -pedantic-errors template-addresses.cpp -o template-addresses
     timeout 5 ./template-addresses
 done
 for code in \
+    'int f(int); constexpr int (*p)(int) noexcept = f;' \
+    'int f(int); constexpr int (*p)(int)=f; static_assert(p(0)==0);' \
+    'constexpr int f(int i){return i;} auto p=f; static_assert(p(0)==0);' \
+    'constexpr int (*p)(int)=nullptr; static_assert(p(1)==1);' \
+    'int f(int); int (*p)(int)=f; constexpr int (*q)(int)=p;' \
+    'int f(int); template<auto> struct X{}; void g(){auto p=f; X<p> x;}' \
     'template<int *P> struct X {}; void f(){ int n; X<&n> x; }' \
     'struct A { int n; }; A a; template<int *P> struct X {}; X<&a.n> x;' \
     'template<const char *P> struct X {}; X<"bad"> x;' \
