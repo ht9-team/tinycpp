@@ -274,6 +274,7 @@ struct Parser {
     Node *scoped_statement(bool for_body = false);
     bool placeholder(bool *read_only);
     Type *deduce(Node *value, bool read_only, bool reference, bool star);
+    Node *reference_address(Type *target, Node *value);
     Node *binding(Type *type, Token name, Node *value, bool reference);
     Node *hidden(Type *type);
     Node *range_element(Node *loop, Node *range, Node *group);
@@ -1071,7 +1072,7 @@ Node *Parser::member(Node *object, Token name) {
     Type *owner = object->type;
     Symbol *method = lookup(name, owner);
     if (method) {
-        if (method->constructor || method->destructor || !accessible(method->owner, method->restricted))
+        if (method->constructor || method->destructor)
             return bad("invalid member call");
         return call(method, object);
     }
@@ -1095,67 +1096,140 @@ Node *Parser::member(Node *object, Token name) {
     return n;
 }
 
+static bool same_unqualified_type(Type *a, Type *b) {
+    if (a->kind != b->kind || a->size != b->size || a->name != b->name) return false;
+    if (a->signature || b->signature) return same_type(a, b);
+    return !a->base || same_type(a->base, b->base);
+}
+
+// Smaller ranks are better. Conversion sequences for different arguments
+// are compared independently; a sum would incorrectly break some ties.
+static int conversion_rank(Parameter *param, Node *arg) {
+    if (!param) return 4;
+    Type *src = arg->type;
+    Type *dst = param->reference ? param->type->base : param->type;
+    if (param->reference && !dst->read_only &&
+        (!lvalue(arg) || src->read_only || !same_unqualified_type(dst, src))) return -1;
+    if (arg->null_literal) return dst->kind == POINTER ? 3 : -1;
+    if (same_unqualified_type(dst, src)) return 0;
+    if (!accepts(dst, arg)) return -1;
+    if (dst->kind == POINTER && pointer_like(src)) {
+        if (same_type(dst->base, src->base)) return 0;
+        if (dst->base->kind != VOID_TYPE) return 1;
+    }
+    if (src->size < 4 && src->kind < VOID_TYPE && dst->kind == INT_TYPE) return 2;
+    return 3;
+}
+
+static bool viable(Symbol *s, Node *object, Node *raw) {
+    Parameter *p = s->params;
+    if (object) {
+        if (!p || (object->type->read_only && !s->is_const && !s->constructor && !s->destructor))
+            return false;
+        p = p->next;
+    }
+    for (Node *arg = raw; arg; arg = arg->next) {
+        if ((!p && !s->variadic) || conversion_rank(p, arg) < 0) return false;
+        if (p) p = p->next;
+    }
+    return !p || p->has_default;
+}
+
+static bool better(Symbol *a, Symbol *b, Node *object, Node *raw) {
+    Parameter *p = a->params, *q = b->params;
+    bool wins = false;
+    if (object) {
+        if (a->is_const != b->is_const) {
+            if (a->is_const) return false;
+            wins = true;
+        }
+        p = p->next;
+        q = q->next;
+    }
+    for (Node *arg = raw; arg; arg = arg->next) {
+        int x = conversion_rank(p, arg), y = conversion_rank(q, arg);
+        if (x == y && p && q && p->reference && q->reference &&
+            same_unqualified_type(p->type->base, q->type->base)) {
+            x = p->type->base->read_only;
+            y = q->type->base->read_only;
+        }
+        if (x > y) return false;
+        if (x < y) wins = true;
+        if (p) p = p->next;
+        if (q) q = q->next;
+    }
+    return wins;
+}
+
 Node *Parser::call(Symbol *sym, Node *object, bool implicit) {
     bool index = !implicit && matches(sym->name, "__index") && take("[");
     bool braces = !implicit && sym->constructor && take("{");
     const char *end = index ? "]" : braces ? "}" : ")";
     if (!implicit && !braces && !index && !expect("(", "expected '(' after function name"))
         return nullptr;
+    Node *raw = nullptr;
+    Node **tail = &raw;
+    Parameter *hint = object && sym->params ? sym->params->next : sym->params;
+    if (!implicit && !take(end)) {
+        do {
+            if (sym->overload && is("{")) return bad("overloaded braced argument is unsupported");
+            Node *arg = hint && hint->type->kind == RECORD && is("{") ?
+                        temporary_record(hint->type) : expr();
+            if (!arg) return nullptr;
+            *tail = arg;
+            tail = &arg->next;
+            if (hint) hint = hint->next;
+        } while (take(","));
+        if (!expect(end, "unterminated argument list")) return nullptr;
+    }
+    if (sym->overload) {
+        Symbol *best = nullptr;
+        for (Symbol *s = sym; s; s = s->overload)
+            if (viable(s, object, raw) && (!best || better(s, best, object, raw))) best = s;
+        if (!best) return bad("no viable overload");
+        for (Symbol *s = sym; s; s = s->overload)
+            if (s != best && viable(s, object, raw) && !better(best, s, object, raw))
+                return bad("ambiguous overload");
+        sym = best;
+    }
     Node *args = nullptr;
     int count = 0;
     Parameter *param = sym->params;
     if (object) {
-        if (!param || !lvalue(object))
+        if (!param || !lvalue(object) || !accessible(sym->owner, sym->restricted))
             return bad("invalid member object");
         if (object->type->read_only && !sym->is_const && !sym->constructor && !sym->destructor)
             return bad("non-const method on const object");
         args = node(ADDR, object);
-        if (!args)
-            return nullptr;
+        if (!args) return nullptr;
         args->type = param->type;
         args->abi_slot = param->abi_slot;
         param = param->next;
         ++count;
     }
-    if (!implicit && !take(end)) {
-        do {
-            Node *arg = param && param->type->kind == RECORD && is("{") ?
-                        temporary_record(param->type) : expr();
-            if (!arg)
-                return nullptr;
-            if (!param && sym->variadic) {
-                if (count >= 1024 || arg->type->kind == RECORD || arg->type->kind == VOID_TYPE)
-                    return bad("invalid variadic argument");
-                arg->abi_slot = count;
-                arg->next = args;
-                args = arg;
-                ++count;
-                continue;
-            }
+    while (raw) {
+        Node *arg = raw;
+        raw = raw->next;
+        arg->next = nullptr;
+        if (!param && sym->variadic) {
+            if (count >= 1024 || arg->type->kind == RECORD || arg->type->kind == VOID_TYPE)
+                return bad("invalid variadic argument");
+            arg->abi_slot = count;
+        } else {
             if (param && param->reference) {
-                if (!lvalue(arg)) return bad("reference requires an lvalue");
-                Node *address = node(ADDR, arg);
-                if (!address || !(address->type = pointer(arg->type))) return nullptr;
-                arg = address;
+                arg = reference_address(param->type, arg);
+                if (!arg) return nullptr;
             }
             if (!param || !accepts(param->type, arg))
                 return bad("argument type or count mismatch");
-            if (param->type == &bool_type && arg->type != &bool_type) {
-                arg = node(NOT, node(NOT, arg));
-                if (!arg)
-                    return nullptr;
-            }
             arg = convert(param->type, arg);
-            if (!arg)
-                return nullptr;
+            if (!arg) return nullptr;
             arg->abi_slot = param->abi_slot;
             param = param->next;
-            arg->next = args; // evaluate arguments right to left
-            args = arg;
-            ++count;
-        } while (take(","));
-        if (!expect(end, "unterminated argument list"))
-            return nullptr;
+        }
+        arg->next = args;
+        args = arg;
+        ++count;
     }
     while (param && param->has_default) {
         Node *arg = node(NUM);
@@ -1409,6 +1483,8 @@ Node *Parser::unary() {
             n->value = is("true");
             if (!is("nullptr"))
                 n->type = &bool_type;
+            else
+                n->null_literal = true;
             next();
         }
     } else if (identifier()) {
@@ -1444,6 +1520,7 @@ Node *Parser::unary() {
             if (is("(")) {
                 n = call(sym, nullptr);
             } else {
+                if (sym->overload) return bad("ambiguous overloaded function address");
                 Node *target = node(VAR);
                 if (!target)
                     return nullptr;
@@ -1769,30 +1846,34 @@ Type *Parser::deduce(Node *value, bool read_only, bool reference, bool star) {
     return qualified_type(type, read_only || (reference && type->read_only));
 }
 
+Node *Parser::reference_address(Type *target, Node *value) {
+    Type *type = target->base;
+    Type *source = pointer(value->type);
+    if (!source) return nullptr;
+    Node *address = nullptr;
+    if (lvalue(value) && compatible(target, source)) {
+        address = node(ADDR, value);
+    } else if (type->read_only && type->kind < VOID_TYPE && value->type->kind < VOID_TYPE) {
+        if (fn.frame > 16777216 - type->size) return bad("excessive stack frame");
+        fn.frame = align_to(fn.frame + type->size, type->align);
+        Node *init = init_value(type, fn.frame, nullptr, 0, value);
+        if (!init) return nullptr;
+        address = node(TEMPORARY, init);
+        if (address) address->value = fn.frame;
+    } else {
+        return bad("reference requires a compatible lvalue");
+    }
+    if (address) address->type = target;
+    return address;
+}
+
 Node *Parser::binding(Type *type, Token name, Node *value, bool reference) {
     if (!type || !value) return nullptr;
     if (reference) {
-        Type *target = pointer(type);
-        if (!target) return nullptr;
-        Type *source = pointer(value->type);
-        if (!source) return nullptr;
-        Node *address = nullptr;
-        if (lvalue(value) && compatible(target, source)) {
-            address = node(ADDR, value);
-        } else if (type->read_only && type->kind < VOID_TYPE && value->type->kind < VOID_TYPE) {
-            if (fn.frame > 16777216 - type->size) return bad("excessive stack frame");
-            fn.frame = align_to(fn.frame + type->size, type->align);
-            Node *init = init_value(type, fn.frame, nullptr, 0, value);
-            if (!init) return nullptr;
-            address = node(TEMPORARY, init);
-            if (address) address->value = fn.frame;
-        } else {
-            return bad("reference requires a compatible lvalue");
-        }
-        if (!address) return nullptr;
-        address->type = target;
-        type = target;
-        value = address;
+        type = pointer(type);
+        if (!type) return nullptr;
+        value = reference_address(type, value);
+        if (!value) return nullptr;
     }
     if (!add_local(name, type)) return nullptr;
     locals->reference = reference;
@@ -1993,8 +2074,6 @@ Node *Parser::declaration(Node *loop) {
             return bad("unsupported nested constructor");
         Symbol *ctor = special(type, true);
         if (ctor) {
-            if (!accessible(type, ctor->restricted))
-                return nullptr;
             if (take("=") && !is("{"))
                 return bad("unsupported constructor initializer");
             *tail = node(EXPR, call(ctor, object, !is("(") && !is("{")));
@@ -2621,7 +2700,24 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         if (type != &int_type || (arity != 0 && !argv))
             return fail("expected int main() or int main(int, char **)");
     }
-    Symbol *sym = lookup(name, owner);
+    Symbol *head = lookup(name, owner);
+    Symbol *sym = head;
+    if (head && arity >= 0 && head->arity >= 0) {
+        for (; sym; sym = sym->overload) {
+            if (sym->arity != arity || sym->variadic != variadic || sym->is_const != is_const)
+                continue;
+            Parameter *old = sym->params, *cur = params;
+            while (cur && cur->reference == old->reference &&
+                   same_unqualified_type(cur->type, old->type)) {
+                cur = cur->next;
+                old = old->next;
+            }
+            if (!cur) break;
+        }
+        if (!sym && (local_decl || head->block_only || c_linkage ||
+                     (!owner && (matches(name, "main") || strlen(head->link_name) == name.length))))
+            return fail("cannot overload this declaration");
+    }
     if (owner && !in_class && !sym)
         return fail("undeclared member function");
     if (sym) {
@@ -2629,10 +2725,10 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             return fail("conflicting declaration");
         Parameter *old = sym->params;
         for (Parameter *param = params; param; param = param->next) {
-            if (param->reference != old->reference || !same_type(param->type, old->type))
-                return fail("conflicting parameter type");
-            if (param->name.text && !local_decl)
+            if (param->name.text && !local_decl) {
                 old->name = param->name;
+                old->type = param->type;
+            }
             if (param->has_default) {
                 old->has_default = true;
                 old->default_value = param->default_value;
@@ -2646,6 +2742,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         if (!sym)
             return fail("out of memory");
         sym->name = name;
+        sym->overload = head;
         sym->arity = arity;
         sym->variadic = variadic;
         sym->owner = owner;

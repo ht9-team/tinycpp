@@ -44,7 +44,7 @@ for input in 'int main(){break;}' 'int main(){continue;}' \
     'int main(){1=2;}' 'int main(){int x;int x;}' 'int main(){return missing;}' \
     'int main(){if(1){int x=3;}return x;}' 'int f(int); int main(){return f();}' \
     'int main(){for(int i=0;i<3;++i){} return i;}' 'int x;int x;' \
-    'int main(){return (2 + );}' 'int f(int x){return x;} int f(){return 1;}'; do
+    'int main(){return (2 + );}' 'int f(int x){return x;} long f(int x){return 1;}'; do
     echo "$input" >invalid.cpp
     if "$tcpp" -c invalid.cpp -o invalid.o 2>log; then exit 1; fi
     grep -qF '[ERROR]' log

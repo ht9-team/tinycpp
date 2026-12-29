@@ -37,6 +37,7 @@ struct Symbol {
     size_t offset, size, index;
     Symbol *next;
     int64_t *constant_value;
+    Symbol *overload;
 };
 
 struct Relocation {

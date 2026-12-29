@@ -20,6 +20,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [C++17 语法示例](tests/cxx17/deduction.cpp) 演示整数 const 与 constexpr、局部 auto、左值引用、标量 static_cast、if constexpr 和带初始化语句的 if/switch。当前仅支持整数常量求值，不能在常量表达式中调用用户函数。预处理支持反斜线续行。[范围循环与结构化绑定](tests/cxx17/range.cpp) 支持遍历内建定长数组，按值或按左值引用拆分数组和聚合对象。暂不支持迭代器范围及 tuple 协议。
 
+[重载示例](tests/cxx17/overload-main.cpp) 覆盖普通函数、构造函数、const 成员、整数提升、指针与引用。尚不支持用户定义转换、重载集合取地址或重载调用中的无类型花括号实参。
+
 示例见 [控制流](tests/abi/flow.cpp) 和 [多文件调用](tests/abi/caller.cpp)。[结构体与指针](tests/abi/record-main.cpp) 展示自引用类型、数组参数和字段访问。支持仅含整数和指针的平凡结构体按值传参，暂不支持聚合返回。可以传入多个源文件或先用 `-c` 分别生成目标文件。
 
 ## 使用 Linux CLI

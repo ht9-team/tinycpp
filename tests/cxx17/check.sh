@@ -157,3 +157,38 @@ cmp original.dep custom.dep
 cmp app.o original
 cmp safe wide.h
 echo 'Dependency escaping and input protection OK'
+
+cp "$root"/tests/cxx17/overload* .
+for file in overload overload-main; do
+    "$tcpp" -c "$file.cpp" -o "$file.o"
+    g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "host-$file.o"
+done
+for lib in overload.o host-overload.o; do
+    for app in overload-main.o host-overload-main.o; do
+        g++ "$app" "$lib" -o over
+        ./over
+    done
+done
+"$tcpp" overload-main.o overload.o -o over
+./over
+clang++ -std=c++17 -pedantic-errors overload-main.cpp overload.cpp -o over
+./over
+for code in 'int f(int); long f(int);' \
+    'int f(int); int f(int, int=0); int g(){return f(1);}' \
+    'int f(long); int f(long long); int g(){return f(1);}' \
+    'int f(int,long); int f(long,int); int g(){return f(1,1);}' \
+    'int f(int&); int f(int*); int g(){return f(1);}' \
+    'int f(int*); int f(char*); int g(){return f(nullptr);}' \
+    'int f(int); int f(int&); int g(int x){return f(x);}' \
+    'extern "C" int f(int); extern "C" int f(long);' \
+    'int f(int x){return x;} int f(const int y){return y;}' \
+    'class A {public: int f(long); private: int f(int);}; int g(A &a){return a.f(1);}'; do
+    echo "$code" >bad.cpp
+    for compiler in "$tcpp" g++ clang++; do
+        if "$compiler" -std=c++17 -fsyntax-only bad.cpp >out 2>log; then
+            echo "unexpected acceptance by $compiler of $code" >&2
+            exit 1
+        fi
+    done
+done
+echo 'Overload resolution, references, constructors, member cv and mixed ABI OK'
