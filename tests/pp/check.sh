@@ -75,3 +75,36 @@ EOF_JOIN
 "$tcpp" -run joined.cpp
 printf 'int ma\\\r\nin() {return 0;}\r\n' >crlf.cpp
 "$tcpp" -run crlf.cpp
+
+"$tcpp" -E -I"$root/include" "$root/macros.cpp" -o macros.ii
+"$tcpp" -c macros.ii -o expanded.o
+"$tcpp" -c -I"$root/include" "$root/macros.cpp" -o macros.o
+cmp expanded.o macros.o
+"$tcpp" macros.o -o macros
+timeout 5 ./macros >actual
+for compiler in g++ clang++; do
+    "$compiler" -pedantic-errors -std=c++17 -I"$root/include" "$root/macros.cpp" -o reference
+    timeout 5 ./reference >expected
+    diff -u expected actual
+done
+for example in '#define F(x) ## x' '#define F(x) x ##' '#define F(x) # z' \
+               '#define F(..., x) x' '#define F(. . .) x' \
+               '#define F(x,y) x ## y\nF(foo,+)' '#define F(x,...) x\nF(1)' \
+               '#define F(x) x\nF(1,2)' '#define F(x) x\nF(1'; do
+    printf '%b\n' "$example" >bad.cpp
+    for compiler in "$tcpp" g++ clang++; do
+        status=0
+        set -- -std=c++17 -E bad.cpp
+        if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
+        timeout 5 "$compiler" "$@" >out 2>err || status=$?
+        if test "$status" -ne 1; then
+            echo "unexpected exit $status by $compiler for $example" >&2
+            exit 1
+        fi
+        if test "$compiler" = "$tcpp"; then grep -Fq '[ERROR]' err; fi
+    done
+done
+echo '#define F(x) __VA_ARGS__' >bad.cpp
+if "$tcpp" -E bad.cpp 2>err; then exit 1; fi
+grep -Fq 'variadic placeholder' err
+echo 'Macro prescan, stringification, paste, variadic arguments and includes OK'

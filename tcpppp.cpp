@@ -4,12 +4,13 @@
 struct Item {
     Token token;
     Item *next;
+    bool spaced;
 };
 
 struct Macro {
     Token name;
     Item *params, *body;
-    bool function, active;
+    bool function, active, variadic;
     Macro *next;
 };
 
@@ -49,6 +50,13 @@ static bool append(ObjectImage *out, const char *p, size_t n) {
         memcpy(out->data + pos, p, n);
     return true;
 }
+
+// Arguments remain borrowed token ranges, never splice a macro's definition.
+struct Argument {
+    Token name;
+    Item *first, *end;
+    Argument *next;
+};
 
 struct Preprocessor {
     TCPPState *state;
@@ -109,7 +117,10 @@ struct Preprocessor {
 
     bool macro_stack(Item *arg);
     bool define(Item *i, bool command_line);
-    bool expand(Item *i, ObjectImage *out, int depth, bool condition);
+    bool expand(Item *i, ObjectImage *out, int depth, bool condition, Item ***tokens = nullptr);
+    Item *stringify(Argument *arg);
+    bool paste(Item *left, Item *right);
+    bool substitute(Macro *m, Argument *args, int depth, Item **replacement);
     bool include(Item *i, ObjectImage *out, int depth);
     bool file(IncludeFile input, ObjectImage *out, int depth, bool command_line = false);
 };
@@ -166,7 +177,14 @@ bool Preprocessor::define(Item *i, bool command_line) {
         Item **tail = &m->params;
         if (!match(i, ")")) {
             for (;;) {
-                if (!word(i))
+                if (match(i, "...")) {
+                    *tail = copy({TK_WORD, i->token.at, "__VA_ARGS__", 11});
+                    if (!*tail) return false;
+                    m->variadic = true;
+                    i = i->next;
+                    break;
+                }
+                if (!word(i) || match(i, "__VA_ARGS__"))
                     return error("expected macro parameter");
                 for (Item *param = m->params; param; param = param->next)
                     if (equal(i->token, param->token))
@@ -185,9 +203,18 @@ bool Preprocessor::define(Item *i, bool command_line) {
             return error("expected ')' after macro parameters");
         i = i->next;
     }
-    for (Item *b = i; b; b = b->next)
-        if (match(b, "#"))
-            return error("macro stringification and pasting are unsupported");
+    for (Item *b = i; b; b = b->next) {
+        if (match(b, "##") && (b == i || !b->next || match(b->next, "##")))
+            return error("misplaced token paste");
+        if (m->function && match(b, "#")) {
+            Item *param = m->params;
+            while (param && b->next && !equal(param->token, b->next->token))
+                param = param->next;
+            if (!param || !b->next) return error("expected macro parameter after '#'");
+        }
+        if (match(b, "__VA_ARGS__") && !m->variadic)
+            return error("variadic placeholder outside variadic macro");
+    }
     m->body = i;
     remove(m->name);
     m->next = macros;
@@ -195,14 +222,108 @@ bool Preprocessor::define(Item *i, bool command_line) {
     return !state->error.message;
 }
 
-// Arguments remain borrowed token ranges, never splice a macro's definition.
-struct Argument {
-    Token name;
-    Item *first, *end;
-    Argument *next;
-};
+Item *Preprocessor::stringify(Argument *arg) {
+    size_t capacity = 2;
+    for (Item *t = arg->first; t != arg->end; t = t->next) {
+        if (capacity > 67108863 || t->token.length > (67108863 - capacity) / 2) {
+            error("stringified macro argument too large");
+            return nullptr;
+        }
+        capacity += 2 * t->token.length + 1;
+    }
+    char *text = (char *)arena.alloc(capacity);
+    if (!text) {
+        error("out of memory");
+        return nullptr;
+    }
+    size_t length = 0;
+    text[length++] = '"';
+    for (Item *t = arg->first; t != arg->end; t = t->next) {
+        Token tok = t->token;
+        if (t != arg->first && t->spaced) text[length++] = ' ';
+        for (size_t j = 0; j < tok.length; ++j) {
+            char c = tok.text[j];
+            if (tok.kind == TK_QUOTED && (c == '"' || c == 92)) text[length++] = 92;
+            text[length++] = c;
+        }
+    }
+    text[length++] = '"';
+    return copy({TK_QUOTED, at, text, length});
+}
 
-bool Preprocessor::expand(Item *i, ObjectImage *out, int depth, bool condition) {
+bool Preprocessor::paste(Item *left, Item *right) {
+    size_t len = left->token.length + right->token.length;
+    if (len > 67108864) return error("pasted token too large");
+    char *text = (char *)arena.alloc(len);
+    if (!text) return error("out of memory");
+    memcpy(text, left->token.text, left->token.length);
+    memcpy(text + left->token.length, right->token.text, right->token.length);
+    Lexer joined = {{text, len}, 0, at};
+    Token tok;
+    Diagnostic diag = {};
+    if (!next_token(&joined, &tok, &diag) || tok.kind == TK_END || tok.length != len)
+        return error("paste does not form a single token");
+    left->token = tok;
+    return true;
+}
+
+bool Preprocessor::substitute(Macro *m, Argument *args, int depth, Item **replacement) {
+    Item **tail = replacement;
+    Item *last = nullptr;
+    bool join = false;
+    for (Item *b = m->body; b; b = b->next) {
+        if (match(b, "##")) {
+            join = true;
+            continue;
+        }
+        bool quote = m->function && match(b, "#");
+        if (quote) b = b->next;
+        Argument *arg = args;
+        while (arg && !equal(arg->name, b->token)) arg = arg->next;
+        Item *part = nullptr;
+        if (quote) {
+            if (!arg || !(part = stringify(arg))) return false;
+        } else if (arg) {
+            Item *raw = nullptr;
+            Item **end = &raw;
+            for (Item *t = arg->first; t != arg->end; t = t->next) {
+                *end = copy(t->token);
+                if (!*end) return false;
+                (*end)->spaced = t->spaced;
+                end = &(*end)->next;
+            }
+            if (join || match(b->next, "##")) part = raw;
+            else {
+                Item **output = &part;
+                if (!expand(raw, nullptr, depth + 1, false, &output)) return false;
+            }
+        } else {
+            part = copy(b->token);
+            if (!part) return false;
+        }
+        if (part) part->spaced = b->spaced;
+        // Empty paste operands act as placemarkers; never merge a token
+        // preceding the empty operand with the following argument.
+        if (join && last && part) {
+            if (!paste(last, part)) return false;
+            part = part->next;
+        } else if (!part && !join) {
+            last = nullptr;
+        }
+        if (part) {
+            *tail = part;
+            while (part) {
+                last = part;
+                tail = &part->next;
+                part = part->next;
+            }
+        }
+        join = false;
+    }
+    return true;
+}
+
+bool Preprocessor::expand(Item *i, ObjectImage *out, int depth, bool condition, Item ***tokens) {
     if (depth > 64)
         return error("macro expansion too deep");
     while (i) {
@@ -227,8 +348,13 @@ bool Preprocessor::expand(Item *i, ObjectImage *out, int depth, bool condition) 
         Macro *m = word(i) ? find(i->token) : nullptr;
         if (!m || m->active || (m->function && !match(i->next, "("))) {
             bool zero = condition && word(i) && !match(i, "true") && !match(i, "false");
-            if (!append(out, zero ? "0" : i->token.text, zero ? 1 : i->token.length) ||
-                !append(out, " ", 1))
+            if (tokens) {
+                **tokens = copy(i->token);
+                if (!**tokens) return false;
+                (**tokens)->spaced = i->spaced;
+                *tokens = &(**tokens)->next;
+            } else if (!append(out, zero ? "0" : i->token.text, zero ? 1 : i->token.length) ||
+                       !append(out, " ", 1))
                 return error("preprocessed output too large");
             i = i->next;
             continue;
@@ -236,16 +362,18 @@ bool Preprocessor::expand(Item *i, ObjectImage *out, int depth, bool condition) 
         if (!budget)
             return error("macro expansion limit exceeded");
         --budget;
+        bool spaced = i->spaced;
         i = i->next;
-        Item *replacement = m->body;
+        Item *replacement = nullptr;
+        Argument *args = nullptr;
         if (m->function) {
             i = i->next;
-            Argument *args = nullptr;
             for (Item *param = m->params; param; param = param->next) {
                 Item *start = i;
                 int level = 0;
+                bool pack = m->variadic && !param->next;
                 while (i) {
-                    if (!level && (match(i, ",") || match(i, ")")))
+                    if (!level && ((!pack && match(i, ",")) || match(i, ")")))
                         break;
                     if (match(i, "("))
                         ++level;
@@ -266,23 +394,30 @@ bool Preprocessor::expand(Item *i, ObjectImage *out, int depth, bool condition) 
             if (!match(i, ")"))
                 return error("macro argument count mismatch");
             i = i->next;
-            replacement = nullptr;
-            Item **tail = &replacement;
-            for (Item *b = m->body; b; b = b->next) {
-                Argument *a = args;
-                while (a && !equal(a->name, b->token))
-                    a = a->next;
-                Item *end = a ? a->end : b->next;
-                for (Item *t = a ? a->first : b; t != end; t = t->next) {
-                    *tail = copy(t->token);
-                    if (!*tail)
-                        return false;
-                    tail = &(*tail)->next;
-                }
+        }
+        if (!substitute(m, args, depth, &replacement)) return false;
+        if (replacement) {
+            replacement->spaced = spaced;
+            // A replacement ending in a function macro can consume the
+            // parenthesized arguments immediately following the invocation.
+            Item *end = replacement;
+            while (end->next) end = end->next;
+            Macro *callee = word(end) ? find(end->token) : nullptr;
+            if (callee && callee != m && !callee->active && callee->function && match(i, "(")) {
+                int nesting = 0;
+                do {
+                    if (match(i, "(")) ++nesting;
+                    if (match(i, ")")) --nesting;
+                    end->next = copy(i->token);
+                    if (!end->next) return false;
+                    end = end->next;
+                    end->spaced = i->spaced;
+                    i = i->next;
+                } while (i && nesting);
             }
         }
         m->active = true;
-        bool ok = expand(replacement, out, depth + 1, condition);
+        bool ok = expand(replacement, out, depth + 1, condition, tokens);
         m->active = false;
         if (!ok)
             return false;
@@ -293,16 +428,27 @@ bool Preprocessor::expand(Item *i, ObjectImage *out, int depth, bool condition) 
 bool Preprocessor::include(Item *i, ObjectImage *out, int depth) {
     if (!state->pp.include)
         return error("no header resolver for this compilation");
+    if (word(i)) {
+        Item *expanded = nullptr;
+        Item **tail = &expanded;
+        if (!expand(i, nullptr, 0, false, &tail)) return false;
+        i = expanded;
+    }
     bool system = match(i, "<");
     const char *begin;
     size_t length;
     if (system) {
-        begin = i->token.text + 1;
-        while (i && !match(i, ">"))
-            i = i->next;
+        char *joined = (char *)arena.alloc(4097);
+        if (!joined) return error("out of memory");
+        begin = joined;
+        length = 0;
+        for (i = i->next; i && !match(i, ">"); i = i->next) {
+            if (i->token.length > 4096 - length) return error("header name too long");
+            memcpy(joined + length, i->token.text, i->token.length);
+            length += i->token.length;
+        }
         if (!i || i->next)
             return error("invalid angle header");
-        length = (size_t)(i->token.text - begin);
     } else if (i && !i->next && i->token.kind == TK_QUOTED && i->token.text[0] == '"') {
         begin = i->token.text + 1;
         length = i->token.length - 2;
@@ -367,10 +513,24 @@ bool Preprocessor::file(IncludeFile input, ObjectImage *out, int depth, bool com
         at = tok.at;
         Item *line = nullptr;
         Item **tail = &line;
-        while (tok.kind != TK_END && tok.at.line == at.line) {
+        size_t logical = at.line;
+        int invocation = 0;
+        Macro *previous = nullptr;
+        const char *prior_end = nullptr;
+        while (tok.kind != TK_END && (tok.at.line == logical || invocation ||
+               (previous && tok.length == 1 && tok.text[0] == '('))) {
+            logical = tok.at.line;
             *tail = copy(tok);
             if (!*tail)
                 return false;
+            (*tail)->spaced = prior_end && prior_end != tok.text;
+            prior_end = tok.text + tok.length;
+            if (!command_line && active && !match(line, "#")) {
+                if (match(*tail, "(") && (invocation || previous))
+                    ++invocation;
+                if (invocation && match(*tail, ")")) --invocation;
+                previous = word(*tail) ? find(tok) : nullptr;
+            }
             tail = &(*tail)->next;
             if (!next_token(&lexer, &tok, &diag)) {
                 at = diag.at;

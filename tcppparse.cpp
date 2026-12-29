@@ -3275,8 +3275,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         if (!take(")")) {
             {
                 do {
-                    if (take(".")) {
-                        if (!arity || !take(".") || !take(".") || owner)
+                    if (take("...")) {
+                        if (!arity || owner)
                             return fail("invalid variadic signature");
                         variadic = true;
                         break;
