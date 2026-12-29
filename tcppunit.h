@@ -40,6 +40,7 @@ struct Symbol {
     Type *owner;
     bool restricted, is_const, is_static, constructor, destructor, returns_reference;
     bool conversion, direct_only, returns_rvalue;
+    char ref_qualifier; // Itanium R (&), O (&&), or zero
     size_t offset, size, index;
     Symbol *next;
     int64_t *constant_value;

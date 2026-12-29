@@ -386,4 +386,12 @@ GCC decomp52.C 要求同一声明区域的结构化绑定名与局部类名互�
 
 引用类型在符号、形参、别名和局部变量中记录左值或右值类别，表达式另存是否为将亡值。具名 T&& 表达式是左值，decltype 的未加括号名字仍返回声明类型。static_cast<T&&> 对已有对象保留原地址，标量纯右值物化到独立槽。转发引用推导将左值实参绑定为左值引用类型，声明时折叠引用。重载区分引用和常量限定，Itanium 参数使用 O 编码并独立记录替换项。
 
-tests/cxx17/rvalue-main.cpp 和 rvalue-lib.cpp 验证九种编译器组合、内置链接、移动构造、类型特征和泛型 Lambda 转发。精简 utility 只实现接受具名左值的 move 与 forward，当前不提供完整的临时对象析构、隐式特殊成员生成、引用限定方法和所有转换序列。
+tests/cxx17/rvalue-main.cpp 和 rvalue-lib.cpp 验证九种编译器组合、内置链接、移动构造、类型特征和泛型 Lambda 转发。精简 utility 只实现接受具名左值的 move 与 forward，当前不提供完整的临时对象析构、隐式特殊成员生成和所有转换序列。
+
+### 成员函数引用限定
+
+解析器在成员函数的 const 和 noexcept 之间读取引用限定，存入 Symbol::ref_qualifier。名称修饰在嵌套名的可选 K 之后写入 R 或 O，不改变隐式对象指针的调用约定。同一形参列表不能混用有限定和无限定的成员。类外定义按限定与声明匹配。
+
+单一候选与重载集合共用 accepts_object。非 const 的 & 要求左值，const & 可绑定临时量，&& 要求右值。同为可行候选时，右值优先绑定 &&。函数体中的 this 是指针纯右值，*this 始终是左值。例如 Cell{41}.named() 在 && 成员体内调用 read()，选择 & 版本。尚未支持指向成员的指针及 volatile 限定。
+
+tests/external/cpp17.py 在相同 GCC 提交的 cpp0x 目录另取 ref-qual1 至 21、ref-qual-mangle1、ref-qual-multi-neg、rv-cast、rv-this 和 rv-this2。沿用四编译器调查逻辑，结果独立写入 references.json。指定负例还需两代 TinyCPP 均报告对应的首条诊断。实际符号通过 tests/cxx17/rvalue-* 的九种混合链接和内置链接验证。

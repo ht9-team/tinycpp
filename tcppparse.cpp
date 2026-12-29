@@ -1925,10 +1925,18 @@ static int conversion_rank(Parameter *param, Node *arg) {
     return 3;
 }
 
+static bool accepts_object(Symbol *s, Node *object) {
+    if (object->type->read_only && !s->is_const && !s->constructor && !s->destructor)
+        return false;
+    if (s->ref_qualifier == 'O') return !lvalue(object);
+    // A const & implicit object parameter can bind a temporary.
+    return s->ref_qualifier != 'R' || s->is_const || lvalue(object);
+}
+
 static bool viable(Symbol *s, Node *object, Node *raw) {
     Parameter *p = s->params;
     if (object) {
-        if (!p || (object->type->read_only && !s->is_const && !s->constructor && !s->destructor))
+        if (!p || !accepts_object(s, object))
             return false;
         p = p->next;
     }
@@ -1943,7 +1951,10 @@ static bool better(Symbol *a, Symbol *b, Node *object, Node *raw) {
     Parameter *p = a->params, *q = b->params;
     bool wins = false;
     if (object) {
-        if (a->is_const != b->is_const) {
+        if (a->ref_qualifier && b->ref_qualifier && a->ref_qualifier != b->ref_qualifier) {
+            if (a->ref_qualifier != 'O') return false;
+            wins = true;
+        } else if (a->is_const != b->is_const) {
             if (a->is_const) return false;
             wins = true;
         }
@@ -2014,8 +2025,8 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw) {
         if (!param || object->type->kind != RECORD ||
             !accessible(sym->owner, sym->restricted))
             return bad("invalid member object");
-        if (object->type->read_only && !sym->is_const && !sym->constructor && !sym->destructor)
-            return bad("non-const method on const object");
+        if (!accepts_object(sym, object))
+            return bad("member function cannot bind to this object");
         args = node(ADDR, object);
         if (!args) return nullptr;
         args->type = param->type;
@@ -2805,10 +2816,11 @@ Node *Parser::unary() {
             n->declared_rvalue = local && local->rvalue;
             n->declared_reference = local && local->reference &&
                                     (!local->structured || local->structured_reference);
-            if (local && owner && matches(name, "this") && fn.symbol->is_const) {
+            if (local && owner && matches(name, "this")) {
+                // The hidden ABI slot is a variable, but 'this' is a pointer prvalue.
                 Node *self = receiver();
-                if (!self || !(n->type = pointer(self->type)))
-                    return nullptr;
+                n = node(CONVERT, n);
+                if (!n || !self || !(n->type = pointer(self->type))) return nullptr;
             }
         }
         if (!n)
@@ -4334,6 +4346,14 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     if (local_decl && (!is(";") || saw_default))
         return fail("expected block-scope function prototype without defaults");
     bool is_const = owner && !is_static && take("const");
+    char ref_qualifier = 0;
+    if (arity >= 0 && (is("&") || is("&&"))) {
+        if (!owner || is_static || constructor || destructor)
+            return fail("invalid ref-qualifier on function");
+        ref_qualifier = is("&") ? 'R' : 'O';
+        next();
+        if (is("&") || is("&&")) return fail("multiple ref-qualifiers");
+    }
     bool nonthrowing = destructor;
     if (arity >= 0 && (is("noexcept") || is("->"))) {
         Local *saved = locals;
@@ -4396,7 +4416,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     Symbol *sym = head;
     if (head && arity >= 0 && head->arity >= 0) {
         for (; sym; sym = sym->overload) {
-            if (sym->arity != arity || sym->variadic != variadic || sym->is_const != is_const)
+            if (sym->arity != arity || sym->variadic != variadic)
                 continue;
             Parameter *old = sym->params, *cur = params;
             while (cur && cur->reference == old->reference && cur->rvalue == old->rvalue &&
@@ -4404,7 +4424,10 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                 cur = cur->next;
                 old = old->next;
             }
-            if (!cur) break;
+            if (cur) continue;
+            if ((!sym->ref_qualifier) != (!ref_qualifier))
+                return fail("cannot mix qualified and unqualified member overloads");
+            if (sym->is_const == is_const && sym->ref_qualifier == ref_qualifier) break;
         }
         if (!sym && (local_decl || head->block_only || c_linkage ||
                      (!owner && (matches(name, "main") || strlen(head->link_name) == name.length))))
@@ -4452,6 +4475,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->owner = owner;
         sym->is_static = is_static;
         sym->is_const = is_const;
+        sym->ref_qualifier = ref_qualifier;
         sym->conversion = conversion;
         sym->direct_only = direct_only;
         sym->constructor = constructor;

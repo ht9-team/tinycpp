@@ -649,6 +649,16 @@ done
 "$tcpp" rvalue-main.o rvalue-lib.o -o rvalues
 timeout 5 ./rvalues
 for code in 'void f(){int i=0; int &&r=i;}' \
+    'struct A{void f() &;}; void g(){A{}.f();}' \
+    'struct A{void f() &&;}; void g(A &&a){a.f();}' \
+    'struct A{void f() const &&;}; void g(const A &a){a.f();}' \
+    'struct A{void f() &; void f() const;};' \
+    'struct A{void f() const; void f() &&;};' \
+    'struct A{void f() &;}; void A::f() && {}' \
+    'struct A{void f() &; void f() &;};' \
+    'struct A{void f() const && &;};' \
+    'struct A{A() &;};' 'struct A{~A() &&;};' \
+    'struct A{static void f() &&;};' 'void f() &;' \
     'void f(){int i=0; const int &&r=i;}' \
     'void f(int &&); void g(int &&n){f(n);}' \
     'void f(){int i=0; int &r=static_cast<int &&>(i);}' \
@@ -658,4 +668,4 @@ for code in 'void f(){int i=0; int &&r=i;}' \
     echo "$code" >bad.cpp
     reject_source "$code"
 done
-echo 'Rvalue references, forwarding, named references, move constructors and mixed ABI OK'
+echo 'Rvalue references, qualified members, forwarding, move constructors and mixed ABI OK'

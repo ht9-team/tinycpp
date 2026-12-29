@@ -134,6 +134,8 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle) {
         *p++ = 'N';
         if (symbol->is_const)
             *p++ = 'K';
+        if (symbol->ref_qualifier)
+            *p++ = symbol->ref_qualifier;
         p = write_name(p, symbol->owner->name);
         if (symbol->conversion) {
             *p++ = 'c';

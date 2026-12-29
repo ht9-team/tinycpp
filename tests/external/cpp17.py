@@ -9,7 +9,7 @@ import time
 import urllib.request
 
 revision = "04696df09633baf97cdbbdd6e9929b9d472161d3"
-base = f"https://raw.githubusercontent.com/gcc-mirror/gcc/{revision}/gcc/testsuite/g++.dg/cpp1z/"
+base = f"https://raw.githubusercontent.com/gcc-mirror/gcc/{revision}/gcc/testsuite/g++.dg/"
 cases = ["auto1", "bool-increment1", "cplusplus", "cplusplus_1z", "static_assert-nomsg",
          "range-for1", "fallthrough1", "fallthrough2"]
 for group, first, last in [("decomp", 1, 59), ("constexpr-if", 1, 38),
@@ -19,18 +19,17 @@ if len(set(cases)) != 125 or len(cases) != 125:
     raise RuntimeError("unexpected GCC cpp1z manifest")
 
 root = Path.cwd()
-checkout = root / "build/gcc-cases/cpp1z"
-checkout.mkdir(parents=True, exist_ok=True)
+sources = root / "build/gcc-cases"
 compilers = ["g++", "clang++", root / "build/plain/tcpp", root / "build/standalone/tcpp2"]
 
 
-def inspect(name):
+def inspect(checkout, name):
     src = checkout / (name + ".C")
     accepted, details = [], []
     try:
         for i in range(4):
             try:
-                with urllib.request.urlopen(base + src.name, timeout=15) as response:
+                with urllib.request.urlopen(base + checkout.name + "/" + src.name, timeout=15) as response:
                     data = response.read()
                 if not data.strip() or b"<html" in data[:100].lower():
                     raise ValueError("unexpected response")
@@ -66,30 +65,53 @@ def inspect(name):
     return dict(name=src.name, status=status, accepted=accepted, diagnostics=details)
 
 
-with ThreadPoolExecutor(max_workers=5) as pool:
-    rows = list(pool.map(inspect, cases))
-counts = Counter(row["status"] for row in rows)
-result = dict(revision=revision, compilers=["g++", "clang++", "plain", "standalone"], results=rows)
-out = root / "build/comparison"
-out.mkdir(exist_ok=True)
-(out / "cpp17.json").write_text(json.dumps(result, indent=2) + "\n")
-print("GCC cpp1z", len(rows), dict(counts))
-for status in sorted(counts):
-    print(status, " ".join(r["name"] for r in rows if r["status"] == status))
-for row in rows:
-    if row["status"] in ("error", "self-host-disagreement", "unsupported"):
-        print(row["name"], row["diagnostics"][-1])
-with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-    print("\n### GCC cpp1z syntax survey\n", file=summary)
-    print("Acceptance only. Shared rejections do not establish diagnostic correctness.\n", file=summary)
-    print("| Classification | Files |\n|---|---:|", file=summary)
-    for key, value in sorted(counts.items()):
-        print(f"| {key} | {value} |", file=summary)
-    print(f"| Total | {len(rows)} |", file=summary)
-if counts["unexpected-accept"]:
-    raise SystemExit("Both references reject a source accepted by TinyCPP, see cpp17.json")
-if counts["error"] or counts["self-host-disagreement"]:
-    raise SystemExit("Incomplete or inconsistent C++17 survey, see cpp17.json")
+def survey(suite, cases, report):
+    checkout = sources / suite
+    checkout.mkdir(parents=True, exist_ok=True)
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        rows = list(pool.map(lambda name: inspect(checkout, name), cases))
+    counts = Counter(row["status"] for row in rows)
+    result = dict(revision=revision, compilers=["g++", "clang++", "plain", "standalone"], results=rows)
+    out = root / "build/comparison"
+    out.mkdir(exist_ok=True)
+    (out / report).write_text(json.dumps(result, indent=2) + "\n")
+    print("GCC", suite, len(rows), dict(counts))
+    for status in sorted(counts):
+        print(status, " ".join(r["name"] for r in rows if r["status"] == status))
+    for row in rows:
+        if row["status"] in ("error", "self-host-disagreement", "unsupported"):
+            print(row["name"], row["diagnostics"][-1])
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+        print(f"\n### GCC {suite} syntax survey\n", file=summary)
+        print("Acceptance only. Shared rejections do not establish diagnostic correctness.\n", file=summary)
+        print("| Classification | Files |\n|---|---:|", file=summary)
+        for key, value in sorted(counts.items()):
+            print(f"| {key} | {value} |", file=summary)
+        print(f"| Total | {len(rows)} |", file=summary)
+    if counts["unexpected-accept"]:
+        raise SystemExit(f"Both references reject a source accepted by TinyCPP, see {report}")
+    if counts["error"] or counts["self-host-disagreement"]:
+        raise SystemExit(f"Incomplete or inconsistent C++17 survey, see {report}")
+    return rows
+
+
+ref_cases = [f"ref-qual{i}" for i in range(1, 22)] + [
+    "ref-qual-mangle1", "ref-qual-multi-neg", "rv-cast", "rv-this", "rv-this2"]
+ref_rows = survey("cpp0x", ref_cases, "references.json")
+rows = survey("cpp1z", cases, "cpp17.json")
+
+ref_diagnostics = {
+    "ref-qual4.C": "invalid ref-qualifier on function",
+    "ref-qual5.C": "cannot mix qualified and unqualified member overloads",
+    "ref-qual-multi-neg.C": "multiple ref-qualifiers",
+}
+for row in ref_rows:
+    name = row["name"]
+    if name in {"ref-qual15.C", "rv-cast.C", "rv-this.C", "rv-this2.C"} and row["status"] != "accepted":
+        raise SystemExit(f"lost reference coverage for {name}")
+    if name in ref_diagnostics and (row["status"] != "all-rejected" or
+                                    not all(ref_diagnostics[name] in d for d in row["diagnostics"][2:])):
+        raise SystemExit(f"missing ref-qualifier diagnostic for {name}")
 
 # Keep verified C++17 milestones as per-file regressions, independent of the
 # exploratory counts and of changes in acceptance elsewhere in the corpus.
@@ -118,6 +140,7 @@ for row in rows:
 
 # Execute unchanged dg-do run fixtures. A normal zero exit is required
 # from every compiler, including the self-hosted standalone compiler.
+checkout = sources / "cpp1z"
 for name in runtime_cases:
     print("GCC cpp1z runtime checking", name, flush=True)
     for i, compiler in enumerate(compilers):
