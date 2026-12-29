@@ -170,6 +170,7 @@ struct Generic {
     bool variable, dependent_value, alias_template;
     Type *value_type;
     Generic *equal_types, *nonempty;
+    Generic *pointer_case, *const_pointer_case, *const_case, *lvalue_case, *rvalue_case;
     Lexer after_pattern;
     size_t name_end;
     Pattern *parameters;
@@ -769,11 +770,23 @@ bool Parser::generic_definition() {
     Generic *prior = generic(tok);
     next();
     if (take("<")) {
+        bool read_only = take("const");
         if (!prior || prior->alias_template || g->value_parameter || g->second.length || g->first_pack || !same(tok, param))
             return fail("unsupported class template specialization");
         next();
-        if (!expect(",", "expected another specialization argument")) return false;
-        if (g->pack.length) {
+        if (read_only || !take(",")) {
+            if (prior->value_parameter || prior->second.length ||
+                (prior->pack.length && !prior->first_pack) || g->pack.length)
+                return fail("expected unary type template");
+            Generic **slot = nullptr;
+            if (read_only || take("const")) slot = &prior->const_case;
+            else if (take("*")) slot = take("const") ? &prior->const_pointer_case : &prior->pointer_case;
+            else if (take("&&")) slot = &prior->rvalue_case;
+            else if (take("&")) slot = &prior->lvalue_case;
+            if (!slot || !is(">")) return fail("unsupported unary partial specialization");
+            if (*slot) return fail("duplicate partial specialization");
+            *slot = g;
+        } else if (g->pack.length) {
             // X<Head, Tail...> matches every nonempty type list.
             if (!prior->first_pack || prior->value_parameter || prior->nonempty ||
                 g->extent || !same(tok, g->pack)) return fail("invalid pack specialization");
@@ -800,6 +813,11 @@ bool Parser::generic_definition() {
                 return fail("conflicting class template declaration");
             g->equal_types = prior->equal_types;
             g->nonempty = prior->nonempty;
+            g->pointer_case = prior->pointer_case;
+            g->const_pointer_case = prior->const_pointer_case;
+            g->const_case = prior->const_case;
+            g->lvalue_case = prior->lvalue_case;
+            g->rvalue_case = prior->rvalue_case;
         }
         g->next = generics;
         generics = g;
@@ -1486,6 +1504,19 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         *list = {unique, arg, ref, rv, g->value_parameter || g->extent, items, unit->class_arguments};
         unit->class_arguments = list;
     }
+    // Keep the full argument in the key, but bind T to the type left
+    // after matching a single pointer, reference or top-level const.
+    Generic *unary_case = nullptr;
+    Type *subject = g->first_pack && count == 1 ? items->type : arg;
+    if (subject) {
+        bool by_ref = g->first_pack ? items->reference : ref;
+        bool rvalue = g->first_pack ? items->rvalue : rv;
+        if (by_ref) unary_case = rvalue ? g->rvalue_case : g->lvalue_case;
+        else if (subject->read_only && subject->kind == POINTER && g->const_pointer_case)
+            unary_case = g->const_pointer_case;
+        else if (subject->read_only) unary_case = g->const_case;
+        else if (subject->kind == POINTER) unary_case = g->pointer_case;
+    }
     if (definition) {
         if (known || !is("{")) {
             fail("duplicate, late or incomplete explicit specialization");
@@ -1496,7 +1527,14 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         second = nullptr;
         value_type = nullptr;
     } else if (known) return known;
-    else if (g->first_pack && count == 2 && g->equal_types &&
+    else if (unary_case) {
+        arg = subject;
+        if (unary_case == g->pointer_case || unary_case == g->const_pointer_case) arg = subject->base;
+        if (unary_case == g->const_case) arg = qualified_type(subject, false);
+        if (!arg) return nullptr;
+        ref = rv = false;
+        g = unary_case;
+    } else if (g->first_pack && count == 2 && g->equal_types &&
              items->reference == items->next->reference && items->rvalue == items->next->rvalue &&
              same_type(items->type, items->next->type)) {
         g = g->equal_types;
@@ -1646,6 +1684,7 @@ Type *Parser::stars(Type *base) {
             return nullptr;
         }
         base = pointer(base);
+        if (take("const")) base = qualified_type(base, true);
     }
     return base;
 }

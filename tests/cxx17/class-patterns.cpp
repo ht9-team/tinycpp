@@ -1,5 +1,20 @@
 template<class, class> struct Equal;
 template<class T> struct Equal<T, T> { static constexpr int width = sizeof(T); };
+template<class> struct Form;
+template<class T> struct Form<T *> { static constexpr int id = 1; };
+template<class T> struct Form<const T> { static constexpr int id = 2; };
+template<class T> struct Form<T *const> { static constexpr int id = 3; };
+template<class T> struct Form<T &> { static constexpr int id = 4; };
+template<class T> struct Form<T &&> { static constexpr int id = 5; };
+template<class T> struct Form { static constexpr int id = 0; };
+template<> struct Form<int *> { static constexpr int id = 6; };
+static_assert(Form<int>::id == 0 && Form<char *>::id == 1);
+static_assert(Form<const int>::id == 2 && Form<const int *const>::id == 3);
+static_assert(Form<const int &>::id == 4 && Form<int *&&>::id == 5);
+static_assert(Form<int *>::id == 6 && Form<const int *>::id == 1);
+template<class... T> struct List { static constexpr int id = 0; };
+template<class T> struct List<T *> { static constexpr int id = 1; };
+static_assert(List<int *>::id == 1 && List<int *, char>::id == 0);
 template<class> struct Later;
 template<class T> struct Later { T item; };
 template<int N> struct Number {

@@ -154,6 +154,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-29　[整型与 auto 尾包及浮点常量约束](https://github.com/ht9-team/tinycpp/actions/runs/52538139699) 通过。增加一元指针、引用、const 偏特化和 type_traits 判断、移除操作。
 - 2026-12-29　[头文件探测与替代记号](https://github.com/ht9-team/tinycpp/actions/runs/52537222353) 通过。扩展类型参数后的整型与 auto 实参及尾包，加入 GCC variadic-sizeof4a.C 验收，区分浮点 const 与 constexpr 的常量可用性。
 - 2026-12-29　[独立运行时与整数复合赋值](https://github.com/ht9-team/tinycpp/actions/runs/52535992573) 通过。新增 __has_include、替代运算符、双字符记号与 64 位预处理条件测试，验证依赖文件和嵌入接口隔离。
 - 2026-12-29　修复独立运行时暴露的跨类型整数复合赋值错误，增加常量与运行时的带符号除法和单次求址测试。

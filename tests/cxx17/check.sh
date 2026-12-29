@@ -761,6 +761,10 @@ for code in 'template<class...> struct A{}; template<class T,class... U> void f(
     'template<int> struct X; template<> struct X<42>{}; template<> struct X<6*7>{};' \
     'template<> struct Unknown<int>{};' \
     'template<class> struct X; template<> struct X<int>{static_assert(false);};' \
+    'template<class> struct X{}; template<class T> struct X<T *>{}; template<class U> struct X<U *>{};' \
+    'template<class> struct X{}; template<class T> struct X<T>{};' \
+    'template<class> struct X{}; template<class T> struct X<T const>{}; template<class U> struct X<const U>{};' \
+    'void f(){int a=1, b=2; int *const p=&a; p=&b;}' \
     'template<class... T> struct X; template<class T> struct X{};' \
     'template<class... T> struct X; template<int... N> struct X{};' \
     'template<class T, int... N> struct X{}; X<> x;' \
