@@ -55,3 +55,9 @@ echo 'Switch dispatch, fallthrough, nested break and continue OK'
 echo 'struct A { int (*f)(int); }; int g(long x) {return 0;} int main(){A a; a.f=g;}' > bad.cpp
 if "$tcpp" -c bad.cpp -o bad.o 2>log; then exit 1; fi
 grep -qF '[ERROR]' log
+"$tcpp" -run "$root/tests/cpp/post-loop.cpp"
+for body in 'do {}' 'int a[];' 'int a[] = {};' 'int a[] = {1,2;'; do
+    echo "int main(){ $body return 0; }" >bad.cpp
+    if "$tcpp" -c bad.cpp -o bad.o 2>log; then exit 1; fi
+    grep -qF '[ERROR]' log
+done

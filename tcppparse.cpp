@@ -32,7 +32,7 @@ static bool constant(Node *n, int32_t *result);
 static bool decode(Token token, ObjectImage *bytes);
 
 struct Operator {
-    const char *text;
+    char text[3];
     Kind kind;
     int precedence;
 };
@@ -46,6 +46,17 @@ static const Operator operators[] = {
     {"<", LT, 9}, {"<=", LE, 9}, {">", GT, 9}, {">=", GE, 9},
     {"<<", SHL, 10}, {">>", SHR, 10}, {"+", ADD, 11}, {"-", SUB, 11},
     {"*", MUL, 12}, {"/", DIVIDE, 12}, {"%", MOD, 12}
+};
+
+struct Keyword {
+    char text[12];
+};
+
+static const Keyword reserved[] = {
+    {"int"}, {"return"}, {"if"}, {"else"}, {"while"}, {"for"}, {"break"}, {"continue"},
+    {"extern"}, {"void"}, {"true"}, {"false"}, {"class"}, {"struct"}, {"switch"}, {"do"},
+    {"goto"}, {"case"}, {"default"}, {"char"}, {"long"}, {"short"}, {"unsigned"}, {"const"},
+    {"bool"}, {"static"}, {"double"}, {"float"}, {"enum"}, {"sizeof"}, {"nullptr"}
 };
 
 struct PendingBody {
@@ -102,14 +113,8 @@ struct Parser {
     bool identifier() const {
         if (tok.kind != TK_WORD)
             return false;
-        static const char *const reserved[] = {
-            "int", "return", "if", "else", "while", "for", "break", "continue",
-            "extern", "void", "true", "false", "class", "struct", "switch", "do",
-            "goto", "case", "default", "char", "long", "short", "unsigned", "const",
-            "bool", "static", "double", "float", "enum", "sizeof", "nullptr"
-        };
         for (size_t i = 0; i < sizeof(reserved) / sizeof(*reserved); ++i)
-            if (is(reserved[i]))
+            if (is(reserved[i].text))
                 return false;
         return true;
     }
@@ -265,16 +270,42 @@ Type *Parser::array(Type *base) {
     if (!base || !take("["))
         return base;
     int32_t count;
-    if (base->kind == CHAR_TYPE && take("]")) {
+    if (take("]")) {
         Lexer saved = lexer;
         Token mark = tok;
-        ObjectImage bytes = {};
-        if (!take("=") || tok.kind != TK_QUOTED || tok.text[0] != '"' ||
-            !decode(tok, &bytes) || bytes.size > 16777216) {
-            fail("unsized character array requires a string literal");
+        take("=");
+        if (base->kind == CHAR_TYPE && tok.kind == TK_QUOTED && tok.text[0] == '"') {
+            ObjectImage bytes = {};
+            if (!decode(tok, &bytes) || bytes.size > 16777216) {
+                fail("invalid character array initializer");
+                return nullptr;
+            }
+            count = (int)bytes.size;
+        } else if (take("{")) {
+            count = 0;
+            int nesting = 0;
+            bool start = true;
+            while (nesting || !is("}")) {
+                if (tok.kind == TK_END || state->error.message || nesting < 0) {
+                    fail("unterminated array initializer");
+                    return nullptr;
+                }
+                if (!nesting && is(",")) {
+                    start = true;
+                } else if (start) {
+                    ++count;
+                    start = false;
+                }
+                if (is("{") || is("(") || is("["))
+                    ++nesting;
+                if (is("}") || is(")") || is("]"))
+                    --nesting;
+                next();
+            }
+        } else {
+            fail("unsized array requires an initializer");
             return nullptr;
         }
-        count = (int)bytes.size;
         lexer = saved;
         tok = mark;
     } else if (!number(&count) || !expect("]", "expected ']'"))
@@ -1256,6 +1287,25 @@ Node *Parser::statement() {
         n = node(IF, cond, yes);
         if (n && take("else"))
             n->third = scoped_statement();
+    } else if (take("do")) {
+        n = node(LOOP);
+        if (!n)
+            return nullptr;
+        n->value = 1;
+        Node *outer = loop_base, *saved_break = break_base;
+        loop_base = cleanups;
+        break_base = cleanups;
+        ++loops;
+        n->fourth = scoped_statement();
+        --loops;
+        break_base = saved_break;
+        loop_base = outer;
+        if (!n->fourth || !expect("while", "expected while after do") ||
+            !expect("(", "expected '('"))
+            return nullptr;
+        n->right = expr();
+        if (!n->right || !close() || !semi())
+            return nullptr;
     } else if (take("switch")) {
         n = selection();
     } else if (is("for") || is("while")) {
@@ -1789,7 +1839,7 @@ static bool constant(Node *n, int32_t *result) {
         return false;
     switch (n->kind) {
     case CONVERT: *result = a; return true;
-    case NEG: *result = (int32_t)(0u - (uint32_t)a); return true;
+    case NEG: *result = (int32_t)((uint32_t)0 - (uint32_t)a); return true;
     case INV: *result = ~a; return true;
     case NOT: *result = !a; return true;
     case CHOOSE: return constant(a ? n->right : n->third, result);

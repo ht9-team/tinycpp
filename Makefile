@@ -55,7 +55,7 @@ check: tcpp build/plain/tcpp build/passes/tcpp build/repeat build/embed
 	./build/repeat
 
 # Replace complete production modules, with no host fallbacks for their symbols.
-PROBE_SOURCES := tcpptype.cpp tcpplex.cpp tcppmem.cpp tcppmangle.cpp tcppelf.cpp x86_64-gen.cpp tcpppp.cpp libtcpp.cpp
+PROBE_SOURCES := tcpptype.cpp tcpplex.cpp tcppmem.cpp tcppmangle.cpp tcppelf.cpp x86_64-gen.cpp tcpppp.cpp libtcpp.cpp tcppparse.cpp
 PROBE_OBJECTS := $(PROBE_SOURCES:%.cpp=build/probe/%.o)
 HOST_REMAINDER := $(filter-out $(PROBE_SOURCES:%.cpp=build/plain/%.o),$(PLAIN))
 

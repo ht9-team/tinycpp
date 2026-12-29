@@ -471,13 +471,18 @@ void Generator::statement(Node *n) {
         loop = &inner;
         statement(n->left);
         size_t start = text->size;
-        if (n->right) {
+        if (n->right && !n->value) {
             expr(n->right);
             test(n->right->type);
             jump(&inner.stop, 0x84);
         }
         statement(n->fourth);
         bind(&inner.step);
+        if (n->value) {
+            expr(n->right);
+            test(n->right->type);
+            jump(&inner.stop, 0x84);
+        }
         if (n->third)
             expr(n->third);
         emit(0xe9);
