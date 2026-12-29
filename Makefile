@@ -4,7 +4,7 @@ WITH_PASSES ?= 0
 COMMON := -std=c++17 -Wall -Wextra -Wpedantic -fno-exceptions -fno-rtti -I.
 CORE := libtcpp.cpp tcppmem.cpp tcpptype.cpp tcppmangle.cpp tcpplex.cpp tcpppp.cpp tcppparse.cpp x86_64-gen.cpp tcppelf.cpp
 PLAIN := $(CORE:%.cpp=build/plain/%.o)
-PASSES := $(CORE:%.cpp=build/passes/%.o) build/passes/passes/stats.o
+PASSES := $(CORE:%.cpp=build/passes/%.o) build/passes/passes/stats.o build/passes/passes/layout.o
 LINUX := build/plain/tcpp.o build/passes/tcpp.o build/plain/tcpplink.o build/passes/tcpplink.o
 
 ifeq ($(WITH_PASSES),1)
@@ -49,6 +49,7 @@ build/embed: tests/embed.c libtcpp.h build/plain/libtcpp.a
 check: tcpp build/plain/tcpp build/passes/tcpp build/repeat build/embed
 	CC="$(CC)" sh tests/smoke/check.sh
 	sh tests/abi/check.sh
+	sh tests/passes/check.sh
 	sh tests/cpp/check.sh
 	sh tests/libcxx/check.sh
 	sh tests/pp/check.sh

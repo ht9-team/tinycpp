@@ -18,3 +18,9 @@ for example in lifetime array main; do
 done
 grep -Fx TinyCPP native
 echo 'Dynamic array lifetime, vector<string>, copy, move and allocation failure OK'
+for type in 'std::pair<int, std::string>' 'std::array<std::string, 2>'; do
+    printf '#include <string>\n#include <utility>\n#include <array>\nint main(){ %s x; }\n' "$type" >bad.cpp
+    if "$bin" -I "$root/include" -I "$root/libcxx/include" -c bad.cpp -o bad.o 2>err; then exit 1; fi
+    grep -Fq 'unsupported nested constructor' err
+    test ! -e bad.o
+done

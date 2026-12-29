@@ -32,6 +32,7 @@ struct TCPPState {
     Diagnostic error;
 #ifdef TCPP_WITH_PASSES
     const Pass *pass;
+    size_t seed;
     PassStats stats;
 #endif
 };

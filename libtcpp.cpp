@@ -23,6 +23,13 @@ bool tcpp_compile(TCPPState *state, Source source, ObjectImage *out) {
 #endif
         return false;
     }
+#ifdef TCPP_WITH_PASSES
+    if (state->pass && state->pass->finish_x86_64 &&
+        !state->pass->finish_x86_64(&state->stats, &unit, state->seed)) {
+        state->error = {{1, 1}, "invalid function layout"};
+        return false;
+    }
+#endif
     if (!write_elf64(out, &unit)) {
         state->error = {{1, 1}, "cannot allocate object image"};
         return false;

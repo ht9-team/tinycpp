@@ -1,4 +1,5 @@
 """Exercise the actual Activity, JNI compiler and persisted palette on an emulator."""
+from pathlib import Path
 import re
 import subprocess
 import time
@@ -20,10 +21,11 @@ def lookup(prefix, click=False):
         time.sleep(1)
     raise AssertionError("Missing control " + prefix + " in " + ET.tostring(root, encoding="unicode")[:4000])
 
+version = re.search(r'^#define TCPP_VERSION "([^"]+)"', Path("version.h").read_text(), re.M).group(1)
 app = "org.ht9.tinycpp"
 def start():
     adb("shell", "am", "start", "-W", "-n", app + "/.Main")
-    lookup("TinyCPP   0.")
+    assert lookup("TinyCPP   ").get("text") == "TinyCPP   " + version
 start()
 lookup("Compile", True)
 assert "bytes" in lookup("ELF64").get("text")

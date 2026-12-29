@@ -47,8 +47,8 @@ jobs:
       - name: Verify static linkage and package
         run: |
           set -eu
-          for variant in plain passes; do
-            file=build/$variant/tcpp
+          for file in build/{plain,passes,stage3}/tcpp build/standalone/tcpp2; do
+            stat -c "%n %s bytes" "$file"
             readelf -lW "$file" > headers
             readelf -dW "$file" >> headers
             if grep -Eq 'INTERP|NEEDED' headers; then exit 1; fi
@@ -58,9 +58,10 @@ jobs:
               upx -t "$file"
             fi
             "$file" --version
+            "$file" -run tests/abi/flow.cpp
           done
           sh tests/smoke/check.sh
-          sha256sum build/{plain,passes}/tcpp
+          sh tests/passes/check.sh
           for variant in plain passes; do
             mkdir -p "dist/$variant"
             cp "build/$variant/"{tcpp,libtcpp.a} "dist/$variant/"
@@ -69,7 +70,21 @@ jobs:
           cp -R include dist/
           cp build/stage3/tcpp dist/tcpp-stage3
           cp build/standalone/tcpp2 dist/tcpp-standalone
-          cp -R libc libcxx dist/
+          cp -R libc libcxx examples dist/
+          mkdir -p dist/tests/{abi,libcxx}
+          cp tests/abi/{storage,library}.cpp dist/tests/abi/
+          cp tests/libcxx/main.cpp dist/tests/libcxx/
+          cp tests/embed.c dist/tests/
+          cp README.md dist/
+          cd dist
+          ./plain/tcpp examples/totals/totals.cpp -run examples/totals/main.cpp >totals.log
+          grep -Fx 'Total: 42' totals.log
+          ./tcpp-standalone -I include -DTCPP_FREESTANDING libc/linux.cpp -run tests/abi/storage.cpp
+          ./tcpp-standalone -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/main.cpp >vector.log
+          grep -Fx TinyCPP vector.log
+          rm totals.log vector.log
+          sha256sum {plain,passes}/tcpp tcpp-stage3 tcpp-standalone > SHA256SUMS
+          sha256sum -c SHA256SUMS
         env:
           CC: cc
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -160,7 +175,7 @@ jobs:
           g++ -std=c++17 -Wall -Os -s -static -municode -mwindows -I. \
             apps/win32/main.cpp libtcpp.cpp tcppmem.cpp tcpptype.cpp tcppmangle.cpp tcpplex.cpp \
             tcpppp.cpp tcppparse.cpp x86_64-gen.cpp tcppelf.cpp -o TinyCPP.exe \
-            -lwinhttp -lcomdlg32 -lshell32 -lgdi32 -luser32
+            -lwinhttp -ladvapi32 -lcomdlg32 -lshell32 -lgdi32 -luser32
           objdump -p TinyCPP.exe | grep 'DLL Name' | tee imports.txt
           if grep -Ei 'libstdc|libgcc|winpthread' imports.txt; then exit 1; fi
       - name: Compress if required and exercise native controls and compiler

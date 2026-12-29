@@ -286,6 +286,7 @@ struct Parser {
     Node *leave_scope(Node *body, Node *stop);
     bool schedule(Node *object, int level);
     bool nontrivial(Type *type, int level);
+    bool nested_constructor(Type *type, int level);
     Node *member_initializers();
 };
 
@@ -1499,6 +1500,23 @@ bool Parser::nontrivial(Type *type, int level) {
     return false;
 }
 
+// Fields and fixed arrays currently support destructor scheduling only.
+// Never arrange destruction of a subobject whose constructor we skipped.
+bool Parser::nested_constructor(Type *type, int level) {
+    if (level > 64)
+        return true;
+    if (type->kind == ARRAY)
+        return nested_constructor(type->base, level + 1);
+    if (type->kind != RECORD)
+        return false;
+    if (level && special(type, true))
+        return true;
+    for (Field *f = type->fields; f; f = f->next)
+        if (nested_constructor(f->type, level + 1))
+            return true;
+    return false;
+}
+
 bool Parser::schedule(Node *object, int level) {
     if (level > 64)
         return fail("object nesting limit exceeded");
@@ -1563,6 +1581,8 @@ Node *Parser::declaration(Type *base) {
             return nullptr;
         object->type = type;
         object->value = locals->slot;
+        if (nested_constructor(type, 0))
+            return bad("unsupported nested constructor");
         Symbol *ctor = special(type, true);
         if (ctor) {
             if (!accessible(type, ctor->restricted))

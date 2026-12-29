@@ -172,4 +172,5 @@ c++ "$root/tests/abi/elf-layout.cpp" -o host-layout
 ./host-layout
 "$tcpp" -I "$root/include" -c "$root/tests/abi/varargs.cpp" -o varargs.o
 c++ varargs.o -o varargs
-test "$(./varargs)" = "numbers 1 2 3 4 5 6 7"
+./varargs >formatted
+test "$(cat formatted)" = "numbers 1 2 3 4 5 6 7"

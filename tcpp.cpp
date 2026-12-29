@@ -20,7 +20,8 @@ struct Options {
     const char *output;
     bool debug;
     bool color;
-    bool stats;
+    bool stats, layout, has_seed;
+    size_t seed;
     const char *directories[64];
     size_t directory_count;
     const char *defines[64];
@@ -45,10 +46,13 @@ static void help() {
          "  --config FILE        read validated JSON diagnostics (default: no file)\n"
          "  -color               color on supported terminals (default: off)\n"
          "  -fpass=stats         function and code sizes (default: off, requires WITH_PASSES=1)\n"
+         "  -fpass=layout        test function placement (off, WITH_PASSES=1, requires -fseed)\n"
+         "  -fseed=N             layout index, decimal 0..2147483647 (no default)\n"
          "Examples:\n"
          "  tcpp main.cpp -o hello\n"
          "  tcpp -run main.cpp first second\n"
          "  tcpp -c main.cpp\n"
+         "  tcpp -c library.cpp -fpass=layout -fseed=1 -o layout.o\n"
          "  tcpp -E main.cpp -I include -DDEBUG=1 -o main.ii\n"
          "  tcpp -c main.cpp -I include -DDEBUG=1 -o main.o -d -color -fpass=stats");
 }
@@ -290,8 +294,19 @@ int main(int argc, char **argv) {
             compile = true;
         } else if (!strcmp(arg, "-o") && i + 1 < argc) {
             opt.output = argv[++i];
-        } else if (!strcmp(arg, "-fpass=stats")) {
+        } else if (!strcmp(arg, "-fpass=stats") && !opt.stats) {
             opt.stats = true;
+        } else if (!strcmp(arg, "-fpass=layout") && !opt.layout) {
+            opt.layout = true;
+        } else if (!strncmp(arg, "-fseed=", 7) && arg[7] && !opt.has_seed) {
+            opt.has_seed = true;
+            for (const char *p = arg + 7; *p; ++p) {
+                if (*p < '0' || *p > '9' || opt.seed > (2147483647 - (*p - '0')) / (size_t)10) {
+                    log_line(&opt, "ERROR", "invalid decimal layout index");
+                    return 2;
+                }
+                opt.seed = opt.seed * 10 + (*p - '0');
+            }
         } else if (*arg != '-' && opt.count < 64) {
             opt.inputs[opt.count++] = arg;
         } else {
@@ -299,22 +314,27 @@ int main(int argc, char **argv) {
             return 2;
         }
     }
+    if (opt.layout != opt.has_seed || (opt.layout && opt.stats)) {
+        log_line(&opt, "ERROR", "use -fpass=layout with one -fseed=N and no other pass");
+        return 2;
+    }
     if (configured && !settings.color) opt.color = false;
     opt.link = !compile && !pp_only;
     if (!opt.output && !pp_only)
         opt.output = opt.link ? "a.out" : "a.o";
     if (!opt.count || (compile && pp_only) || (opt.output && !*opt.output) ||
-        (pp_only && opt.stats) || (!opt.link && (opt.count != 1 || explicit_link || opt.no_runtime))) {
+        (pp_only && (opt.stats || opt.layout)) || (!opt.link && (opt.count != 1 || explicit_link || opt.no_runtime))) {
         log_line(&opt, "ERROR", "expected FILE... or one -c / -E input (see -h)");
         return 2;
     }
     TCPPState state = {};
     state.pp = {nullptr, opt.defines, opt.define_count, &opt, read_header};
-    if (opt.stats) {
+    if (opt.stats || opt.layout) {
 #ifdef TCPP_WITH_PASSES
-        state.pass = &stats_pass;
+        state.pass = opt.layout ? &layout_pass : &stats_pass;
+        state.seed = opt.seed;
 #else
-        log_line(&opt, "ERROR", "stats requires WITH_PASSES=1");
+        log_line(&opt, "ERROR", "pass requires WITH_PASSES=1");
         return 2;
 #endif
     }
@@ -347,6 +367,9 @@ int main(int argc, char **argv) {
             return 1;
         }
 #ifdef TCPP_WITH_PASSES
+        if (opt.layout)
+            log_line(&opt, "LAYOUT", "seed=%zu split=%zu functions=%zu text_bytes=%zu",
+                     state.seed, state.stats.split, state.stats.functions, state.stats.text_bytes);
         if (opt.stats)
             log_line(&opt, "STATS", "functions=%zu text_bytes=%zu",
                      state.stats.functions, state.stats.text_bytes);

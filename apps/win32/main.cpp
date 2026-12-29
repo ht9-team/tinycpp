@@ -34,7 +34,10 @@ static int scale = 96;
 static int px(int n) { return MulDiv(n, scale, 96); }
 static HWND item(int id) { return GetDlgItem(window, id); }
 static COLORREF rgb(int c) { return RGB(c >> 16, (c >> 8) & 255, c & 255); }
-static const Theme &theme() { return themes[settings.theme]; }
+static bool system_dark;
+static const Theme &theme() {
+    return themes[settings.theme == 0 && system_dark ? 2 : settings.theme];
+}
 static std::wstring text(HWND h) {
     std::wstring s(GetWindowTextLengthW(h) + 1, 0);
     s.resize(GetWindowTextW(h, s.data(), (int)s.size()));
@@ -55,6 +58,12 @@ static void replace_source(const wchar_t *source) {
     SetWindowTextW(item(Code), source);
 }
 static void apply_theme() {
+    if (!settings.theme) {
+        DWORD light = 1, size = sizeof(light);
+        system_dark = RegGetValueW(HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+            L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size) == ERROR_SUCCESS && !light;
+    }
     if (background) DeleteObject(background);
     if (paper) DeleteObject(paper);
     background = CreateSolidBrush(rgb(theme().background));
@@ -196,6 +205,9 @@ static LRESULT CALLBACK dispatch(HWND h, UINT msg, WPARAM w, LPARAM l) {
         limits->ptMinTrackSize = {px(770), px(580)};
         return 0;
     }
+    case WM_SETTINGCHANGE:
+        if (title && !settings.theme) apply_theme();
+        break;
     case WM_SIZE:
         if (title) layout();
         return 0;
@@ -267,7 +279,9 @@ static int exercise() {
         SendMessageW(item(ThemeBox), CB_SETCURSEL, i, 0);
         SendMessageW(window, WM_COMMAND, MAKEWPARAM(ThemeBox, CBN_SELCHANGE), 0);
         Settings loaded{};
-        if (!store.load(loaded) || loaded.theme != i) return 2;
+        SendMessageW(window, WM_SETTINGCHANGE, 0, 0);
+        if (!store.load(loaded) || loaded.theme != i ||
+            &theme() != &themes[i == 0 && system_dark ? 2 : i]) return 2;
     }
     if (!store.rollback() || !store.load(settings) || settings.theme != 14) return 3;
     if (text(title).find(utf16(tcpp_version())) == Path::npos) return 4;

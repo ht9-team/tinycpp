@@ -1,6 +1,22 @@
 # TinyCPP
 
-TinyCPP 是一个参考 TCC 设计的 C++ 编译器项目。当前内核从整数 C++ 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 int、unsigned int、unsigned short、long、unsigned long、char、unsigned char、bool、非限定枚举、typedef 和 using 别名、指针、一维定长数组、命名结构体、sizeof、alignof、多函数、递归、函数声明、逗号分隔的全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、分支、32 位整数 switch、while、do…while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。int 为 32 位，long 为 64 位，十进制与十六进制字面量上限 2147483647，不支持多位前导零。内置 Linux x86-64 静态链接器，可直接输出可执行文件。已通过独立自举，语言范围仍是受限 C++ 子集。
+TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重建自身，内置 x86-64 代码生成器、ELF 静态链接器和最小 Linux 运行时。所有宿主目前都生成 **Linux x86-64 ELF**。仅 Linux CLI 支持链接和直接运行。
+
+## 下载与选择
+
+打开 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml?query=branch%3Amain)，选择 main 上最近一次成功运行，在 Artifacts 区域下载。GitHub 可能要求登录，制品有保留期限。各端版本取自 [version.h](version.h)。
+
+| 制品 | 内容 |
+|---|---|
+| `tinycpp-linux-x86_64` | 四个静态编译器、静态库、头文件、运行时源码、示例与 SHA256SUMS |
+| `tinycpp-settings-linux-x86_64` | 静态配置工具和第三方声明，按需单独下载 |
+| `tinycpp-windows-x64` | Win32 原生编辑器 TinyCPP.exe，使用系统 DLL |
+| `tinycpp-android` | 双 ABI 测试签名 APK 和模拟器截图，JNI 由系统加载 |
+| `tinycpp-core-windows-x86_64`、`tinycpp-core-android-arm64` | 可嵌入的静态内核和 C 接口头文件 |
+
+## 语言范围
+
+当前内核从整数 C++ 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 int、unsigned int、unsigned short、long、unsigned long、char、unsigned char、bool、非限定枚举、typedef 和 using 别名、指针、一维定长数组、命名结构体、sizeof、alignof、多函数、递归、函数声明、逗号分隔的全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、分支、32 位整数 switch、while、do…while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。int 为 32 位，long 为 64 位，十进制与十六进制字面量上限 2147483647，不支持多位前导零。内置 Linux x86-64 静态链接器，可直接输出可执行文件。已通过独立自举，语言范围仍是受限 C++ 子集。
 
 示例见 [控制流](tests/abi/flow.cpp) 和 [多文件调用](tests/abi/caller.cpp)。[结构体与指针](tests/abi/record-main.cpp) 展示自引用类型、数组参数和字段访问。支持仅含整数和指针的平凡结构体按值传参，暂不支持聚合返回。可以传入多个源文件或先用 `-c` 分别生成目标文件。
 
@@ -9,7 +25,8 @@ TinyCPP 是一个参考 TCC 设计的 C++ 编译器项目。当前内核从整�
 从 [Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml) 对应成功运行下载 `tinycpp-linux-x86_64`。压缩包的 `plain` 和 `passes` 分别包含普通版和带可选统计的版本。解压到独立使用目录后执行以下示例。
 
 ```sh
-chmod +x plain/tcpp passes/tcpp
+chmod +x plain/tcpp passes/tcpp tcpp-stage3 tcpp-standalone
+sha256sum -c SHA256SUMS
 ./plain/tcpp --version
 printf 'int main() { return 42; }\n' > main.cpp
 ./plain/tcpp -c main.cpp
@@ -27,6 +44,7 @@ echo "$?"
 - `-h` 或 `--help` 查看参数，`--version` 和兼容拼写 `--verison` 输出相同版本。
 - `-d` 开启详细日志，`-color` 独立控制颜色。两者默认关闭。日志写入标准错误，重定向、设置 `NO_COLOR` 或终端不支持时使用纯文本。
 - `-fpass=stats` 在扩展版中输出函数数量和代码字节数，默认关闭。普通版明确拒绝此选项。
+- `./passes/tcpp -c tests/abi/library.cpp -fpass=layout -fseed=1 -o layout.o` 用于测试链接器对不同函数位置的处理。索引范围 0 到 2147483647，0 保留原布局。只调整完整函数的顺序，保留符号和函数内容。两种扩展互斥，均须显式选择。
 - 编译成功返回 0，源文件或输出失败返回 1，参数错误返回 2。运行模式返回子程序退出码，被信号终止时返回 128 加信号编号。
 
 ## C++ 成员函数
@@ -43,7 +61,7 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 
 ## 开发
 
-本地仓库仅用于编辑和版本管理。构建、运行、内存检查和交叉编译统一由 GitHub Actions 执行。Windows x64 和 Android arm64 交付物为宿主静态内核库，当前输出目标与 Linux 版一致。另有 Win32 和 Android 应用制品。
+本地仓库仅用于编辑和版本管理。构建、运行、内存检查和交叉编译统一由 GitHub Actions 执行。Windows 和 Android 应用通过 C 接口编译单份源码，暂不读取外部头文件。macOS 仅预留 C 接口。
 
 ## 多文件示例
 
@@ -61,7 +79,7 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 
 ## 嵌入和设计
 
-各平台制品包含 `libtcpp.h` 和 `libtcpp.a`。使用 `tcpp_compile_buffer` 从内存编译，调用方负责输入与输出缓冲区。详见 [C 调用示例](tests/embed.c) 和 [架构与接口](docs/architecture.md)。各平台使用相同的编译目标与配置模型。
+各平台内核包包含 `libtcpp.h` 和 `libtcpp.a`。使用 `tcpp_compile_buffer` 从内存编译，调用方负责输入与输出缓冲区。详见 [C 调用示例](tests/embed.c) 和 [架构与接口](docs/architecture.md)。各平台使用相同的编译目标与配置模型。
 
 详见 [功能进度](features.md) 和 [CI 工作流](.github/workflows/ci.yml)。
 
@@ -73,7 +91,7 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 
 ### 三代自举
 
-Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、stage2 和 stage3，宿主 cc 仅负责链接启动对象和静态 libc。`make bootstrap-check` 比较后两代的每个目标文件与编译器本身，再分别运行六组回归。制品中的 `tcpp-stage3` 是自举版本，`include/` 包含目标头文件。可变参数支持整数和指针，暂不支持浮点。
+Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、stage2 和 stage3，宿主 cc 仅负责链接启动对象和静态 libc。`make bootstrap-check` 比较后两代的每个目标文件与编译器本身，再分别运行六组回归。独立版还在没有宿主工具链和系统库的 chroot 中重建两次，与种子逐字节比较。制品中的 `tcpp-stage3` 是自举版本，`include/` 包含目标头文件。可变参数支持整数和指针，暂不支持浮点。
 
 ### 独立运行时
 
@@ -85,7 +103,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 ## Linux 配置与同步
 
-从 Actions 下载独立的 `tinycpp-settings-linux-x86_64`。配置工具用静态 libcurl 和 OpenSSL，编译器不会隐式联网。[依赖评审](docs/dependencies.md)
+从 Actions 下载独立的 `tinycpp-settings-linux-x86_64`。解压后执行 `chmod +x tcpp-config`。配置工具用静态 libcurl 和 OpenSSL，编译器不会隐式联网。[依赖评审](docs/dependencies.md)
 
 ```sh
 ./tcpp-config settings.json --themes
@@ -113,7 +131,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 ## 精简 C++ 库
 
-`libcxx/include` 提供 new、string、vector、array、utility 中的 pair 及六个 C 包装头子集。示例见 [vector 与 string](tests/libcxx/main.cpp)。支持引用参数、类内返回引用的下标运算符、默认构造的 new/new[] 与 delete/delete[]。分配失败返回空指针或 false。容器使用显式 copy_from、move_from，当前元素类型须有这两个方法和 clear。暂不兼容完整标准库的隐式拷贝、迭代器、异常及分配器。
+`libcxx/include` 提供 new、string、vector、array、utility 中的 pair 及六个 C 包装头子集。示例见 [vector 与 string](tests/libcxx/main.cpp)。支持引用参数、类内返回引用的下标运算符、默认构造的 new/new[] 与 delete/delete[]。分配失败返回空指针或 false。容器使用显式 copy_from、move_from，当前元素类型须有这两个方法和 clear。array 和 pair 只支持无需调用构造函数的子对象，嵌套 string 会报告编译错误。暂不兼容完整标准库的隐式拷贝、迭代器、异常及分配器。
 
 ```sh
 ./tcpp-standalone -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/main.cpp
