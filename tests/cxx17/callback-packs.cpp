@@ -37,7 +37,28 @@ static_assert(invoke(empty) == 42 && invoke(sum, 20, 22L) == 42);
 static_assert(invoke<long, int>(sum, 20, 22L) == 42);
 static_assert(checked(notify));
 
+template<class> struct Shape { static constexpr int id = -1; };
+template<class R, class... A> struct Shape<R(A...) const &> {
+    static constexpr int id = 1;
+    using result = R;
+};
+template<class R, class... A> struct Shape<R(A...) const && noexcept> {
+    static constexpr int id = 2;
+    static int count() { return sizeof...(A); }
+};
+template<class R, class... A> struct Shape<R(*)(A...) noexcept> {
+    static constexpr int id = 3;
+    using result = R;
+};
+static_assert(Shape<int() const &>::id == 1 && Shape<int() &>::id == -1);
+static_assert(Shape<int() const &&>::id == -1 && Shape<int() const && noexcept>::id == 2);
+static_assert(Shape<int() const & noexcept>::id == -1 && Shape<int()>::id == -1);
+static_assert(std::is_same_v<Shape<int &&(int &) const &>::result, int &&>);
+static_assert(std::is_same_v<Shape<decltype(&current)>::result, int &>);
+static_assert(Shape<decltype(&current)>::id == 3 && Shape<decltype(current)>::id == -1);
+
 int main() {
+    if (Shape<long(int, char) const && noexcept>::count() != 2) return 4;
     if (prefer(plus) != 2 || prefer(sum) != 1) return 1;
     if (arity(empty) != 0 || arity(plus) != 1 || both(sum, sum) != 2) return 2;
     invoke(notify, 40);

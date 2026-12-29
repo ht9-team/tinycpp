@@ -345,7 +345,7 @@ ref_diagnostics = {
 }
 for row in ref_rows:
     name = row["name"]
-    if name in {"ref-qual1.C", "ref-qual6.C", "ref-qual9.C", "ref-qual12.C", "ref-qual15.C", "ref-qual17.C", "ref-qual18.C", "ref-qual21.C", "rv-cast.C", "rv-this.C", "rv-this2.C"} and row["status"] != "accepted":
+    if name in {"ref-qual1.C", "ref-qual6.C", "ref-qual9.C", "ref-qual12.C", "ref-qual13.C", "ref-qual15.C", "ref-qual17.C", "ref-qual18.C", "ref-qual21.C", "rv-cast.C", "rv-this.C", "rv-this2.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost reference coverage for {name}")
     if name in ref_diagnostics and (row["status"] != "all-rejected" or
                                     not all(ref_diagnostics[name] in d for d in row["diagnostics"][2:])):
@@ -363,6 +363,13 @@ ref_source = sources / "cpp0x" / "ref-qual12.C"
 for i in range(len(compilers)):
     exercise(i, ref_source.name, ref_source.with_name(f"qualified-template-{i}"), ref_source)
 print("GCC cpp0x runtime OK ref-qual12.C", flush=True)
+ref_driver = sources / "cpp0x" / "qualified-types.cpp"
+ref_driver.write_text('#include "ref-qual13.C"\n'
+                      'int main(){return !A<long(int)>::value || !A<int(char) const &>::value || '
+                      '!A<void(double) const &&>::value || A<int() &>::value || A<void(*)()>::value;}\n')
+for i in range(len(compilers)):
+    exercise(i, "ref-qual13.C", ref_driver.with_name(f"qualified-types-{i}"), ref_driver)
+print("GCC cpp0x runtime OK ref-qual13.C", flush=True)
 
 # Keep verified C++17 milestones as per-file regressions, independent of the
 # exploratory counts and of changes in acceptance elsewhere in the corpus.
@@ -629,7 +636,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 106 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 107 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

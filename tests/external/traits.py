@@ -73,13 +73,31 @@ with tempfile.TemporaryDirectory() as directory:
         parameters = args + ((", " if args else "") + "..." if variadic else "")
         signature = f"{result}({parameters})" + (" noexcept" if safe else "")
         lines = ["#include <type_traits>", f"using Fn = {signature};"]
-        for suffix in ("", " *", " *const", " &", " &&"):
+        # Give every wrapper and function suffix a different discriminator.
+        # Reconstruct R and A... as types, independently of the chosen tag.
+        wrappers = {"": "", " *": "(*)", " *const": "(*const)", " &": "(&)", " &&": "(&&)"}
+        lines += ["template<class...> struct Parts {};", "template<class> struct Split;"]
+        for index, declarator in enumerate(wrappers.values()):
+            for dots, no_throw in product((False, True), repeat=2):
+                pattern = "R" + declarator + ("(A..., ...)" if dots else "(A...)")
+                pattern += " noexcept" if no_throw else ""
+                tag = index * 4 + dots * 2 + no_throw
+                lines.append(f"template<class R, class... A> struct Split<{pattern}> {{ "
+                             f"static constexpr int tag = {tag}; using result = R; "
+                             "using params = Parts<A...>; };")
+        for index, suffix in enumerate(wrappers):
             expected = {"is_integral": False, "is_floating_point": False, "is_arithmetic": False,
                         "is_function": not suffix, "is_pointer": "*" in suffix,
                         "is_reference": "&" in suffix, "is_const": suffix.endswith("const"),
                         "remove_pointer": "Fn" if "*" in suffix else "Fn" + suffix}
-            records.append(dict(type="Fn" + suffix, signature=signature, expected=expected))
             lines.extend(assertions("Fn" + suffix, expected))
+            split = f"Split<Fn{suffix}>"
+            tag = index * 4 + variadic * 2 + safe
+            lines += [f"static_assert({split}::tag == {tag});",
+                      f"static_assert(std::is_same_v<{split}::result, {result}>);",
+                      f"static_assert(std::is_same_v<{split}::params, Parts<{args}>>);"]
+            expected.update(signature_tag=tag, result=result, params=f"Parts<{args}>")
+            records.append(dict(type="Fn" + suffix, signature=signature, expected=expected))
         src.write_text("\n".join(lines) + "\n")
         for cmd in compilers.values():
             subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
@@ -102,7 +120,7 @@ with tempfile.TemporaryDirectory() as directory:
             subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
 count = sum(len(record["expected"]) for record in records)
-if len(records) != 532 or count != 5672:
+if len(records) != 532 or count != 6152:
     raise RuntimeError("incomplete trait matrix")
 out = root / "build/comparison/traits.json"
 out.parent.mkdir(parents=True, exist_ok=True)

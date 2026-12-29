@@ -731,6 +731,9 @@ for code in \
     'template<class R,class...A> void f(R(*)(A...),R(*)(A...)){} int g(int); long h(int); void run(){f(g,h);}' \
     'template<class R,class...A> void f(R(*)(A...),A...){} int g(int); void run(){f(g,1L);}' \
     'template<class R,class...A,bool B> void f(R(*)(A...) noexcept(B),R(*)(A...) noexcept(B)){} int g(int); int h(int) noexcept; void run(){f(g,h);}' \
+    'template<class> struct F; template<class R,class...A> struct F<R(A...)>{}; template<class T,class...B> struct F<T(B...) noexcept(false)>{};' \
+    'template<class> struct F; template<class R,class...A> struct F<R(*)(A...) const>{};' \
+    'template<class> struct F; template<class R,class...A> struct F<R(A...) const &>{}; F<int() const &&> x;' \
     'template<class R,class...A,bool B> struct X {};'
 do
     echo "$code" >bad.cpp

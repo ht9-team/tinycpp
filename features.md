@@ -168,7 +168,9 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　支持函数类型、函数指针和函数引用的类模板偏特化。tests/external/traits.py 增加 480 条选择及类型重建断言，GCC ref-qual13 加入编译执行检查。
 - 2026-12-30　Linux 编译驱动新增 -include、-imacros，接入命令行宏、响应文件、依赖扫描和头文件保护。tests/pp/check.sh 与 tests/cxx17/toolchain.sh 覆盖多文件编译及 CMake 定向重建。
+- 2026-12-30　[嵌套类型包验收](https://github.com/ht9-team/tinycpp/actions/runs/52635586482) 七项通过。两代 TinyCPP 均通过 106 份 GCC 运行用例，103 份四方通过。
 - 2026-12-30　支持一层嵌套类型包的类模板偏特化及重复包比较。扩展 tests/cxx17/class-packs.cpp、歧义反例与 GCC variadic12、13 的编译执行检查。
 - 2026-12-30　[可变参数回调验收](https://github.com/ht9-team/tinycpp/actions/runs/52634946584) 七项通过。104 份 GCC 用例均在两代 TinyCPP 运行通过，101 份四方通过。
 - 2026-12-30　扩展函数模板回调的返回类型、参数包和 noexcept(B) 联合推导。新增 tests/cxx17/callback-packs.cpp、冲突反例和 GCC noexcept-type4、12 检查。

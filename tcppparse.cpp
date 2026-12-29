@@ -307,7 +307,7 @@ struct Generic {
     Generic *overload, *enclosing, *imported_type;
     Generic *value_cases, *next_case;
     Generic *deduced_cases, *single_value, *address_cases;
-    Generic *nested_cases, *left_pack, *right_pack;
+    Generic *nested_cases, *left_pack, *right_pack, *signature_cases;
     int auto_pointers;
     Token wrapper;
     Type *array_element, *exception_type;
@@ -440,6 +440,8 @@ struct Parser {
     Symbol *substitute_function(Generic *g, FunctionBinding *args, bool declare);
     bool nested_pattern(Generic *g, Pattern *p);
     bool nested_specialization(Generic *prior, Generic *g);
+    bool signature_specialization(Generic *prior, Generic *g);
+    bool signature_pack(Symbol *signature, PackItem **items, int *count, bool bound);
     Generic *pack_container(Generic *g);
     ClassArguments *pack_arguments(Type *type, bool reference);
     bool template_condition(Generic *g, Lexer start);
@@ -1291,6 +1293,48 @@ Generic *Parser::pack_container(Generic *g) {
     return container->imported_type ? container->imported_type : container;
 }
 
+// A function type in a class argument retains its cv/ref qualifiers.
+// R(A...) &, R(&)(A...) and R(*)(A...) are distinct patterns.
+bool Parser::signature_specialization(Generic *prior, Generic *g) {
+    next();
+    if (!expect("(", "expected function type in specialization")) return false;
+    Pattern *pattern = &g->result;
+    if (is("*") || is("&") || is("&&")) {
+        pattern->pointer = is("*");
+        pattern->reference = !pattern->pointer;
+        pattern->forwarding = is("&&");
+        next();
+        if (pattern->pointer) pattern->read_only = take("const");
+        if (!close() || !expect("(", "expected function parameters")) return false;
+    }
+    if (!same(tok, g->pack)) return fail("expected function parameter pack");
+    next();
+    if (!expect("...", "expected function parameter pack expansion")) return false;
+    if (take(",")) {
+        if (!expect("...", "expected ellipsis after parameter pack")) return false;
+        g->ellipsis = true;
+    } else g->ellipsis = take("...");
+    if (!close()) return false;
+    if (!pattern->pointer && !pattern->reference) {
+        g->is_const = take("const");
+        if (is("&") || is("&&")) {
+            g->ref_qualifier = is("&") ? 'R' : 'O';
+            next();
+        }
+    }
+    if (!exception_spec(&pattern->callback_noexcept)) return false;
+    for (Generic *c = prior->signature_cases; c; c = c->next_case) {
+        if (c->result.pointer == pattern->pointer && c->result.read_only == pattern->read_only &&
+            c->result.reference == pattern->reference && c->result.forwarding == pattern->forwarding &&
+            c->is_const == g->is_const && c->ref_qualifier == g->ref_qualifier &&
+            c->ellipsis == g->ellipsis && c->result.callback_noexcept == pattern->callback_noexcept)
+            return fail("duplicate function type specialization");
+    }
+    g->next_case = prior->signature_cases;
+    prior->signature_cases = g;
+    return true;
+}
+
 bool Parser::nested_specialization(Generic *prior, Generic *g) {
     if (!g->first_pack && same(tok, g->parameter)) next();
     else if (!(g->left_pack = pack_container(g))) return false;
@@ -1491,7 +1535,9 @@ bool Parser::generic_definition(Type *owner, int access) {
         if (g->first_default || g->second_default) return fail("default on partial specialization");
         if (prior && !prior->value_parameter && !prior->extent && !prior->pack.length &&
             !g->value_parameter && !g->extent && g->pack.length) {
-            if (!nested_specialization(prior, g)) return false;
+            if (!prior->second.length && !g->first_pack && same(tok, param)) {
+                if (!signature_specialization(prior, g)) return false;
+            } else if (!nested_specialization(prior, g)) return false;
         } else if (prior && prior->value_parameter && prior->automatic_value && !prior->pack.length &&
             !prior->second.length && g->value_parameter && g->auto_pointers > prior->auto_pointers &&
             !g->pack.length && !g->second.length && same(tok, param)) {
@@ -1607,6 +1653,7 @@ bool Parser::generic_definition(Type *owner, int access) {
             g->value_cases = prior->value_cases;
             g->deduced_cases = prior->deduced_cases;
             g->nested_cases = prior->nested_cases;
+            g->signature_cases = prior->signature_cases;
             g->address_cases = prior->address_cases;
             g->single_value = prior->single_value;
             g->nonempty = prior->nonempty;
@@ -2804,6 +2851,28 @@ static bool matches_exception_pattern(Type *pattern, Type *actual) {
     return same_type(pattern, &view);
 }
 
+// Consume an explicit prefix, or compare the complete pack when an
+// earlier argument already bound it. Only by-value parameters lose cv.
+bool Parser::signature_pack(Symbol *signature, PackItem **items, int *count, bool bound) {
+    for (Parameter *q = signature->params; q; q = q->next) {
+        Type *part = q->reference ? q->type->base : qualified_type(q->type, false);
+        if (!part) return false;
+        if (*items) {
+            if ((*items)->reference != q->reference || (*items)->rvalue != q->rvalue ||
+                !same_type((*items)->type, part)) return fail("inconsistent callback parameter pack");
+        } else {
+            if (bound || ++*count > 256) return fail("inconsistent or excessive callback arity");
+            *items = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
+            if (!*items) return fail("out of memory");
+            (*items)->type = part;
+            (*items)->reference = q->reference;
+            (*items)->rvalue = q->rvalue;
+        }
+        items = &(*items)->next;
+    }
+    return !*items || fail("too many callback parameter types");
+}
+
 bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter *declared, bool taking_address) {
     Type *type = args->type, *second = args->second, *value_type = args->value_type;
     bool ref = args->ref, rv = args->rv, second_ref = args->second_ref, second_rv = args->second_rv;
@@ -2856,28 +2925,8 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
                 ref = sig->returns_reference;
                 rv = sig->returns_rvalue;
             }
-            // Compare the explicit prefix or the complete pack from a
-            // previous argument, including the empty pack.
-            PackItem *prior = items;
-            for (Parameter *q = sig->params; q; q = q->next) {
-                Type *part = q->reference ? q->type->base : qualified_type(q->type, false);
-                if (!part) return false;
-                if (prior) {
-                    if (prior->reference != q->reference || prior->rvalue != q->rvalue ||
-                        !same_type(prior->type, part)) return fail("inconsistent callback parameter pack");
-                    prior = prior->next;
-                } else {
-                    if (pack_bound || ++count > 256) return fail("inconsistent or excessive callback arity");
-                    PackItem *item = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
-                    if (!item) return fail("out of memory");
-                    item->type = part;
-                    item->reference = q->reference;
-                    item->rvalue = q->rvalue;
-                    *append = item;
-                    append = &item->next;
-                }
-            }
-            if (prior) return fail("too many callback parameter types");
+            if (!signature_pack(sig, &items, &count, pack_bound)) return false;
+            while (*append) append = &(*append)->next;
             pack_bound = true;
             specified = items;
             p = p->next;
@@ -3752,6 +3801,20 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         else if (subject->read_only) unary_case = g->const_case;
         else if (subject->kind == POINTER) unary_case = g->pointer_case;
     }
+    Generic *signature_case = nullptr;
+    if (!known && !definition && arg && arg->signature &&
+        (arg->kind == FUNCTION_TYPE || arg->kind == POINTER)) {
+        Symbol *sig = arg->signature;
+        for (Generic *c = g->signature_cases; c; c = c->next_case) {
+            Pattern *pattern = &c->result;
+            if (pattern->pointer != (arg->kind == POINTER) || pattern->read_only != arg->read_only ||
+                pattern->reference != ref || (ref && pattern->forwarding != rv) ||
+                c->is_const != sig->is_const || c->ref_qualifier != sig->ref_qualifier ||
+                c->ellipsis != sig->variadic || pattern->callback_noexcept != sig->nonthrowing) continue;
+            signature_case = c;
+            break;
+        }
+    }
     Generic *nested = nullptr;
     if (!known && !definition && g->nested_cases) {
         ClassArguments *left = pack_arguments(arg, ref), *right = pack_arguments(second, second_ref);
@@ -3829,7 +3892,18 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         second = nullptr;
         value_type = nullptr;
     } else if (known) return known;
-    else if (nested) {
+    else if (signature_case) {
+        if (matched) {
+            fail("ambiguous function type specialization");
+            return nullptr;
+        }
+        g = signature_case;
+        Symbol *sig = arg->signature;
+        if (!signature_pack(sig, &items, &count, false)) return nullptr;
+        ref = sig->returns_reference;
+        rv = sig->returns_rvalue;
+        arg = ref ? sig->type->base : sig->type;
+    } else if (nested) {
         g = nested;
         if (g->first_pack) arg = nullptr;
         else if (g->left_pack) {
