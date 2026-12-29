@@ -6,6 +6,9 @@ template<class T, T... Values> struct integer_sequence {
     static constexpr unsigned long size() noexcept { return sizeof...(Values); }
 };
 template<unsigned long... I> using index_sequence = integer_sequence<unsigned long, I...>;
+template<class T, T N> using make_integer_sequence = integer_sequence<T, __integer_pack(N)...>;
+template<unsigned long N> using make_index_sequence = make_integer_sequence<unsigned long, N>;
+template<class... T> using index_sequence_for = make_index_sequence<sizeof...(T)>;
 template<class T> T &&move(T &value) noexcept {
     return static_cast<T &&>(value);
 }

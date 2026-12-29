@@ -72,6 +72,21 @@ static_assert(!std::is_same_v<Constants<1>, Constants<true>>);
 static_assert(!std::is_same_v<Tags<int, long>, Tags<long, int>>);
 static_assert(!std::is_same_v<Tags<int &>, Tags<int &&>>);
 static_assert(!std::is_same_v<Tags<>, Tags<Tags<>>>);
+static_assert(std::is_same_v<std::make_index_sequence<3>, std::index_sequence<0, 1, 2>>);
+static_assert(std::is_same_v<std::index_sequence_for<int, long>, Indices<0, 1>>);
+static_assert(std::is_same_v<std::make_integer_sequence<int, 0>, std::integer_sequence<int>>);
+static_assert(!std::is_same_v<std::make_index_sequence<3>, std::index_sequence<0, 2, 1>>);
+static_assert(std::make_index_sequence<256>::size() == 256);
+template<class T, class... Rest> int describe(Tags<T, Rest...>) {
+    return sizeof(T) * 10 + sizeof...(Rest);
+}
+template<class... T> int list_size(const Tags<T...> &tags) { return sizeof...(T); }
+template<unsigned long... I> int indexed(int *p, std::index_sequence<I...>) {
+    return (0 + ... + p[I]);
+}
+template<class T, T... I> int count_values(std::integer_sequence<T, I...>) {
+    return (0 + ... + I);
+}
 template<class...> struct Width;
 template<> struct Width<> { static const int value = 0; };
 template<class Head, class... Tail> struct Width<Head, Tail...> {
@@ -87,6 +102,13 @@ static_assert(Match<int, long>::id == 0 && Match<int, int>::id == 1);
 static_assert(Match<int &, int &&>::id == 0 && Match<long, long>::id == 2);
 static_assert(Special<42>::value == 7 && Special<21>::value == 21);
 int main() {
+    Tags<int, char, long> tags;
+    if (describe(tags) != 42 || describe<int, char>(tags) != 42 || list_size(tags) != 3) return 7;
+    if (describe<int, char, long>(Tags<int, char, long>()) != 42) return 8;
+    int values[3] = {19, 11, 12};
+    if (indexed(values, std::make_index_sequence<3>()) != 42) return 9;
+    if (indexed(values, std::index_sequence<>()) != 0) return 10;
+    if (count_values(std::make_integer_sequence<int, 5>()) != 10) return 11;
     Wrapper<int> box{40};
     Box<int>::reference ref = box.value;
     ref += 2;

@@ -139,6 +139,7 @@ struct QualifiedRecord {
 
 struct Pattern {
     bool dependent, reference, pointer, read_only, second, forwarding, expansion, has_default;
+    bool nested_pack, deduce_head, skip_head;
     Pattern *next;
 };
 
@@ -148,6 +149,16 @@ struct PackItem {
     int64_t value;
     Token type_name, argument;
     PackItem *next;
+};
+
+// Preserve the primary arguments independently of whichever class
+// partial specialization supplied the fields and methods.
+struct ClassArguments {
+    Token key;
+    Type *first;
+    bool reference, rvalue, values;
+    PackItem *items;
+    ClassArguments *next;
 };
 
 struct Generic {
@@ -223,6 +234,7 @@ struct Parser {
     Generic *generic(Token name, bool function = false);
     bool generic_definition();
     bool function_template(Generic *g);
+    bool nested_pattern(Generic *g, Pattern *p);
     bool template_condition(Generic *g, Lexer start);
     Node *template_call(Generic *g);
     bool arguments(Node **out, const char *end, Symbol *sym = nullptr, Parameter *hint = nullptr);
@@ -832,6 +844,43 @@ static bool conditional_fold(Lexer look, Diagnostic *error) {
     return false;
 }
 
+// Recognize the trailing pack in List<Ts...>, List<Head, Ts...>
+// and Seq<int, I...>. The full parameter type is checked on replay.
+bool Parser::nested_pattern(Generic *g, Pattern *p) {
+    Generic *container = generic(tok);
+    if (!g->pack.length || !container || !container->pack.length) return false;
+    Lexer probe = lexer;
+    Token part;
+    if (!next_token(&probe, &part, &state->error) || !matches(part, "<")) return false;
+    do {
+        if (!next_token(&probe, &part, &state->error) || part.kind == TK_END ||
+            matches(part, ">") || matches(part, ">>") || matches(part, ";")) return false;
+    } while (!same(part, g->pack));
+    if (!next_token(&probe, &part, &state->error) || !matches(part, "...")) return false;
+    Token first = tok;
+    Lexer saved = lexer;
+    next();
+    if (take("<")) {
+        if (!same(tok, g->pack)) {
+            p->deduce_head = !g->first_pack && !g->value_parameter && same(tok, g->parameter);
+            p->skip_head = container->first_pack;
+            if (p->deduce_head) next();
+            else if (!base_type()) return false;
+            if (!expect(",", "expected template pack after first argument")) return false;
+        }
+        if (same(tok, g->pack)) {
+            next();
+            if (!expect("...", "expected nested pack expansion") ||
+                !expect(">", "expected end of nested template arguments")) return false;
+            p->nested_pack = true;
+            return true;
+        }
+    }
+    tok = first;
+    lexer = saved;
+    return false;
+}
+
 // Save patterns for deduction. Parse each body on first use of its specialization.
 bool Parser::function_template(Generic *g) {
     g->function = true;
@@ -873,7 +922,7 @@ bool Parser::function_template(Generic *g) {
             p->second = g->second.length && !g->extent && same(tok, g->second);
             p->dependent = p->expansion || p->second || (!g->value_parameter && same(tok, g->parameter));
             if (p->dependent) next();
-            else if (!base_type()) return false;
+            else if (!nested_pattern(g, p) && !base_type()) return false;
             if (!p->read_only) p->read_only = take("const");
             p->pointer = take("*");
             p->forwarding = take("&&");
@@ -1013,6 +1062,32 @@ static bool lvalue(Node *n);
 // Stop at a nested template-id so it can consume its own ellipsis.
 PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail, int *count) {
     do {
+        // GCC-compatible internal range primitive for <utility>. Use the
+        // target parameter type so a written and a generated list agree.
+        if (take("__integer_pack")) {
+            Type *element = g->dependent_value ? first : g->extent ? &int_type : g->value_type;
+            int64_t length = 0;
+            if (!element || element->kind >= SCOPED_ENUM || ref || !take("(") ||
+                !evaluate(expr(), &length) || !close() || !take("...") ||
+                length < 0 || length > 256 - *count ||
+                (length && narrowed(element, length - 1) != length - 1)) {
+                fail("invalid integer pack range");
+                return nullptr;
+            }
+            for (int i = 0; i < length; ++i) {
+                PackItem *item = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
+                if (!item) {
+                    fail("out of memory");
+                    return nullptr;
+                }
+                item->type = element;
+                item->value = i;
+                *tail = item;
+                tail = &item->next;
+                ++*count;
+            }
+            continue;
+        }
         Lexer start = lexer, end = lexer;
         Token begin = tok;
         bool expand = false;
@@ -1082,6 +1157,24 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
 bool Parser::pack_key(Generic *g, PackItem *items, Token *unique) {
     Token tag = {TK_WORD, tok.at, "J", 1};
     if (!combine(unique, *unique, tag)) return false;
+    // Encode a homogeneous zero-based range by its type and length. This
+    // applies to ordinary argument lists too, preserving type identity.
+    if (items && (g->value_parameter || g->extent)) {
+        int length = 0;
+        PackItem *part = items;
+        while (part && part->value == length && same_type(part->type, items->type)) {
+            ++length;
+            part = part->next;
+        }
+        if (!part) {
+            char digits[16];
+            integer_key(length, digits);
+            Token range = {TK_WORD, tok.at, "I", 1};
+            Token size = {TK_WORD, tok.at, digits, 4};
+            return combine(unique, *unique, range) && type_key(items->type, unique) &&
+                   combine(unique, *unique, size);
+        }
+    }
     for (PackItem *item = items; item; item = item->next) {
         Token marker = {TK_WORD, tok.at, item->rvalue ? "O" : item->reference ? "R" : "V", 1};
         if (!combine(unique, *unique, marker) || !type_key(item->type, unique)) return false;
@@ -1162,6 +1255,50 @@ Node *Parser::template_call(Generic *g) {
     PackItem *specified = items;
     for (Node *arg = raw; arg; arg = arg->next) {
         if (!p) return bad("invalid function template arguments");
+        if (p->nested_pack) {
+            Type *actual = arg->type;
+            if (p->pointer && actual->kind == POINTER) actual = actual->base;
+            if (actual->kind != RECORD) return bad("expected a class template argument");
+            ClassArguments *list = unit->class_arguments;
+            while (list && !same(list->key, *actual->name)) list = list->next;
+            if (!list || list->values != (g->value_parameter || g->extent))
+                return bad("incompatible class template pack");
+            PackItem *source = list->items;
+            if (p->skip_head && !source) return bad("missing leading class template argument");
+            if (p->deduce_head) {
+                Type *head = p->skip_head ? source->type : list->first;
+                bool head_ref = p->skip_head ? source->reference : list->reference;
+                bool head_rv = p->skip_head ? source->rvalue : list->rvalue;
+                if (!head || (type && (ref != head_ref || rv != head_rv || !same_type(type, head))))
+                    return bad("inconsistent class template head");
+                type = head;
+                ref = head_ref;
+                rv = head_rv;
+            }
+            if (p->skip_head) source = source->next;
+            PackItem *prior = items;
+            while (source) {
+                if (prior) {
+                    if (!same_type(prior->type, source->type) || prior->reference != source->reference ||
+                        prior->rvalue != source->rvalue || prior->value != source->value)
+                        return bad("inconsistent class template pack deduction");
+                    prior = prior->next;
+                } else {
+                    PackItem *item = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
+                    if (!item) return bad("out of memory");
+                    *item = *source;
+                    item->next = nullptr;
+                    *append = item;
+                    append = &item->next;
+                    ++count;
+                }
+                source = source->next;
+            }
+            if (prior) return bad("too many explicit pack arguments");
+            specified = items;
+            p = p->next;
+            continue;
+        }
         if (p->expansion && specified) {
             specified = specified->next;
             continue;
@@ -1319,6 +1456,15 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         return nullptr;
     }
     Type *known = record(unique);
+    if (!known && g->pack.length && !g->alias_template) {
+        ClassArguments *list = (ClassArguments *)unit->persistent.alloc(sizeof(ClassArguments));
+        if (!list) {
+            fail("out of memory");
+            return nullptr;
+        }
+        *list = {unique, arg, ref, rv, g->value_parameter || g->extent, items, unit->class_arguments};
+        unit->class_arguments = list;
+    }
     if (definition) {
         if (known || !is("{")) {
             fail("duplicate, late or incomplete explicit specialization");

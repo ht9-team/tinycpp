@@ -4,7 +4,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [可变参数模板示例](tests/cxx17/packs.cpp) 展示了类型参数包、整数参数包、`sizeof...`、调用参数展开及四种 C++17 折叠形式。例如 `template<class... T> constexpr auto sum(T... xs) { return (0 + ... + xs); }` 对空包返回 0。当前支持单个尾部包，函数参数包前可有固定参数。泛型 Lambda 支持尾部 `auto... xs`、`auto &... xs`、`auto &&... xs`，可以用 `[xs...]` 或 `[&xs...]` 捕获已有的函数参数包。
 
-[类模板参数包示例](tests/cxx17/class-packs.cpp) 展示类型包、整型包、`auto...`、`template<class T, T... N>` 和成员函数形参展开。可把一个包转发给另一个可变参数模板，例如 `Layout<T...>::bytes`。精简 `<utility>` 提供 `std::integer_sequence<T, N...>::size()`、`value_type` 和 `std::index_sequence`，尚无序列生成器。暂不支持多包同步展开和成员指针运算。
+[类模板参数包示例](tests/cxx17/class-packs.cpp) 展示类型包、整型包、`auto...`、`template<class T, T... N>` 和成员函数形参展开。可把一个包转发给另一个可变参数模板，例如 `Layout<T...>::bytes`。精简 `<utility>` 提供 `std::integer_sequence<T, N...>::size()`、`value_type`、`std::index_sequence`、`make_integer_sequence`、`make_index_sequence` 和 `index_sequence_for`。序列生成上限是 256 项。可从形如 `List<Head, Rest...>` 和 `std::index_sequence<I...>` 的函数实参推导尾部包。暂不支持多包同步展开和成员指针运算。
 
 ## 下载与选择
 

@@ -744,7 +744,10 @@ for compiler in g++ clang++; do
     "$compiler" -pedantic-errors -std=c++17 class-packs.cpp -o reference-class-packs
     timeout 5 ./reference-class-packs
 done
-for code in 'class A{using Key=int;}; A::Key k;' \
+for code in 'template<class...> struct A{}; template<class T,class... U> void f(A<T,U...>){} void g(){f(A<>());}' \
+    'template<class...> struct A{}; template<class... U> void f(A<U...>){} void g(){f<int>(A<long>());}' \
+    'template<class...> struct A{}; template<class...> struct B{}; template<class... U> void f(A<U...>){} void g(){f(B<int>());}' \
+    'class A{using Key=int;}; A::Key k;' \
     'struct A{using Key=int; int Key;};' 'struct A{int Key; typedef long Key;};' \
     'struct A{using Key=int; using Key=long;};' \
     'template<class T> using Ref=T &; Ref<void> x;' \
@@ -775,3 +778,11 @@ for code in 'class A{using Key=int;}; A::Key k;' \
     reject_source "$code"
 done
 echo 'Class template packs, member expansions, type identity and integer sequences OK'
+
+for code in 'std::make_integer_sequence<int, -1> bad;' 'std::make_index_sequence<257> bad;'; do
+    printf '#include <utility>\n%s\n' "$code" >bad.cpp
+    status=0
+    timeout 10 "$tcpp" -I "$root/libcxx/include" -std=c++17 -fsyntax-only bad.cpp >out 2>log || status=$?
+    test "$status" -eq 1 && grep -Fq 'invalid integer pack range' log || { cat log >&2; exit 1; }
+done
+echo 'Sequence generators, bounded ranges and deduction from class template arguments OK'

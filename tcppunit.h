@@ -10,6 +10,7 @@
 struct Node;
 struct Closure;
 struct MemberAlias;
+struct ClassArguments;
 struct ConstantObject;
 
 struct Field {
@@ -63,6 +64,7 @@ struct Unit {
     Symbol *symbols;
     Type *records;
     MemberAlias *member_aliases;
+    ClassArguments *class_arguments;
     Closure *closures;
     unsigned closure_count;
     Relocation *relocs;

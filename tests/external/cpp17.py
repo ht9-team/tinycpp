@@ -109,7 +109,7 @@ variadic_cases = [f"variadic{i}" for i in range(1, 21)] + [
 variadic_rows = survey("cpp0x", variadic_cases, "variadic.json")
 for row in variadic_rows:
     name = row["name"]
-    if name in {"variadic1.C", "variadic11.C", "variadic-sizeof2.C", "variadic-sizeof3.C"} and row["status"] != "accepted":
+    if name in {"variadic1.C", "variadic11.C", "variadic-sizeof2.C", "variadic-sizeof3.C", "variadic-explicit2.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost variadic coverage for {name}: {row['diagnostics']}")
     if name == "variadic2.C" and row["status"] != "all-rejected":
         raise SystemExit(f"expected rejection of invalid pack declarations in {name}")
