@@ -64,7 +64,7 @@ chmod +x tcpp-standalone
 
 [特殊成员函数](tests/cxx17/special-members.cpp) 支持显式默认的构造、析构、复制和移动操作。删除函数保留在重载集中，调用或取址时诊断。局部 Lambda 可以按值捕获有复制构造或析构函数的对象，也可复制闭包。用 `tcpp -run tests/cxx17/special-members.cpp` 查看运行结果，成功退出码为 0。暂未完整实现隐式删除、聚合资格、异常说明推导和复杂表达式中临时对象的生存期。
 
-[C++17 语法示例](tests/cxx17/deduction.cpp) 演示整数 const 与 constexpr、局部 auto、左值引用、标量 static_cast、if constexpr 和带初始化语句的 if/switch。支持 [if、while 和 switch 的标量条件声明](tests/cxx17/conditions.cpp)，检查跳入 if constexpr 分支的非法控制流。允许只含预处理指令或完全为空的翻译单元。[整数 constexpr 函数](tests/cxx17/constant.cpp) 支持递归、局部整数、分支和循环。常量求值上限为 64 层调用、10 万步，支持[含整数字段的平凡常量对象](tests/cxx17/constant-members.cpp)、临时聚合读取、整型 constexpr 成员函数和成员 auto 返回推导。常量求值支持整数指针及引用形参、调用方局部整数的读写和 constexpr void 函数。[constexpr 构造函数](tests/cxx17/constant-constructors.cpp) 支持平坦标量字段、默认成员值、构造期间读写当前对象、循环和分支。支持全局与局部显式类型常量及临时量，暂不支持通用指针算术、嵌套类常量构造和任意对象写入。预处理支持反斜线续行。[范围循环与结构化绑定](tests/cxx17/range.cpp) 支持遍历内建定长数组，按值或按左值引用拆分数组和聚合对象。[成员范围](tests/cxx17/member-range.cpp) 支持 begin/end 返回同类型指针的左值对象和临时对象和绑定到左值的 auto&&，也支持[自定义迭代器和不同类型的哨兵](tests/cxx17/iterators.cpp)，可以运行 `tcpp -run tests/cxx17/iterators.cpp`。支持普通嵌套类、友元函数、成员或关联命名空间中的 begin/end。迭代器及哨兵目前限指针和可平凡复制的值，暂不支持完整 ADL 和 tuple 协议。
+[C++17 语法示例](tests/cxx17/deduction.cpp) 演示整数 const 与 constexpr、局部 auto、左值引用、标量 static_cast、if constexpr 和带初始化语句的 if/switch。支持 [if、while 和 switch 的标量条件声明](tests/cxx17/conditions.cpp)，检查跳入 if constexpr 分支的非法控制流。允许只含预处理指令或完全为空的翻译单元。[整数 constexpr 函数](tests/cxx17/constant.cpp) 支持递归、局部整数、分支和循环。常量求值上限为 64 层调用、10 万步，支持[含整数字段的平凡常量对象](tests/cxx17/constant-members.cpp)、临时聚合读取、整型 constexpr 成员函数和成员 auto 返回推导。常量求值支持整数指针及引用形参、调用方局部整数的读写和 constexpr void 函数。[constexpr 构造函数](tests/cxx17/constant-constructors.cpp) 支持嵌套类和标量成员、默认成员值、构造期间读写当前对象、循环和分支。类对象可以作为常量函数的值参数、常量引用或按值结果，支持递归返回、局部与全局 `constexpr auto` 和临时对象。临时 `std::initializer_list<int>` 可在常量调用中按值传入并读取首尾元素。暂不支持通用指针算术、任意对象写入和引用成员的常量存储。预处理支持反斜线续行。[范围循环与结构化绑定](tests/cxx17/range.cpp) 支持遍历内建定长数组，按值或按左值引用拆分数组和聚合对象。[成员范围](tests/cxx17/member-range.cpp) 支持 begin/end 返回同类型指针的左值对象和临时对象和绑定到左值的 auto&&，也支持[自定义迭代器和不同类型的哨兵](tests/cxx17/iterators.cpp)，可以运行 `tcpp -run tests/cxx17/iterators.cpp`。支持普通嵌套类、友元函数、成员或关联命名空间中的 begin/end。迭代器及哨兵目前限指针和可平凡复制的值，暂不支持完整 ADL 和 tuple 协议。
 
 [求值顺序与引用返回](tests/cxx17/order.cpp) 展示函数和成员返回左值引用、匿名形参、局部函数指针别名与间接调用。暂不支持全局引用对象。
 
@@ -243,7 +243,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 ## 外部测试
 
-下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。已接入 60 个运行用例，部分需要附加驱动。
+下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。已接入 62 个运行用例，部分需要附加驱动。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
@@ -259,7 +259,7 @@ GCC cpp0x 目录下的 30 份变参模板原始样例按 C++17 模式单独统�
 
 另有 22 份 GCC cpp1y 的 `lambda-init` 原始样例按 C++17 模式调查，逐例结果保存在 `captures.json`。其中 11 份由四种编译器配置分别运行，包括用 lambda-init8.C 检查两次复制和四次析构，以及用独立驱动核对嵌套 Lambda 对外部函数的两次调用。另对 lambda-init20.C 单列参考编译器的 decltype 差异，两代 TinyCPP 都必须编译并运行原例。
 
-另有 24 份 GCC cpp1z 的 `nontype-auto` 用例，结果存放在 `nontype-auto.json`。对其中 9 份无 main 的原例另写驱动，并为第 4 例补齐三个模板定义，分别编译、链接和运行。另有 8 份复制消除原例，语法结果见 `elision.json`。其中 `elide2.C` 直接运行，`elide5.C` 和 `elide8.C` 用独立驱动检查带基类的聚合初始化与不可移动对象的返回。全部 GCC 专项调查共 274 份，互有分歧的参考结果单列。
+另有 24 份 GCC cpp1z 的 `nontype-auto` 用例，结果存放在 `nontype-auto.json`。对其中 9 份无 main 的原例另写驱动，并为第 4 例补齐三个模板定义，分别编译、链接和运行。另有 8 份复制消除原例，语法结果见 `elision.json`。其中 `elide2.C` 直接运行，`elide5.C`、`elide6.C` 和 `elide8.C` 用独立驱动检查带基类的聚合初始化、不可复制子对象的常量构造与不可移动对象的返回。全部 GCC 专项调查共 274 份，互有分歧的参考结果单列。
 
 [类型特征对照](tests/external/traits.py) 枚举 336 个对象类型组合、160 个函数相关组合和 36 个成员指针相关组合。每个编译器分别核对 5,672 条静态断言，预期值和类型清单写入 `traits.json`。
 

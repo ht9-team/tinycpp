@@ -4,6 +4,10 @@
 using List = std::initializer_list<int>;
 static_assert(sizeof(List) == 16);
 static_assert(std::is_same_v<typename List::iterator, const int *>);
+constexpr int edges(List l) { return l.size() ? l.begin()[0] + l.end()[-1] : 0; }
+constexpr int from_parameter(int n) { return edges({n, 1, n + 2}); }
+static_assert(edges({}) == 0 && edges({20, 2, 22}) == 42);
+static_assert(from_parameter(20) == 42);
 int sum(List values) {
     int total = 0;
     for (int n : values) total += n;
@@ -17,6 +21,9 @@ template<class... T> int packed(T... xs) {
 }
 struct Point { int x, y; };
 int main() {
+    constexpr int value = edges({21, 21});
+    static_assert(value == 42);
+    if (from_parameter(20) != 42) return 9;
     List empty;
     if (empty.size() || empty.begin() != empty.end() || sum({}) != 0) return 1;
     List values = {item(1), item(2), item(3),};

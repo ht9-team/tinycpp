@@ -57,7 +57,9 @@ timeout 5 ./lists
 for body in 'auto x = {};' 'auto x = {1, 2L};' \
     'std::initializer_list<int> x{1.5};' 'std::initializer_list<unsigned char> x{256};' \
     'auto x = {1, 2}; *x.begin()=3;' 'auto x = {1, 2}; x.length=3;' \
-    'for (int &v : {1,2}) ++v;'
+    'for (int &v : {1,2}) ++v;' \
+    'constexpr int n = std::initializer_list<int>{1,2}.begin()[2];' \
+    'constexpr int n = std::initializer_list<int>{1,2}.end()[-3];'
 do
     printf '#include <initializer_list>\nint main(){%s}\n' "$body" >bad-list.cpp
     for compiler in "$bin" g++ clang++; do

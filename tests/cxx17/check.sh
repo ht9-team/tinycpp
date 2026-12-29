@@ -1041,6 +1041,13 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./constructors || { status=$?; echo "$compiler constant construction returned $status"; exit "$status"; }
 done
 for code in 'struct A{int n; constexpr A(){} };' \
+    'struct A{int n; constexpr A(int x):n(x){} }; struct B{A a;}; int x; constexpr B b{A(x)};' \
+    'struct A{int n; constexpr A(int x):n(x){} }; A f(){return A(42);} constexpr auto x=f();' \
+    'struct A{int n;}; constexpr A f(int x){return {42/x};} constexpr A x=f(0);' \
+    'struct A{int n;}; constexpr int f(const A &x){return x.n;} A a{1}; static_assert(f(a)==1);' \
+    'struct A{int n;}; constexpr A f(int n){return f(n+1);} constexpr A x=f(1);' \
+    'struct A{int n; constexpr A(int x):n(x){} ~A(){} }; struct B{A a;}; constexpr B b{A(1)};' \
+    'struct A{int x,y; constexpr A(int i):x(i?i:y),y(1){} }; constexpr A a(0);' \
     'struct A{int n; A(int x):n(x){} }; constexpr A a(1);' \
     'struct A{int n; constexpr A(int x):n(x){} }; int k; constexpr A a{k};' \
     'struct A{int n; constexpr A(int x):n(x){} }; void f(int x){constexpr A a{x};}' \

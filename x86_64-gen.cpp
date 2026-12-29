@@ -760,6 +760,7 @@ void Generator::statement(Node *n) {
             statement(s);
         break;
     case RETURN: {
+        statement(n->third);
         expr(n->left);
         Type *result = n->left->type;
         bool small = result->kind == RECORD && !indirect_result(result);

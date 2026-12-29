@@ -74,17 +74,45 @@ struct ConstantObject {
         fields = field;
         return true;
     }
+
+    // Copy values into the caller's arena. A returned subobject must not
+    // keep any cell allocated in a callee's transient frame.
+    bool append(Arena *storage, int offset, ConstantObject *part) {
+        if (!part || part->elements || part->constructing) return false;
+        for (ConstantCell *c = part->fields; c; c = c->next)
+            if (!store(storage, offset + c->slot, c->value)) return false;
+        return true;
+    }
+
+    bool write_data(unsigned char *bytes, Type *type, int offset) {
+        for (Field *f = type->fields; f; f = f->next) {
+            int pos = offset + f->offset;
+            if (f->type->kind == RECORD) {
+                if (!write_data(bytes, f->type, pos)) return false;
+                continue;
+            }
+            if (f->type->kind >= VOID_TYPE && f->type->kind != POINTER) return false;
+            ConstantCell *c = fields;
+            while (c && c->slot != pos) c = c->next;
+            if (!c) continue;
+            if (f->type->kind == POINTER && c->value) return false;
+            for (int i = 0; i < f->type->size; ++i)
+                bytes[pos + i] = (unsigned char)((uint64_t)c->value >> (8 * i));
+        }
+        return true;
+    }
 };
 
-static bool integer_record(Type *type) {
-    if (!type || type->kind != RECORD || !type->size) return false;
+static bool integer_record(Type *type, int depth = 0) {
+    if (!type || type->kind != RECORD || !type->size || depth > 64) return false;
     for (Field *f = type->fields; f; f = f->next)
         if (f->type->kind >= VOID_TYPE && (f->type->kind != POINTER || f->reference) &&
-            (f->name.length || !integer_record(f->type))) return false;
+            !integer_record(f->type, depth + 1)) return false;
     return true;
 }
 
 static ConstantObject *constant_record(Arena *storage, Node *init, int slot);
+static bool initializer_list_type(Type *type);
 static int64_t narrowed(Type *type, int64_t value);
 static bool evaluate(Node *n, int64_t *result);
 static bool constant(Node *n, int32_t *result);
@@ -627,6 +655,7 @@ struct Parser {
     Node *direct_base(Node *object, Field *field);
     int base_bytes(Type *type);
     bool nontrivial(Type *type, int level, bool trait = false);
+    bool literal_record(Type *type);
     bool trivial_assignment(Type *type, int level);
     Node *copy_part(Node *dest, Node *source, bool assign, bool base, int level, bool converting = false);
     Node *return_object(Node *value);
@@ -6514,6 +6543,7 @@ Node *Parser::postfix(Node *n) {
 }
 
 Node *Parser::temporary_record(Type *t, bool copy_list) {
+    if (is("{") && initializer_list_type(t)) return list_literal(t);
     if (!t->size || t->size > 16777216 - fn.frame)
         return bad("invalid temporary size");
     if (nontrivial(t, 0)) {
@@ -6683,6 +6713,15 @@ bool Parser::nontrivial(Type *type, int level, bool trait) {
         if (nontrivial(f->type, level + 1, trait))
             return true;
     return false;
+}
+
+bool Parser::literal_record(Type *type) {
+    if (!integer_record(type)) return false;
+    Symbol *dtor = special(type, false);
+    if (dtor && (!dtor->defaulted || dtor->defaulted_late)) return false;
+    for (Field *f = type->fields; f; f = f->next)
+        if (f->type->kind == RECORD && !literal_record(f->type)) return false;
+    return true;
 }
 
 // Destructor-only aggregates need cleanup but no constructor call.
@@ -6882,8 +6921,11 @@ Node *Parser::return_object(Node *value) {
         result = node(ADDR, dest);
         if (!result || !(result->type = pointer(type))) return nullptr;
     }
-    init->next = node(RETURN, result, cleanup(nullptr));
-    return init->next ? node(BLOCK, init) : nullptr;
+    Node *ret = node(RETURN, result, cleanup(nullptr));
+    if (!ret) return nullptr;
+    ret->third = init;
+    ret->result_slot = dest->value;
+    return ret;
 }
 
 // Merge constructor initializers by declaration number, or append the
@@ -7164,7 +7206,7 @@ static bool initializer_list_type(Type *type) {
 // Copying a list copies just the pointer and size. Evaluate elements once,
 // in source order, before publishing the descriptor.
 Node *Parser::list_literal(Type *list, bool deferred) {
-    if ((!fn.symbol && !deferred) || !take("{")) return bad("expected an initializer list");
+    if (!take("{")) return bad("expected an initializer list");
     Node *values = nullptr;
     if (!arguments(&values, "}")) return nullptr;
     if (!list) {
@@ -7234,7 +7276,7 @@ Node *Parser::list_literal(Type *list, bool deferred) {
     if (!*tail) return nullptr;
     (*tail)->next = init_value(&ulong_type, object->value, nullptr, 8, size);
     if (!(*tail)->next) return nullptr;
-    Node *result = node(TEMPORARY, group);
+    Node *result = node(TEMPORARY, group, size);
     if (result) {
         result->value = object->value;
         result->type = list;
@@ -7694,7 +7736,8 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
             }
             if (required) {
                 if (reference || (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER &&
-                    !(persistent && initializer_list_type(type)))) return bad("expected constexpr scalar or static list");
+                    !(persistent && initializer_list_type(type)) &&
+                    !(literal_record(type) && !initializer_list_type(type)))) return bad("expected constexpr scalar or record");
                 type = qualified_type(type, true);
             }
             if (persistent) {
@@ -7707,13 +7750,16 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
             *tail = binding(type, name, value, reference, rvalue);
             if (!*tail) return nullptr;
             if (!required && (floating(type) || type->kind == MEMBER_POINTER)) locals->constant_value = nullptr;
-            if (required && !locals->constant_value) return bad("expected constant initializer");
+            if (required && type->kind == RECORD) {
+                locals->constant_object = constant_record(&temporary, *tail, locals->slot);
+                if (!locals->constant_object) return bad("expected constant record initializer");
+            } else if (required && !locals->constant_value) return bad("expected constant initializer");
             tail = &(*tail)->next;
             continue;
         }
         if (required) {
             if (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER &&
-                (!integer_record(type) || (nontrivial(type, 0) && (!special(type, true) || special(type, false)))))
+                !literal_record(type))
                 return bad("expected constexpr scalar or literal record");
             type = qualified_type(type, true);
             if (!type) return nullptr;
@@ -8550,7 +8596,7 @@ bool Parser::top_level() {
         return ok && semi();
     }
     if (required && ((type->kind > VOID_TYPE && type->kind != MEMBER_POINTER &&
-                     (!integer_record(type) || (is("(") && !direct_global(type)))) || matches(name, "main")))
+                     !literal_record(type)) || matches(name, "main")))
         return fail("expected constexpr integer declaration");
     if (owner || (is("(") && !direct_global(type)))
         return declarator(type, name, owner, false, false, internal, external,
@@ -8814,7 +8860,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         for (Parameter *p = owner && !is_static ? params->next : params; p; p = p->next) {
             Type *t = p->type;
             if (t->kind == POINTER && !t->signature) t = t->base;
-            if (t->kind >= VOID_TYPE && t->kind != MEMBER_POINTER && !(p->reference && t->kind == ARRAY))
+            if (t->kind >= VOID_TYPE && t->kind != MEMBER_POINTER && !(p->reference && t->kind == ARRAY) &&
+                !literal_record(t))
                 return fail("unsupported constexpr parameter");
         }
     }
@@ -8970,9 +9017,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     }
     if (arity < 0) {
         bool lifetime = nontrivial(type, 0);
-        bool constant_ctor = lifetime && compile_time && integer_record(type) &&
-                             special(type, true) && !special(type, false);
-        if (lifetime && (owner || shared || (compile_time && !constant_ctor) || deduced_init))
+        bool constant_class = compile_time && literal_record(type) && !initializer_list_type(type);
+        if (lifetime && (owner || shared || (compile_time && !constant_class) || (deduced_init && !constant_class)))
             return fail("unsupported global object lifetime");
         if (!type->size)
             return fail("incomplete global type");
@@ -8988,25 +9034,31 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             object->symbol = sym;
         }
         Symbol *ctor = lifetime ? special(type, true) : nullptr;
+        if (constant_class && (lifetime || deduced_init || is("="))) {
+            // Build the same initializer as an automatic object, then
+            // serialize its fields without emitting a startup function.
+            Node *dest = hidden(type);
+            if (!dest) return false;
+            global_expression = true;
+            initializing_record = sym;
+            Node *init = nullptr;
+            if (deduced_init) init = init_value(type, dest->value, nullptr, 0, deduced_init);
+            else if (ctor) init = construct(ctor, dest, take("="));
+            else if (take("=") || is("{")) init = initializer(type, dest->value, nullptr, 0, 0);
+            else if (needs_constructor(type, 0) || has_defaults(type))
+                init = fill_defaults(type, nullptr, node(BLOCK), dest->value);
+            global_expression = false;
+            initializing_record = nullptr;
+            sym->constant_object = constant_record(&unit->persistent, init, dest->value);
+            if (!sym->constant_object ||
+                !sym->constant_object->write_data(unit->data.data + sym->offset, type, 0))
+                return fail("expected constant construction");
+            return true;
+        }
         if (ctor) {
             global_expression = true;
             Node *init = construct(ctor, object, take("="));
             global_expression = false;
-            if (constant_ctor) {
-                sym->constant_object = constant_record(&unit->persistent, init, 0);
-                if (!sym->constant_object) return fail("expected constant construction");
-                // Only the final value of each scalar is serialized. Padding
-                // stays zero and the object has no dynamic startup action.
-                for (Field *f = type->fields; f; f = f->next) {
-                    if (f->type->kind >= VOID_TYPE) return fail("unsupported constant subobject");
-                    ConstantCell *c = sym->constant_object->fields;
-                    while (c && c->slot != f->offset) c = c->next;
-                    if (!c) continue;
-                    for (int i = 0; i < f->type->size; ++i)
-                        unit->data.data[sym->offset + f->offset + i] = (unsigned char)((uint64_t)c->value >> (8 * i));
-                }
-                return true;
-            }
             if (!init || !lifetime_function(sym, init, false)) return false;
         } else if (sym->constant_value) {
             if (is("=") || is("{")) return fail("repeated static member initializer");
@@ -9140,6 +9192,35 @@ Node *Parser::member_initializer(Node *group) {
         Node *part = direct_base(receiver(), field);
         if (!part) return nullptr;
         init = construct(special(field->type, true), part, false);
+    } else if (field->type->kind == RECORD) {
+        Node *part = direct_base(receiver(), field);
+        Node *value = nullptr;
+        if (is("{")) value = temporary_record(field->type);
+        else {
+            if (!expect("(", "expected member initializer")) return nullptr;
+            if (is(")")) {
+                next();
+                Node *zero = node(ZERO_FILL, part);
+                if (!zero) return nullptr;
+                zero->next = fill_defaults(field->type, part, node(BLOCK));
+                if (!zero->next) return nullptr;
+                init = node(BLOCK, zero);
+            } else {
+                value = expr();
+                if (!close()) return nullptr;
+            }
+        }
+        if (!init) {
+            if (!value || !same_unqualified_type(field->type, value->type))
+                return bad("incompatible class member initializer");
+            if (nontrivial(field->type, 0)) init = copy_part(part, value, false, false, 0);
+            else {
+                Node *store = node(ASSIGN, part, value);
+                if (!store) return nullptr;
+                store->type = field->type;
+                init = node(EXPR, store);
+            }
+        }
     } else {
         Node *dest = member(receiver(), name);
         bool ref_member = dest && dest->kind == DEREF && dest->declared_reference;
@@ -9267,8 +9348,9 @@ bool Parser::definition(Symbol *sym) {
         if (!fn.body->left) return false;
     }
     if (sym->infer_return) sym->return_known = true;
-    if (sym->is_constexpr && sym->type->kind > VOID_TYPE && sym->type->kind != MEMBER_POINTER)
-        return fail("expected constexpr integer result");
+    if (sym->is_constexpr && sym->type->kind > VOID_TYPE && sym->type->kind != MEMBER_POINTER &&
+        !literal_record(sym->type))
+        return fail("expected constexpr scalar or literal record result");
     if (!fn.body || state->error.message || !resolve_branches())
         return false;
     if (initial) {
@@ -9285,7 +9367,8 @@ bool Parser::definition(Symbol *sym) {
 #endif
     if (!x86_64_generate(unit, &fn))
         return fail("cannot emit function");
-    if (sym->is_constexpr) {
+    if (sym->is_constexpr || (sym->constructor && sym->defaulted && !sym->defaulted_late &&
+                              sym->arity == 1 && !sym->owner->fields)) {
         sym->constant_body = fn.body;
         unit->persistent.absorb(&temporary);
     }
@@ -9328,11 +9411,35 @@ static int64_t narrowed(Type *type, int64_t value) {
     return value;
 }
 
+struct ConstantVariable {
+    int slot;
+    ConstantObject *value;
+    ConstantVariable *next;
+};
+
 struct ConstantFrame {
     Arena storage;
     ConstantCell *cells;
     ConstantObject *receiver;
     Arena *construction;
+    ConstantObject *output;
+    Arena *output_storage;
+    ConstantVariable *records;
+
+    ConstantObject *record(int slot) {
+        for (ConstantVariable *p = records; p; p = p->next)
+            if (p->slot == slot) return p->value;
+        return nullptr;
+    }
+
+    bool bind(int slot, ConstantObject *value) {
+        if (!value) return false;
+        ConstantVariable *p = (ConstantVariable *)storage.alloc(sizeof(ConstantVariable));
+        if (!p) return false;
+        *p = {slot, value, records};
+        records = p;
+        return true;
+    }
 
     ConstantCell *cell(int slot, bool create) {
         for (ConstantCell *c = cells; c; c = c->next)
@@ -9366,30 +9473,76 @@ static bool evaluate(Node *n, int64_t *result) {
     return evaluation.expression(n, result);
 }
 
+// Local slots grow downwards, member displacements grow upwards. A
+// constructor's hidden this and a hidden return pointer denote offset zero.
+static int constant_offset(Node *dest, int slot) {
+    int offset = 0;
+    while (dest && dest->kind == MEMBER) {
+        offset += dest->value;
+        dest = dest->left;
+    }
+    if (!dest) return -1;
+    if (dest->kind == RESULT_OBJECT) return offset;
+    if (dest->kind == DEREF && dest->left->kind == VAR &&
+        !dest->left->symbol && dest->left->value == 8) return offset;
+    if (dest->kind != VAR || dest->symbol) return -1;
+    return offset + slot - dest->value;
+}
+
+static Node *constructor_destination(Node *call) {
+    for (Node *a = call->left; a; a = a->next)
+        if (a->abi_slot == call->symbol->params->abi_slot && a->kind == ADDR)
+            return a->left;
+    return nullptr;
+}
+
 // Evaluate the emitted initializer in the caller's environment. Fields
 // omitted from a braced initializer retain the zero-fill value.
 bool ConstantEvaluation::initialize(ConstantObject *object, Arena *storage, Node *init, int slot) {
     if (!init || --budget < 0) return false;
     if (init->kind == ZERO_FILL) return true;
-    if (init->kind == INITIALIZE_INTO)
-        return initialize(object, storage, init->left, init->result_slot);
-    if (init->kind == EXPR && init->left->kind == CALL && init->left->symbol->constructor) {
+    if (init->kind == IF) {
+        int64_t condition;
+        return expression(init->left, &condition) &&
+               initialize(object, storage, condition ? init->right : init->third, slot);
+    }
+    if (init->kind == INITIALIZE_INTO) {
+        int offset = constant_offset(init->right, slot);
+        ConstantObject part = {};
+        Arena scratch = {};
+        return offset >= 0 && initialize(&part, &scratch, init->left, init->result_slot) &&
+               object->append(storage, offset, &part);
+    }
+    if (init->kind == EXPR && init->left->kind == CALL &&
+        (init->left->symbol->constructor || init->left->type->kind == RECORD)) {
+        Node *call = init->left;
+        int offset = call->symbol->constructor ? constant_offset(constructor_destination(call), slot) :
+                                                slot - call->result_slot;
+        ConstantObject part = {};
+        Arena scratch = {};
         int64_t ignored;
-        return invoke(init->left, &ignored, object, storage);
+        return offset >= 0 && invoke(call, &ignored, &part, &scratch) &&
+               object->append(storage, offset, &part);
     }
     if (init->kind == BLOCK) {
-        for (Node *p = init->left; p; p = p->next)
+        for (Node *p = init->left; p && p != init->right; p = p->next)
             if (!initialize(object, storage, p, slot)) return false;
         return true;
     }
     if (init->kind != EXPR || init->left->kind != ASSIGN) return false;
     Node *assignment = init->left;
     Node *dest = assignment->left;
+    int offset = constant_offset(dest, slot);
+    if (offset < 0) return false;
+    if (dest->type->kind == RECORD) {
+        Arena scratch = {};
+        return object->append(storage, offset, this->object(assignment->right, &scratch));
+    }
     int64_t value;
-    if (dest->kind != VAR || (dest->type->kind >= VOID_TYPE && dest->type->kind != POINTER) ||
-        dest->symbol || !expression(assignment->right, &value) ||
+    if ((dest->type->kind >= VOID_TYPE && dest->type->kind != POINTER) ||
+        !expression(assignment->right, &value) ||
         (dest->type->kind == POINTER && value)) return false;
-    return object->store(storage, slot - dest->value, narrowed(dest->type, value));
+    return object->store(storage, offset, narrowed(dest->type, value));
 }
 
 static ConstantObject *constant_record(Arena *storage, Node *init, int slot) {
@@ -9399,7 +9552,40 @@ static ConstantObject *constant_record(Arena *storage, Node *init, int slot) {
 }
 
 ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage) {
-    if (n->kind == VAR) return n->constant_object;
+    if (!n || --budget < 0) return nullptr;
+    if (n->kind == VAR) {
+        if (n->constant_object || !frame || n->symbol) return n->constant_object;
+        return frame->record(n->value);
+    }
+    if (n->kind == CHOOSE) {
+        int64_t cond;
+        return expression(n->left, &cond) ? object(cond ? n->right : n->third, storage) : nullptr;
+    }
+    if (n->kind == CALL && n->type->kind == RECORD) {
+        ConstantObject *out = (ConstantObject *)storage->alloc(sizeof(ConstantObject));
+        int64_t ignored;
+        return out && invoke(n, &ignored, out, storage) ? out : nullptr;
+    }
+    if (n->kind == TEMPORARY && n->right && initializer_list_type(n->type)) {
+        // The descriptor is passed by value. Its backing array exists
+        // only for the duration of this constant evaluation.
+        Type *element = n->type->fields->type->base;
+        if (element->kind >= VOID_TYPE) return nullptr;
+        ConstantObject *list = (ConstantObject *)storage->alloc(sizeof(ConstantObject));
+        if (!list || !list->store(storage, 8, n->right->value)) return nullptr;
+        list->count = n->right->value;
+        list->elements = (ConstantObject *)storage->alloc(sizeof(ConstantObject));
+        if (!list->elements) return nullptr;
+        Node *item = n->left->left;
+        for (int i = 0; i < list->count; ++i) {
+            if (!item || item->kind != EXPR || item->left->kind != ASSIGN) return nullptr;
+            int64_t value;
+            if (!expression(item->left->right, &value) ||
+                !list->elements->store(storage, i * element->size, narrowed(element, value))) return nullptr;
+            item = item->next;
+        }
+        return list;
+    }
     if (n->kind == MEMBER && n->type->kind == RECORD) {
         ConstantObject *parent = object(n->left, storage);
         if (!parent) return nullptr;
@@ -9412,8 +9598,10 @@ ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage) {
         }
         return part;
     }
-    if (n->kind == DEREF && frame && n->left->kind == VAR && !n->left->symbol && n->left->value == 8)
-        return frame->receiver;
+    if (n->kind == DEREF && frame && n->left->kind == VAR && !n->left->symbol) {
+        if (frame->receiver && n->left->value == 8) return frame->receiver;
+        return frame->record(n->left->value);
+    }
     bool materialized = n->kind == SEQUENCE && n->result_slot && !n->third;
     if ((!materialized && n->kind != TEMPORARY) || !integer_record(n->type)) return nullptr;
     ConstantObject *o = (ConstantObject *)storage->alloc(sizeof(ConstantObject));
@@ -9465,8 +9653,12 @@ bool ConstantEvaluation::bind_address(Node *n, ConstantCell *cell, Arena *storag
 bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target, Arena *storage) {
     Symbol *sym = n->symbol;
     if (!sym || !sym->constant_body || depth >= 64) return false;
-    if (sym->constructor != (target != nullptr)) return false;
+    if ((sym->constructor || sym->type->kind == RECORD) != (target != nullptr)) return false;
     ConstantFrame callee = {};
+    if (sym->type->kind == RECORD) {
+        callee.output = target;
+        callee.output_storage = storage;
+    }
     // Calls store arguments in reverse evaluation order, tagged by ABI slot.
     for (Node *arg = n->left; arg; arg = arg->next) {
         Parameter *p = sym->params;
@@ -9474,8 +9666,8 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
         if (!p) return false;
         if (sym->owner && !sym->is_static && p == sym->params) {
             if (arg->kind != ADDR) return false;
-            callee.receiver = target ? target : object(arg->left, &callee.storage);
-            callee.construction = storage;
+            callee.receiver = sym->constructor ? target : object(arg->left, &callee.storage);
+            if (sym->constructor) callee.construction = storage;
             // Naming a live object need not read its value. A field read
             // below still requires a known constant object.
             if (!callee.receiver && arg->left->kind != VAR) return false;
@@ -9485,6 +9677,18 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
         // Leave the slot absent so a later element read cannot see zeroes.
         if (p->reference && p->type->base->kind == ARRAY && arg->kind == ADDR &&
             arg->left->kind == VAR) continue;
+        if (p->type->kind == RECORD || (p->reference && p->type->base->kind == RECORD)) {
+            ConstantObject *value = nullptr;
+            if (p->abi_pointer && arg->kind == SEQUENCE && arg->right->kind == ADDR) {
+                value = (ConstantObject *)callee.storage.alloc(sizeof(ConstantObject));
+                if (!value || !initialize(value, &callee.storage, arg->left, arg->right->left->value)) return false;
+            } else {
+                if (p->reference && arg->kind != ADDR) return false;
+                value = object(p->reference ? arg->left : arg, &callee.storage);
+            }
+            if (!callee.bind(p->local_slot, value)) return false;
+            continue;
+        }
         ConstantCell *cell = callee.cell(p->local_slot, true);
         if (!cell) return false;
         if (p->type->kind == POINTER) {
@@ -9496,17 +9700,18 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
     }
     ConstantFrame *parent = frame;
     frame = &callee;
-    if (target) target->constructing = true;
+    if (sym->constructor) target->constructing = true;
     ++depth;
     int flow = execute(sym->constant_body, result);
     --depth;
-    if (target) target->constructing = false;
+    if (sym->constructor) target->constructing = false;
     frame = parent;
     if (flow == EVAL_NEXT && sym->type->kind == VOID_TYPE) {
         *result = 0;
         return true;
     }
     if (flow != EVAL_RETURN) return false;
+    if (callee.output) return true;
     *result = narrowed(sym->type, *result);
     return true;
 }
@@ -9522,8 +9727,24 @@ int ConstantEvaluation::execute(Node *n, int64_t *result) {
             if (flow != EVAL_NEXT) return flow;
         }
         return EVAL_NEXT;
-    case EXPR:
+    case INITIALIZE_INTO:
+    case EXPR: {
+        Node *dest = nullptr;
+        if (n->kind == INITIALIZE_INTO) dest = n->right;
+        else if (n->left->kind == CALL && n->left->symbol->constructor)
+            dest = constructor_destination(n->left);
+        else if (n->left->kind == ASSIGN && n->left->left->type->kind == RECORD)
+            dest = n->left->left;
+        if (dest && dest->kind == MEMBER && frame->construction)
+            return initialize(frame->receiver, frame->construction, n, 0) ? EVAL_NEXT : EVAL_ERROR;
+        if (dest && dest->kind == VAR && !dest->symbol) {
+            ConstantObject *o = (ConstantObject *)frame->storage.alloc(sizeof(ConstantObject));
+            return o && initialize(o, &frame->storage, n, dest->value) &&
+                   frame->bind(dest->value, o) ? EVAL_NEXT : EVAL_ERROR;
+        }
+        if (n->kind == INITIALIZE_INTO) return EVAL_ERROR;
         return expression(n->left, &value) ? EVAL_NEXT : EVAL_ERROR;
+    }
     case ZERO_FILL: {
         if (n->left->kind != VAR || n->left->symbol || n->left->type->kind >= VOID_TYPE)
             return EVAL_ERROR;
@@ -9553,6 +9774,14 @@ int ConstantEvaluation::execute(Node *n, int64_t *result) {
         }
         return EVAL_ERROR;
     case RETURN:
+        if (frame->output) {
+            if (n->right) return EVAL_ERROR;
+            if (n->third)
+                return initialize(frame->output, frame->output_storage, n->third, n->result_slot) ?
+                       EVAL_RETURN : EVAL_ERROR;
+            return frame->output->append(frame->output_storage, 0, object(n->left, &frame->storage)) ?
+                   EVAL_RETURN : EVAL_ERROR;
+        }
         return !n->right && expression(n->left, result) ? EVAL_RETURN : EVAL_ERROR;
     case BREAK: return EVAL_BREAK;
     case CONTINUE: return EVAL_CONTINUE;
