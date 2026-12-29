@@ -4,6 +4,10 @@ struct BothBases : FirstBase, SecondBase {
     BothBases(int n) : sum(first + second), SecondBase{n + 1}, FirstBase(n) { note(sum); }
     ~BothBases() { note(4); }
 };
+template<class... T> struct Packed : T... {
+    int count;
+    Packed(int x) : count(sizeof...(T)), T(x)... { note(count); }
+};
 struct Implicit : FirstBase, SecondBase { int n; };
 struct MoreBases : Implicit {};
 struct Mixed : EmptyBase, SecondBase {
@@ -48,6 +52,12 @@ int main() {
         if (value.n != 3) return 8;
     }
     if (events != 12365) return 9;
+    events = 0;
+    {
+        Packed<FirstBase, SecondBase> pair(3);
+        if (pair.first != 3 || pair.second != 3 || pair.count != 2) return 11;
+    }
+    if (events != 33277) return 12;
     Nonempty plain(41);
     if (plain.m != 42) return 10;
     return 0;

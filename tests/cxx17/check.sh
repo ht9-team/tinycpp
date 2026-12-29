@@ -737,6 +737,26 @@ for code in 'constexpr int f(const int *p){return *p;} static_assert(f(nullptr)=
 done
 echo 'Variadic templates, forwarding, constexpr folds, short circuit and expansion order OK'
 
+cp "$root/tests/cxx17/base-packs.cpp" .
+"$tcpp" -I "$root/libcxx/include" -std=c++17 base-packs.cpp -o base-packs
+timeout 5 ./base-packs
+for compiler in g++ clang++; do
+    "$compiler" -pedantic-errors -std=c++17 base-packs.cpp -o reference-base-packs
+    timeout 5 ./reference-base-packs
+done
+for code in 'struct B{}; template<class... T> struct X:T...{}; X<B,B> x;' \
+    'struct B{}; template<class... T> struct X:B,T...{}; X<B> x;' \
+    'struct B; template<class... T> struct X:T...{}; X<B> x;' \
+    'template<class... T> struct X:T...{}; X<int> x;' \
+    'struct B{}; template<class... T> struct X:B...{}; X<> x;' \
+    'struct B{}; template<class... T> struct X:T...{ X():T()...,B(){} }; void f(){ X<B> x; }' \
+    'struct A{int n;};struct B{int n;};template<class... T> struct X:T...{}; int f(X<A,B> &x){return x.n;}' \
+    'template<class T>struct B{}; struct X:B<int>{ X():B<long>(){} };'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Base pack expansion, template initializers and ambiguous member rejection OK'
+
 cp "$root/tests/cxx17/class-packs.cpp" .
 "$tcpp" -I "$root/libcxx/include" -std=c++17 class-packs.cpp -o class-packs
 timeout 5 ./class-packs

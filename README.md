@@ -6,7 +6,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [类模板参数包示例](tests/cxx17/class-packs.cpp) 展示类型包、整型包、`auto...`、`template<class T, T... N>` 和成员函数形参展开。可把一个包转发给另一个可变参数模板，例如 `Layout<T...>::bytes`。精简 `<utility>` 提供 `std::integer_sequence<T, N...>::size()`、`value_type`、`std::index_sequence`、`make_integer_sequence`、`make_index_sequence` 和 `index_sequence_for`。序列生成上限是 256 项。可从形如 `List<Head, Rest...>` 和 `std::index_sequence<I...>` 的函数实参推导尾部包。暂不支持多包同步展开和成员指针运算。
 
-[继承示例](tests/cxx17/inheritance-main.cpp) 使用公开、非虚的单继承与多重继承。支持[基类构造与析构](tests/cxx17/base-life-main.cpp)、模板基类、空基类布局、继承成员、按值切片、指针与引用转换、显式向下转换，以及所有数据成员来自同一类时的结构化绑定。精简 type_traits 提供 `is_base_of` 和 `is_base_of_v`。基类按声明顺序构造、逆序析构。暂不支持非公开继承、虚基类、虚函数、一般非平凡成员构造及非平凡派生对象按值传递。
+[继承示例](tests/cxx17/inheritance-main.cpp) 使用公开、非虚的单继承与多重继承。支持[基类构造与析构](tests/cxx17/base-life-main.cpp)、模板基类、空基类布局、继承成员、按值切片、指针与引用转换、显式向下转换，以及所有数据成员来自同一类时的结构化绑定。精简 type_traits 提供 `is_base_of` 和 `is_base_of_v`。基类按声明顺序构造、逆序析构。[基类参数包示例](tests/cxx17/base-packs.cpp) 展示 `T...`、`Box<T>...`、`Index<N>...` 及构造函数初始化列表中的 `Box<T>(values)...`。暂不支持非公开继承、虚基类、虚函数、一般非平凡成员构造及非平凡派生对象按值传递。
 
 ## 下载与选择
 
@@ -87,7 +87,7 @@ echo "$?"
 
 ## C++ 成员函数
 
-支持简单 class 和 struct、public/private、this、类内定义、类外定义及 const 方法。[Counter 示例](tests/cpp/counter.h) 展示了如何声明成员与默认参数。支持跨文件传递重复的 const 结构体指针，暂不支持继承和虚函数。
+支持简单 class 和 struct、public/private、this、类内定义、类外定义及 const 方法。[Counter 示例](tests/cpp/counter.h) 展示了如何声明成员与默认参数。支持跨文件传递重复的 const 结构体指针，支持公开非虚继承，暂不支持虚函数。
 
 ## 最小目标头文件
 

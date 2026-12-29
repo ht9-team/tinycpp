@@ -471,6 +471,9 @@ struct Parser {
     Symbol *member_symbol(Type *type, Token name);
     Node *base_object(Node *object, Type *base);
     Node *pointer_adjust(Type *target, Node *value, int offset);
+    bool base_pattern(bool initializer, Lexer *end, bool *expand);
+    bool add_base(Type *type, int *size, int *extent);
+    Node *member_initializer(Node *group);
     bool base_list(Type *type, bool private_default, int *size, int *extent);
     Node *call(Symbol *sym, Node *object, bool implicit = false);
     Symbol *special(Type *owner, bool constructor);
@@ -2039,27 +2042,88 @@ int Parser::base_bytes(Type *type) {
     return end;
 }
 
+// Find the outer ellipsis without consuming an inner expansion such as
+// Holder<T...>. During the first pass over a constructor, the same scan
+// skips the initializer before the complete class scope is available.
+bool Parser::base_pattern(bool initializer, Lexer *end, bool *expand) {
+    Lexer scan = lexer;
+    Token part = tok;
+    int angle = 0, nesting = 0;
+    bool args = false, found = false;
+    *expand = false;
+    for (;;) {
+        if (part.kind == TK_END || matches(part, ";")) return fail("incomplete base or initializer");
+        if (!nesting && !angle) {
+            if (matches(part, "...")) {
+                if (!found && (!initializer || fn.symbol)) return fail("expected a parameter pack");
+                *expand = true;
+                *end = scan;
+                return true;
+            }
+            if (args || matches(part, ",") || (!initializer && matches(part, "{"))) {
+                if (initializer && !args) return fail("expected subobject initializer");
+                return true;
+            }
+            if (initializer && (matches(part, "(") || matches(part, "{"))) args = true;
+        }
+        if (pack_name(part)) found = true;
+        if (matches(part, "(") || matches(part, "{") || matches(part, "[")) ++nesting;
+        else if (matches(part, ")") || matches(part, "}") || matches(part, "]")) --nesting;
+        else if (!nesting) {
+            if (matches(part, "<")) ++angle;
+            else if (matches(part, ">")) --angle;
+            else if (matches(part, ">>")) angle -= 2;
+        }
+        if (nesting < 0 || angle < 0) return fail("invalid base or initializer");
+        if (args && !nesting) *end = scan;
+        if (!next_token(&scan, &part, &state->error)) return false;
+    }
+}
+
+bool Parser::add_base(Type *type, int *size, int *extent) {
+    Type *base = base_type();
+    if (!base || base->kind != RECORD || !base->size || base->read_only)
+        return fail("expected a complete base class");
+    if (nested_constructor(base, 0)) return fail("unsupported nested constructor");
+    for (Field *f = type->fields; f; f = f->next)
+        if (base->name == f->type->name) return fail("duplicate direct base class");
+    int bytes = base_bytes(base);
+    int offset = class_offset(type, base, bytes ? *size : 0);
+    if (offset > 16777216 - base->size) return fail("base class layout too large");
+    Field *part = (Field *)unit->persistent.alloc(sizeof(Field));
+    if (!part) return fail("out of memory");
+    *part = {{}, base, offset, type->fields, false, false};
+    type->fields = part;
+    if (base->align > type->align) type->align = base->align;
+    if (bytes) *size = offset + bytes;
+    if (offset + base->size > *extent) *extent = offset + base->size;
+    return true;
+}
+
 bool Parser::base_list(Type *type, bool private_default, int *size, int *extent) {
     do {
         if (!take("public") && (private_default || is("private") || is("protected")))
             return fail("non-public inheritance is unsupported");
         if (is("virtual")) return fail("virtual inheritance is unsupported");
-        Type *base = base_type();
-        if (!base || base->kind != RECORD || !base->size || base->read_only)
-            return fail("expected a complete base class");
-        if (nested_constructor(base, 0)) return fail("unsupported nested constructor");
-        for (Field *f = type->fields; f; f = f->next)
-            if (base->name == f->type->name) return fail("duplicate direct base class");
-        int bytes = base_bytes(base);
-        int offset = class_offset(type, base, bytes ? *size : 0);
-        if (offset > 16777216 - base->size) return fail("base class layout too large");
-        Field *part = (Field *)unit->persistent.alloc(sizeof(Field));
-        if (!part) return fail("out of memory");
-        *part = {{}, base, offset, type->fields, false, false};
-        type->fields = part;
-        if (base->align > type->align) type->align = base->align;
-        if (bytes) *size = offset + bytes;
-        if (offset + base->size > *extent) *extent = offset + base->size;
+        Lexer start = lexer, end = lexer;
+        Token first = tok;
+        bool expand = false;
+        if (pack_type.length && !base_pattern(false, &end, &expand)) return false;
+        if (!expand) {
+            if (!add_base(type, size, extent)) return false;
+            continue;
+        }
+        for (PackItem *item = pack; item; item = item->next) {
+            expanding = item;
+            lexer = start;
+            tok = first;
+            if (same(first, pack_type)) tok = item->type_name;
+            if (!add_base(type, size, extent)) return false;
+            if (!is("...") || lexer.offset != end.offset) return fail("invalid base pack pattern");
+        }
+        expanding = nullptr;
+        lexer = end;
+        next();
     } while (take(","));
     return true;
 }
@@ -5897,19 +5961,11 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         do {
             if (!identifier())
                 return fail("expected field initializer");
+            Lexer end = lexer;
+            bool expand = false;
+            if (!base_pattern(true, &end, &expand)) return false;
+            lexer = end;
             next();
-            if (!is("(") && !is("{"))
-                return fail("expected field initializer");
-            int nesting = 0;
-            do {
-                if (is("(") || is("{"))
-                    ++nesting;
-                if (is(")") || is("}"))
-                    --nesting;
-                if (tok.kind == TK_END || state->error.message)
-                    return fail("unterminated field initializer");
-                next();
-            } while (nesting);
         } while (take(","));
     }
     if (!expect("{", "expected member body"))
@@ -5946,66 +6002,100 @@ bool Parser::finish_pending() {
     return true;
 }
 
+Node *Parser::member_initializer(Node *group) {
+    Token name = tok;
+    int index = 1;
+    Field *fields = fn.symbol->owner->fields;
+    Field *field = fields;
+    while (field && (!field->name.length || !same(field->name, name))) {
+        field = field->next;
+        ++index;
+    }
+    if (field && expanding) return bad("cannot expand a field initializer");
+    if (field) next();
+    else {
+        Type *base = base_type();
+        if (!base || base->kind != RECORD) return bad("expected a direct base or field initializer");
+        index = 1;
+        field = fields;
+        while (field && !field->name.length && field->type->name != base->name) {
+            field = field->next;
+            ++index;
+        }
+        if (!field || field->name.length) return bad("expected direct base initializer");
+    }
+    Node *init = nullptr;
+    if (!field->name.length) {
+        Node *part = direct_base(receiver(), field);
+        if (!part) return nullptr;
+        Symbol *ctor = special(field->type, true);
+        if (ctor) init = base_action(call(ctor, part));
+        else {
+            Node *value = temporary_record(field->type);
+            if (!value) return nullptr;
+            if (empty_class(field->type)) init = node(EXPR, value);
+            else {
+                Node *assign = node(ASSIGN, part, value);
+                if (!assign) return nullptr;
+                assign->type = part->type;
+                init = node(EXPR, assign);
+            }
+        }
+    } else {
+        Node *dest = member(receiver(), name);
+        bool ref_member = dest && dest->kind == DEREF && dest->declared_reference;
+        if (ref_member) dest = dest->left;
+        if (!dest || dest->kind != MEMBER || dest->type->kind == RECORD ||
+            dest->type->kind == ARRAY)
+            return bad("expected scalar field initializer");
+        bool braces = take("{");
+        if (!braces && !expect("(", "expected '('")) return nullptr;
+        const char *end = braces ? "}" : ")";
+        Node *value = is(end) ? node(NUM) : expr();
+        if (ref_member) {
+            if (!value || !lvalue(value) || !(value = reference_address(dest->type, value)) ||
+                value->kind != ADDR) return bad("reference member requires a compatible lvalue");
+        }
+        if (!value || !accepts(dest->type, value) || !expect(end, "invalid field initializer"))
+            return bad("invalid field initializer");
+        Node *assign = node(ASSIGN, dest, convert(dest->type, value));
+        if (!assign) return nullptr;
+        assign->type = dest->type;
+        init = node(EXPR, assign);
+    }
+    if (!init) return nullptr;
+    Node **link = &group->left;
+    while (*link && (*link)->value < index) link = &(*link)->next;
+    if (*link && (*link)->value == index) return bad("duplicate subobject initializer");
+    init->value = index;
+    init->next = *link;
+    *link = init;
+    return group;
+}
+
 Node *Parser::member_initializers() {
     Node *group = node(BLOCK);
     if (!group || !take(":")) return group;
     do {
-        Token name = tok;
+        Lexer start = lexer, end = lexer;
+        Token first = tok;
+        bool expand = false;
+        if (!base_pattern(true, &end, &expand)) return nullptr;
+        if (!expand) {
+            if (!member_initializer(group)) return nullptr;
+            continue;
+        }
+        for (PackItem *item = pack; item; item = item->next) {
+            expanding = item;
+            lexer = start;
+            tok = first;
+            if (same(first, pack_type)) tok = item->type_name;
+            if (!member_initializer(group)) return nullptr;
+            if (!is("...") || lexer.offset != end.offset) return bad("invalid initializer expansion");
+        }
+        expanding = nullptr;
+        lexer = end;
         next();
-        int index = 1;
-        Field *field = fn.symbol->owner->fields;
-        while (field) {
-            if (field->name.length ? same(field->name, name) : same(*field->type->name, name)) break;
-            field = field->next;
-            ++index;
-        }
-        if (!field) return bad("expected a direct base or field initializer");
-        Node *init = nullptr;
-        if (!field->name.length) {
-            Node *part = direct_base(receiver(), field);
-            if (!part) return nullptr;
-            Symbol *ctor = special(field->type, true);
-            if (ctor) init = base_action(call(ctor, part));
-            else {
-                Node *value = temporary_record(field->type);
-                if (!value) return nullptr;
-                if (empty_class(field->type)) init = node(EXPR, value);
-                else {
-                    Node *assign = node(ASSIGN, part, value);
-                    if (!assign) return nullptr;
-                    assign->type = part->type;
-                    init = node(EXPR, assign);
-                }
-            }
-        } else {
-            Node *dest = member(receiver(), name);
-            bool ref_member = dest && dest->kind == DEREF && dest->declared_reference;
-            if (ref_member) dest = dest->left;
-            if (!dest || dest->kind != MEMBER || dest->type->kind == RECORD ||
-                dest->type->kind == ARRAY)
-                return bad("expected scalar field initializer");
-            bool braces = take("{");
-            if (!braces && !expect("(", "expected '('")) return nullptr;
-            const char *end = braces ? "}" : ")";
-            Node *value = is(end) ? node(NUM) : expr();
-            if (ref_member) {
-                if (!value || !lvalue(value) || !(value = reference_address(dest->type, value)) ||
-                    value->kind != ADDR) return bad("reference member requires a compatible lvalue");
-            }
-            if (!value || !accepts(dest->type, value) || !expect(end, "invalid field initializer"))
-                return bad("invalid field initializer");
-            Node *assign = node(ASSIGN, dest, convert(dest->type, value));
-            if (!assign) return nullptr;
-            assign->type = dest->type;
-            init = node(EXPR, assign);
-        }
-        if (!init) return nullptr;
-        Node **link = &group->left;
-        while (*link && (*link)->value < index) link = &(*link)->next;
-        if (*link && (*link)->value == index) return bad("duplicate subobject initializer");
-        init->value = index;
-        init->next = *link;
-        *link = init;
     } while (take(","));
     return group;
 }
