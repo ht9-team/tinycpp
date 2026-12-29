@@ -22,6 +22,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [求值顺序与引用返回](tests/cxx17/order.cpp) 展示函数和成员返回左值引用、匿名形参、局部函数指针别名与间接调用。暂不支持全局引用对象和聚合按值返回。
 
+[静态成员示例](tests/cxx17/static-main.cpp) 演示 static constexpr 整数与静态函数、inline static 数据、类外定义及跨文件共享。静态函数可用类名或对象调用。暂不支持静态与非静态同名重载、静态对象动态初始化或类内非 inline 的 static const 整数初始化。
+
 [临时对象示例](tests/cxx17/temporary.cpp) 演示标量函数式转换、局部直接初始化、平凡聚合的 T{} 与 T()、成员访问、常引用和结构化绑定。
 
 [decltype 示例](tests/cxx17/decltype.cpp) 展示未加括号的名字、成员访问、结构化绑定、引用别名、decltype(auto) 和尾置返回类型。当前支持左值和纯右值，尚无完整的将亡值模型。

@@ -500,3 +500,31 @@ for code in 'struct P{int x;}; int main(){auto &[x]=P{};}' \
     reject_source "$code"
 done
 echo 'Functional conversions, direct initialization and trivial aggregate temporaries OK'
+
+cp "$root/tests/cxx17/static-members.h" "$root/tests/cxx17/static-main.cpp" "$root/tests/cxx17/static-lib.cpp" .
+for file in static-main static-lib; do
+    "$tcpp" -std=c++17 -c "$file.cpp" -o "$file.o"
+    g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "host-$file.o"
+done
+for app in static-main.o host-static-main.o; do
+    for lib in static-lib.o host-static-lib.o; do
+        g++ "$app" "$lib" -o members
+        timeout 5 ./members
+    done
+done
+"$tcpp" static-main.o static-lib.o -o members
+timeout 5 ./members
+clang++ -std=c++17 -pedantic-errors static-main.cpp static-lib.cpp -o members
+timeout 5 ./members
+for code in 'class A{static constexpr int x=1;}; int n=A::x;' \
+    'class A{static int f(){return 1;}}; int f(){return A::f();}' \
+    'struct A{int x; static int f(){return x;}};' \
+    'struct A{static int f() const;};' 'struct A{static A();};' \
+    'struct A{static constexpr int x;};' 'struct A{int x; static int x;};' \
+    'struct A{inline int x;};' 'struct A{static int x=2;};' \
+    'struct A{static int x;}; long A::x;' \
+    'struct A{int x;}; int f(){return A::x;}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Static members, constexpr calls, object evaluation and shared storage across compilers OK'

@@ -144,6 +144,7 @@ struct Parser {
     Enumerator *enumerators;
     int scope, loops, depth;
     PendingBody *pending;
+    Type *class_scope;
     Node *cleanups, *loop_base, *break_base;
     Node *current_switch;
     Local *switch_locals;
@@ -348,11 +349,12 @@ struct Parser {
     bool declarator(Type *type, Token name, Type *owner, bool in_class,
                     bool restricted, bool internal, bool external, bool c_linkage, bool local_decl = false,
                     bool compile_time = false, bool shared = false, bool infer = false,
-                    bool returns_reference = false, bool exact_return = false);
+                    bool returns_reference = false, bool exact_return = false, bool is_static = false);
     bool definition(Symbol *sym);
     bool finish_pending();
     bool accessible(Type *owner, bool restricted);
     Node *receiver();
+    Node *static_member(Symbol *sym, Node *object = nullptr);
     Node *member(Node *object, Token name);
     Node *call(Symbol *sym, Node *object, bool implicit = false);
     Symbol *special(Type *owner, bool constructor);
@@ -929,7 +931,19 @@ bool Parser::type_expression() {
     Lexer look = lexer;
     Token marker;
     if (!next_token(&look, &marker, &state->error)) return false;
-    if (matches(marker, "{")) return true;
+    if (matches(marker, "{") || matches(marker, "::")) return true;
+    // A template-id followed by :: starts a qualified member expression.
+    if (generic(tok) && matches(marker, "<")) {
+        int nesting = 1;
+        while (nesting > 0 && next_token(&look, &marker, &state->error)) {
+            if (marker.kind == TK_END || matches(marker, ";")) return false;
+            if (matches(marker, "<")) ++nesting;
+            if (matches(marker, ">")) --nesting;
+            if (matches(marker, ">>")) nesting -= 2;
+        }
+        return !nesting && next_token(&look, &marker, &state->error) &&
+               (matches(marker, "::") || matches(marker, "{") || matches(marker, "("));
+    }
     if (!matches(marker, "(") || !next_token(&look, &marker, &state->error)) return false;
     return !matches(marker, "*") && !matches(marker, "&");
 }
@@ -1259,6 +1273,8 @@ Type *Parser::base_type(bool *reference) {
             fail("repeated or nested record definition");
             return nullptr;
         }
+        Type *enclosing = class_scope;
+        class_scope = t;
         int size = 0;
         while (!take("}")) {
             if (!attributes()) return nullptr;
@@ -1273,6 +1289,16 @@ Type *Parser::base_type(bool *reference) {
                     return nullptr;
                 continue;
             }
+            bool is_static = false, required = false, shared = false;
+            while (is("static") || is("constexpr") || is("inline")) {
+                if (!is_static && take("static")) is_static = true;
+                else if (!required && take("constexpr")) required = true;
+                else if (!shared && take("inline")) shared = true;
+                else {
+                    fail("duplicate member specifier");
+                    return nullptr;
+                }
+            }
             if (is("~") || same(tok, *t->name)) {
                 Token name = tok;
                 Lexer save = lexer;
@@ -1286,6 +1312,10 @@ Type *Parser::base_type(bool *reference) {
                     next();
                 }
                 if (dtor || is("(")) {
+                    if (is_static || required) {
+                        fail("invalid or unsupported special member specifier");
+                        return nullptr;
+                    }
                     if (!declarator(&void_type, name, t, true, restricted, false, false, false))
                         return nullptr;
                     continue;
@@ -1321,9 +1351,19 @@ Type *Parser::base_type(bool *reference) {
                     name.text = "__index";
                     name.length = 7;
                 }
+                for (Field *prev = t->fields; prev; prev = prev->next)
+                    if (same(prev->name, name)) {
+                        fail("duplicate member");
+                        return nullptr;
+                    }
+                Symbol *prior = lookup(name, t);
+                if (prior && (prior->arity < 0 || !is("(") || prior->is_static != is_static)) {
+                    fail("conflicting member declaration");
+                    return nullptr;
+                }
                 if (is("(")) {
                     if (!declarator(field, name, t, true, restricted, false, false, false,
-                                    false, false, false, false, reference))
+                                    false, required, shared || required, false, reference, false, is_static))
                         return nullptr;
                     method = true;
                     break;
@@ -1333,15 +1373,30 @@ Type *Parser::base_type(bool *reference) {
                     return nullptr;
                 }
                 field = array(field);
+                if (is_static) {
+                    if (!field || same(name, *t->name) || (required && field->kind >= VOID_TYPE)) {
+                        fail("invalid static data member");
+                        return nullptr;
+                    }
+                    if (required) field = qualified_type(field, true);
+                    bool defined_here = required || shared;
+                    if (!defined_here && (is("=") || is("{"))) {
+                        fail("in-class initializer requires inline or constexpr");
+                        return nullptr;
+                    }
+                    if (!field || !declarator(field, name, t, true, restricted, false, !defined_here,
+                                              false, false, false, defined_here, false, false, false, true))
+                        return nullptr;
+                    continue;
+                }
+                if (required || shared) {
+                    fail("inline or constexpr data member must be static");
+                    return nullptr;
+                }
                 if (!field || !field->size || field->size > 16777216 - size) {
                     fail("invalid or incomplete field");
                     return nullptr;
                 }
-                for (Field *f = t->fields; f; f = f->next)
-                    if (same(f->name, name)) {
-                        fail("duplicate member");
-                        return nullptr;
-                    }
                 Field *f = (Field *)unit->persistent.alloc(sizeof(Field));
                 if (!f) {
                     fail("out of memory");
@@ -1357,6 +1412,7 @@ Type *Parser::base_type(bool *reference) {
             if (!method && !semi())
                 return nullptr;
         }
+        class_scope = enclosing;
         --depth;
         t->size = size ? align_to(size, t->align) : 1;
         // Aggregate initialization follows declaration order.
@@ -1496,13 +1552,13 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
 }
 
 bool Parser::accessible(Type *owner, bool restricted) {
-    return !restricted || (fn.symbol && fn.symbol->owner && fn.symbol->owner->name == owner->name) ||
+    return !restricted || (class_scope && class_scope->name == owner->name) || (fn.symbol && fn.symbol->owner && fn.symbol->owner->name == owner->name) ||
            fail("member is private");
 }
 
 Node *Parser::receiver() {
     Node *self = node(VAR);
-    if (!self || !fn.symbol || !fn.symbol->owner)
+    if (!self || !fn.symbol || !fn.symbol->owner || fn.symbol->is_static)
         return bad("no implicit object");
     self->type = fn.symbol->params->type;
     self->value = 8;
@@ -1521,12 +1577,45 @@ Node *Parser::receiver() {
     return object;
 }
 
+Node *Parser::static_member(Symbol *sym, Node *object) {
+    if (!sym || !sym->is_static || !accessible(sym->owner, sym->restricted))
+        return bad("expected accessible static member");
+    Node *result = nullptr;
+    if (sym->arity < 0) {
+        result = node(VAR);
+        if (!result) return nullptr;
+        result->symbol = sym;
+        result->type = sym->type;
+        result->declared_type = sym->type;
+        result->constant_value = sym->constant_value;
+    } else if (is("(")) {
+        result = call(sym, nullptr);
+    } else {
+        if (sym->overload) return bad("ambiguous static function address");
+        Node *target = node(VAR);
+        if (!target) return nullptr;
+        target->symbol = sym;
+        result = node(ADDR, target);
+        if (!result || !(result->type = pointer(&void_type))) return nullptr;
+        result->type->signature = sym;
+    }
+    if (!object || !result) return result;
+    // Evaluate the object expression once, before the explicit arguments.
+    Node *sequence = node(SEQUENCE, node(EXPR, object), result);
+    if (sequence) {
+        sequence->type = result->type;
+        sequence->declared_type = result->declared_type;
+    }
+    return sequence;
+}
+
 Node *Parser::member(Node *object, Token name) {
     if (!object || object->type->kind != RECORD || (!lvalue(object) && object->kind != TEMPORARY))
         return bad("expected record");
     Type *owner = object->type;
     Symbol *method = lookup(name, owner);
     if (method) {
+        if (method->is_static) return static_member(method, object);
         if (method->constructor || method->destructor)
             return bad("invalid member call");
         return call(method, object);
@@ -1657,6 +1746,7 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw) {
                 return bad("ambiguous overload");
         sym = best;
     }
+    if (sym->is_static && !accessible(sym->owner, sym->restricted)) return nullptr;
     if (sym->infer_return && !sym->return_known) return bad("call before return type deduction");
     Node *args = nullptr;
     int count = 0;
@@ -2315,7 +2405,16 @@ Node *Parser::unary() {
             return nullptr;
         n->declared_type = nullptr;
     } else if (starts_type() && (type_expression() || generic(tok))) {
-        n = functional(base_type());
+        Type *type = base_type();
+        if (!type) return nullptr;
+        if (take("::")) {
+            if (type->kind != RECORD || !identifier()) return bad("expected static member name");
+            Symbol *member_sym = lookup(tok, type);
+            next();
+            n = static_member(member_sym);
+        } else {
+            n = functional(type);
+        }
         if (!n) return nullptr;
     } else if (tok.kind == TK_QUOTED) {
         n = quoted();
@@ -2341,7 +2440,7 @@ Node *Parser::unary() {
         Local *local = locals;
         while (local && !same(local->name, name))
             local = local->next;
-        Type *owner = fn.symbol ? fn.symbol->owner : nullptr;
+        Type *owner = class_scope ? class_scope : fn.symbol ? fn.symbol->owner : nullptr;
         bool implicit = false;
         if (!local && owner) {
             implicit = lookup(name, owner) != nullptr;
@@ -2384,7 +2483,8 @@ Node *Parser::unary() {
                 n->type->signature = sym;
             }
         } else if (implicit) {
-            n = member(receiver(), name);
+            Symbol *found = lookup(name, owner);
+            n = found && found->is_static ? static_member(found) : member(receiver(), name);
         } else {
             n = node(VAR);
             if (!n)
@@ -3728,7 +3828,18 @@ bool Parser::top_level() {
     }
     type = array(type);
     if (!type) return false;
-    if (required && (owner || type->kind >= VOID_TYPE || matches(name, "main")))
+    if (owner && !is("(")) {
+        Symbol *member_sym = lookup(name, owner);
+        if (!member_sym || !member_sym->is_static || member_sym->arity >= 0 ||
+            internal || external || reference || required || c_linkage)
+            return fail("invalid static member definition");
+        class_scope = owner;
+        bool ok = declarator(type, name, owner, false, member_sym->restricted, false, false, false,
+                             false, false, shared, false, false, false, true);
+        class_scope = nullptr;
+        return ok && semi();
+    }
+    if (required && (type->kind >= VOID_TYPE || matches(name, "main")))
         return fail("expected constexpr integer declaration");
     if (owner || is("("))
         return declarator(type, name, owner, false, false, internal, external,
@@ -3755,10 +3866,12 @@ bool Parser::top_level() {
 
 bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         bool restricted, bool internal, bool external, bool c_linkage, bool local_decl,
-                        bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return) {
+                        bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static) {
     bool constructor = owner && same(*owner->name, name);
     bool destructor = owner && matches(name, "~");
-    if (owner && !is("("))
+    Symbol *head = lookup(name, owner);
+    if (owner && !in_class && head) is_static = head->is_static;
+    if (owner && !is_static && !is("("))
         return fail("expected member function parameters");
     Parameter *params = nullptr;
     Parameter **tail = &params;
@@ -3837,7 +3950,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     }
     if (local_decl && (!is(";") || saw_default))
         return fail("expected block-scope function prototype without defaults");
-    bool is_const = owner && take("const");
+    bool is_const = owner && !is_static && take("const");
     bool nonthrowing = destructor;
     if (arity >= 0 && (is("noexcept") || is("->"))) {
         Local *saved = locals;
@@ -3862,7 +3975,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         }
         locals = saved;
     }
-    if (owner) {
+    if (owner && !is_static) {
         if ((constructor || destructor) && is_const)
             return fail("invalid const qualifier");
         if (destructor && arity)
@@ -3892,7 +4005,6 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         for (Parameter *p = params; p; p = p->next)
             if (p->type->kind >= VOID_TYPE) return fail("expected constexpr integer parameter");
     }
-    Symbol *head = lookup(name, owner);
     Symbol *sym = head;
     if (head && arity >= 0 && head->arity >= 0) {
         for (; sym; sym = sym->overload) {
@@ -3913,6 +4025,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     if (owner && !in_class && !sym)
         return fail("undeclared member function");
     if (sym) {
+        if (owner && in_class) return fail("duplicate member declaration");
         if (sym->nonthrowing != nonthrowing) return fail("conflicting exception specification");
         if (sym->exact_return != exact_return || sym->returns_reference != returns_reference ||
             sym->infer_return != infer ||
@@ -3947,6 +4060,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->arity = arity;
         sym->variadic = variadic;
         sym->owner = owner;
+        sym->is_static = is_static;
         sym->is_const = is_const;
         sym->constructor = constructor;
         sym->destructor = destructor;
@@ -3982,7 +4096,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                 break;
             }
         }
-        bool mangle = !c_linkage && (sym->namespace_name.length ||
+        bool mangle = !c_linkage && (owner || sym->namespace_name.length ||
                                       (arity >= 0 && (owner || !matches(name, "main"))));
         sym->link_name = linkage_name(&unit->persistent, sym, mangle);
         if (!sym->link_name)

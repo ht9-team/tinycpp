@@ -104,7 +104,7 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
 char *linkage_name(Arena *a, Symbol *symbol, bool mangle) {
     Token name = symbol->name;
     size_t cap = name.length + 24;
-    Parameter *explicit_params = symbol->owner ? symbol->params->next : symbol->params;
+    Parameter *explicit_params = symbol->owner && !symbol->is_static ? symbol->params->next : symbol->params;
     if (symbol->owner)
         cap += symbol->owner->name->length + 32;
     if (mangle) {

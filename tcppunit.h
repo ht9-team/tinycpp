@@ -37,7 +37,7 @@ struct Symbol {
     int registers, stack_words;
     bool defined, literal, internal, variadic, block_only;
     Type *owner;
-    bool restricted, is_const, constructor, destructor, returns_reference;
+    bool restricted, is_const, is_static, constructor, destructor, returns_reference;
     size_t offset, size, index;
     Symbol *next;
     int64_t *constant_value;
