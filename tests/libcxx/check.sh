@@ -131,3 +131,32 @@ for compiler in "$bin" g++ clang++; do
     done
 done
 echo 'Value-first templates, partial specializations, enable_if, void_t and arithmetic traits OK'
+
+src="$root/tests/libcxx/array-bound.cpp"
+for compiler in "$bin" g++ clang++; do
+    set -- -std=c++17
+    if test "$compiler" = "$bin"; then
+        set -- "$@" -I "$root/include" -I "$root/libcxx/include"
+    else
+        set -- "$@" -pedantic-errors
+    fi
+    if ! "$compiler" "$@" "$src" -o array-bound; then
+        if test "$compiler" = "$bin"; then "$compiler" "$@" -E "$src" | nl -ba; fi
+        exit 1
+    fi
+    timeout 5 ./array-bound
+    for code in \
+        'template<int N> void f(int (&)[N]); int a[2]; int b[3]; void g(){f<3>(a);}' \
+        'template<int N> void f(int (&)[N], int (&)[N]); int a[2]; int b[3]; void g(){f(a,b);}' \
+        'template<int N> void f(int (&)[N]); void g(int *p){f(p);}' \
+        'template<int N> void f(int (&)[N]); const int a[2]={}; void g(){f(a);}' \
+        'template<int N> constexpr int read(int (&a)[N]){return a[0];} int a[2]; static_assert(read(a)==0);'
+    do
+        echo "$code" >bound-error.cpp
+        status=0
+        timeout 10 "$compiler" "$@" -fsyntax-only bound-error.cpp >out 2>log || status=$?
+        if test "$status" -ne 1; then echo "unexpected status $status for $compiler on $code" >&2; exit 1; fi
+        if test "$compiler" = "$bin"; then grep -Fq '[ERROR]' log; fi
+    done
+done
+echo 'Array reference deduction, repeated bounds, constexpr size and iterator access OK'

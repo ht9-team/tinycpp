@@ -6,6 +6,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [类模板参数包示例](tests/cxx17/class-packs.cpp) 展示类型包、整型包、`auto...`、`template<class T, T... N>` 和成员函数形参展开。可把一个包转发给另一个可变参数模板，例如 `Layout<T...>::bytes`。精简 `<utility>` 提供 `std::integer_sequence<T, N...>::size()`、`value_type`、`std::index_sequence`、`make_integer_sequence`、`make_index_sequence` 和 `index_sequence_for`。序列生成上限是 256 项。可从形如 `List<Head, Rest...>` 和 `std::index_sequence<I...>` 的函数实参推导尾部包。暂不支持多包同步展开。
 
+[数组引用推导示例](tests/libcxx/array-bound.cpp) 展示形如 `template<class T, size_t N> T *begin(T (&a)[N])` 的函数。自研 `<iterator>` 为原生定长数组提供 `begin`、`end`、`cbegin`、`cend`、`data`、`size` 和 `empty`。对具名数组，后两者可用于静态断言。当前未提供容器重载，返回指针的接口仅支持运行时调用。
+
 [非类型模板实参](tests/cxx17/nontype-auto.cpp) 支持从形如 `Extract<Number<N>>` 和 `Extract<int[N]>` 的类偏特化中推导 `T` 和 `N`。前者取内层模板转换后的参数类型，后者取目标平台的 `size_t`。支持单元素值包偏特化、定长数组及其引用的类型别名和函数模板返回类型 `decltype(V)`。还可用 `static constexpr auto value = V;` 或 `inline static auto x = 1;` 声明标量成员。同一声明中多个成员的 auto 推导结果须一致，CI 单列参考编译器的处理差异。
 
 [数据成员指针](tests/cxx17/data-members-main.cpp) 支持 `int Point::*p = &Point::x;`、`obj.*p`、`ptr->*p`、空成员指针及折叠表达式。支持在公开非虚派生对象上访问基类字段。可用 `constexpr` 成员指针读取常量聚合对象的标量字段。精简 <type_traits> 提供 `is_member_pointer` 和 `is_member_object_pointer` 及其 `_v` 形式。暂不支持成员函数指针和一般成员指针类型转换。
@@ -221,7 +223,7 @@ GCC cpp0x 目录下的 30 份变参模板原始样例按 C++17 模式单独统�
 
 另有 22 份 GCC cpp1y 的 `lambda-init` 原始样例按 C++17 模式调查，逐例结果保存在 `captures.json`。其中 7 份由四种编译器配置分别运行，包括用独立驱动核对嵌套 Lambda 对外部函数的两次调用。另对 lambda-init20.C 单列参考编译器的 decltype 差异，两代 TinyCPP 都必须编译并运行原例。
 
-另有 24 份 GCC cpp1z 的 `nontype-auto` 用例，结果存放在 `nontype-auto.json`。对其中 6 份无 main 的原例另写驱动，分别编译、链接和运行。全部 GCC 专项调查共 266 份，互有分歧的参考结果单列。
+另有 24 份 GCC cpp1z 的 `nontype-auto` 用例，结果存放在 `nontype-auto.json`。对其中 6 份无 main 的原例另写驱动，并为第 4 例补齐三个模板定义，分别编译、链接和运行。全部 GCC 专项调查共 266 份，互有分歧的参考结果单列。
 
 [类型特征对照](tests/external/traits.py) 枚举 336 个对象类型组合、160 个函数相关组合和 36 个成员指针相关组合。每个编译器分别核对 5,672 条静态断言，预期值和类型清单写入 `traits.json`。
 

@@ -165,6 +165,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　[嵌套值推导、静态 auto 成员与 266 份 GCC 调查](https://github.com/ht9-team/tinycpp/actions/runs/52582282791) 通过。补充函数模板的数组引用推导、原生数组 iterator 操作、常量长度和 GCC nontype-auto4.C 四方运行驱动。
 - 2026-12-30　[条件重载和 5,672 条类型特征断言](https://github.com/ht9-team/tinycpp/actions/runs/52580250193) 通过。新增嵌套模板值和数组长度的类型推导、单值包偏特化、定长数组类型别名及非类型形参返回类型。GCC 调查增加 24 份 nontype-auto 原例，合计 266 份。首轮 CI 发现静态 auto 成员未走类型推导路径，补充 constexpr 和 inline 静态标量成员及反例。G++ 接受混合推导的类内声明，专项检查单列两套参考结果。
 - 2026-12-30　[自由函数模板重载、独立自举与 GCC auto1.C](https://github.com/ht9-team/tinycpp/actions/runs/52578872927) 通过。新增值在前的混合模板、固定整数偏特化、依赖别名参数、enable_if 和 void_t，以及 532 种类型的 5,672 条断言。
 - 2026-12-30　[静态列表、常量下标和 242 份 GCC 调查](https://github.com/ht9-team/tinycpp/actions/runs/52576981006) 通过。扩展自由函数模板重载、部分形参偏序、默认模板实参替换失败、函数模板地址和跨翻译单元显式实例化。加入 GCC auto1.C 的四方编译和运行检查。

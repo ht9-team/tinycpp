@@ -145,7 +145,7 @@ struct QualifiedRecord {
 
 struct Pattern {
     bool dependent, reference, pointer, read_only, second, forwarding, expansion, has_default;
-    bool nested_pack, deduce_head, skip_head;
+    bool nested_pack, deduce_head, skip_head, array_bound;
     Type *fixed;
     Token name;
     Pattern *next;
@@ -527,6 +527,7 @@ struct Parser {
     Node *member_address(Type *owner, Token name);
     Node *null_member(Type *type);
     Type *array(Type *base, int level = 0);
+    Type *bounded_array(Type *base, int count);
     bool starts_type();
     bool type_expression();
     Node *functional(Type *type);
@@ -1358,7 +1359,7 @@ static bool matching_pattern(Pattern *a, Pattern *b) {
         if (a->dependent != b->dependent || a->second != b->second ||
             a->reference != b->reference || a->forwarding != b->forwarding ||
             a->pointer != b->pointer || ((a->pointer || a->reference) && a->read_only != b->read_only) ||
-            a->expansion != b->expansion || a->nested_pack != b->nested_pack ||
+            a->expansion != b->expansion || a->nested_pack != b->nested_pack || a->array_bound != b->array_bound ||
             (!a->fixed != !b->fixed) || (a->fixed && !same_type(a->fixed, b->fixed))) return false;
         a = a->next;
         b = b->next;
@@ -1444,8 +1445,10 @@ bool Parser::function_template(Generic *g) {
                 if (!p->fixed) return false;
             }
             if (!p->read_only) p->read_only = take("const");
-            p->pointer = take("*");
-            p->forwarding = take("&&");
+            p->array_bound = (g->value_parameter || g->extent) && !g->pack.length &&
+                             !g->dependent_pointer && !g->dependent_member && take("(");
+            p->pointer = !p->array_bound && take("*");
+            p->forwarding = !p->array_bound && take("&&");
             p->reference = p->forwarding || take("&");
             if (p->expansion) {
                 if (!expect("...", "unexpanded type parameter pack")) return false;
@@ -1459,6 +1462,13 @@ bool Parser::function_template(Generic *g) {
                 if (identifier()) {
                     p->name = tok;
                     next();
+                }
+                if (p->array_bound) {
+                    if (!p->reference || !close() || !take("[") ||
+                        !same(tok, g->extent ? g->second : g->parameter))
+                        return fail("expected array reference with template bound");
+                    next();
+                    if (!expect("]", "expected end of array bound")) return false;
                 }
                 if (take("=")) {
                     if (is(",") || is(")")) return fail("missing default argument");
@@ -2066,7 +2076,7 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
         (g->alias_pattern.length && !combine(key, *key, g->alias_pattern))) return false;
     for (Pattern *p = g->parameters; p; p = p->next) {
         head[0] = p->fixed ? 'F' : p->nested_pack ? 'N' : p->second ? 'U' : 'T';
-        head[1] = p->pointer ? 'P' : '_';
+        head[1] = p->array_bound ? 'A' : p->pointer ? 'P' : '_';
         head[2] = p->forwarding ? 'O' : p->reference ? 'R' : '_';
         head[3] = p->read_only && (p->pointer || p->reference) ? 'K' : '_';
         head[4] = p->expansion ? 'Z' : '_';
@@ -2087,6 +2097,7 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
     PackItem **append = &items;
     while (*append) append = &(*append)->next;
     bool explicit_type = type != nullptr, explicit_second = second != nullptr;
+    int array_length = 0;
     Pattern *p = g->parameters;
     PackItem *specified = items;
     // Explicit instantiation deduces from a function type. Never build
@@ -2104,6 +2115,14 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
             argument = arg->type;
             lval = lvalue(arg);
             arg = arg->next;
+        }
+        if (p->array_bound) {
+            if (!lval || argument->kind != ARRAY) return fail("expected array lvalue");
+            int length = argument->size / argument->base->size;
+            if ((array_length && array_length != length) || (value_type && value != length))
+                return fail("inconsistent deduced array bounds");
+            array_length = length;
+            argument = argument->base;
         }
         if (p->nested_pack) {
             Type *actual = argument;
@@ -2185,6 +2204,16 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
         }
         p = p->next;
     }
+    // An ordinary parameter can deduce T before or after int (&)[N].
+    // Only fall back to size_t when T has no other deduction source.
+    if (array_length && !value_type) {
+        if (g->dependent_value && !type) type = &ulong_type;
+        value_type = g->dependent_value ? type : g->automatic_value ? &ulong_type : g->value_type;
+        if (!value_type || (g->dependent_value && ref) || value_type->kind >= FLOAT_TYPE ||
+            narrowed(value_type, array_length) != array_length)
+            return fail("invalid deduced array bound type");
+        value = array_length;
+    }
     if (taking_address) p = nullptr;
     while (p && p->has_default) p = p->next;
     if (!type && !g->value_parameter && g->first_default) {
@@ -2257,6 +2286,10 @@ bool Parser::candidate_signature(CallCandidate *choice) {
         if (!type || (ref && p->pointer)) return false;
         if (p->read_only && !ref) type = qualified_type(type, true);
         if (p->pointer) type = pointer(type);
+        if (p->array_bound) {
+            if (ref || args->value <= 0 || args->value > 16777216) return false;
+            type = bounded_array(type, (int)args->value);
+        }
         if (!type || type->kind == VOID_TYPE) return false;
         Parameter *param = (Parameter *)temporary.alloc(sizeof(Parameter));
         if (!param) return fail("out of memory");
@@ -2280,6 +2313,7 @@ static bool covers(Pattern *broad, Pattern *narrow, Node *raw) {
     while (raw) {
         if (!broad || !narrow) return false;
         if (narrow->expansion && !broad->expansion) return false;
+        if (broad->array_bound && !narrow->array_bound) return false;
         if (broad->pointer && !narrow->pointer) return false;
         if (broad->pointer && broad->read_only && !narrow->read_only) return false;
         if (broad->reference && narrow->reference) {
@@ -2890,7 +2924,11 @@ Type *Parser::array(Type *base, int level) {
         lexer = saved;
         tok = mark;
     }
-    if (count <= 0 || count > 16777216 / base->size) {
+    return bounded_array(base, count);
+}
+
+Type *Parser::bounded_array(Type *base, int count) {
+    if (!base || !base->size || count <= 0 || count > 16777216 / base->size) {
         fail("invalid array length");
         return nullptr;
     }
@@ -4199,6 +4237,12 @@ static int conversion_rank(Parameter *param, Node *arg) {
     if (!param) return 4;
     Type *src = arg->type;
     Type *dst = param->reference ? param->type->base : param->type;
+    if (param->reference && dst->kind == ARRAY && src->kind == ARRAY) {
+        if (!lvalue(arg) || param->rvalue) return -1;
+        Type source = *param->type;
+        source.base = src;
+        return compatible(param->type, &source) ? 0 : -1;
+    }
     if (param->reference && dst->kind == FUNCTION_TYPE)
         return arg->function_designator && same_type(dst, src->base) ? 0 : -1;
     if (param->rvalue) {
@@ -5743,7 +5787,7 @@ bool Parser::dependent_receiver(Node *n) {
     if (fn.symbol->owner && !fn.symbol->is_static) param = param->next;
     Pattern *pattern = instantiating->parameters;
     for (; param && pattern; param = param->next) {
-        if (param->local_slot == n->value) return pattern->dependent || pattern->nested_pack;
+        if (param->local_slot == n->value) return pattern->dependent || pattern->nested_pack || pattern->array_bound;
         if (!pattern->expansion) pattern = pattern->next;
     }
     return false;
@@ -7811,7 +7855,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         for (Parameter *p = owner && !is_static ? params->next : params; p; p = p->next) {
             Type *t = p->type;
             if (t->kind == POINTER && !t->signature) t = t->base;
-            if (t->kind >= VOID_TYPE && t->kind != MEMBER_POINTER) return fail("unsupported constexpr parameter");
+            if (t->kind >= VOID_TYPE && t->kind != MEMBER_POINTER && !(p->reference && t->kind == ARRAY))
+                return fail("unsupported constexpr parameter");
         }
     }
     Symbol *sym = head;
@@ -8370,6 +8415,10 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result) {
             if (!callee.receiver && arg->left->kind != VAR) return false;
             continue;
         }
+        // Binding a named array for a size query does not read its elements.
+        // Leave the slot absent so a later element read cannot see zeroes.
+        if (p->reference && p->type->base->kind == ARRAY && arg->kind == ADDR &&
+            arg->left->kind == VAR) continue;
         ConstantCell *cell = callee.cell(p->local_slot, true);
         if (!cell) return false;
         if (p->type->kind == POINTER) {

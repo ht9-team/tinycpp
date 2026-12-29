@@ -301,7 +301,7 @@ checkout = sources / "cpp1z"
 for i, row in enumerate(value_rows, 1):
     if i in (3, 17) and row["status"] != "all-rejected":
         raise SystemExit(f"accepted invalid non-type argument: {row}")
-    if (i in value_drivers or i == 20) and row["status"] != "accepted":
+    if (i in value_drivers or i in (4, 20)) and row["status"] != "accepted":
         raise SystemExit(f"lost non-type value coverage: {row}")
     if i not in value_drivers:
         continue
@@ -313,3 +313,17 @@ for i, row in enumerate(value_rows, 1):
         subprocess.run([compiler, "-std=c++17", driver, "-o", program], timeout=10, check=True)
         subprocess.run([program], timeout=5, check=True)
     print("GCC cpp1z runtime OK", name, flush=True)
+
+# The original main calls three declarations. Complete their definitions
+# after the include so the deduced types and bounds are checked on replay.
+driver = checkout / "exercise-bound.cpp"
+driver.write_text("""#include "nontype-auto4.C"
+template<class T, T n> void f(T, int (&)[n]) { static_assert(n == 42 && sizeof(T) == sizeof(int)); }
+template<class T, T n> void g(int (&)[n], T) { static_assert(n == 42 && sizeof(T) == sizeof(int)); }
+template<class T, T n> void h(int (&)[n]) { static_assert(n == 42 && sizeof(T) == sizeof(sizeof 0)); }
+""")
+for j, compiler in enumerate(compilers):
+    program = checkout / f"bound-{j}"
+    subprocess.run([compiler, "-std=c++17", driver, "-o", program], timeout=10, check=True)
+    subprocess.run([program], timeout=5, check=True)
+print("GCC cpp1z runtime OK nontype-auto4.C", flush=True)

@@ -661,3 +661,9 @@ tests/cxx17/template-overload.cpp 覆盖未选函数体、默认实参替换、�
 数组类型标识沿用声明的常量维度检查。`Extract<int[N]>` 匹配元素类型后取外层元素数，并按目标 LP64 的 unsigned long 绑定 T。类型键保留每一维的长度。函数模板返回类型识别单个非类型形参的 decltype，其余 decltype 仍交给类型解析器。暂未实现任意嵌套表达式的反向推导和一般偏特化排序。类内 constexpr 或 inline 静态 auto 数据成员先从等号后的表达式推导标量类型，再复用静态数据定义和初始化逻辑。同一声明中的多个成员必须推导为相同类型。G++ 在 CI 中接受 `inline static auto a=1,b=2L;`，故该例单列两套参考结果并核对 TinyCPP 的具体诊断。
 
 tests/cxx17/nontype-auto.cpp 核对转换后类型、引用写回及值。tests/external/cpp17.py 固定下载 GCC cpp1z/nontype-auto1.C 至 24.C，逐份记录四套编译器的诊断，并为 1、2、8、12、15、19 添加运行驱动。
+
+## 函数模板中的数组引用
+
+形如 `T (&a)[N]` 的形参在 Pattern 中单独记录数组界限。推导阶段核对数组左值、相同 N 的多次出现和显式参数，元素类型不进行数组到指针转换。若形如 `template<class T, T N>`，先处理其他形参对 T 的推导，再在没有其他来源时使用目标平台的 size_t。值在绑定到形参类型前检查可表示范围。候选签名和普通声明复用 bounded_array 构造数组，类型键和偏序区分数组与普通引用。
+
+自研 iterator 头仅实现原生数组版本。常量求值传入具名数组时允许绑定引用，未提供虚构的元素值，读取非常量数组元素仍要拒绝。tests/libcxx/array-bound.cpp 核对两种形参顺序、同长数组、显式实参、常量长度、迭代器距离与写回。check.sh 核对不同长度、指针、const 丢失和非常量读取。GCC nontype-auto4.C 保留原始 main，追加模板定义核对三次调用推导的界限和类型宽度。暂不推导带运算的界限或同一声明内的多重依赖维度。
