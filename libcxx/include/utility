@@ -1,6 +1,9 @@
 #ifndef TCPP_UTILITY
 #define TCPP_UTILITY
 namespace std {
+template<class T, T... Values> struct integer_sequence {
+    static constexpr unsigned long size() noexcept { return sizeof...(Values); }
+};
 template<class T> T &&move(T &value) noexcept {
     return static_cast<T &&>(value);
 }

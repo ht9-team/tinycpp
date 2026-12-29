@@ -736,3 +736,28 @@ for code in 'constexpr int f(const int *p){return *p;} static_assert(f(nullptr)=
     reject_source "$code"
 done
 echo 'Variadic templates, forwarding, constexpr folds, short circuit and expansion order OK'
+
+cp "$root/tests/cxx17/class-packs.cpp" .
+"$tcpp" -I "$root/libcxx/include" -std=c++17 class-packs.cpp -o class-packs
+timeout 5 ./class-packs
+for compiler in g++ clang++; do
+    "$compiler" -pedantic-errors -std=c++17 class-packs.cpp -o reference-class-packs
+    timeout 5 ./reference-class-packs
+done
+for code in 'template<class... T> struct X; template<class T> struct X{};' \
+    'template<class... T> struct X; template<int... N> struct X{};' \
+    'template<class T, int... N> struct X{}; X<> x;' \
+    'template<class... T> struct X{}; X<int, 2> x;' \
+    'template<class... T> struct X{}; X<int,> x;' \
+    'template<int... N> struct X{}; X<int> x;' \
+    'template<int... N> struct X{}; int n; X<n> x;' \
+    'template<class T, T... N> struct X{}; X<unsigned char, 256> x;' \
+    'template<class... T> struct X{ T x; }; X<int> x;' \
+    'template<class... T> struct X{ void f(T... args){} }; void g(){X<int> x; x.f();}' \
+    'template<class... T> struct X{ void f(T... args){} }; void g(){X<> x; x.f(1);}' \
+    'template<class... T> struct X{ void f(T &... args){} }; void g(){X<int> x; x.f(1);}' \
+    'template<int... N> struct X{static constexpr int v=(N + ...);}; int v=X<>::v;'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Class template packs, member expansions, type identity and integer sequences OK'
