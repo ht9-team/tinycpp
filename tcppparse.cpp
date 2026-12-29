@@ -712,9 +712,17 @@ bool Parser::generic_definition() {
         if (g->value_parameter) return fail("expected a single integral parameter");
         g->dependent_value = same(tok, param);
         if (g->dependent_value) next();
-        g->extent = g->dependent_value || take("int");
-        if (!g->extent && !take("class") && !take("typename"))
-            return fail("expected a second type or integer parameter");
+        g->extent = g->dependent_value || (!take("class") && !take("typename"));
+        if (g->extent && !g->dependent_value) {
+            g->automatic_value = take("auto");
+            if (!g->automatic_value) {
+                g->value_type = base_type();
+                if (!g->value_type || g->value_type->kind >= FLOAT_TYPE)
+                    return fail("expected integral non-type template parameter");
+                g->value_type = qualified_type(g->value_type, false);
+                if (!g->value_type) return false;
+            }
+        }
         bool variadic = take("...");
         if (identifier() && !same(tok, param)) {
             g->second = tok;
@@ -1058,7 +1066,7 @@ Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *v
         fail("expected integral constant template argument");
         return nullptr;
     }
-    Type *type = g->dependent_value ? first : g->extent ? &int_type :
+    Type *type = g->dependent_value ? first :
                  g->automatic_value ? qualified_type(arg->type, false) : g->value_type;
     if (!type || (g->dependent_value && reference) || type->kind >= FLOAT_TYPE ||
         narrowed(type, *value) != *value ||
@@ -1078,7 +1086,7 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
         // GCC-compatible internal range primitive for <utility>. Use the
         // target parameter type so a written and a generated list agree.
         if (take("__integer_pack")) {
-            Type *element = g->dependent_value ? first : g->extent ? &int_type : g->value_type;
+            Type *element = g->dependent_value ? first : g->value_type;
             int64_t length = 0;
             if (!element || element->kind >= FLOAT_TYPE || ref || !take("(") ||
                 !evaluate(expr(), &length) || !close() || !take("...") ||
@@ -2198,7 +2206,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
                         return nullptr;
                     }
                     if (!field || !declarator(field, name, t, true, restricted, false, !defined_here,
-                                              false, false, false, defined_here, false, false, false, true))
+                                              false, false, required && floating(field), defined_here, false, false, false, true))
                         return nullptr;
                     continue;
                 }
@@ -4342,6 +4350,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
             }
             *tail = binding(type, name, value, reference, rvalue);
             if (!*tail) return nullptr;
+            if (!required && floating(type)) locals->constant_value = nullptr;
             if (required && !locals->constant_value) return bad("expected constant initializer");
             tail = &(*tail)->next;
             continue;
@@ -4399,6 +4408,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
         } else if (type->read_only || reference_fields(type) || (fn.symbol && fn.symbol->is_constexpr)) {
             return bad("variable requires an initializer");
         }
+        if (!required && floating(type)) locals->constant_value = nullptr;
         if (required && type->kind == RECORD) {
             locals->constant_object = constant_record(&temporary, *initial, locals->slot);
             if (!locals->constant_object) return bad("expected constant aggregate initializer");
@@ -5054,7 +5064,7 @@ bool Parser::top_level() {
         lexer = saved;
         tok = mark;
         return declarator(type, var, nullptr, false, false, internal || (type->read_only && !shared),
-                          external, c_linkage, false, false, shared) && semi();
+                          external, c_linkage, false, required && floating(type), shared) && semi();
     }
     bool base_reference = false, base_rvalue = false;
     Type *base = base_type(&base_reference, &base_rvalue);
@@ -5129,7 +5139,7 @@ bool Parser::top_level() {
         }
         bool local_linkage = internal || (type->read_only && !shared && !external && !lookup(name));
         if (!declarator(type, name, nullptr, false, false, local_linkage, external, c_linkage,
-                        false, required && type->kind == RECORD, shared))
+                        false, required && (type->kind == RECORD || floating(type)), shared))
             return false;
         if (!take(",")) return semi();
         type = stars(base);
@@ -5527,6 +5537,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             if (!initializer(type, 0, sym, 0, 0))
                 return false;
             initializing_record = nullptr;
+            if (!compile_time && floating(type)) sym->constant_value = nullptr;
         } else if (type->read_only || reference_fields(type)) {
             return fail("object requires an initializer");
         }

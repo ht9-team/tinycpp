@@ -47,6 +47,19 @@ template<int... N> struct Numbers {
 template<auto... V> struct Constants {
     static constexpr unsigned long bytes = (0UL + ... + sizeof(V));
 };
+template<class T, unsigned... N> struct Offsets {
+    static constexpr unsigned long bytes = (0UL + ... + (sizeof(T) * N));
+};
+template<class T, unsigned... N> using Prepend = Offsets<T, 1, N...>;
+template<class T, auto... N> struct Typed {
+    static constexpr unsigned long bytes = (sizeof(T) + ... + sizeof(N));
+};
+template<class T, unsigned long N> constexpr unsigned long capacity() { return sizeof(T) * N; }
+static_assert(Prepend<int, 2, 3>::bytes == 24);
+static_assert(Offsets<char, 4294967295U>::bytes == 4294967295UL);
+static_assert(Typed<int, true, 2L, 3U>::bytes == 17);
+static_assert(!std::is_same_v<Typed<int, 1>, Typed<int, 1U>>);
+static_assert(capacity<short, 4294967296UL>() == 8589934592UL);
 template<class T, T... N> struct Sequence {
     static constexpr T sum = (0 + ... + N);
     static constexpr unsigned long count = std::integer_sequence<T, N...>::size();

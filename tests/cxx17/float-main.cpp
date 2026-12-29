@@ -22,6 +22,9 @@ static_assert(mixed_width(-126) == -42);
 constexpr double scale(double x) { x *= 2; ++x; return x; }
 static_assert(scale(20.5) == 42);
 constexpr float a = 1.25f;
+constexpr auto fraction = .25;
+struct Limit { static constexpr double factor = 2.; };
+static_assert(a * Limit::factor + fraction == 2.75);
 double global = -2.5;
 float table[3] = { .5f, 1.f, 1.5f };
 template<class T> T square(T x) { return x * x; }
@@ -31,7 +34,10 @@ int main() {
     if (classify(1.f) != 1 || classify(1.0) != 2 || classify(1) != 3) return 3;
     if (from_u64(0xffffffffffffffffULL) != 0x1p64 ||
         to_u64(0x1.8p63) != 0xc000000000000000ULL) return 4;
-    float x = a;
+    constexpr auto local = fraction;
+    static_assert(local == .25);
+    const float ordinary = a;
+    float x = ordinary;
     double y = global;
     adjust(x, y);
     if (x != 1.5f || y != -5 || x++ != 1.5 || --y != -6 || x != 2.5) return 5;

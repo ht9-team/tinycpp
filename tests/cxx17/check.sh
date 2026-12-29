@@ -768,6 +768,9 @@ for code in 'template<class...> struct A{}; template<class T,class... U> void f(
     'template<class... T> struct X{}; X<int,> x;' \
     'template<int... N> struct X{}; X<int> x;' \
     'template<int... N> struct X{}; int n; X<n> x;' \
+    'template<class T, unsigned... N> struct X{}; X<int, -1> x;' \
+    'template<class T, unsigned char N> struct X{}; X<long, 256> x;' \
+    'template<class T, auto... N> struct X{}; X<long, 2.0> x;' \
     'template<class T, T... N> struct X{}; X<unsigned char, 256> x;' \
     'template<class... T> struct X{ T x; }; X<int> x;' \
     'template<class... T> struct X{ void f(T... args){} }; void g(){X<int> x; x.f();}' \
@@ -809,6 +812,11 @@ for code in 'int h(int); void f(){double (*p)(double)=h;}' \
     'int f(){return ~.5f;}' 'int f(){return 1 << 1.f;}' 'int x[1.5];' \
     'void f(){switch(1.5){}}' 'int *p=0.0;' 'int i{1.25};' \
     'float x{16777217};' 'float f(double x){float y{x}; return y;}' \
+    'const float f=1.f; static_assert(f==1.f);' \
+    'void f(){const double d=1.; static_assert(d==1.);}' \
+    'void f(){const auto d=1.f; constexpr auto a=d;}' \
+    'const auto x=1.; constexpr double d=x;' \
+    'struct A{inline static const double x=1.;}; static_assert(A::x==1.);' \
     'constexpr double d=1.0/0.;' 'constexpr int x=static_cast<int>(1e100);' \
     'template<double V> struct A{};' 'template<auto V> struct A{}; A<1.5> a;'; do
     echo "$code" >bad.cpp
