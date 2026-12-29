@@ -171,6 +171,8 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 [可写变量模板](tests/cxx17/state.h) 支持零初始化、静态初始化和跨文件共享状态。例如 `template<class T> T cell;` 为每个 T 保留独立对象。固定非类型形参后可接另一种类型的值包，如 `template<int Start, unsigned char... Tail>`。
 
+[成员函数模板](tests/cxx17/member-templates.cpp) 支持普通类和类模板内的定义、静态调用、参数推导与显式实参，也可写 `obj.template add<int>(2)` 和 `T::template width<long>()`。支持按对象的 const、& 和 && 限定区分相同参数模式的成员。尚不支持一般成员模板重载、类外定义及模板构造函数。
+
 [函数模板前置声明](tests/cxx17/template-forward.cpp) 支持先调用后定义。调用方也可以只包含[声明头文件](tests/cxx17/explicit.h)，把定义和显式实例化集中在独立的源文件里。暂不支持同名函数模板重载和只有占位返回类型的前置声明。
 
 [显式实例化](tests/cxx17/explicit-lib.cpp) 支持 `template struct Box<int>;` 和函数实例化定义。可在[调用方](tests/cxx17/explicit-main.cpp) 用 `extern template int twice(int);` 引用另一翻译单元的定义。跨文件模板符号目前只适用于 TinyCPP 自身，尚不兼容 GCC 或 Clang 的模板名称编码。
@@ -193,7 +195,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
-另有 125 个 GCC cpp1z 原始文件作为 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。其中 17 份自带 main，另有一份 constexpr-if25.C 通过独立入口调用 foo()。这 18 份均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
+另有 125 个 GCC cpp1z 原始文件作为 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。其中 18 份自带 main，另有一份 constexpr-if25.C 通过独立入口调用 foo()。这 19 份均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
 
 另从 GCC cpp0x 目录选取 23 份成员函数引用限定样例和 3 份右值样例，同样按 C++17 模式检查，结果单列于 `references.json`。自研 [Cell 示例](tests/cxx17/rvalue.h) 通过 TinyCPP、G++ 和 Clang++ 交叉编译调用端与实现端，验证符号兼容性与重载结果。
 

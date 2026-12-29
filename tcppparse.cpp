@@ -200,6 +200,9 @@ struct Generic {
     Pattern *parameters;
     Pattern result;
     bool placeholder_result, constant_function;
+    Type *owner;
+    bool restricted, is_static, is_const;
+    char ref_qualifier;
     FunctionBinding *pending_calls;
     Alias *captured;
     Enumerator *captured_values;
@@ -272,7 +275,11 @@ struct Parser {
     bool qualify();
     bool namespace_body();
     Generic *generic(Token name, bool function = false);
-    bool generic_definition();
+    bool generic_definition(Type *owner = nullptr, bool restricted = false);
+    Generic *member_template(Type *owner, Token name);
+    Node *member_template_call(Generic *g, Node *object);
+    bool member_instance(Generic *g);
+    Node *sequence_receiver(Node *object, Node *result);
     bool save_default(TemplateDefault **out, Generic *g);
     bool value_parameter_type(Generic *g, Token *name);
     bool value_key(Token *key, int64_t value, Symbol *address);
@@ -284,7 +291,7 @@ struct Parser {
     bool nested_pattern(Generic *g, Pattern *p);
     bool template_condition(Generic *g, Lexer start);
     bool explicit_instantiation(bool external);
-    Node *template_call(Generic *g, Instantiation *request = nullptr);
+    Node *template_call(Generic *g, Instantiation *request = nullptr, Node *object = nullptr);
     bool arguments(Node **out, const char *end, Symbol *sym = nullptr, Parameter *hint = nullptr,
                    bool *expanded = nullptr);
     bool pack_name(Token name);
@@ -819,11 +826,14 @@ bool Parser::value_parameter_type(Generic *g, Token *name) {
     return g->value_type != nullptr;
 }
 
-bool Parser::generic_definition() {
+bool Parser::generic_definition(Type *owner, bool restricted) {
     if (!take("<")) return fail("expected template parameter list");
     Generic *g = (Generic *)unit->persistent.alloc(sizeof(Generic));
     if (!g) return fail("out of memory");
+    g->owner = owner;
+    g->restricted = restricted;
     if (take(">")) {
+        if (owner) return fail("explicit specialization in class scope");
         // A full specialization is a concrete class. Parse its body now,
         // even when the program never refers to this particular type.
         g->first = tok;
@@ -900,6 +910,14 @@ bool Parser::generic_definition() {
     g->first = tok;
     g->area = area;
     g->cursor = lexer;
+    if (owner) {
+        if (is("using") || is("class") || is("struct")) return fail("expected member function template");
+        if (instantiating && !matches(param, "$first") && (same(param, instantiating->parameter) ||
+            (instantiating->second.length && same(param, instantiating->second)) ||
+            (instantiating->pack.length && same(param, instantiating->pack))))
+            return fail("member template shadows enclosing template parameter");
+        return function_template(g);
+    }
     if (take("using")) {
         if (g->first_default && g->second.length && !g->second_default)
             return fail("missing trailing template default");
@@ -1123,9 +1141,13 @@ static bool matching_pattern(Pattern *a, Pattern *b) {
 // Save patterns for deduction. Parse each body on first use of its specialization.
 bool Parser::function_template(Generic *g) {
     g->function = true;
-    bool shared = take("inline");
-    bool required = take("constexpr");
-    if (!shared) take("inline");
+    bool shared = false, required = false;
+    while (is("inline") || is("constexpr") || (g->owner && is("static"))) {
+        if (!shared && take("inline")) shared = true;
+        else if (!required && take("constexpr")) required = true;
+        else if (g->owner && !g->is_static && take("static")) g->is_static = true;
+        else return fail("duplicate template specifier");
+    }
     g->constant_function = required;
     Pattern *result = &g->result;
     result->read_only = take("const");
@@ -1140,14 +1162,20 @@ bool Parser::function_template(Generic *g) {
     result->pointer = take("*");
     result->forwarding = take("&&");
     result->reference = result->forwarding || take("&");
-    if (!identifier() || !qualify() || lookup(tok)) return fail("invalid function template name");
-    Generic *prior = generic(tok, true);
+    if (!identifier() || (!g->owner && !qualify()) || lookup(tok, g->owner))
+        return fail("invalid function template name");
+    if (g->owner) {
+        if (member_alias(g->owner, tok)) return fail("template conflicts with member type");
+        for (Field *f = g->owner->fields; f; f = f->next)
+            if (same(tok, f->name)) return fail("template conflicts with member field");
+    }
+    Generic *prior = g->owner ? nullptr : generic(tok, true);
     if (prior && !merge_template(g, prior)) return false;
     g->name = tok;
     g->name_end = lexer.offset;
     next();
     if (is("=") || is("{") || is(";")) {
-        if (prior) return fail("conflicting variable template declaration");
+        if (g->owner || prior) return fail("conflicting variable template declaration");
         if (g->first_default && g->second.length && !g->second_default)
             return fail("missing trailing template default");
         g->variable = true;
@@ -1216,6 +1244,13 @@ bool Parser::function_template(Generic *g) {
         } while (take(","));
         if (!close()) return false;
     }
+    if (g->owner && !g->is_static) {
+        g->is_const = take("const");
+        if (is("&") || is("&&")) {
+            g->ref_qualifier = is("&") ? 'R' : 'O';
+            next();
+        }
+    }
     // A dependent exception specification is evaluated at instantiation.
     if (take("noexcept") && take("(")) {
         int parentheses = 1;
@@ -1246,6 +1281,7 @@ bool Parser::function_template(Generic *g) {
         g->pending_calls = prior->pending_calls;
     }
     if (take(";")) {
+        if (g->owner) return fail("expected in-class member template definition");
         if (g->placeholder_result) return fail("forward declaration requires explicit result");
         g->forward = true;
         g->next = generics;
@@ -1263,6 +1299,18 @@ bool Parser::function_template(Generic *g) {
         if (is("{")) ++nesting;
         if (is("}")) --nesting;
         next();
+    }
+    if (g->owner) {
+        for (Generic *other = unit->member_templates; other; other = other->next) {
+            if (other->owner != g->owner || !same(other->name, g->name)) continue;
+            if (g->is_static || other->is_static || !matching_pattern(g->parameters, other->parameters) ||
+                (!other->ref_qualifier != !g->ref_qualifier) ||
+                (other->ref_qualifier == g->ref_qualifier && other->is_const == g->is_const))
+                return fail("conflicting member function templates");
+        }
+        g->next = unit->member_templates;
+        unit->member_templates = g;
+        return true;
     }
     g->next = generics;
     generics = g;
@@ -1538,6 +1586,24 @@ bool Parser::bind_pack(Generic *g, PackItem *items, int count) {
     return true;
 }
 
+// A member specialization uses the ordinary member declarator, including
+// its hidden receiver, parameter slots, access checks and deferred body.
+bool Parser::member_instance(Generic *g) {
+    class_scope = g->owner;
+    while (take("inline") || take("static") || take("constexpr")) {}
+    bool exact = exact_placeholder(), infer = exact || take("auto");
+    bool reference = false, rv = false;
+    Type *result = infer ? &void_type : declaration_type(&reference, &rv);
+    if (reference && result) result = pointer(result);
+    if (!result || !same(tok, instance_name)) return fail("invalid member template result");
+    next();
+    if (!is("(") || !declarator(result, instance_name, g->owner, true, g->restricted,
+        false, false, false, false, g->constant_function, true, infer, reference, exact,
+        g->is_static, false, rv)) return false;
+    class_scope = nullptr;
+    return true;
+}
+
 Symbol *Parser::substitute_function(Generic *g, FunctionBinding *args, bool declare) {
     Parser child = {};
     child.state = state;
@@ -1567,8 +1633,9 @@ Symbol *Parser::substitute_function(Generic *g, FunctionBinding *args, bool decl
     child.template_depth = template_depth + 1;
     child.lexer = g->cursor;
     child.tok = g->first;
-    if (!child.top_level() || !child.finish_pending()) return nullptr;
-    Symbol *sym = lookup(args->unique);
+    if (!(g->owner ? child.member_instance(g) : child.top_level()) || !child.finish_pending())
+        return nullptr;
+    Symbol *sym = lookup(args->unique, g->owner);
     if (!sym || (!sym->defined && !declare)) {
         fail("missing function specialization");
         return nullptr;
@@ -1604,9 +1671,9 @@ bool Parser::explicit_instantiation(bool external) {
     return template_call(g, &request) && semi();
 }
 
-Node *Parser::template_call(Generic *g, Instantiation *request) {
+Node *Parser::template_call(Generic *g, Instantiation *request, Node *object) {
     if (template_depth >= 16) return bad("template nesting limit exceeded");
-    next();
+    if (!g->owner) next();
     Type *type = nullptr, *second = nullptr;
     Type *value_type = nullptr;
     int64_t value = 0;
@@ -1778,6 +1845,10 @@ Node *Parser::template_call(Generic *g, Instantiation *request) {
         (g->second.length && !g->extent && !second)) return bad("cannot deduce function template argument");
     Token unique = g->name;
     Token tag = {TK_WORD, tok.at, "fn", 2};
+    if (g->owner) {
+        tag.text = g->is_const ? (g->ref_qualifier == 'O' ? "KO" : g->ref_qualifier ? "KR" : "KM") :
+                   g->ref_qualifier == 'O' ? "MO" : g->ref_qualifier ? "MR" : "MM";
+    }
     Token reference_tag = {TK_WORD, tok.at, rv ? "O" : "R", 1};
     Token second_tag = {TK_WORD, tok.at, second_rv ? "O" : "R", 1};
     if (!combine(&unique, unique, tag) || (ref && !combine(&unique, unique, reference_tag)) ||
@@ -1788,7 +1859,7 @@ Node *Parser::template_call(Generic *g, Instantiation *request) {
             return nullptr;
     }
     if (g->pack.length && !pack_key(g, items, &unique)) return nullptr;
-    Symbol *sym = lookup(unique);
+    Symbol *sym = lookup(unique, g->owner);
     bool declare = request ? request->external : discarded || (sym && sym->extern_template);
     if (g->forward && request && !request->external) return bad("missing function template definition");
     if (!sym || (!sym->defined && !declare)) {
@@ -1830,7 +1901,8 @@ Node *Parser::template_call(Generic *g, Instantiation *request) {
         n->constant_value = sym->constant_value;
         return n;
     }
-    return finish_call(sym, nullptr, raw);
+    if (g->is_static) return sequence_receiver(object, finish_call(sym, nullptr, raw));
+    return finish_call(sym, object, raw);
 }
 
 // Reparse one saved class definition in a fresh function arena. Only the
@@ -2450,7 +2522,7 @@ bool Parser::declare_member_alias(Type *owner, bool restricted) {
         if (!ref && is("(")) target = callback_signature(target, true);
     }
     if (!target || !semi()) return false;
-    if (same(*owner->name, name) || lookup(name, owner) || member_alias(owner, name))
+    if (same(*owner->name, name) || lookup(name, owner) || member_alias(owner, name) || member_template(owner, name))
         return fail("conflicting nested type");
     for (Field *f = owner->fields; f; f = f->next)
         if (same(f->name, name)) return fail("nested type conflicts with field");
@@ -2793,6 +2865,14 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
                     return nullptr;
                 continue;
             }
+            if (take("template")) {
+                if (local_tag) {
+                    fail("member template in a local class");
+                    return nullptr;
+                }
+                if (!generic_definition(t, restricted)) return nullptr;
+                continue;
+            }
             if (is("using") || is("typedef")) {
                 if (!declare_member_alias(t, restricted)) return nullptr;
                 continue;
@@ -2894,7 +2974,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
                         return nullptr;
                     }
                 Symbol *prior = lookup(name, t);
-                if (member_alias(t, name) || (prior && (prior->arity < 0 || !is("(") || prior->is_static != is_static))) {
+                if (member_alias(t, name) || member_template(t, name) || (prior && (prior->arity < 0 || !is("(") || prior->is_static != is_static))) {
                     fail("conflicting member declaration");
                     return nullptr;
                 }
@@ -3262,6 +3342,10 @@ Node *Parser::static_member(Symbol *sym, Node *object) {
         result->function_designator = true;
         result->declared_type = result->type->base;
     }
+    return sequence_receiver(object, result);
+}
+
+Node *Parser::sequence_receiver(Node *object, Node *result) {
     if (!object || !result) return result;
     // Naming an object does not read its stored value. In a lambda the
     // same name can denote a capture through the implicit closure object.
@@ -3275,12 +3359,36 @@ Node *Parser::static_member(Symbol *sym, Node *object) {
     return sequence;
 }
 
+Generic *Parser::member_template(Type *owner, Token name) {
+    if (!owner) return nullptr;
+    for (Generic *g = unit->member_templates; g; g = g->next)
+        if (g->owner->name == owner->name && same(g->name, name)) return g;
+    return nullptr;
+}
+
+Node *Parser::member_template_call(Generic *g, Node *object) {
+    if (g->is_static) return template_call(g, nullptr, object);
+    if (!object) object = receiver();
+    if (!object) return nullptr;
+    Generic *best = nullptr;
+    for (Generic *m = g; m; m = m->next) {
+        if (m->owner != g->owner || !same(m->name, g->name)) continue;
+        if (object->type->read_only && !m->is_const) continue;
+        if (m->ref_qualifier == 'O' && lvalue(object)) continue;
+        if (m->ref_qualifier == 'R' && !m->is_const && !lvalue(object)) continue;
+        if (!best || (best->is_const && !m->is_const) ||
+            (best->is_const == m->is_const && m->ref_qualifier == 'O')) best = m;
+    }
+    if (!best) return bad("no viable member template for object");
+    return template_call(best, nullptr, object);
+}
+
 // A declaration in the derived class hides all matching base declarations.
 // Repeated paths to a single static declaration are valid. For instance
 // members base_object additionally requires a unique subobject.
 Type *Parser::member_owner(Type *type, Token name) {
     if (!type || type->kind != RECORD) return nullptr;
-    if (lookup(name, type) || member_alias(type, name)) return type;
+    if (lookup(name, type) || member_alias(type, name) || member_template(type, name)) return type;
     for (Field *f = type->fields; f; f = f->next)
         if (f->name.length && same(f->name, name)) return type;
     Type *found = nullptr;
@@ -3307,6 +3415,8 @@ Node *Parser::member(Node *object, Token name, bool invoke) {
         return bad("expected record");
     Type *owner = member_owner(object->type, name);
     if (!owner) return bad("unknown member");
+    Generic *g = member_template(owner, name);
+    if (g) return member_template_call(g, object);
     Symbol *method = lookup(name, owner);
     if (method) {
         if (method->is_static) return static_member(method, object);
@@ -4578,11 +4688,16 @@ Node *Parser::unary() {
         Type *type = base_type();
         if (!type) return nullptr;
         if (take("::")) {
+            bool disambiguator = take("template");
             if (type->kind != RECORD || !identifier()) return bad("expected static member name");
             Token member_name = tok;
-            Symbol *member_sym = member_symbol(type, tok);
+            Type *declaring = member_owner(type, tok);
+            Generic *g = member_template(declaring, tok);
+            Symbol *member_sym = declaring ? lookup(tok, declaring) : nullptr;
             next();
-            if (member_sym && member_sym->is_static) n = static_member(member_sym);
+            if (disambiguator && (!g || !is("<"))) return bad("expected member template-id");
+            if (g) n = member_template_call(g, nullptr);
+            else if (member_sym && member_sym->is_static) n = static_member(member_sym);
             else n = member(base_object(receiver(), type), member_name);
         } else {
             n = functional(type);
@@ -4661,8 +4776,11 @@ Node *Parser::unary() {
                 n->declared_type = n->type->base;
             }
         } else if (implicit) {
-            Symbol *found = member_symbol(owner, name);
-            n = found && found->is_static ? static_member(found) : member(receiver(), name);
+            Type *declaring = member_owner(owner, name);
+            Generic *g = member_template(declaring, name);
+            Symbol *found = declaring ? lookup(name, declaring) : nullptr;
+            if (g) n = member_template_call(g, nullptr);
+            else n = found && found->is_static ? static_member(found) : member(receiver(), name);
             if (n && fn.symbol && matches(fn.symbol->name, "$invoke") && (n->kind == MEMBER || n->kind == DEREF))
                 n->captured_name = true;
         } else {
@@ -4743,8 +4861,11 @@ Node *Parser::postfix(Node *n) {
                     return nullptr;
                 n->type = n->left->type->base;
             }
+            bool disambiguator = take("template");
             Token name = tok;
             next();
+            if (disambiguator && (!is("<") || !member_template(member_owner(n->type, name), name)))
+                return bad("expected member template-id");
             if (take("::")) {
                 Type *base = record(name);
                 if (!base || !identifier()) return bad("expected qualified base member");
@@ -6495,7 +6616,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     if (owner && !in_class && !sym)
         return fail("undeclared member function");
     if (sym) {
-        if (owner && in_class) return fail("duplicate member declaration");
+        if (owner && in_class && !(instantiating && instantiating->owner && same(name, instance_name)))
+            return fail("duplicate member declaration");
         if (sym->nonthrowing != nonthrowing) return fail("conflicting exception specification");
         if (sym->exact_return != exact_return || sym->returns_reference != returns_reference ||
             sym->returns_rvalue != returns_rvalue ||

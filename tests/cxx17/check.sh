@@ -450,6 +450,27 @@ do
 done
 echo 'Mutable variable template storage, cross-object identity and fixed value plus pack OK'
 
+cp "$root/tests/cxx17/member-templates.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 member-templates.cpp -o member-templates
+    timeout 5 ./member-templates
+done
+for code in \
+    'class A{template<class T> void f(T){} }; void g(){A a; a.f(1);}' \
+    'struct A{template<int> void f(){} }; void g(){const A a{}; a.f<2>();}' \
+    'struct A{template<int> void f() && {} }; void g(){A a; a.f<2>();}' \
+    'struct A{template<class T> void f(T){} }; void g(){A::f(1);}' \
+    'struct A{template<class T> static void f(T) const {} };' \
+    'struct A{template<class T> void f(T){} template<class U> void f(U){} };' \
+    'template<class T> struct A{template<class T> void f(T){} }; A<int> a;' \
+    'void g(){struct A{template<class T> void f(T){} };}' \
+    'struct A{template<class T> void f(T){T::bad();} }; void g(){A a; a.f(1);}'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Member templates, static calls, cv/ref receivers, access control and packs OK'
+
 cp "$root/tests/cxx17/template-forward.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 template-forward.cpp -o template-forward
