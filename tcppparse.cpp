@@ -1849,7 +1849,20 @@ bool Parser::top_level() {
         }
     }
     type = array(type);
-    return type && declarator(type, name, owner, false, false, internal, external, c_linkage);
+    if (!type) return false;
+    if (owner || is("("))
+        return declarator(type, name, owner, false, false, internal, external, c_linkage);
+    for (;;) {
+        if (!declarator(type, name, nullptr, false, false, internal, external, c_linkage))
+            return false;
+        if (!take(",")) return semi();
+        type = stars(base);
+        if (!type || !identifier()) return fail("expected global variable name");
+        name = tok;
+        next();
+        type = array(type);
+        if (!type || is("(")) return fail("expected global object");
+    }
 }
 
 bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
@@ -2012,8 +2025,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->next = unit->symbols;
         unit->symbols = sym;
     }
-    if ((arity >= 0 || external) && take(";"))
-        return true;
+    if (arity >= 0 && take(";")) return true;
+    if (arity < 0 && external && (is(";") || is(","))) return true;
     if (sym->defined)
         return fail("duplicate definition");
     sym->defined = true;
@@ -2032,7 +2045,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         } else if (type->read_only) {
             return fail("const variable requires an initializer");
         }
-        return semi();
+        return true;
     }
     if (unnamed)
         return fail("parameter name required in definition");
