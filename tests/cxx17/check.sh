@@ -553,3 +553,23 @@ for code in 'struct A{int x;}; struct B{int x;}; A f(){return B{1};}' \
     reject_source "$code"
 done
 echo 'Aggregate return ABI, cleanups, direct decomposition and temporary ranges OK'
+
+cp "$root/tests/cxx17/reference-fields.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 reference-fields.cpp -o references
+    timeout 5 ./references
+done
+for code in 'struct V{int &x;}; int f(){V a;return 0;}' \
+    'struct V{int &x;}; int f(){V a{};return 0;}' \
+    'struct V{int &x;}; int f(){V a{2};return 0;}' \
+    'struct V{int &x;}; int f(){const int n=2;V a{n};return 0;}' \
+    'struct V{int &x;}; void f(V &a, V &b){a=b;}' \
+    'struct V{int &x;}; void f(int &x){V a[2]={{x}};}' \
+    'struct V{int &x; V(){} };' \
+    'struct V{int &x; V():x(2){} };' \
+    'void f(){struct S{int x;};} S outside;' \
+    'struct V{const int &x;}; void f(V &a){++a.x;}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Reference fields, constructor binding, structured aliases and local record scopes OK'

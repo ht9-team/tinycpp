@@ -95,7 +95,7 @@ required = {"cplusplus.C", "cplusplus_1z.C", "decomp18.C", "decomp20.C", "decomp
             "constexpr-if34.C", "constexpr-if3.C", "constexpr-if10.C", "constexpr-if29.C", "constexpr-if6.C", "constexpr-if7.C", "init-statement1.C",
             "fallthrough1.C", "fallthrough2.C", "init-statement5.C", "constexpr-if18.C",
             "init-statement3.C", "init-statement7.C"}
-runtime_cases = ["init-statement3.C", "init-statement7.C", "decomp5.C", "decomp8.C", "decomp47.C", "decomp48.C"] + [
+runtime_cases = ["init-statement3.C", "init-statement7.C", "decomp5.C", "decomp8.C", "decomp19.C", "decomp47.C", "decomp48.C"] + [
     f"eval-order{i}.C" for i in range(4, 9)]
 required.update(runtime_cases)
 limited = {f"constexpr-if{i}.C" for i in (4, 5, 8, 9)}

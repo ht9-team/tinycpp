@@ -30,7 +30,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F02 前端、预处理和调用约定 · implemented
 
-- **验证**　[类型与 ABI 检查](https://github.com/ht9-team/tinycpp/actions/runs/52465814118) 通过，覆盖整数与指针、参数跨栈传递、结构体布局和双向混合链接。后续加入整数类聚合参数、引用与可变参数。新增平凡结构体的寄存器与隐藏指针返回，测试见 tests/cxx17/return-main.cpp。
+- **验证**　[类型与 ABI 检查](https://github.com/ht9-team/tinycpp/actions/runs/52465814118) 通过，覆盖整数与指针、参数跨栈传递、结构体布局和双向混合链接。后续加入整数类聚合参数、引用与可变参数。[平凡结构体的寄存器与隐藏指针返回](https://github.com/ht9-team/tinycpp/actions/runs/52511410292) 已覆盖三种编译器的九种组合。引用成员、局部聚合和结构化绑定别名见 tests/cxx17/reference-fields.cpp 与 GCC decomp19.C。
 - **结果**　可编译包含头文件、结构体、指针、数组、控制流、递归和外部函数调用的多文件程序，支持 `-E`、`-c`。
 - **实现**　预处理、类型、符号和生成分别由 tcpppp.cpp、tcpptype.cpp、tcppparse.cpp 和 x86_64-gen.cpp 负责。按 System V AMD64 ABI 处理整数和指针传参、栈对齐、返回值与寄存器保存。浮点暂缓。
 - **验收**　在 `tests/abi/` 中双向混合链接宿主编译器和 TinyCPP 生成的目标文件。覆盖超过六个整数参数、跨文件全局变量、外部重定位和错误诊断。优先维护小型自带头文件，避免早期依赖复杂系统头文件。

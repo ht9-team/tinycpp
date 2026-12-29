@@ -1247,8 +1247,10 @@ Type *Parser::base_type(bool *reference) {
     }
     bool restricted = is("class");
     bool tag = take("struct") || take("class");
-    if (tag && !qualify()) return nullptr;
+    bool local_tag = tag && fn.symbol;
+    if (tag && !local_tag && !qualify()) return nullptr;
     Type *t = record(tok);
+    if (local_tag && !t && alias(tok) && alias(tok)->kind == RECORD) t = alias(tok);
     if (tag && identifier() && !t) {
         t = (Type *)unit->persistent.alloc(sizeof(Type));
         if (!t) {
@@ -1262,7 +1264,13 @@ Type *Parser::base_type(bool *reference) {
         }
         *name = tok;
         *t = {RECORD, 0, 1, nullptr, name, nullptr, unit->records, false, nullptr};
-        unit->records = t;
+        if (local_tag) {
+            // The block restores aliases on exit. Keep local tags out of
+            // the translation-unit record table and template cache.
+            if (!type_alias(tok, t)) return nullptr;
+        } else {
+            unit->records = t;
+        }
     }
     if (!t) {
         fail("expected type");
@@ -1313,7 +1321,7 @@ Type *Parser::base_type(bool *reference) {
                     next();
                 }
                 if (dtor || is("(")) {
-                    if (is_static || required) {
+                    if (is_static || required || local_tag) {
                         fail("invalid or unsupported special member specifier");
                         return nullptr;
                     }
@@ -1362,6 +1370,10 @@ Type *Parser::base_type(bool *reference) {
                     fail("conflicting member declaration");
                     return nullptr;
                 }
+                if (local_tag && (is_static || is("("))) {
+                    fail("local classes currently support data fields only");
+                    return nullptr;
+                }
                 if (is("(")) {
                     if (!declarator(field, name, t, true, restricted, false, false, false,
                                     false, required, shared || required, false, reference, false, is_static))
@@ -1369,8 +1381,8 @@ Type *Parser::base_type(bool *reference) {
                     method = true;
                     break;
                 }
-                if (reference) {
-                    fail("reference data members are unsupported");
+                if (reference && (is_static || is("[") || !field->base || field->base->kind == VOID_TYPE)) {
+                    fail("invalid or unsupported reference member");
                     return nullptr;
                 }
                 field = array(field);
@@ -1404,7 +1416,7 @@ Type *Parser::base_type(bool *reference) {
                     return nullptr;
                 }
                 size = align_to(size, field->align);
-                *f = {name, field, size, t->fields, restricted, false};
+                *f = {name, field, size, t->fields, restricted, reference};
                 t->fields = f;
                 size += field->size;
                 if (field->align > t->align)
@@ -1451,6 +1463,15 @@ static bool lvalue(Node *n) {
                && same_type(n->type, n->right->type);
     return n->kind == VAR || n->kind == DEREF ||
            n->kind == PREINC || n->kind == ASSIGN || n->kind == COMPOUND;
+}
+
+static bool reference_fields(Type *t, int level = 0) {
+    if (level > 64) return true;
+    if (t->kind == ARRAY) return reference_fields(t->base, level + 1);
+    if (t->kind != RECORD) return false;
+    for (Field *f = t->fields; f; f = f->next)
+        if (f->reference || reference_fields(f->type, level + 1)) return true;
+    return false;
 }
 
 static bool writable(Node *n) {
@@ -1515,6 +1536,8 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
         return nullptr;
     if ((kind >= LT && kind <= NE) || kind == LAND || kind == LOR) n->type = &bool_type;
     if (kind == ASSIGN) {
+        if (a->type->kind == RECORD && reference_fields(a->type))
+            return bad("assignment deleted for reference member");
         if (a->type->kind == RECORD && nontrivial(a->type, 0))
             return bad("nontrivial assignment requires explicit copy or move");
         if (!writable(a) || !accepts(a->type, b))
@@ -1640,7 +1663,11 @@ Node *Parser::member(Node *object, Token name) {
     n->declared_type = f->type;
     if (f->reference) {
         n = node(DEREF, n);
-        if (n) n->type = f->type->base;
+        if (n) {
+            n->type = f->type->base;
+            n->declared_type = n->type;
+            n->declared_reference = true;
+        }
         return n;
     }
     if (n->type->signature && is("(")) {
@@ -1871,7 +1898,8 @@ Node *Parser::storage(bool create) {
     Node *value = nullptr;
     if (create) {
         element = stars(base_type());
-        if (!element || !element->size || element->read_only)
+        if (!element || !element->size || element->read_only ||
+            (reference_fields(element) && !special(element, true)))
             return bad("expected complete mutable type after new");
         Node *length = node(NUM);
         if (!length) return nullptr;
@@ -2591,6 +2619,7 @@ Node *Parser::temporary_record(Type *t) {
     int slot = fn.frame;
     Node *init = nullptr;
     if (take("(")) {
+        if (reference_fields(t)) return bad("reference member requires initialization");
         if (!close()) return nullptr;
         Node *object = node(VAR);
         if (!object) return nullptr;
@@ -3015,14 +3044,20 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
         if (!part) return nullptr;
         part->type = array ? type->base : field->type;
         part->value = array ? offset : field->offset;
-        if (read_only || (reference && type->read_only))
+        bool ref_member = field && field->reference;
+        if (ref_member) {
+            // A const containing object does not make its referent const.
+            part = node(DEREF, part);
+            if (!part) return nullptr;
+            part->type = field->type->base;
+        } else if (read_only || (reference && type->read_only))
             part->type = qualified_type(part->type, true);
         else if (array && !reference)
             part->type = qualified_type(part->type, false);
         if (!part->type) return nullptr;
         *tail = binding(part->type, l->name, part, true);
         if (!*tail) return nullptr;
-        locals->structured = true;
+        locals->structured = !ref_member;
         tail = &(*tail)->next;
         if (array) offset += part->type->size;
         else field = field->next;
@@ -3039,9 +3074,11 @@ Node *Parser::declaration(Node *loop, Node **decision) {
     bool required = take("constexpr"), read_only = false;
     bool exact = exact_placeholder(), base_reference = false;
     bool inferred = exact || placeholder(&read_only);
+    bool tag = is("struct") || is("class");
     Type *base = inferred ? nullptr : base_type(&base_reference);
     Type *deduced = nullptr;
     if (!inferred && !base) return nullptr;
+    if (tag && base && !required && !decision && take(";")) return node(BLOCK);
     if (base && take("const") && !base_reference) base = qualified_type(base, true);
     Node *group = node(BLOCK);
     if (!group)
@@ -3157,7 +3194,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
             if (!*tail)
                 return nullptr;
             tail = &(*tail)->next;
-        } else if (type->read_only || (fn.symbol && fn.symbol->is_constexpr)) {
+        } else if (type->read_only || reference_fields(type) || (fn.symbol && fn.symbol->is_constexpr)) {
             return bad("variable requires an initializer");
         }
         if (required && !locals->constant_value) return bad("expected constant initializer");
@@ -4160,8 +4197,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         if (take("=") || is("{")) {
             if (!initializer(type, 0, sym, 0, 0))
                 return false;
-        } else if (type->read_only) {
-            return fail("const variable requires an initializer");
+        } else if (type->read_only || reference_fields(type)) {
+            return fail("object requires an initializer");
         }
         return true;
     }
@@ -4232,6 +4269,8 @@ Node *Parser::member_initializers() {
         Token name = tok;
         next();
         Node *dest = member(receiver(), name);
+        bool ref_member = dest && dest->kind == DEREF && dest->declared_reference;
+        if (ref_member) dest = dest->left;
         if (!dest || dest->kind != MEMBER || dest->type->kind == RECORD ||
             dest->type->kind == ARRAY)
             return bad("expected scalar field initializer");
@@ -4240,6 +4279,10 @@ Node *Parser::member_initializers() {
             return nullptr;
         const char *end = braces ? "}" : ")";
         Node *value = is(end) ? node(NUM) : expr();
+        if (ref_member) {
+            if (!value || !lvalue(value) || !(value = reference_address(dest->type, value)) ||
+                value->kind != ADDR) return bad("reference member requires a compatible lvalue");
+        }
         if (!value || !accepts(dest->type, value) || !expect(end, "invalid field initializer"))
             return bad("invalid field initializer");
         Node *assign = node(ASSIGN, dest, convert(dest->type, value));
@@ -4282,6 +4325,15 @@ bool Parser::definition(Symbol *sym) {
         fn.save_area = fn.frame;
     }
     Node *initial = sym->constructor ? member_initializers() : nullptr;
+    if (sym->constructor) {
+        if (!initial) return false;
+        for (Field *field = sym->owner->fields; field; field = field->next) {
+            if (!field->reference && !reference_fields(field->type)) continue;
+            Node *entry = initial->left;
+            while (entry && entry->value != field->offset) entry = entry->next;
+            if (!entry) return fail("uninitialized reference member");
+        }
+    }
     if (!expect("{", "expected '{' or ';'"))
         return false;
     if (sym->destructor) {
@@ -4805,6 +4857,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
     int index = 0;
     while (elided ? !is("}") : !take("}")) {
         Type *element = type;
+        bool bind_reference = field && field->reference;
         int pos = offset;
         if (type->kind == RECORD) {
             if (!field)
@@ -4820,7 +4873,16 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         } else if (index) {
             return bad("too many scalar initializers");
         }
-        *tail = initializer(element, slot, global, pos, level + 1);
+        if (bind_reference) {
+            if (global) return bad("static reference member storage is unsupported");
+            bool braces = take("{");
+            Node *referent = expr();
+            if (!referent || (braces && !expect("}", "expected '}'"))) return nullptr;
+            Node *address = reference_address(element, referent);
+            *tail = init_value(element, slot, nullptr, pos, address);
+        } else {
+            *tail = initializer(element, slot, global, pos, level + 1);
+        }
         if (!*tail)
             return nullptr;
         tail = &(*tail)->next;
@@ -4833,5 +4895,10 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
             break;
         }
     }
+    for (; field; field = field->next)
+        if (field->reference || reference_fields(field->type))
+            return bad("missing reference member initializer");
+    if (type->kind == ARRAY && index < type->size / type->base->size && reference_fields(type->base))
+        return bad("missing reference element initializer");
     return group;
 }
