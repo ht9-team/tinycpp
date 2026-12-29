@@ -84,3 +84,31 @@ reject truncated.o
 reject -c main.o totals.o
 reject -static -E "$src/main.cpp"
 echo 'Standalone static ELF, argv, BSS, runtime, linkage errors and output preservation OK'
+
+cat >argv.cpp <<'EOF_CPP'
+extern "C" int puts(const char *);
+int main(int argc, char *argv[]) {
+    if (argc != 4 || argv[argc] != nullptr) return 1;
+    puts(argv[0]);
+    puts(argv[1]);
+    puts(argv[2]);
+    puts(argv[3]);
+    return 27;
+}
+EOF_CPP
+mkdir run
+cd run
+printf '../argv.cpp\nhello world\n-d\n--version\n' >expected
+result=0
+PATH=/nonexistent "$tcpp" -run ../argv.cpp 'hello world' -d --version >actual || result=$?
+test "$result" -eq 27
+cmp expected actual
+test ! -e a.out
+"$tcpp" "$src/totals.cpp" -run "$src/main.cpp" >actual
+cmp ../expected actual
+reject -o bad -run ../argv.cpp
+reject -run
+reject -E -run ../argv.cpp
+printf 'int main(int x){return x;}\n' >invalid.cpp
+reject -run invalid.cpp
+echo 'Trusted child execution, argument forwarding and exit status OK'

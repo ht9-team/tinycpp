@@ -73,7 +73,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F09 嵌入、内存执行和平台扩展 · in progress
 
-- **结果**　已提供 `libtcpp.h` 和 `tcpp_compile_buffer`，通过 `tests/embed.c` 检查输出容量、诊断和目标字节。Windows 和 Android 是宿主库构建，目标仍为 x86-64 ELF。符号绑定、内存执行、ARM64 代码生成和 PE 输出暂缓。
+- **结果**　已提供 Linux 子进程 `-run`、`libtcpp.h` 和 `tcpp_compile_buffer`，通过 `tests/embed.c` 检查输出容量、诊断和目标字节。Windows 和 Android 是宿主库构建，目标仍为 x86-64 ELF。符号绑定、内存执行、ARM64 代码生成和 PE 输出暂缓。
 - **依赖与风险**　等 F05 的符号和重定位测试稳定后再复用到 `tcpprun.cpp`。测试多实例隔离和内存权限转换。内存执行只用于受信任代码。
 
 ### F10 多端应用与配置 · planned
@@ -140,6 +140,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 
 ## 变更记录
 
+- 2026-12-29　[静态链接 CI](https://github.com/ht9-team/tinycpp/actions/runs/52467623230) 通过，覆盖宿主只读 NOTE、BSS、入口与可执行文件权限。新增 main 参数和子进程 -run 路径。
 - 2026-12-29　[类型模块局部自举](https://github.com/ht9-team/tinycpp/actions/runs/52466790034) 通过。开始实现静态 ELF 链接、进程入口和最小输出运行时。
 - 2026-12-29　[初始化与多文件示例 CI](https://github.com/ht9-team/tinycpp/actions/runs/52466328520) 通过。加入 bool、非限定枚举、类型别名和 tcpptype.cpp 局部自举检查。
 - 2026-12-29　F02 基础验收通过。加入全局和局部聚合初始化、只读字符串、字符常量与 examples/totals 多文件示例。

@@ -20,13 +20,14 @@ echo "$?"
 ./passes/tcpp -c main.cpp -o stats.o -d -color -fpass=stats
 ```
 
+- `-run FILE [ARGS...]` 直接编译运行受信任程序，后续参数原样传给程序。可在 `-run` 前放置其他输入文件和编译选项。程序可使用 `int main(int argc, char **argv)`。此模式需要可执行的 /tmp，使用独立子进程，无沙箱隔离。
 - `-static` 显式选择静态链接，最多接受 64 个输入文件。内置启动代码、简化的 write 和 puts，暂不搜索系统库或归档。指定 `-nostdlib` 时需要输入提供 `_start`。
 - `-E` 只预处理，默认输出到标准输出。`-I DIR` 增加头文件目录，`-D NAME[=VALUE]` 预定义宏。支持单行对象宏、基础函数宏、条件编译、文件包含与 `#pragma once`。不支持字符串化、拼接和可变参数宏。
 - `-c` 编译一个文件，`-o` 指定目标文件，默认 `a.o`。首次运行示例预期退出码为 42。直接传入源文件或目标文件时，默认静态链接到 `a.out`。
 - `-h` 或 `--help` 查看参数，`--version` 和兼容拼写 `--verison` 输出相同版本。
 - `-d` 开启详细日志，`-color` 独立控制颜色。两者默认关闭。日志写入标准错误，重定向、设置 `NO_COLOR` 或终端不支持时使用纯文本。
 - `-fpass=stats` 在扩展版中输出函数数量和代码字节数，默认关闭。普通版明确拒绝此选项。
-- 编译成功返回 0，源文件或输出失败返回 1，参数错误返回 2。
+- 编译成功返回 0，源文件或输出失败返回 1，参数错误返回 2。运行模式返回子程序退出码，被信号终止时返回 128 加信号编号。
 
 ## 自举进度
 
@@ -45,6 +46,7 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 ./plain/tcpp -c examples/totals/totals.cpp -o totals.o
 ./plain/tcpp main.o totals.o -o totals
 ./totals
+./plain/tcpp examples/totals/totals.cpp -run examples/totals/main.cpp
 ```
 
 预期输出两行 `Total: 42` 和 `Done`。支持定长数组与命名结构体嵌套初始化、字符与字符串字面量、const int 和 const char。全局标量初值限于可求值的整数常量和空指针。

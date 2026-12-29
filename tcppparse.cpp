@@ -904,8 +904,14 @@ bool Parser::top_level() {
                 return false;
         }
     }
-    if (matches(name, "main") && (arity != 0 || type != &int_type))
-        return fail("expected int main()");
+    if (matches(name, "main")) {
+        bool argv = arity == 2 && params->type == &int_type &&
+                    params->next->type->kind == POINTER &&
+                    params->next->type->base->kind == POINTER &&
+                    params->next->type->base->base == &char_type;
+        if (type != &int_type || (arity != 0 && !argv))
+            return fail("expected int main() or int main(int, char **)");
+    }
     Symbol *sym = lookup(name);
     if (sym) {
         if (sym->arity != arity || !same_type(sym->type, type))

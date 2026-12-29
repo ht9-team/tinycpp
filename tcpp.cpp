@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -30,6 +31,7 @@ static void help() {
          "Usage: tcpp [options] FILE... [-o OUTPUT]\n"
          "  FILE...              link source and ELF64 objects (default: a.out, max 64)\n"
          "  -static              link a static executable (default)\n"
+         "  -run FILE [ARGS...]  execute a trusted program, remaining arguments go to it\n"
          "  -nostdlib            omit built-in runtime, require _start\n"
          "  -c FILE              compile one file, no linking\n"
          "  -E FILE              preprocess only (default: stdout)\n"
@@ -43,6 +45,7 @@ static void help() {
          "  -fpass=stats         function and code sizes (default: off, requires WITH_PASSES=1)\n"
          "Examples:\n"
          "  tcpp main.cpp -o hello\n"
+         "  tcpp -run main.cpp first second\n"
          "  tcpp -c main.cpp\n"
          "  tcpp -E main.cpp -I include -DDEBUG=1 -o main.ii\n"
          "  tcpp -c main.cpp -I include -DDEBUG=1 -o main.o -d -color -fpass=stats");
@@ -172,8 +175,55 @@ static bool save_object(const Options *opt, const ObjectImage *obj) {
     return ok;
 }
 
+// Run a trusted program as a child so a normal exit never terminates the
+// compiler before its private output directory has been cleaned up.
+static int run_program(Options *opt, const ObjectImage *image, char **args) {
+    char directory[] = "/tmp/tinycpp-XXXXXX";
+    if (!mkdtemp(directory)) {
+        log_line(opt, "ERROR", "cannot create private run directory: %s", strerror(errno));
+        return 1;
+    }
+    char file[sizeof(directory) + sizeof("/program")];
+    strcpy(file, directory);
+    strcat(file, "/program");
+    opt->output = file;
+    int result = 1;
+    if (!save_object(opt, image)) {
+        log_line(opt, "ERROR", "cannot write executable: %s", strerror(errno));
+    } else {
+        pid_t child = fork();
+        if (child == 0) {
+            execv(file, args);
+            log_line(opt, "ERROR", "cannot execute program: %s", strerror(errno));
+            _exit(126);
+        }
+        if (child < 0) {
+            log_line(opt, "ERROR", "cannot start program: %s", strerror(errno));
+        } else {
+            int status = 0;
+            pid_t waited;
+            do {
+                waited = waitpid(child, &status, 0);
+            } while (waited < 0 && errno == EINTR);
+            if (waited < 0)
+                log_line(opt, "ERROR", "cannot wait for program: %s", strerror(errno));
+            else if (WIFEXITED(status))
+                result = WEXITSTATUS(status);
+            else if (WIFSIGNALED(status))
+                result = 128 + WTERMSIG(status);
+        }
+        if (unlink(file) != 0)
+            log_line(opt, "ERROR", "cannot remove temporary executable: %s", strerror(errno));
+    }
+    if (rmdir(directory) != 0)
+        log_line(opt, "ERROR", "cannot remove private run directory: %s", strerror(errno));
+    opt->output = nullptr;
+    return result;
+}
+
 int main(int argc, char **argv) {
     Options opt = {};
+    char **run_args = nullptr;
     bool compile = false, pp_only = false, explicit_link = false;
     for (int i = 1; i < argc; ++i) {
         const char *arg = argv[i];
@@ -189,6 +239,14 @@ int main(int argc, char **argv) {
             const char *term = getenv("TERM");
             opt.color = isatty(STDERR_FILENO) && !getenv("NO_COLOR") &&
                         term && strcmp(term, "dumb");
+        } else if (!strcmp(arg, "-run")) {
+            if (++i == argc || opt.count == 64 || compile || pp_only || opt.output) {
+                log_line(&opt, "ERROR", "expected -run FILE [ARGS...] without -o, -c or -E");
+                return 2;
+            }
+            opt.inputs[opt.count++] = argv[i];
+            run_args = &argv[i];
+            break;
         } else if (!strcmp(arg, "-static")) {
             explicit_link = true;
         } else if (!strcmp(arg, "-nostdlib")) {
@@ -277,6 +335,8 @@ int main(int argc, char **argv) {
             return 1;
         }
     }
+    if (run_args)
+        return run_program(&opt, &executable, run_args);
     const ObjectImage &obj = opt.link ? executable : objects[0];
     if (!opt.output) {
         if ((obj.size && fwrite(obj.data, 1, obj.size, stdout) != obj.size) || fflush(stdout)) {
