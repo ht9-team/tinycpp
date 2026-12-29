@@ -41,7 +41,7 @@ struct Alias {
 struct MemberAlias {
     Type *owner;
     Alias info;
-    bool restricted;
+    bool restricted, nested_class;
     MemberAlias *next;
 };
 
@@ -516,7 +516,8 @@ struct Parser {
     bool attributes(bool *fall = nullptr);
 
     Type *base_type(bool *reference = nullptr, bool *rvalue = nullptr);
-    Type *unqualified_name(bool *reference, bool *rvalue);
+    Type *unqualified_name(bool *reference, bool *rvalue, Type *parent = nullptr, bool private_type = false);
+    bool friend_function();
     MemberAlias *member_alias(Type *owner, Token name);
     bool declare_member_alias(Type *owner, bool restricted);
     bool qualified_expression();
@@ -572,6 +573,7 @@ struct Parser {
     Node *reference_address(Type *target, Node *value, bool rvalue = false);
     Node *binding(Type *type, Token name, Node *value, bool reference, bool rvalue = false);
     Node *hidden(Type *type);
+    Symbol *range_function(Type *type, Token name);
     Node *range_element(Node *loop, Node *range, Node *group);
     Node *decompose(Node *loop, bool reference, bool read_only, bool forwarding);
     Symbol *static_storage(Type *type, bool guard);
@@ -3320,7 +3322,18 @@ MemberAlias *Parser::member_alias(Type *owner, Token name) {
 
 MemberAlias *Parser::visible_member_alias(Token name) {
     Type *owner = class_scope ? class_scope : fn.symbol ? fn.symbol->owner : nullptr;
-    MemberAlias *m = member_alias(owner, name);
+    if (!owner && fn.symbol && fn.symbol->friends) owner = fn.symbol->friends->grantor;
+    MemberAlias *m = nullptr;
+    while (owner && !m) {
+        m = member_alias(owner, name);
+        if (m) break;
+        MemberAlias *outer = unit->member_aliases;
+        while (outer && (!outer->nested_class || outer->info.type->name != owner->name))
+            outer = outer->next;
+        if (!outer) break;
+        if (same(outer->info.name, name)) return outer;
+        owner = outer->owner;
+    }
     for (Generic *g = lexical; !m && g; g = g->enclosing) m = member_alias(g->owner, name);
     return m;
 }
@@ -3640,7 +3653,26 @@ Node *Parser::increment_method(Node *object, int delta, bool post) {
     return call_node ? call_node : bad("no matching increment or decrement operator");
 }
 
-Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
+// A friend declared inside a class has namespace linkage and no receiver.
+// Defer the body like a member definition so the grantor is complete.
+bool Parser::friend_function() {
+    bool required = take("constexpr");
+    bool shared = take("inline");
+    bool infer = take("auto");
+    bool ref = false, rv = false;
+    Type *result = infer ? &void_type : declaration_type(&ref, &rv);
+    if (ref) result = pointer(result);
+    if (!result || !identifier()) return fail("expected friend function");
+    if (!is("operator") && !qualify()) return false;
+    Token name = tok;
+    next();
+    if (matches(name, "operator") && !free_operator_name(&name)) return false;
+    if (!is("(")) return fail("expected friend function parameters");
+    return declarator(result, name, nullptr, true, false, false, false, false, false,
+                      required, shared || required, infer, ref, false, false, false, rv);
+}
+
+Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, bool private_type) {
     if (take("decltype")) {
         if (!expect("(", "expected '(' after decltype")) return nullptr;
         Node *operand = expr(0);
@@ -3742,7 +3774,14 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
         }
     }
     bool unnamed = tag && (is("{") || is(":"));
-    if (tag && !local_tag && !unnamed && !qualify()) return nullptr;
+    Token short_name = tok;
+    if (parent) {
+        if (!valid_member_type(parent, tok) || member_type_template(parent, tok)) {
+            fail("conflicting nested class");
+            return nullptr;
+        }
+        if (!combine(&tok, *parent->name, short_name)) return nullptr;
+    } else if (tag && !local_tag && !unnamed && !qualify()) return nullptr;
     Type *t = record(tok);
     if (local_tag && !t && alias(tok) && alias(tok)->kind == RECORD) t = alias(tok);
     if (tag && (unnamed || identifier()) && !t) {
@@ -3777,6 +3816,19 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
         fail("expected type");
         return nullptr;
     }
+    if (parent) {
+        MemberAlias *entry = (MemberAlias *)unit->persistent.alloc(sizeof(MemberAlias));
+        if (!entry) {
+            fail("out of memory");
+            return nullptr;
+        }
+        entry->info = {short_name, t, nullptr, false, false, nullptr, 0};
+        entry->owner = parent;
+        entry->nested_class = true;
+        entry->restricted = private_type;
+        entry->next = unit->member_aliases;
+        unit->member_aliases = entry;
+    }
     if (!unnamed) next();
     if (tag && (is("{") || is(":"))) {
         if (t->size || t->fields || ++depth > 64) {
@@ -3800,6 +3852,20 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
                 if (!expect(":", "expected ':' after access specifier"))
                     return nullptr;
                 continue;
+            }
+            if (!local_tag && take("friend")) {
+                if (!friend_function()) return nullptr;
+                continue;
+            }
+            if (!local_tag && (is("struct") || is("class"))) {
+                Lexer look = lexer;
+                Token id, marker;
+                if (!next_token(&look, &id, &state->error) || !next_token(&look, &marker, &state->error))
+                    return nullptr;
+                if (id.kind == TK_WORD && (matches(marker, "{") || matches(marker, ":"))) {
+                    if (!unqualified_name(nullptr, nullptr, t, restricted) || !semi()) return nullptr;
+                    continue;
+                }
             }
             if (take("template")) {
                 if (local_tag) {
@@ -3846,13 +3912,14 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
                     return nullptr;
                 continue;
             }
-            if (is("~") || same(tok, *t->name)) {
+            if (is("~") || same(tok, *t->name) || (parent && same(tok, short_name))) {
                 Token name = tok;
+                if (parent && same(name, short_name)) name = *t->name;
                 Lexer save = lexer;
                 next();
                 bool dtor = matches(name, "~");
                 if (dtor) {
-                    if (!same(tok, *t->name)) {
+                    if (!same(tok, *t->name) && !(parent && same(tok, short_name))) {
                         fail("expected destructor name");
                         return nullptr;
                     }
@@ -4005,11 +4072,6 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
             first = field;
         }
         t->fields = first;
-        // A method returning its own class was declared before its size was known.
-        for (Symbol *s = unit->symbols; s; s = s->next) {
-            if (s->owner == t && s->type == t && s->arity >= 0 && !parameter_slots(s))
-                return nullptr;
-        }
         // const references in an earlier method declaration were formed
         // before the class had its final size and declaration-order fields.
         for (QualifiedRecord *q = incomplete; q; q = q->next) {
@@ -4017,6 +4079,22 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
                 *q->view = *t;
                 q->view->read_only = true;
             }
+        }
+        // A friend can take its enclosing class by value while its layout
+        // is still pending. Reclassify its ABI slots after completing it.
+        for (Symbol *s = unit->symbols; s; s = s->next) {
+            if (s->arity < 0) continue;
+            bool refresh = s->owner == t && s->type == t;
+            for (FriendAccess *f = s->friends; f; f = f->next)
+                if (f->grantor == t) refresh = true;
+            if (!refresh) continue;
+            for (Parameter *p = s->params; p; p = p->next) {
+                if (p->type->kind == RECORD && (!p->type->size || nontrivial(p->type, 0))) {
+                    fail("expected complete trivial parameter");
+                    return nullptr;
+                }
+            }
+            if (!parameter_slots(s)) return nullptr;
         }
     }
     if (unnamed && is(";")) {
@@ -4264,6 +4342,10 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
 }
 
 bool Parser::accessible(Type *owner, bool restricted) {
+    if (restricted && fn.symbol) {
+        for (FriendAccess *f = fn.symbol->friends; f; f = f->next)
+            if (f->grantor->name == owner->name) return true;
+    }
     for (Generic *g = lexical; restricted && g; g = g->enclosing)
         if (g->owner && g->owner->name == owner->name) return true;
     return !restricted || (active_lambda && active_lambda->context && active_lambda->context->name == owner->name) ||
@@ -4566,6 +4648,17 @@ static bool operator_better(Symbol *a, Symbol *b, Node *args) {
     return better(operator_view(&x, a, args), operator_view(&y, b, args), nullptr, args, nullptr);
 }
 
+static bool associated_friend(Symbol *s, Node *args) {
+    if (!s->hidden_friend) return true;
+    for (Node *arg = args; arg; arg = arg->next) {
+        Type *type = arg->type;
+        while (pointer_like(type)) type = type->base;
+        for (FriendAccess *f = s->friends; f; f = f->next)
+            if (base_offset(type, f->grantor) >= 0) return true;
+    }
+    return false;
+}
+
 // Look up ordinary declarations and operators in the namespaces of the
 // operand classes/enums. An empty result permits built-in operators.
 Node *Parser::operator_call(const char *code, Node *lhs, Node *rhs, bool assign) {
@@ -4597,7 +4690,8 @@ Node *Parser::operator_call(const char *code, Node *lhs, Node *rhs, bool assign)
     for (int pass = 0; pass < 2; ++pass) {
         for (int i = 0; i < 4; ++i) {
             for (Symbol *s = sets[i]; s; s = s->overload) {
-                if (s == best || !viable(s, s->owner ? lhs : nullptr, s->owner ? rhs : &args)) continue;
+                if (s == best || !associated_friend(s, &args) ||
+                    !viable(s, s->owner ? lhs : nullptr, s->owner ? rhs : &args)) continue;
                 if (!pass) {
                     if (!best || operator_better(s, best, &args)) best = s;
                 } else if (!operator_better(best, s, &args)) return bad("ambiguous overloaded operator");
@@ -4713,14 +4807,14 @@ Node *Parser::construct(Symbol *ctor, Node *object, bool copy) {
 }
 
 Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, bool converting, bool selected) {
-    if (sym->overload && !selected) {
+    if ((sym->overload || sym->hidden_friend) && !selected) {
         Symbol *best = nullptr;
         for (Symbol *s = sym; s; s = s->overload)
-            if ((!converting || !s->direct_only) && viable(s, object, raw) &&
+            if (associated_friend(s, raw) && (!converting || !s->direct_only) && viable(s, object, raw) &&
                 (!best || better(s, best, object, raw, nullptr))) best = s;
         if (!best) return bad("no viable overload");
         for (Symbol *s = sym; s; s = s->overload)
-            if (s != best && (!converting || !s->direct_only) && viable(s, object, raw) &&
+            if (s != best && associated_friend(s, raw) && (!converting || !s->direct_only) && viable(s, object, raw) &&
                 !better(best, s, object, raw, nullptr))
                 return bad("ambiguous overload");
         sym = best;
@@ -6071,6 +6165,7 @@ Node *Parser::unary() {
             if (is("(")) {
                 n = call(sym, nullptr);
             } else {
+                if (sym->hidden_friend) return bad("hidden friend requires an associated argument");
                 if (sym->overload) return bad("ambiguous overloaded function address");
                 Node *target = node(VAR);
                 if (!target)
@@ -6815,21 +6910,37 @@ Node *Parser::store_list(Node *literal, Symbol *storage, int offset) {
     return init_value(&ulong_type, 0, storage, offset + 8, size);
 }
 
+// For ranges, unqualified begin/end are looked up only through the
+// associated namespace. An unrelated global function must not be used.
+Symbol *Parser::range_function(Type *type, Token name) {
+    for (ScopeName *s = names; s; s = s->next) {
+        if (!same(s->qualified, *type->name)) continue;
+        for (ScopeName *f = names; f; f = f->next)
+            if (same(f->area, s->area) && same(f->spelling, name)) return lookup(f->qualified);
+        return nullptr;
+    }
+    return lookup(name);
+}
+
 // Bind the range once, then materialize begin and end in that order.
+// C++17 allows the iterator and sentinel to have different types.
 Node *Parser::range_element(Node *loop, Node *range, Node *group) {
     if (!range) return nullptr;
-    Type *element = nullptr, *ptr = nullptr;
+    Type *iterator = nullptr;
     Node *start = range, *finish = nullptr;
     Node **tail = &group->left;
     if (range->type->kind == ARRAY) {
-        element = range->type->base;
+        Type *element = range->type->base;
         if (range->type->read_only) element = qualified_type(element, true);
-        ptr = pointer(element);
+        iterator = pointer(element);
     } else if (range->type->kind == RECORD) {
         Token first = {TK_WORD, tok.at, "begin", 5};
         Token last = {TK_WORD, tok.at, "end", 3};
-        Symbol *open = member_symbol(range->type, first), *close_range = member_symbol(range->type, last);
-        if (!open || !close_range) return bad("range requires begin and end members");
+        bool methods = member_owner(range->type, first) && member_owner(range->type, last);
+        Symbol *open = methods ? member_symbol(range->type, first) : range_function(range->type, first);
+        Symbol *close_range = methods ? member_symbol(range->type, last) : range_function(range->type, last);
+        if (!open || !close_range || open->arity < 0 || close_range->arity < 0)
+            return bad("range requires callable begin and end");
         Type *holder = pointer(range->type);
         Node *slot = hidden(holder), *address = node(ADDR, range);
         if (!slot || !address) return nullptr;
@@ -6840,37 +6951,51 @@ Node *Parser::range_element(Node *loop, Node *range, Node *group) {
         Node *object = node(DEREF, slot);
         if (!object) return nullptr;
         object->type = range->type;
-        start = finish_call(open, object, nullptr);
+        start = finish_call(open, methods && !open->is_static ? object : nullptr, methods ? nullptr : object);
         if (!start) return nullptr;
-        finish = finish_call(close_range, object, nullptr);
+        finish = finish_call(close_range, methods && !close_range->is_static ? object : nullptr, methods ? nullptr : object);
         if (!finish) return nullptr;
-        ptr = start->type;
-        if (ptr->kind != POINTER || !ptr->base->size || !same_type(ptr, finish->type))
-            return bad("expected matching pointer iterators");
-        element = ptr->base;
-    } else {
-        return bad("range requires an array or record lvalue");
-    }
-    Node *begin = hidden(ptr), *end = hidden(ptr);
+        iterator = deduce(start, false, false, false);
+    } else return bad("range requires an array or record");
+
+    Type *sentinel = finish ? deduce(finish, false, false, false) : iterator;
+    if (!iterator || !sentinel || (iterator->kind != RECORD &&
+        (iterator->kind != POINTER || !iterator->base->size || iterator->signature)))
+        return bad("expected an iterator object or pointer");
+    Node *begin = hidden(iterator), *end = hidden(sentinel);
     if (!begin || !end) return nullptr;
     if (!finish) {
         Node *count = node(NUM);
         if (!count) return nullptr;
-        count->value = range->type->size / element->size;
+        count->value = range->type->size / iterator->base->size;
         finish = binary(ADD, begin, count);
     }
-    *tail = init_value(ptr, begin->value, nullptr, 0, start);
+    *tail = init_value(iterator, begin->value, nullptr, 0, start);
     if (!*tail) return nullptr;
     tail = &(*tail)->next;
-    *tail = init_value(ptr, end->value, nullptr, 0, finish);
+    *tail = init_value(sentinel, end->value, nullptr, 0, finish);
     if (!*tail) return nullptr;
-    loop->right = binary(NE, begin, end);
-    loop->third = node(PREINC, begin);
-    if (!loop->right || !loop->third) return nullptr;
+    // Each use owns its argument links and ABI slots. Only storage is shared.
+    Node *step = stored_part(iterator, begin->value, nullptr, 0);
+    Node *read = stored_part(iterator, begin->value, nullptr, 0);
+    if (!step || !read) return nullptr;
+    Node *condition = operator_call("@ne", begin, end);
+    if (!condition && !state->error.message) condition = binary(NE, begin, end);
+    loop->right = scalar(condition, &bool_type, true);
+    if (!loop->right || loop->right->type->kind == VOID_TYPE || loop->right->type->kind == SCOPED_ENUM)
+        return bad("invalid range comparison");
+    if (iterator->kind == RECORD) {
+        loop->third = increment_method(step, 1, false);
+        if (!loop->third) return nullptr;
+        Node *item = operator_call("@ml", read);
+        return item && item->type->kind != VOID_TYPE ? item : bad("iterator cannot be dereferenced");
+    }
+    loop->third = node(PREINC, step);
+    if (!loop->third) return nullptr;
     loop->third->value = 1;
-    loop->third->type = ptr;
-    Node *item = node(DEREF, begin);
-    if (item) item->type = element;
+    loop->third->type = iterator;
+    Node *item = node(DEREF, read);
+    if (item) item->type = iterator->base;
     return item;
 }
 
@@ -7146,7 +7271,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
             Node *item = range_element(loop, is("{") ? list_literal() : expr(), group);
             if (!item) return nullptr;
             if (inferred) type = deduce(item, read_only, reference, star);
-            loop->fourth = binding(type, name, item, reference, rvalue && !forwarding);
+            loop->fourth = binding(type, name, item, reference, rvalue && (!forwarding || !lvalue(item)));
             return loop->fourth ? group : nullptr;
         }
         if (inferred || reference) {
@@ -8076,6 +8201,7 @@ bool Parser::parameter_slots(Symbol *sym) {
 bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         bool restricted, bool internal, bool external, bool c_linkage, bool local_decl,
                         bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static, bool direct_only, bool returns_rvalue, Node *deduced_init) {
+    Type *grantor = in_class && !owner ? class_scope : nullptr;
     bool conversion = owner && (matches(name, "$cvb") || matches(name, "$cvi"));
     bool constructor = owner && same(*owner->name, name);
     bool destructor = owner && matches(name, "~");
@@ -8120,7 +8246,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         reference = take("&");
                         if (!reference && !take("*")) return fail("expected grouped parameter");
                     } else if (reference || (pt && pt->kind == FUNCTION_TYPE)) pt = pointer(pt);
-                    if (!pt || (pt->kind == RECORD && (!pt->size || nontrivial(pt, 0))))
+                    if (!pt || (pt->kind == RECORD && !(grantor && pt->name == grantor->name) &&
+                                (!pt->size || nontrivial(pt, 0))))
                         return fail("expected scalar or trivial record parameter");
                     if (++arity > 1024)
                         return fail("too many parameters");
@@ -8218,7 +8345,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         pack_argument = saved_pack;
         locals = saved;
     }
-    if (arity >= 0 && type->kind == RECORD && type != owner &&
+    if (arity >= 0 && type->kind == RECORD && type != owner && type != grantor &&
         (!type->size || nontrivial(type, 0)))
         return fail("expected complete trivial record result");
     if (conversion && (arity || variadic)) return fail("conversion function cannot take arguments");
@@ -8309,6 +8436,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         if (!sym)
             return fail("out of memory");
         sym->name = name;
+        sym->hidden_friend = grantor != nullptr;
         sym->overload = head;
         sym->is_constexpr = compile_time;
         sym->infer_return = infer;
@@ -8353,6 +8481,12 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->next = unit->symbols;
         unit->symbols = sym;
     }
+    if (grantor) {
+        FriendAccess *grant = (FriendAccess *)unit->persistent.alloc(sizeof(FriendAccess));
+        if (!grant) return fail("out of memory");
+        *grant = {grantor, sym->friends};
+        sym->friends = grant;
+    } else if (!local_decl) sym->hidden_friend = false;
     if (shared) sym->is_inline = true;
     if (!local_decl) sym->block_only = false;
     if (arity >= 0 && take(";")) return true;

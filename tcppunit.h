@@ -34,6 +34,11 @@ struct Parameter {
     Token name;
 };
 
+struct FriendAccess {
+    Type *grantor;
+    FriendAccess *next;
+};
+
 struct Symbol {
     Token name, namespace_name, spelling;
     const char *link_name;
@@ -51,6 +56,8 @@ struct Symbol {
     int64_t *constant_value;
     ConstantObject *constant_object;
     Symbol *overload, *base_variant;
+    FriendAccess *friends;
+    bool hidden_friend;
     unsigned init_order, fini_order; // one-based slots in ELF lifetime tables
     bool is_constexpr, is_inline, infer_return, return_known, nonthrowing, exact_return;
     bool extern_template, explicit_definition;

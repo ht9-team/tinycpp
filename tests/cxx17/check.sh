@@ -813,8 +813,22 @@ cp "$root/tests/cxx17/member-range.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 member-range.cpp -o member-range
     timeout 5 ./member-range
+    if ! "$compiler" -std=c++17 "$root/tests/cxx17/iterators.cpp" -o iterators; then
+        nl -ba "$root/tests/cxx17/iterators.cpp"
+        exit 1
+    fi
+    timeout 5 ./iterators
 done
-for code in 'struct X { int *begin(); }; int f(X &x){for(auto v:x){} return 0;}' \
+for code in 'struct A{struct B{int n;};}; B outside;' \
+    'class A{struct B{int n;};}; A::B outside;' \
+    'struct A{struct B{}; struct B{};};' \
+    'struct X{friend int hidden(int i){return i;}}; int main(){return hidden(1);}' \
+    'class X{int n; friend int read(X &);}; int read(const X &x){return x.n;}' \
+    'struct S{}; struct R{int *begin(); S end();}; void f(R &r){for(auto x:r){}}' \
+    'struct I{int &operator*(); bool operator!=(I);}; struct R{I begin(); I end();}; void f(R &r){for(auto x:r){}}' \
+    'struct I{I &operator++(); bool operator!=(I);}; struct R{I begin(); I end();}; void f(R &r){for(auto x:r){}}' \
+    'namespace ns{struct R{};} int *begin(ns::R &); int *end(ns::R &); void f(ns::R &r){for(auto x:r){}}' \
+    'struct X { int *begin(); }; int f(X &x){for(auto v:x){} return 0;}' \
     'struct X { int begin(); int end(); }; int f(X &x){for(auto v:x){} return 0;}' \
     'struct X { int *begin(); int *end(); }; void f(const X &x){for(auto v:x){}}' \
     'struct X { const int *begin(); const int *end(); }; void f(X &x){for(auto &&v:x) ++v;}' \
@@ -822,7 +836,7 @@ for code in 'struct X { int *begin(); }; int f(X &x){for(auto v:x){} return 0;}'
     echo "$code" >bad.cpp
     reject_source "$code"
 done
-echo 'Range receiver order, const pointer iterators, structured references and type traits OK'
+echo 'Range receiver order, iterators, sentinels, hidden friends and structured references OK'
 
 cp "$root/tests/cxx17/matrix.cpp" "$root/tests/cxx17/matrix-lib.cpp" .
 for file in matrix matrix-lib; do
