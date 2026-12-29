@@ -5174,8 +5174,8 @@ Node *Parser::storage(bool create) {
     Type *element = nullptr, *result_type = nullptr;
     Node *value = nullptr;
     if (create) {
-        bool grouped = take("("), ref = false;
-        element = grouped ? type_id(&ref) : stars(base_type());
+        bool grouped = take("("), ref = false, rv = false;
+        element = grouped ? type_id(&ref, &rv) : stars(base_type());
         if (!element || ref || (grouped && !close())) return bad("expected allocated object type");
         Node *length = node(NUM);
         if (!length) return nullptr;
