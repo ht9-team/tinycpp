@@ -563,6 +563,9 @@ struct Parser {
     }
 
     Symbol *lookup(Token name, Type *owner = nullptr) {
+        if (!owner)
+            for (Symbol *s = unit->bindings; s; s = s->next)
+                if (same(name, s->name)) return s;
         for (Symbol *s = unit->symbols; s; s = s->next)
             if ((!owner ? !s->owner : s->owner && s->owner->name == owner->name) &&
                 same(name, s->name))
@@ -670,6 +673,7 @@ struct Parser {
     Node *range_element(Node *loop, Node *range, Node *group);
     Node *decompose(Node *loop, bool reference, bool read_only, bool forwarding, Node **iteration_stop);
     Symbol *static_storage(Type *type, bool guard);
+    bool global_reference(Type *target, Token name, Node *value, bool internal);
     Node *static_local(Token name, Type *type, Node *value, bool required);
     Node *declaration(Node *loop = nullptr, Node **decision = nullptr, Node **iteration_stop = nullptr);
     Node *selection_head(Node **init);
@@ -4579,7 +4583,8 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             char digits[16];
             integer_key(++local_index, digits);
             Token serial = {TK_WORD, tok.at, digits, 16};
-            Token owner = {TK_WORD, tok.at, fn.symbol->link_name, strlen(fn.symbol->link_name)};
+            const char *container = fn.symbol ? fn.symbol->link_name : "$binding";
+    Token owner = {TK_WORD, tok.at, container, strlen(container)};
             if (!combine(name, owner, tok) || !combine(name, *name, serial) || !type_alias(tok, t))
                 return nullptr;
         } else {
@@ -7507,6 +7512,12 @@ Node *Parser::unary() {
                 n->function_designator = true;
                 n->declared_type = n->type->base;
             }
+        } else if (!local && sym && sym->bound_object) {
+            Type *type = sym->object_reference ? sym->type->base : sym->type;
+            n = stored_part(type, 0, sym->bound_object, sym->bound_offset);
+            if (!n) return nullptr;
+            n->declared_type = type;
+            n->declared_reference = sym->object_reference;
         } else if (implicit) {
             Type *declaring = member_owner(owner, name);
             if (declaring && !check_base(owner, declaring)) return nullptr;
@@ -8563,11 +8574,38 @@ Node *Parser::range_element(Node *loop, Node *range, Node *group) {
     return item;
 }
 
+// Only a fixed subobject path can be kept across top-level arena resets.
+// The same path supplies the addend for a reference's ELF relocation.
+static Symbol *static_subobject(Node *source, int *offset) {
+    while (source && source->kind == MEMBER) {
+        *offset += source->value;
+        source = source->left;
+    }
+    return source && source->kind == VAR ? source->symbol : nullptr;
+}
+
+bool Parser::global_reference(Type *target, Token name, Node *value, bool internal) {
+    if (!value || !lvalue(value) || lookup(name)) return fail("expected distinct global reference to an lvalue");
+    Node *address = reference_address(target, value);
+    int offset = 0;
+    Symbol *object = address && address->kind == ADDR ? static_subobject(address->left, &offset) : nullptr;
+    if (!object) return fail("expected static object or subobject");
+    if (!declarator(target, name, nullptr, false, 0, internal, false, false, false, false,
+                    false, false, false, false, false, false, false, address)) return false;
+    Symbol *sym = lookup(name);
+    if (!sym) return fail("missing global reference");
+    sym->object_reference = true;
+    sym->bound_object = object;
+    sym->bound_offset = offset;
+    return semi();
+}
+
 Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forwarding, Node **iteration_stop) {
+    bool global = !fn.symbol;
     Local *names_list = nullptr;
     Local **last = &names_list;
     do {
-        if (!identifier()) return bad("expected structured binding name");
+        if (!identifier() || (global && !qualify())) return bad("expected structured binding name");
         for (Alias *a = aliases; a; a = a->next)
             if (a->function == fn.symbol && a->scope == scope && same(a->name, tok))
                 return bad("structured binding conflicts with type");
@@ -8606,7 +8644,29 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
     if (!bindings) return nullptr;
     Node **tail = &bindings->left;
     Node *object = nullptr;
-    if (source->kind == SEQUENCE && source->result_slot) {
+    Symbol *backing = nullptr;
+    int start = 0;
+    if (global) {
+        if (reference_fields(type)) return bad("unsupported static reference fields");
+        if (reference && lvalue(source)) {
+            backing = static_subobject(source, &start);
+            if (!backing) return bad("expected static object for structured reference");
+        } else {
+            if (nontrivial(type, 0)) return bad("unsupported nontrivial static binding");
+            backing = static_storage(type, false);
+            if (!backing) return nullptr;
+            Node *dest = node(VAR);
+            if (!dest) return nullptr;
+            dest->type = type;
+            dest->symbol = backing;
+            Node *copy = node(ASSIGN, dest, source);
+            if (!copy) return nullptr;
+            copy->type = type;
+            if (!lifetime_function(backing, node(EXPR, copy), false)) return nullptr;
+        }
+        object = source;
+        *tail = node(BLOCK);
+    } else if (source->kind == SEQUENCE && source->result_slot) {
         object = source->right;
         *tail = source->left;
         if (!schedule(object, 0)) return nullptr;
@@ -8681,12 +8741,27 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
         else if (array && !reference)
             part->type = qualified_type(part->type, false);
         if (!part->type) return nullptr;
-        *tail = binding(part->type, l->name, part, true);
-        if (!*tail) return nullptr;
-        locals->structured = true;
-        locals->structured_reference = ref_member;
-        locals->rvalue = ref_member && field->rvalue;
-        tail = &(*tail)->next;
+        if (global) {
+            if (lookup(l->name) || enumerator(l->name) || record(l->name))
+                return bad("conflicting namespace binding");
+            Symbol *entry = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+            if (!entry) return bad("out of memory");
+            entry->name = l->name;
+            entry->arity = -1;
+            entry->defined = true;
+            entry->type = part->type;
+            entry->bound_object = backing;
+            entry->bound_offset = start + part->value;
+            entry->next = unit->bindings;
+            unit->bindings = entry;
+        } else {
+            *tail = binding(part->type, l->name, part, true);
+            if (!*tail) return nullptr;
+            locals->structured = true;
+            locals->structured_reference = ref_member;
+            locals->rvalue = ref_member && field->rvalue;
+            tail = &(*tail)->next;
+        }
         if (array) offset += part->type->size;
         else if (tuple) {
             Field *rest = field->next;
@@ -8713,16 +8788,17 @@ Symbol *Parser::static_storage(Type *type, bool guard) {
         return nullptr;
     }
     char digits[16];
-    integer_key(static_index, digits);
+    integer_key(fn.symbol ? static_index : ++unit->unnamed_count, digits);
     Token prefix = {TK_WORD, tok.at, guard ? "$guard" : "$local", 6};
-    Token owner = {TK_WORD, tok.at, fn.symbol->link_name, strlen(fn.symbol->link_name)};
+    const char *container = fn.symbol ? fn.symbol->link_name : "$binding";
+    Token owner = {TK_WORD, tok.at, container, strlen(container)};
     Token suffix = {TK_WORD, tok.at, digits, 16};
     if (!combine(&s->name, prefix, owner) || !combine(&s->name, s->name, suffix)) return nullptr;
     s->link_name = s->name.text;
     s->type = type;
     s->arity = -1;
     s->defined = true;
-    s->is_inline = !fn.symbol->internal && (fn.symbol->is_inline || instantiating);
+    s->is_inline = fn.symbol && !fn.symbol->internal && (fn.symbol->is_inline || instantiating);
     s->internal = !s->is_inline;
     s->offset = (unit->data.size + type->align - 1) & ~(size_t)(type->align - 1);
     s->size = type->size;
@@ -8863,7 +8939,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
             if (!reference && !take("*")) return bad("expected grouped pointer or reference");
         }
         if (exact && (reference || is("["))) return bad("invalid decltype(auto) declarator");
-        if (persistent && (reference || is("["))) return bad("unsupported static local declarator");
+        if (persistent && (rvalue || is("["))) return bad("unsupported static local declarator");
         if (inferred && !star && !required && !group->left && take("["))
             return decompose(loop, reference, read_only, forwarding, iteration_stop);
         if ((!inferred && !type) || !identifier())
@@ -8917,9 +8993,14 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
                 type = qualified_type(type, true);
             }
             if (persistent) {
-                if (reference) return bad("unsupported static local reference");
+                if (reference) {
+                    if (rvalue || !lvalue(value)) return bad("expected lvalue for static reference");
+                    type = pointer(type);
+                    if (!type || !(value = reference_address(type, value))) return nullptr;
+                }
                 *tail = static_local(name, type, value, required);
                 if (!*tail) return nullptr;
+                locals->reference = reference;
                 tail = &(*tail)->next;
                 continue;
             }
@@ -9673,9 +9754,26 @@ bool Parser::top_level() {
     }
     bool read_only = false, exact = exact_placeholder();
     if (exact || placeholder(&read_only)) {
+        bool two = !exact && take("&&");
+        bool one = !exact && !two && take("&");
+        if (!exact && take("[")) {
+            if (internal || required || external || shared)
+                return fail("invalid C++17 structured binding specifier");
+            global_expression = true;
+            Node *bindings = decompose(nullptr, one || two, read_only, two, nullptr);
+            global_expression = false;
+            return bindings != nullptr;
+        }
+        if (two) return fail("unsupported global rvalue reference");
         if (!identifier() || (!is("operator") && !qualify())) return fail("expected variable name");
         Token var = tok;
         next();
+        if (one) {
+            if (external || shared || required || !take("=")) return fail("expected global reference initializer");
+            Node *source = expr();
+            Type *target = deduce(source, read_only, true, false);
+            return target && (target = pointer(target)) && global_reference(target, var, source, internal);
+        }
         if (matches(var, "operator") && !free_operator_name(&var)) return false;
         if (is("(")) {
             if (read_only) return fail("invalid deduced return type");
@@ -9807,7 +9905,11 @@ bool Parser::top_level() {
     if (owner || (is("(") && !direct_global(type)))
         return declarator(type, name, owner, false, false, internal, external,
                           c_linkage, false, required, shared || required, false, reference, false, false, false, rvalue);
-    if (reference) return fail("global references are unsupported");
+    if (reference) {
+        if (rvalue || required || external || shared || !take("="))
+            return fail("expected global lvalue reference initializer");
+        return global_reference(type, name, expr(), internal);
+    }
     for (;;) {
         if (required) {
             if (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER && !integer_record(type)) return fail("expected constexpr integer or record");
@@ -9893,6 +9995,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     bool destructor = owner && matches(name, "~");
     if (compile_time && destructor) return fail("constexpr destructor requires C++20");
     Symbol *head = lookup(name, owner);
+    if (head && head->bound_object) return fail("conflicting binding declaration");
     if (owner && !in_class && head) is_static = head->is_static;
     if (owner && !is_static && !is("("))
         return fail("expected member function parameters");
@@ -11474,13 +11577,9 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
                 if (addend < 0) return bad("invalid static base conversion");
                 if (!check_base(source->type, type->base)) return nullptr;
             }
-            while (source->kind == MEMBER) {
-                addend += source->value;
-                source = source->left;
-            }
-            if (source->kind != VAR || !source->symbol || global->constant_object)
-                return bad("expected static address");
-            if (!data_address(global, offset, source->symbol, addend)) return nullptr;
+            Symbol *target = static_subobject(source, &addend);
+            if (!target || global->constant_object) return bad("expected static address");
+            if (!data_address(global, offset, target, addend)) return nullptr;
             return node(BLOCK);
         }
         int64_t value;

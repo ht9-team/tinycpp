@@ -2,6 +2,8 @@
 
 TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重建自身，内置 x86-64 代码生成器、ELF 静态链接器和最小 Linux 运行时。所有宿主目前都生成 **Linux x86-64 ELF**。仅 Linux CLI 支持链接和直接运行。
 
+[命名空间结构化绑定](tests/cxx17/global-bindings.cpp) 支持在函数外用 `auto [x,y] = point;` 复制平凡对象或定长数组，或用 `auto &[x,y] = frame.position;` 直接修改原字段。支持静态对象及其子对象的全局左值引用和函数内的静态左值引用。按值拆分暂用启动函数初始化，尚未覆盖常量初始化、非平凡复制、引用字段及跨翻译单元的分解声明 ABI。
+
 [函数默认实参](tests/cxx17/default-expressions.cpp) 支持在调用时执行函数、绑定全局变量的引用和创建临时对象，如 `int use(const Tick &tick = Tick());`。传入显式实参时不会计算对应的默认表达式。推导指引可以使用省略号作为后备候选。
 
 [构造函数模板示例](tests/cxx17/constructor-templates.cpp) 支持类内定义、普通构造函数与模板的重载选择、显式构造、参数包和引用折叠。可从 `template<class U> Entry(T, U)` 推导类的 T 和构造函数的 U，也支持 `Outer<int>::Inner row(20, 5.5, 22L);`。隐式推导指引当前支持一个外层类型参数和一个构造函数类型参数或尾部类型包。普通类支持构造函数模板的类外定义，类模板的双层模板头和完整偏序仍待实现。
@@ -258,7 +260,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
-另有 125 个 GCC cpp1z 原始文件作为 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 25 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C 与 decomp29.C 另补入口或缺失函数，decomp17.C 仅做语法检查。这 30 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
+另有 125 个 GCC cpp1z 原始文件作为 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 26 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C、decomp29.C 与 decomp31.C 另补入口或缺失函数，decomp57.C 直接链接运行，decomp17.C 仅做语法检查。这 32 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
 
 另从 GCC cpp0x 目录选取 23 份成员函数引用限定样例和 3 份右值样例，同样按 C++17 模式检查，结果单列于 `references.json`。ref-qual12.C 直接运行原入口，覆盖类外定义的两种成员模板引用限定。自研 [Cell 示例](tests/cxx17/rvalue.h) 通过 TinyCPP、G++ 和 Clang++ 交叉编译调用端与实现端，验证符号兼容性与重载结果。
 

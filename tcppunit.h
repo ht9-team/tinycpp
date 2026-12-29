@@ -72,6 +72,9 @@ struct Symbol {
     bool is_constexpr, is_inline, infer_return, return_known, nonthrowing, exact_return;
     bool extern_template, explicit_definition;
     Node *constant_body;
+    Symbol *bound_object; // fixed-address namespace binding, separate from its declared type
+    int bound_offset;
+    bool object_reference;
 };
 
 struct Relocation {
@@ -90,7 +93,7 @@ struct DataRelocation {
 
 struct Unit {
     Arena persistent;
-    Symbol *symbols;
+    Symbol *symbols, *bindings; // decomposition names have no separate ELF storage
     Type *records;
     MemberAlias *member_aliases;
     MemberUsing *member_usings;

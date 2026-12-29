@@ -71,6 +71,7 @@ cmake --build ninja --verbose
 ctest --test-dir ninja --output-on-failure
 ./ninja/demo >reference
 cmp actual reference
+cp "$root/tests/cxx17/global-bindings.cpp" .
 cp "$root/tests/cxx17/constructor-templates.cpp" "$root/tests/cxx17/default-expressions.cpp" .
 cp "$root/tests/cxx17/local-classes.cpp" "$root/tests/cxx17/class-deduction.cpp" "$root/tests/cxx17/tuple.cpp" .
 for compiler in "$tcpp" g++ clang++; do
@@ -89,7 +90,25 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./constructor-templates
     "$compiler" -std=c++17 "$@" default-expressions.cpp -o default-expressions
     timeout 5 ./default-expressions
+    "$compiler" -std=c++17 "$@" global-bindings.cpp -o global-bindings
+    timeout 5 ./global-bindings
 done
+for code in \
+    'int a[2]; auto [x,x]=a;' \
+    'int a[2]; int x; auto &[x,y]=a;' \
+    'int a[2]; auto &[x,y]=a; int y;' \
+    'int a[2]; auto [x]=a;' \
+    'struct A{int i;}; auto &[x]=A{};' \
+    'struct A{int i;}; A a; const auto &[x]=a; void f(){++x;}' \
+    'int x; long &bad=x;' \
+    'int &bad=42;' \
+    'void f(){static int &r=42;}'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Namespace structured bindings, subobject relocations and static references OK'
+
 for code in \
     'int bad(int &n = 42);' \
     'struct A{}; struct B{}; int bad(const A &a=B());' \
