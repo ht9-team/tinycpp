@@ -22,6 +22,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [重载示例](tests/cxx17/overload-main.cpp) 覆盖普通函数、构造函数、const 成员、整数提升、指针与引用。尚不支持用户定义转换、重载集合取地址或重载调用中的无类型花括号实参。
 
+[内联与属性示例](tests/cxx17/inline-main.cpp) 展示多个翻译单元共享 inline 变量、函数与类内定义，支持检查紧邻 case/default 的 [[fallthrough]]，能解析 [[maybe_unused]] 等属性，当前没有完整的属性警告系统。
+
 示例见 [控制流](tests/abi/flow.cpp) 和 [多文件调用](tests/abi/caller.cpp)。[结构体与指针](tests/abi/record-main.cpp) 展示自引用类型、数组参数和字段访问。支持仅含整数和指针的平凡结构体按值传参，暂不支持聚合返回。可以传入多个源文件或先用 `-c` 分别生成目标文件。
 
 ## 使用 Linux CLI

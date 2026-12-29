@@ -81,6 +81,8 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
         entry[4] = !s->defined ? 0x10 : s->literal ? 0x01 : s->arity >= 0 ? 0x12 : 0x11;
         if (s->internal)
             entry[4] &= 0x0f;
+        else if (s->defined && s->is_inline)
+            entry[4] = (entry[4] & 0x0f) | 0x20; // STB_WEAK
         if (s->defined)
             put(entry + 6, s->literal ? RODATA : s->arity >= 0 ? TEXT : DATA, 2);
         put(entry + 8, s->offset, 8);

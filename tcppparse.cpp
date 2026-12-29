@@ -70,7 +70,7 @@ static const Keyword reserved[] = {
     {"int"}, {"return"}, {"if"}, {"else"}, {"while"}, {"for"}, {"break"}, {"continue"},
     {"extern"}, {"void"}, {"true"}, {"false"}, {"class"}, {"struct"}, {"switch"}, {"do"},
     {"goto"}, {"case"}, {"default"}, {"char"}, {"long"}, {"short"}, {"signed"}, {"unsigned"}, {"const"},
-    {"auto"}, {"constexpr"}, {"static_cast"}, {"bool"}, {"static_assert"}, {"static"}, {"double"}, {"float"}, {"enum"}, {"sizeof"}, {"nullptr"}
+    {"inline"}, {"auto"}, {"constexpr"}, {"static_cast"}, {"bool"}, {"static_assert"}, {"static"}, {"double"}, {"float"}, {"enum"}, {"sizeof"}, {"nullptr"}
 };
 
 struct PendingBody {
@@ -244,6 +244,7 @@ struct Parser {
         return true;
     }
     bool assertion();
+    bool attributes(bool *fall = nullptr);
 
     Type *base_type();
     Type *qualified_type(Type *type, bool read_only);
@@ -289,7 +290,7 @@ struct Parser {
     bool top_level();
     bool declarator(Type *type, Token name, Type *owner, bool in_class,
                     bool restricted, bool internal, bool external, bool c_linkage, bool local_decl = false,
-                    bool compile_time = false);
+                    bool compile_time = false, bool shared = false);
     bool definition(Symbol *sym);
     bool finish_pending();
     bool accessible(Type *owner, bool restricted);
@@ -370,6 +371,57 @@ bool Parser::literal(int64_t *result, Type **type) {
         return fail("decimal literal exceeds signed 64 bits");
     *result = (int64_t)value;
     next();
+    return true;
+}
+
+bool Parser::attributes(bool *fall) {
+    while (is("[")) {
+        Lexer saved = lexer;
+        Token first = tok;
+        next();
+        if (!take("[")) {
+            lexer = saved;
+            tok = first;
+            break;
+        }
+        bool namespaced = take("using");
+        if (namespaced) {
+            if (tok.kind != TK_WORD) return fail("expected attribute namespace");
+            next();
+            if (!expect(":", "expected ':'")) return false;
+        }
+        while (!is("]")) {
+            if (take(",")) continue;
+            if (tok.kind != TK_WORD) return fail("expected attribute name");
+            Token attr = tok;
+            next();
+            bool qualified = namespaced;
+            if (take("::")) {
+                if (namespaced || tok.kind != TK_WORD) return fail("invalid qualified attribute");
+                qualified = true;
+                next();
+            }
+            if (!qualified && matches(attr, "fallthrough")) {
+                if (!fall || *fall || is("(")) return fail("invalid fallthrough attribute");
+                *fall = true;
+            }
+            if (take("(")) {
+                if (!qualified && (matches(attr, "maybe_unused") || matches(attr, "nodiscard") ||
+                                   matches(attr, "noreturn")))
+                    return fail("attribute does not take arguments in C++17");
+                int level = 1;
+                while (level) {
+                    if (tok.kind == TK_END || state->error.message) return fail("unterminated attribute");
+                    if (is("(")) ++level;
+                    if (is(")")) --level;
+                    next();
+                }
+            }
+            if (!is("]") && !take(",")) return fail("expected ',' between attributes");
+        }
+        next();
+        if (!expect("]", "expected ']]'")) return false;
+    }
     return true;
 }
 
@@ -823,6 +875,7 @@ Type *Parser::base_type() {
         }
         int size = 0;
         while (!take("}")) {
+            if (!attributes()) return nullptr;
             if (take("static_assert")) {
                 if (!assertion()) return nullptr;
                 continue;
@@ -2305,6 +2358,14 @@ Node *Parser::statement() {
     if (++depth > 192)
         return bad("statement nesting limit exceeded");
     Node *n = nullptr;
+    bool fall = false;
+    if (!attributes(&fall)) return nullptr;
+    if (fall) {
+        if (!current_switch || !take(";") || (!is("case") && !is("default")))
+            return bad("fallthrough must precede a switch label");
+        --depth;
+        return node(BLOCK);
+    }
     bool named = false;
     if (identifier()) {
         Lexer look = lexer;
@@ -2543,6 +2604,7 @@ bool Parser::enumeration() {
 }
 
 bool Parser::top_level() {
+    if (!attributes()) return false;
     if (take("static_assert")) return assertion();
     if (take(";")) return true;
     if (take("namespace")) return namespace_body();
@@ -2565,10 +2627,16 @@ bool Parser::top_level() {
             return false;
         return type_alias(name, stars(base_type())) && semi();
     }
-    bool internal = take("static");
-    bool required = take("constexpr");
-    bool external = take("extern");
-    bool c_linkage = external && take("\"C\"");
+    bool internal = false, required = false, external = false, shared = false, c_linkage = false;
+    while (is("static") || is("constexpr") || is("extern") || is("inline")) {
+        if (!internal && !external && take("static")) internal = true;
+        else if (!required && take("constexpr")) required = true;
+        else if (!external && !internal && take("extern")) {
+            external = true;
+            c_linkage = take("\"C\"");
+        } else if (!shared && take("inline")) shared = true;
+        else return fail("duplicate or conflicting declaration specifier");
+    }
     bool read_only = false;
     if (placeholder(&read_only)) {
         if (!identifier()) return fail("expected variable name");
@@ -2582,8 +2650,8 @@ bool Parser::top_level() {
         if (!type || type->kind >= VOID_TYPE) return fail("expected global integer initializer");
         lexer = saved;
         tok = mark;
-        return declarator(type, var, nullptr, false, false, internal || type->read_only,
-                          external, c_linkage) && semi();
+        return declarator(type, var, nullptr, false, false, internal || (type->read_only && !shared),
+                          external, c_linkage, false, false, shared) && semi();
     }
     Type *base = base_type();
     if (!base)
@@ -2625,16 +2693,16 @@ bool Parser::top_level() {
     if (required && (owner || type->kind >= VOID_TYPE || matches(name, "main")))
         return fail("expected constexpr integer declaration");
     if (owner || is("("))
-        return declarator(type, name, owner, false, false, internal || required, external,
-                          c_linkage, false, required);
+        return declarator(type, name, owner, false, false, internal, external,
+                          c_linkage, false, required, shared || required);
     for (;;) {
         if (required) {
             if (type->kind >= VOID_TYPE) return fail("expected constexpr integer");
             type = qualified_type(type, true);
             if (!type) return false;
         }
-        bool local_linkage = internal || (type->read_only && !external && !lookup(name));
-        if (!declarator(type, name, nullptr, false, false, local_linkage, external, c_linkage))
+        bool local_linkage = internal || (type->read_only && !shared && !external && !lookup(name));
+        if (!declarator(type, name, nullptr, false, false, local_linkage, external, c_linkage, false, false, shared))
             return false;
         if (!take(",")) return semi();
         type = stars(base);
@@ -2648,7 +2716,7 @@ bool Parser::top_level() {
 
 bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         bool restricted, bool internal, bool external, bool c_linkage, bool local_decl,
-                        bool compile_time) {
+                        bool compile_time, bool shared) {
     bool constructor = owner && same(*owner->name, name);
     bool destructor = owner && matches(name, "~");
     if (owner && !is("("))
@@ -2670,6 +2738,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         variadic = true;
                         break;
                     }
+                    if (!attributes()) return false;
                     Type *pt = stars(base_type());
                     if (pt == &void_type && !arity && is(")"))
                         break;
@@ -2745,6 +2814,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         ++arity;
     }
     if (!owner && matches(name, "main")) {
+        if (shared || internal) return fail("invalid main linkage");
         bool argv = arity == 2 && params->type == &int_type &&
                     params->next->type->kind == POINTER &&
                     params->next->type->base->kind == POINTER &&
@@ -2839,6 +2909,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->next = unit->symbols;
         unit->symbols = sym;
     }
+    if (shared) sym->is_inline = true;
     if (!local_decl) sym->block_only = false;
     if (arity >= 0 && take(";")) return true;
     if (arity < 0 && external && (is(";") || is(","))) return true;
@@ -2872,7 +2943,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         return fail("out of memory");
     *body = {lexer, tok, sym, pending};
     pending = body;
-    sym->internal = true;
+    sym->is_inline = true;
     if (constructor && take(":")) {
         do {
             if (!identifier())

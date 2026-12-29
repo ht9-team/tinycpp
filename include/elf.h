@@ -58,6 +58,8 @@ struct Elf64_Rela {
 #define SHN_ABS 0xfff1
 #define STB_LOCAL 0
 #define STB_GLOBAL 1
+#define STB_WEAK 2
+#define STB_GNU_UNIQUE 10
 #define ELF64_ST_BIND(i) ((i) >> 4)
 #define PT_LOAD 1
 #define PT_GNU_STACK 0x6474e551

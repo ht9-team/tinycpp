@@ -159,3 +159,18 @@ ar rcsT thin.a twice.o
 reject app.o thin.a -o linked
 cmp linked direct
 echo 'Static archive extraction, order, entry points, lookup and error handling OK'
+
+# A strong definition supersedes weak definitions regardless of order.
+echo 'extern "C" int answer() {return 42;}' >strong.cpp
+echo 'extern "C" int answer(); int main(){return answer()!=42;}' >use.cpp
+echo '__attribute__((weak)) int answer(void){return 7;}' >weak.c
+cc -fno-asynchronous-unwind-tables -c weak.c -o weak.o
+"$tcpp" use.cpp weak.o strong.cpp -o resolved
+./resolved
+"$tcpp" use.cpp strong.cpp weak.o -o resolved
+./resolved
+ar rcs libweak.a weak.o
+echo 'extern "C" int answer(); int main(){return answer()!=7;}' >use.cpp
+"$tcpp" use.cpp libweak.a -o weak_archive
+./weak_archive
+echo 'Weak archive members and strong definition precedence OK'

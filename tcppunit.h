@@ -41,7 +41,7 @@ struct Symbol {
     Symbol *next;
     int64_t *constant_value;
     Symbol *overload;
-    bool is_constexpr;
+    bool is_constexpr, is_inline;
     Node *constant_body;
 };
 

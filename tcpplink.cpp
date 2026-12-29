@@ -119,6 +119,7 @@ struct Definition {
     InputSection *section;
     uint64_t value;
     Definition *next;
+    bool weak;
 };
 
 struct Reference {
@@ -147,13 +148,20 @@ struct Linker {
         return nullptr;
     }
 
-    bool define(const char *name, InputSection *section, uint64_t value) {
-        if (find(name))
-            return fail("duplicate global definition");
+    bool define(const char *name, InputSection *section, uint64_t value, bool weak = false) {
+        Definition *prior = find(name);
+        if (prior) {
+            if (weak) return true;
+            if (!prior->weak) return fail("duplicate global definition");
+            prior->weak = false;
+            prior->section = section;
+            prior->value = value;
+            return true;
+        }
         Definition *d = (Definition *)arena.alloc(sizeof(Definition));
         if (!d)
             return fail("out of memory");
-        *d = {name, section, value, definitions};
+        *d = {name, section, value, definitions, weak};
         definitions = d;
         return true;
     }
@@ -195,13 +203,15 @@ struct Linker {
             const Elf64_Sym *s = &o->symbols[i];
             if (ELF64_ST_BIND(s->st_info) == STB_LOCAL)
                 continue;
-            if (ELF64_ST_BIND(s->st_info) != STB_GLOBAL)
+            int binding = ELF64_ST_BIND(s->st_info);
+            if (binding != STB_GLOBAL && binding != STB_WEAK && binding != STB_GNU_UNIQUE)
                 return fail("unsupported symbol binding");
             if (s->st_shndx == SHN_UNDEF)
                 continue;
             if (s->st_shndx == SHN_ABS || !(o->sections[s->st_shndx].header.sh_flags & SHF_ALLOC))
                 return fail("unsupported symbol section");
-            if (!define(o->strings + s->st_name, &o->sections[s->st_shndx], s->st_value))
+            if (!define(o->strings + s->st_name, &o->sections[s->st_shndx], s->st_value,
+                        binding != STB_GLOBAL))
                 return false;
         }
         // A declaration alone must not pull a library member into the executable.
@@ -216,7 +226,8 @@ struct Linker {
                 if (index >= o->symbol_count)
                     return fail("invalid relocation symbol");
                 const Elf64_Sym *s = &o->symbols[index];
-                if (s->st_shndx == SHN_UNDEF && !require_symbol(o->strings + s->st_name))
+                if (s->st_shndx == SHN_UNDEF && ELF64_ST_BIND(s->st_info) != STB_WEAK &&
+                    !require_symbol(o->strings + s->st_name))
                     return false;
             }
         }
@@ -269,7 +280,9 @@ struct Linker {
                 bool take = false;
                 for (size_t i = 1; i < o->symbol_count; ++i) {
                     const Elf64_Sym *s = &o->symbols[i];
-                    if (s->st_shndx != SHN_UNDEF && ELF64_ST_BIND(s->st_info) == STB_GLOBAL &&
+                    int binding = ELF64_ST_BIND(s->st_info);
+                    if (s->st_shndx != SHN_UNDEF &&
+                        (binding == STB_GLOBAL || binding == STB_WEAK || binding == STB_GNU_UNIQUE) &&
                         needed(o->strings + s->st_name)) {
                         take = true;
                         break;
@@ -348,11 +361,14 @@ struct Linker {
                     return fail("relocation outside section");
                 const Elf64_Sym *s = &o->symbols[index];
                 uint64_t value;
-                if (s->st_shndx == SHN_UNDEF) {
+                int binding = ELF64_ST_BIND(s->st_info);
+                // Even locally defined weak symbols must resolve through the
+                // selected definition to share state across translation units.
+                if (s->st_shndx == SHN_UNDEF || binding == STB_WEAK || binding == STB_GNU_UNIQUE) {
                     Definition *d = find(o->strings + s->st_name);
-                    if (!d)
+                    if (!d && binding != STB_WEAK)
                         return fail("undefined symbol");
-                    value = d->value;
+                    value = d ? d->value : 0;
                 } else if (s->st_shndx == SHN_ABS) {
                     value = s->st_value;
                 } else {

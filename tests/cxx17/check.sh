@@ -246,3 +246,32 @@ timeout 5 "$tcpp" -fsyntax-only bad.cpp 2>log || status=$?
 test "$status" -eq 1
 grep -Fq 'expected a constant assertion' log
 echo 'Constant calls, recursion, integer control flow and evaluation limits OK'
+
+cp "$root"/tests/cxx17/inline* .
+for file in inline inline-main; do
+    "$tcpp" -c "$file.cpp" -o "$file.o"
+    g++ -std=c++17 -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -c "$file.cpp" -o "host-$file.o"
+done
+readelf -sW inline.o >symbols
+grep -E 'WEAK +DEFAULT +[0-9]+ shared_value$' symbols
+grep -E 'WEAK +DEFAULT +[0-9]+ _Z9incrementv$' symbols
+for lib in inline.o host-inline.o; do
+    for app in inline-main.o host-inline-main.o; do
+        "$tcpp" "$app" "$lib" -o merged
+        ./merged
+        "$tcpp" "$lib" "$app" -o reversed
+        ./reversed
+        g++ -no-pie "$app" "$lib" -o mixed
+        ./mixed
+    done
+done
+for code in 'inline int main(){}' 'inline inline int i=0;' \
+    'int main(){[[fallthrough]];}' \
+    'int main(){switch(0){case 0: [[fallthrough]]; return 1;}}' \
+    'int main(){switch(0){case 0: [[fallthrough(1)]]; default: break;}}' \
+    '[[nodiscard(42)]] int f();' '[[maybe_unused] int n;'; do
+    echo "$code" >bad.cpp
+    if "$tcpp" -fsyntax-only bad.cpp 2>log; then exit 1; fi
+    grep -Fq '[ERROR]' log
+done
+echo 'Inline function and variable linkage, attributes and mixed ELF objects OK'
