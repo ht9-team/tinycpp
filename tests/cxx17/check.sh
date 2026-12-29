@@ -697,7 +697,7 @@ for code in 'int &f(); int *f();' 'int &f(){return 42;}' \
 done
 echo 'Reference returns, expression sequencing, indirect calls and unnamed parameters OK'
 
-cp "$root/tests/cxx17/noexcept.cpp" "$root/tests/cxx17/type-queries.cpp" "$root/tests/cxx17/lambda-signatures.cpp" "$root/tests/cxx17/exception-deduction.cpp" .
+cp "$root/tests/cxx17/noexcept.cpp" "$root/tests/cxx17/type-queries.cpp" "$root/tests/cxx17/lambda-signatures.cpp" "$root/tests/cxx17/exception-deduction.cpp" "$root/tests/cxx17/callback-packs.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 noexcept.cpp -o exception-spec
     timeout 5 ./exception-spec
@@ -718,7 +718,25 @@ for compiler in "$tcpp" g++ clang++; do
         exit 1
     fi
     timeout 5 ./exception-deduction
+    if ! "$compiler" -std=c++17 "$@" callback-packs.cpp -o callback-packs; then
+        nl -ba callback-packs.cpp
+        exit 1
+    fi
+    timeout 5 ./callback-packs
 done
+for code in \
+    'template<class R,class...A> void f(R(*)(A...) noexcept){} int g(int); void run(){f(g);}' \
+    'template<class R,class...A> void f(R(*)(A...),R(*)(A...)){} int g(); int h(int); void run(){f(g,h);}' \
+    'template<class R,class...A> void f(R(*)(A...),R(*)(A...)){} int g(int); int h(long); void run(){f(g,h);}' \
+    'template<class R,class...A> void f(R(*)(A...),R(*)(A...)){} int g(int); long h(int); void run(){f(g,h);}' \
+    'template<class R,class...A> void f(R(*)(A...),A...){} int g(int); void run(){f(g,1L);}' \
+    'template<class R,class...A,bool B> void f(R(*)(A...) noexcept(B),R(*)(A...) noexcept(B)){} int g(int); int h(int) noexcept; void run(){f(g,h);}' \
+    'template<class R,class...A,bool B> struct X {};'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Variadic callback deduction, return references and conflicting signatures OK'
 for code in \
     'struct S{int n;}; int f(){return S::n;}' \
     'struct S{int f();}; static_assert(noexcept(S::f()));' \
