@@ -2,7 +2,9 @@
 
 TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重建自身，内置 x86-64 代码生成器、ELF 静态链接器和最小 Linux 运行时。所有宿主目前都生成 **Linux x86-64 ELF**。仅 Linux CLI 支持链接和直接运行。
 
-[构造函数模板示例](tests/cxx17/constructor-templates.cpp) 支持类内定义、普通构造函数与模板的重载选择、显式构造、参数包和引用折叠。可从 `template<class U> Entry(T, U)` 推导类的 T 和构造函数的 U，也支持 `Outer<int>::Inner row(20, 5.5, 22L);`。隐式推导指引当前支持一个外层类型参数和一个构造函数类型参数或尾部类型包。尚未支持构造函数模板的类外定义和完整的模板间偏序。
+[函数默认实参](tests/cxx17/default-expressions.cpp) 支持在调用时执行函数、绑定全局变量的引用和创建临时对象，如 `int use(const Tick &tick = Tick());`。传入显式实参时不会计算对应的默认表达式。推导指引可以使用省略号作为后备候选。
+
+[构造函数模板示例](tests/cxx17/constructor-templates.cpp) 支持类内定义、普通构造函数与模板的重载选择、显式构造、参数包和引用折叠。可从 `template<class U> Entry(T, U)` 推导类的 T 和构造函数的 U，也支持 `Outer<int>::Inner row(20, 5.5, 22L);`。隐式推导指引当前支持一个外层类型参数和一个构造函数类型参数或尾部类型包。普通类支持构造函数模板的类外定义，类模板的双层模板头和完整偏序仍待实现。
 
 [精简 tuple 示例](tests/cxx17/tuple.cpp) 使用 `std::tuple row{19, 20L, 3.0};`、`auto &[x,y,z] = row;` 和 `std::get<1>(row)`。提供 tuple_size、tuple_element、make_tuple 与按下标访问可写左值。自研库使用递归存储，暂不支持与其他标准库的 tuple 二进制混用、任意用户定义类的 tuple 协议或全部 get 重载。
 
@@ -268,7 +270,7 @@ GCC cpp0x 目录下的 30 份变参模板原始样例按 C++17 模式单独统�
 
 另有 22 份 GCC cpp1y 的 `lambda-init` 原始样例按 C++17 模式调查，逐例结果保存在 `captures.json`。其中 11 份由四种编译器配置分别运行，包括用 lambda-init8.C 检查两次复制和四次析构，以及用独立驱动核对嵌套 Lambda 对外部函数的两次调用。另对 lambda-init20.C 单列参考编译器的 decltype 差异，两代 TinyCPP 都必须编译并运行原例。
 
-另有 24 份 GCC cpp1z 的 `nontype-auto` 用例，结果存放在 `nontype-auto.json`。对其中 9 份无 main 的原例另写驱动，并为第 4 例补齐三个模板定义，分别编译、链接和运行。另有 8 份复制消除原例，语法结果见 `elision.json`。其中 `elide2.C` 直接运行，`elide5.C`、`elide6.C` 和 `elide8.C` 用独立驱动检查带基类的聚合初始化、不可复制子对象的常量构造与不可移动对象的返回。另有 21 份 GCC init 目录的动态分配原例，见 allocation.json。new3.C 和 new4.C 使用独立驱动检查进入 main 前的静态成员和全局数组初始化，再释放数组。另有 18 份 GCC inherit 原例，见 inheritance.json。access1、4、7、9 各附独立驱动，using1 直接编译链接并运行，using8 由驱动补全类外定义，分别传入基类和派生类限定的嵌套模板实例。GCC cpp1z 另选 class-deduction1 至 20，结果见 deduction.json。第 5、6 例补充复制检查驱动，第 15、16、18、19 例直接运行。第 20 例通过驱动调用两个函数。第 2、13 例只声明了构造函数，语法检查保留上游原文。全部 GCC 专项调查共 333 份，互有分歧的参考结果单列。
+另有 24 份 GCC cpp1z 的 `nontype-auto` 用例，结果存放在 `nontype-auto.json`。对其中 9 份无 main 的原例另写驱动，并为第 4 例补齐三个模板定义，分别编译、链接和运行。另有 8 份复制消除原例，语法结果见 `elision.json`。其中 `elide2.C` 直接运行，`elide5.C`、`elide6.C` 和 `elide8.C` 用独立驱动检查带基类的聚合初始化、不可复制子对象的常量构造与不可移动对象的返回。另有 21 份 GCC init 目录的动态分配原例，见 allocation.json。new3.C 和 new4.C 使用独立驱动检查进入 main 前的静态成员和全局数组初始化，再释放数组。另有 18 份 GCC inherit 原例，见 inheritance.json。access1、4、7、9 各附独立驱动，using1 直接编译链接并运行，using8 由驱动补全类外定义，分别传入基类和派生类限定的嵌套模板实例。GCC cpp1z 另选 class-deduction1 至 30，结果见 deduction.json。第 5、6 例补充复制检查驱动，第 15、16、18、19 例直接运行。第 20 例通过驱动调用两个函数。第 2、13、24 例只声明了构造函数，语法检查保留上游原文。第 27、29、30 例补入口验证推导类型。全部 GCC 专项调查共 343 份，互有分歧的参考结果单列。
 
 [类型特征对照](tests/external/traits.py) 枚举 336 个对象类型组合、160 个函数相关组合和 36 个成员指针相关组合。每个编译器分别核对 5,672 条静态断言，预期值和类型清单写入 `traits.json`。
 

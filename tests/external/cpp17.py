@@ -195,19 +195,25 @@ for name, body in [
         exercise(i, name, checkout / f"inherit-{name}-{i}", source)
     print("GCC inherit runtime OK", name, flush=True)
 
-deduction = survey("cpp1z", [f"class-deduction{i}" for i in range(1, 21)], "deduction.json")
+deduction = survey("cpp1z", [f"class-deduction{i}" for i in range(1, 31)], "deduction.json")
 for i, row in enumerate(deduction, 1):
-    if i in {1, 2, 5, 6, 13, 15, 16, 17, 18, 19, 20} and row["status"] != "accepted":
+    if i in {1, 2, 5, 6, 13, 15, 16, 17, 18, 19, 20, 24, 27, 29, 30} and row["status"] != "accepted":
         raise SystemExit(f"lost class template deduction: {row}")
-    if i in {7, 8, 10, 11} and row["status"] != "all-rejected":
+    if i in {7, 8, 10, 11, 23, 28} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid deduction guide accepted: {row}")
 checkout = sources / "cpp1z"
-for number in (5, 6, 15, 16, 18, 19, 20):
+deduction_drivers = {
+    20: "int main(){ f(); g(); }",
+    27: "int main(){ S x(42); S<int> *p=&x; return p!=&x; }",
+    29: "int main(){ A<int> *p=&a; return p!=&a; }",
+    30: "int main(){ A<void> *p=&a; A<void> *q=&a2; return p==q; }",
+}
+for number in (5, 6, 15, 16, 18, 19, *deduction_drivers):
     name = f"class-deduction{number}.C"
     source = checkout / name
-    if number == 20:
+    if number in deduction_drivers:
         source = checkout / f"execute-{name}"
-        source.write_text(f'#include "{name}"\nint main(){{ f(); g(); }}\n')
+        source.write_text(f'#include "{name}"\n{deduction_drivers[number]}\n')
     if number in (5, 6):
         source = checkout / f"execute-{name}"
         original = "a1" if number == 5 else "b"
@@ -526,7 +532,7 @@ for number, source in [(2, checkout / "elide2.C"), (5, bases), (6, constructed),
         exercise(i, row["name"], checkout / f"elide-{number}-{i}", source, skip=gcc_rejects and i == 0)
     print("GCC cpp1z runtime", row["name"], runtime["cpp1z/" + row["name"]], flush=True)
 
-if len(runtime) < 84 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 87 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

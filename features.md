@@ -100,7 +100,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 - **语言**　LP64 整数、static_assert、基础 auto 与左值引用、static_cast、条件声明、if constexpr、64 位 switch、[范围循环与结构化绑定](https://github.com/ht9-team/tinycpp/actions/runs/52495251479/job/162403183472)、基础重载、[整数 constexpr 函数](https://github.com/ht9-team/tinycpp/actions/runs/52498760446/job/162414979560)、[inline、弱符号与属性](https://github.com/ht9-team/tinycpp/actions/runs/52499282703/job/162416733781)。[限定枚举与跨编译器 ABI](https://github.com/ht9-team/tinycpp/actions/runs/52499976786/job/162419091838) 后增加[单类型参数函数模板和 auto 返回推导](https://github.com/ht9-team/tinycpp/actions/runs/52500611560/job/162421265020)。[局部 Lambda、泛型参数和最小 abort 运行时](https://github.com/ht9-team/tinycpp/actions/runs/52501773980) 已通过自举和两份 GCC 原始运行样例。新增宏字符串化、拼接、可变参数、跨行调用与宏头名，见 [宏回归](https://github.com/ht9-team/tinycpp/actions/runs/52502697378)。增加引用返回、局部函数指针 typedef、匿名形参、左值和求值顺序测试，[7 份 GCC 运行样例通过](https://github.com/ht9-team/tinycpp/actions/runs/52503459427)。新增 [noexcept 声明、查询及单向函数指针转换](https://github.com/ht9-team/tinycpp/actions/runs/52503993150)。[decltype、decltype(auto)、左值引用别名与尾置返回](https://github.com/ht9-team/tinycpp/actions/runs/52504578417) 后，增加双类型推导、整数及 auto 非类型实参和未选中调用的延迟实例化。[修复 GCC decomp47 暴露的数组引用编码问题](https://github.com/ht9-team/tinycpp/actions/runs/52505875692)，将原始运行回归增至 10 份。[命名空间函数、变量、单名 using 与精简算法对照](https://github.com/ht9-team/tinycpp/actions/runs/52506470906) 后，接入[成员范围、auto&& 左值折叠和类型特征](https://github.com/ht9-team/tinycpp/actions/runs/52507191194)。[多维数组、行指针、行引用与省略花括号的数组初始化](https://github.com/ht9-team/tinycpp/actions/runs/52508503239) 后，扩展[函数式转换与平凡临时对象，并隔离类模板与函数模板定义环境](https://github.com/ht9-team/tinycpp/actions/runs/52509360818)。[静态成员、跨文件共享存储及常量求值](https://github.com/ht9-team/tinycpp/actions/runs/52510475928) 通过，GCC 原始运行回归扩至 11 份。
 - **浮点**　支持 float、double 字面量、标量运算、数值转换、常量求值、局部函数指针直接声明及 x86-64 SysV 标量传参返回。增加自然对齐聚合体和混合可变参数 ABI。独立运行时支持十进制浮点格式化，待完善 long double、十六进制输出和浮点环境。
 - **数据成员指针**　支持非类型模板实参、常量字段读取、类型特征、成员取址、判空、引用写回、公开基类和折叠。tests/cxx17/data-members-main.cpp 与 data-members-lib.cpp 验证按值传参和返回的跨编译器 ABI。
-- **构造函数模板**　类内声明与定义、普通重载比较、显式与删除检查、单层限定类模板推导。类外定义和更广泛的偏序待补。
+- **构造函数模板**　类内声明与定义、普通重载比较、显式与删除检查、单层限定类模板推导。普通类支持类外定义，类模板双层模板头和更广泛的偏序待补。
 - **类模板实参推导**　从普通构造函数、同型初始化列表、默认类型、同模板对象及推导指引选择实例，复用已有模板推导和初始化。tests/cxx17/class-deduction.cpp 及 GCC deduction.json 记录进展。
 - **局部类**　支持类内方法定义和同一函数不同块内的同名类，跨翻译单元身份与完整外层常量查找待完善。
 - **成员函数模板**　支持普通类与类模板内的静态和非静态成员模板、限定对象选择、参数包及依赖调用。测试见 tests/cxx17/member-templates.cpp。
@@ -168,6 +168,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　增加普通类构造函数模板的类外定义、非常量默认实参、引用临时对象和省略号指引。新增 tests/cxx17/default-expressions.cpp 和 GCC class-deduction21 至 30。
 - 2026-12-30　[包内 CMake 工具链](https://github.com/ht9-team/tinycpp/actions/runs/52620246903) 通过。增加类内构造函数模板与嵌套类推导，tests/cxx17/constructor-templates.cpp 和 GCC class-deduction2、13 覆盖。
 - 2026-12-30　新增 Linux 包内的 CMake 工具链和 examples/records，使用 Ninja、Unix Makefiles 验证静态库、可执行文件、CTest 和间接头文件增量重建。入口为 tests/cxx17/toolchain.sh。
 - 2026-12-30　新增局部类方法、构造、析构和作用域隔离，见 tests/cxx17/local-classes.cpp。GCC class-deduction20.C 加入语法和运行检查。

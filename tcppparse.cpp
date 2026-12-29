@@ -180,6 +180,20 @@ struct Import {
     Import *next;
 };
 
+// Nonconstant defaults must be evaluated at each use, with names from
+// the declaration and storage from the caller's frame.
+struct DefaultExpression {
+    Lexer cursor;
+    Token first, area, instance;
+    size_t end;
+    Alias *aliases;
+    Enumerator *enumerators;
+    ScopeName *names;
+    Import *imports;
+    Generic *generics, *lexical, *instantiating;
+    Type *owner;
+};
+
 struct QualifiedRecord {
     Type *view;
     QualifiedRecord *next;
@@ -267,7 +281,7 @@ struct Generic {
     Pattern *parameters;
     Pattern result;
     bool placeholder_result, constant_function;
-    bool constructor, direct_only, constructor_guide;
+    bool constructor, direct_only, constructor_guide, ellipsis;
     Type *owner;
     int access;
     bool is_static, is_const;
@@ -701,6 +715,7 @@ struct Parser {
     Generic *constructor_template(Type *type);
     Symbol *select_constructor(Generic *templates, Symbol *ordinary, Node *object, Node *raw, bool implicit);
     bool skip_member_initializers();
+    Node *default_expression(DefaultExpression *saved);
     Node *cleanup(Node *stop);
     Node *leave_scope(Node *body, Node *stop);
     bool schedule(Node *object, int level, bool base = false);
@@ -1578,7 +1593,7 @@ bool Parser::merge_template(Generic *g, Generic *prior) {
 }
 
 static bool same_template_head(Generic *a, Generic *b) {
-    return a->value_parameter == b->value_parameter && a->automatic_value == b->automatic_value &&
+    return a->ellipsis == b->ellipsis && a->value_parameter == b->value_parameter && a->automatic_value == b->automatic_value &&
            a->exact_value == b->exact_value && a->auto_pointers == b->auto_pointers && a->extent == b->extent &&
            ((!a->alias_pattern.length && !b->alias_pattern.length) || same(a->alias_pattern, b->alias_pattern)) &&
            a->dependent_value == b->dependent_value && a->dependent_pointer == b->dependent_pointer &&
@@ -1606,6 +1621,10 @@ bool Parser::template_parameters(Generic *g) {
     bool default_seen = false;
     if (!take(")")) {
         do {
+            if (take("...")) {
+                g->ellipsis = true;
+                break;
+            }
             Pattern *p = (Pattern *)unit->persistent.alloc(sizeof(Pattern));
             if (!p) return fail("out of memory");
             p->read_only = take("const");
@@ -1694,6 +1713,21 @@ bool Parser::function_template(Generic *g) {
     }
     g->constant_function = required;
     Pattern *result = &g->result;
+    // A qualified constructor has no result type. Resolve the owner
+    // before the normal member-template result parser consumes it.
+    if (!g->owner && record(tok)) {
+        Lexer scan = lexer;
+        Token sep, name, open;
+        if (next_token(&scan, &sep, &state->error) && matches(sep, "::") &&
+            next_token(&scan, &name, &state->error) && same(name, tok) &&
+            next_token(&scan, &open, &state->error) && matches(open, "(")) {
+            g->owner = record(tok);
+            g->outside = true;
+            class_scope = g->owner;
+            next();
+            next();
+        }
+    }
     Lexer lookahead = lexer;
     Token open;
     if (g->owner && same(tok, *g->owner->name) &&
@@ -1807,8 +1841,11 @@ bool Parser::function_template(Generic *g) {
             }
         }
         if (!prior || !prior->forward || is(";")) return fail("no matching member template declaration");
+        if (prior->constructor != g->constructor) return fail("conflicting constructor template");
         g->access = prior->access;
         g->is_static = prior->is_static;
+        g->direct_only = prior->direct_only;
+        g->overload = prior->overload;
     }
     // Merge only a matching declaration. Other same-name templates
     // participate independently in deduction and partial ordering.
@@ -1825,6 +1862,7 @@ bool Parser::function_template(Generic *g) {
         g->pending_calls = prior->pending_calls;
     }
     if (g->constructor && take("=")) {
+        if (g->outside) return fail("deleted constructor must be the first declaration");
         if (!expect("delete", "expected deleted constructor template") || !semi()) return false;
     } else if (take(";")) {
         if (g->placeholder_result) return fail("forward declaration requires explicit result");
@@ -2415,7 +2453,7 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
         head[4] = p->expansion ? 'Z' : '_';
         if (!combine(key, *key, part) || (p->fixed && !type_key(p->fixed, key))) return false;
     }
-    part.text = "E";
+    part.text = g->ellipsis ? "Z" : "E";
     part.length = 1;
     return combine(key, *key, part);
 }
@@ -2437,6 +2475,7 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
     // a call or apply implicit argument conversions to a declaration.
     Node *arg = raw;
     while (arg || declared) {
+        if (!p && arg && g->ellipsis) break;
         if (!p) return fail("invalid function template arguments");
         Type *argument = nullptr;
         bool lval = false;
@@ -2615,6 +2654,7 @@ bool Parser::candidate_signature(CallCandidate *choice) {
     Symbol *view = (Symbol *)temporary.alloc(sizeof(Symbol));
     if (!view) return fail("out of memory");
     choice->signature = view;
+    view->variadic = choice->source->ellipsis;
     Parameter **tail = &view->params;
     PackItem *item = args->items;
     Pattern *p = choice->source->parameters;
@@ -5690,6 +5730,18 @@ Symbol *Parser::select_constructor(Generic *templates, Symbol *ordinary, Node *o
     Symbol *sym = lookup(best->binding.unique, g->owner);
     if (!sym || (!sym->defined && !g->forward && !discarded))
         sym = substitute_function(g, &best->binding, discarded || g->forward);
+    if (sym && g->forward && !discarded) {
+        for (FunctionBinding *p = g->pending_calls; p; p = p->next)
+            if (same(p->unique, best->binding.unique)) return sym;
+        FunctionBinding *saved = (FunctionBinding *)unit->persistent.alloc(sizeof(FunctionBinding));
+        if (!saved) {
+            fail("out of memory");
+            return nullptr;
+        }
+        *saved = best->binding;
+        saved->next = g->pending_calls;
+        g->pending_calls = saved;
+    }
     return sym;
 }
 
@@ -5875,6 +5927,33 @@ Node *Parser::indirect_call(Node *callee) {
     return finish_call(sig, nullptr, raw, false, false, true, nullptr, callee);
 }
 
+Node *Parser::default_expression(DefaultExpression *saved) {
+    if (template_depth >= 32) return bad("excessive default argument nesting");
+    Parser child = {};
+    child.state = state;
+    child.unit = unit;
+    child.lexer = saved->cursor;
+    child.tok = saved->first;
+    child.aliases = saved->aliases;
+    child.enumerators = saved->enumerators;
+    child.names = saved->names;
+    child.imports = saved->imports;
+    child.generics = saved->generics;
+    child.lexical = saved->lexical;
+    child.instantiating = saved->instantiating;
+    child.instance_name = saved->instance;
+    child.area = saved->area;
+    child.class_scope = saved->owner;
+    child.template_depth = template_depth + 1;
+    child.global_expression = true;
+    child.fn.frame = fn.frame;
+    Node *arg = child.expr();
+    if (!arg || child.lexer.offset != saved->end) return bad("invalid default argument expression");
+    fn.frame = child.fn.frame;
+    temporary.absorb(&child.temporary);
+    return arg;
+}
+
 Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, bool converting, bool selected, MemberUsing *via, Node *callee) {
     if ((sym->overload || sym->hidden_friend) && !selected) {
         Symbol *best = nullptr;
@@ -5920,10 +5999,20 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
         param = param->next;
         ++count;
     }
-    while (raw) {
+    while (raw || (!callee && param && param->has_default)) {
         Node *arg = raw;
-        raw = raw->next;
-        arg->next = nullptr;
+        if (raw) {
+            raw = raw->next;
+            arg->next = nullptr;
+        } else if (param->default_expression) {
+            arg = default_expression(param->default_expression);
+            if (!arg) return nullptr;
+        } else {
+            arg = node(NUM);
+            if (!arg) return nullptr;
+            arg->value = param->default_value;
+            arg->type = param->type;
+        }
         if (!param && sym->variadic) {
             if (count >= 1024 || arg->type->kind == RECORD || arg->type->kind == VOID_TYPE)
                 return bad("invalid variadic argument");
@@ -5957,21 +6046,6 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
         arg->next = args;
         args = arg;
         ++count;
-    }
-    while (!callee && param && param->has_default) {
-        Node *arg = node(NUM);
-        if (!arg)
-            return nullptr;
-        arg->value = param->default_value;
-        arg->type = floating(param->type) ? param->type : &long_type;
-        arg = convert(param->type, arg);
-        if (!arg)
-            return nullptr;
-        arg->abi_slot = param->abi_slot;
-        arg->next = args;
-        args = arg;
-        ++count;
-        param = param->next;
     }
     if (count < sym->arity || (count != sym->arity && !sym->variadic))
         return bad("argument count mismatch");
@@ -9880,12 +9954,21 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                     if (named)
                         (*tail)->name = param_name;
                     if (take("=")) {
+                        Lexer cursor = lexer;
+                        Token first = tok;
+                        int frame = fn.frame;
                         Node *default_arg = expr();
-                        if (!default_arg || ((floating(pt) || floating(default_arg->type)) &&
-                            !accepts(pt, default_arg)) ||
-                            !evaluate(convert(pt, default_arg), &(*tail)->default_value))
-                            return fail("expected constant default argument");
-                        if (pt->kind == POINTER && (*tail)->default_value)
+                        fn.frame = frame;
+                        if (!default_arg || conversion_rank(*tail, default_arg) < 0)
+                            return fail("invalid default argument");
+                        if (reference || pt->kind == RECORD ||
+                            !evaluate(convert(pt, default_arg), &(*tail)->default_value)) {
+                            DefaultExpression *saved = (DefaultExpression *)unit->persistent.alloc(sizeof(DefaultExpression));
+                            if (!saved) return fail("out of memory");
+                            *saved = {cursor, first, area, instance_name, lexer.offset, aliases, enumerators,
+                                      names, imports, generics, lexical, instantiating, class_scope};
+                            (*tail)->default_expression = saved;
+                        } else if (pt->kind == POINTER && (*tail)->default_value)
                             return fail("invalid pointer default");
                         (*tail)->has_default = true;
                         saw_default = true;
@@ -10020,6 +10103,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             if (param->has_default) {
                 old->has_default = true;
                 old->default_value = param->default_value;
+                old->default_expression = param->default_expression;
             }
             old = old->next;
         }

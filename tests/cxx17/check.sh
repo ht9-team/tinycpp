@@ -71,7 +71,7 @@ cmake --build ninja --verbose
 ctest --test-dir ninja --output-on-failure
 ./ninja/demo >reference
 cmp actual reference
-cp "$root/tests/cxx17/constructor-templates.cpp" .
+cp "$root/tests/cxx17/constructor-templates.cpp" "$root/tests/cxx17/default-expressions.cpp" .
 cp "$root/tests/cxx17/local-classes.cpp" "$root/tests/cxx17/class-deduction.cpp" "$root/tests/cxx17/tuple.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     set -- -pedantic-errors
@@ -87,7 +87,20 @@ for compiler in "$tcpp" g++ clang++; do
         exit 1
     fi
     timeout 5 ./constructor-templates
+    "$compiler" -std=c++17 "$@" default-expressions.cpp -o default-expressions
+    timeout 5 ./default-expressions
 done
+for code in \
+    'int bad(int &n = 42);' \
+    'struct A{}; struct B{}; int bad(const A &a=B());' \
+    'struct A{template<class U> A(U);}; template<class T> A::A(T *){}' \
+    'struct A{template<class U> explicit A(U);}; template<class U> A::A(U){} A a=1;' \
+    'struct A{template<class U> A(U);}; template<class U> A::A(U)=delete;'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Runtime defaults, temporary destruction and out-of-class constructor templates OK'
 for code in \
     'struct S{template<class T> explicit S(T){}}; S s=1;' \
     'struct S{template<class T> explicit S(T){}}; S s={1};' \
