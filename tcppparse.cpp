@@ -212,6 +212,16 @@ struct Closure {
     Closure *next;
 };
 
+struct Instantiation {
+    Type *result;
+    bool reference, rvalue, external;
+};
+
+struct ExplicitClass {
+    Type *type;
+    ExplicitClass *next;
+};
+
 struct Parser {
     Lexer lexer;
     Token tok;
@@ -235,6 +245,7 @@ struct Parser {
     Import *imports;
     QualifiedRecord *incomplete;
     Generic *generics, *instantiating;
+    ExplicitClass *explicit_classes;
     Token pack_type, pack_argument;
     PackItem *pack, *expanding;
     int pack_size;
@@ -254,7 +265,8 @@ struct Parser {
     bool function_template(Generic *g);
     bool nested_pattern(Generic *g, Pattern *p);
     bool template_condition(Generic *g, Lexer start);
-    Node *template_call(Generic *g);
+    bool explicit_instantiation(bool external);
+    Node *template_call(Generic *g, Instantiation *request = nullptr);
     bool arguments(Node **out, const char *end, Symbol *sym = nullptr, Parameter *hint = nullptr,
                    bool *expanded = nullptr);
     bool pack_name(Token name);
@@ -1431,7 +1443,31 @@ bool Parser::bind_pack(Generic *g, PackItem *items, int count) {
     return true;
 }
 
-Node *Parser::template_call(Generic *g) {
+bool Parser::explicit_instantiation(bool external) {
+    if (take("class") || take("struct")) {
+        if (external) return fail("extern class instantiation unsupported");
+        Generic *g = generic(tok);
+        if (!g || g->forward || g->alias_template) return fail("expected defined class template");
+        Type *type = instantiate(g);
+        if (!type || !semi()) return false;
+        for (ExplicitClass *item = explicit_classes; item; item = item->next)
+            if (item->type == type) return fail("duplicate explicit class instantiation");
+        ExplicitClass *entry = (ExplicitClass *)unit->persistent.alloc(sizeof(ExplicitClass));
+        if (!entry) return fail("out of memory");
+        *entry = {type, explicit_classes};
+        explicit_classes = entry;
+        return true;
+    }
+    Instantiation request = {};
+    request.external = external;
+    request.result = declaration_type(&request.reference, &request.rvalue);
+    if (!request.result) return false;
+    Generic *g = generic(tok, true);
+    if (!g || g->variable) return fail("expected function template");
+    return template_call(g, &request) && semi();
+}
+
+Node *Parser::template_call(Generic *g, Instantiation *request) {
     if (template_depth >= 16) return bad("template nesting limit exceeded");
     next();
     Type *type = nullptr, *second = nullptr;
@@ -1470,17 +1506,39 @@ Node *Parser::template_call(Generic *g) {
     bool explicit_type = type != nullptr, explicit_second = second != nullptr;
     Node *raw = nullptr;
     bool expanded = false;
-    if (!g->variable && (!expect("(", "expected template call") ||
+    Type *signature = nullptr;
+    Parameter *declared = nullptr;
+    if (request) {
+        signature = callback_signature(request->result, true);
+        if (!signature) return nullptr;
+        signature->signature->returns_reference = request->reference;
+        signature->signature->returns_rvalue = request->rvalue;
+        declared = signature->signature->params;
+    } else if (!g->variable && (!expect("(", "expected template call") ||
         !arguments(&raw, ")", nullptr, nullptr, &expanded))) return nullptr;
     // Pack expansion makes the call dependent, even when substitution
     // yields zero arguments. A discarded branch never instantiates it.
     if (discarded && expanded && instantiating) return node(NUM);
     Pattern *p = g->parameters;
     PackItem *specified = items;
-    for (Node *arg = raw; arg; arg = arg->next) {
+    // Explicit instantiation deduces from a function type. Never build
+    // a call or apply implicit argument conversions to a declaration.
+    Node *arg = raw;
+    while (arg || declared) {
         if (!p) return bad("invalid function template arguments");
+        Type *argument = nullptr;
+        bool lval = false;
+        if (declared) {
+            argument = declared->reference ? declared->type->base : declared->type;
+            lval = declared->reference && !declared->rvalue;
+            declared = declared->next;
+        } else {
+            argument = arg->type;
+            lval = lvalue(arg);
+            arg = arg->next;
+        }
         if (p->nested_pack) {
-            Type *actual = arg->type;
+            Type *actual = argument;
             if (p->pointer && actual->kind == POINTER) actual = actual->base;
             if (actual->kind != RECORD) return bad("expected a class template argument");
             ClassArguments *list = unit->class_arguments;
@@ -1529,7 +1587,7 @@ Node *Parser::template_call(Generic *g) {
             continue;
         }
         if (p->expansion || (p->dependent && !(p->second ? explicit_second : explicit_type))) {
-            Type *part = arg->type;
+            Type *part = argument;
             if (!p->reference && part->kind == ARRAY) part = pointer(part->base);
             if (!part) return nullptr;
             if (p->pointer) {
@@ -1539,7 +1597,7 @@ Node *Parser::template_call(Generic *g) {
             if (p->read_only || (!p->reference && !p->pointer))
                 part = qualified_type(part, false);
             if (!part) return nullptr;
-            bool folded = p->forwarding && !p->read_only && !p->pointer && lvalue(arg);
+            bool folded = p->forwarding && !p->read_only && !p->pointer && lval;
             if (p->expansion) {
                 if (++count > 256) return bad("template parameter pack too large");
                 PackItem *item = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
@@ -1590,12 +1648,13 @@ Node *Parser::template_call(Generic *g) {
     }
     if (g->pack.length && !pack_key(g, items, &unique)) return nullptr;
     Symbol *sym = lookup(unique);
-    if (!sym || (!sym->defined && !discarded)) {
+    bool declare = request ? request->external : discarded || (sym && sym->extern_template);
+    if (!sym || (!sym->defined && !declare)) {
         Parser child = {};
         child.state = state;
         child.unit = unit;
         child.aliases = g->captured;
-        child.declaration_only = discarded && !g->variable;
+        child.declaration_only = declare && !g->variable;
         if (type && !child.type_alias(g->parameter, type, ref, rv)) return nullptr;
         if (second && !child.type_alias(g->second, second, second_ref, second_rv)) return nullptr;
         child.enumerators = g->captured_values;
@@ -1620,8 +1679,24 @@ Node *Parser::template_call(Generic *g) {
         child.tok = g->first;
         if (!child.top_level() || !child.finish_pending()) return nullptr;
         sym = lookup(unique);
-        if (!sym || (!sym->defined && !discarded)) return bad("missing function specialization");
+        if (!sym || (!sym->defined && !declare)) return bad("missing function specialization");
         if (!g->variable) sym->internal = sym->defined;
+    }
+    if (request) {
+        Type *actual = function_type(sym);
+        if (!actual || !same_type(signature, actual))
+            return bad("explicit instantiation does not match function type");
+        if (sym->explicit_definition) return bad("repeated explicit instantiation");
+        if (request->external && sym->defined) return bad("late extern template declaration");
+        sym->extern_template = request->external;
+        sym->explicit_definition = !request->external;
+        sym->internal = false;
+        sym->is_inline = !request->external;
+        Node *entry = node(VAR);
+        if (!entry) return nullptr;
+        entry->symbol = sym;
+        entry->type = actual;
+        return entry;
     }
     if (g->variable) {
         if (sym->arity >= 0 || !sym->constant_value) return bad("expected constant variable template");
@@ -5864,7 +5939,16 @@ bool Parser::top_level() {
     if (take("static_assert")) return assertion();
     if (take(";")) return true;
     if (take("namespace")) return namespace_body();
-    if (take("template")) return generic_definition();
+    if (take("template")) return is("<") ? generic_definition() : explicit_instantiation(false);
+    if (is("extern")) {
+        Lexer look = lexer;
+        Token word;
+        if (next_token(&look, &word, &state->error) && matches(word, "template")) {
+            next();
+            next();
+            return explicit_instantiation(true);
+        }
+    }
     if (take("enum"))
         return enumeration();
     if (take("typedef")) {

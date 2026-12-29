@@ -543,3 +543,9 @@ TemplateDefault 保存默认实参的声明、起始游标及终止记号位置�
 template_value 将对象和函数的静态地址保存为 Symbol 引用。默认值、普通绑定和包元素共用这条路径。value_key 用参数类型、链接名长度和链接名区分实例，空指针使用零长度。生成代码时按目标符号重建取址表达式，常量求值可以对符号做判等和判空。实例名不含宿主进程地址。
 
 tests/cxx17/template-addresses.cpp 覆盖 template<class T, T *P>、函数指针转发、数组衰减、默认 nullptr 和指针包。拒绝自动变量、成员子对象、字符串字面量和不匹配的函数签名。暂未实现成员指针、引用实参和一般地址常量表达式。GCC constexpr-if37.C 在四个编译器下独立运行。
+
+### 显式实例化与跨文件构建
+
+explicit_instantiation 将类实例化交给原有的 instantiate，按实例记录重复定义。函数形式读取声明的参数表，直接以形参类型参与模板推导，随后对照替换所得的函数类型。不会产生调用代码或进行调用时的隐式转换。函数 extern template 只解析签名，让后续调用保留外部引用。显式定义输出 ELF 弱符号，供另一翻译单元解析。
+
+tests/cxx17/explicit-lib.cpp 与 explicit-main.cpp 由 TinyCPP 分别编译。CI 比较六个导出和导入符号，按两种目标文件顺序静态链接运行，并和 G++、Clang++ 对照。另用 GCC constexpr-if38.C 检查两个函数指针实例的语法。当前仅支持已有函数签名子集、可见的模板定义和 TinyCPP 自身的实例命名。暂不支持 extern 类模板、变量模板显式实例化或一般成员实例化语法。

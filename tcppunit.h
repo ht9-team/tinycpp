@@ -51,6 +51,7 @@ struct Symbol {
     ConstantObject *constant_object;
     Symbol *overload, *base_variant;
     bool is_constexpr, is_inline, infer_return, return_known, nonthrowing, exact_return;
+    bool extern_template, explicit_definition;
     Node *constant_body;
 };
 

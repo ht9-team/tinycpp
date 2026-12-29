@@ -429,6 +429,36 @@ for code in 'decltype(missing) x;' 'using R = int&; R *p;' \
 done
 echo 'Decltype, parenthesized names, declaration aliases and trailing results OK'
 
+cp "$root"/tests/cxx17/explicit* .
+for part in lib main; do
+    "$tcpp" -std=c++17 -c "explicit-$part.cpp" -o "explicit-$part.o"
+done
+# Each consumer reference must have a matching weak definition in the provider.
+readelf -sW explicit-main.o | awk '$7=="UND" && /[$]fn[$]/ {print $8}' | sort >imports
+readelf -sW explicit-lib.o | awk '$5=="WEAK" && $7!="UND" && /[$]fn[$]/ {print $8}' | sort >exports
+test "$(wc -l <imports)" -eq 6
+cmp imports exports
+"$tcpp" explicit-main.o explicit-lib.o -o explicit
+timeout 5 ./explicit
+"$tcpp" explicit-lib.o explicit-main.o -o explicit
+timeout 5 ./explicit
+for compiler in g++ clang++; do
+    "$compiler" -std=c++17 -pedantic-errors explicit-main.cpp explicit-lib.cpp -o explicit
+    timeout 5 ./explicit
+done
+for code in \
+    'template<class T> T f(T t){return t;} template int f<int>(long);' \
+    'template<class T> T f(T t){return t;} template long f(int);' \
+    'template<class T> T f(T t){return t;} template int f(int); template int f<int>(int);' \
+    'template<class T> void f(T &t){} template void f<int>(int &&);' \
+    'template<class T> struct Box {}; template struct Box<int>; template struct Box<int>;' \
+    'template<class T> int f(){return T::missing;} template int f<int>();'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Explicit class and function instantiations, extern templates and six ELF imports OK'
+
 cp "$root/tests/cxx17/template-addresses.cpp" .
 "$tcpp" -std=c++17 -I "$root/libcxx/include" template-addresses.cpp -o template-addresses
 timeout 5 ./template-addresses
