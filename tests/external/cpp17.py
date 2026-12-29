@@ -154,12 +154,17 @@ variadic_cases = [f"variadic{i}" for i in range(1, 21)] + [
 variadic_rows = survey("cpp0x", variadic_cases, "variadic.json")
 for row in variadic_rows:
     name = row["name"]
-    if name in {"variadic1.C", "variadic3.C", "variadic4.C", "variadic5.C", "variadic6.C", "variadic7.C", "variadic8.C",
+    if name in {"constexpr-variadic.C", "variadic1.C", "variadic3.C", "variadic4.C", "variadic5.C", "variadic6.C", "variadic7.C", "variadic8.C",
                 "variadic14.C", "variadic15.C", "variadic16.C", "variadic17.C", "variadic-sizeof4.C", "variadic-sizeof4a.C", "variadic11.C", "variadic-sizeof2.C", "variadic-sizeof3.C", "variadic-explicit2.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost variadic coverage for {name}: {row['diagnostics']}")
     if name == "variadic2.C" and row["status"] != "all-rejected":
         raise SystemExit(f"expected rejection of invalid pack declarations in {name}")
 
+
+checkout = sources / "cpp0x"
+for i, compiler in enumerate(compilers):
+    exercise(i, "constexpr-variadic.C", checkout / f"variadic-{i}", checkout / "constexpr-variadic.C")
+print("GCC cpp0x runtime OK constexpr-variadic.C", flush=True)
 
 ref_cases = [f"ref-qual{i}" for i in range(1, 22)] + [
     "ref-qual-mangle1", "ref-qual-multi-neg", "rv-cast", "rv-this", "rv-this2"]
@@ -316,7 +321,7 @@ for name, source in [("lambda-this2.C", checkout / "lambda-this2.C"), ("lambda-t
 list_cases = ["constexpr-initlist"] + [f"constexpr-initlist{i}" for i in range(2, 12)] + ["constexpr-initlist11a"]
 list_rows = survey("cpp0x", list_cases, "initlists.json")
 for row in list_rows:
-    if row["name"] in {"constexpr-initlist2.C", "constexpr-initlist3.C", "constexpr-initlist6.C", "constexpr-initlist8.C", "constexpr-initlist11.C"} and row["status"] != "accepted":
+    if row["name"] in {"constexpr-initlist2.C", "constexpr-initlist3.C", "constexpr-initlist4.C", "constexpr-initlist6.C", "constexpr-initlist8.C", "constexpr-initlist11.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost static list constant evaluation: {row}")
     if row["name"] == "constexpr-initlist7.C" and (row["status"] != "all-rejected" or
             not all("function parameter is not a constant initializer" in d for d in row["diagnostics"][2:])):
@@ -333,6 +338,18 @@ print("GCC cpp0x runtime OK constexpr-initlist2.C")
 for i, compiler in enumerate(compilers):
     exercise(i, "constexpr-initlist3.C", driver.with_name(f"first-{i}"), driver.with_name("constexpr-initlist3.C"))
 print("GCC cpp0x runtime OK constexpr-initlist3.C")
+
+driver = sources / "cpp0x" / "base-list.cpp"
+driver.write_text("""#include "constexpr-initlist4.C"
+constexpr B b{};
+constexpr B2 b2{};
+static_assert(b.i == 0 && b2.i == 1);
+struct Probe : D { int read() const { return i; } };
+int main() { Probe p; return p.read() || b.i || b2.i != 1; }
+""")
+for i, compiler in enumerate(compilers):
+    exercise(i, "constexpr-initlist4.C", driver.with_name(f"base-list-{i}"), driver)
+print("GCC cpp0x runtime OK constexpr-initlist4.C")
 
 driver = sources / "cpp0x" / "reset-list.cpp"
 driver.write_text('#include "constexpr-initlist6.C"\n'
@@ -420,7 +437,7 @@ for number, source in [(2, checkout / "elide2.C"), (5, bases), (6, constructed),
         exercise(i, row["name"], checkout / f"elide-{number}-{i}", source, skip=gcc_rejects and i == 0)
     print("GCC cpp1z runtime", row["name"], runtime["cpp1z/" + row["name"]], flush=True)
 
-if len(runtime) < 62 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 64 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

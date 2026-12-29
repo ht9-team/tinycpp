@@ -14,12 +14,15 @@ struct Generic;
 struct ClassArguments;
 struct ConstantObject;
 
+enum MemberAccess { MEMBER_PUBLIC, MEMBER_PRIVATE, MEMBER_PROTECTED };
+
 struct Field {
     Token name; // A zero-length name denotes a direct base subobject.
     Type *type;
     int offset;
     Field *next;
-    bool restricted, reference, rvalue, mutable_field, has_default;
+    int access;
+    bool reference, rvalue, mutable_field, has_default;
     int64_t initial;
     Field *referent;
 };
@@ -49,7 +52,8 @@ struct Symbol {
     int registers, vector_registers, stack_words;
     bool defined, literal, internal, variadic, block_only;
     Type *owner;
-    bool restricted, is_const, is_static, constructor, destructor, returns_reference;
+    int access;
+    bool is_const, is_static, constructor, destructor, returns_reference;
     bool conversion, direct_only, returns_rvalue;
     bool indirect_return; // caller supplies storage before this and explicit arguments
     bool deleted, defaulted, defaulted_late;

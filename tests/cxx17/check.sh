@@ -1375,6 +1375,25 @@ for code in 'struct X; struct Y:X{};' 'struct X:X{};' \
 done
 echo 'Base subobjects, pointer adjustment, inherited members, decomposition and slicing OK'
 
+cp "$root"/tests/cxx17/protected.cpp .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 protected.cpp -o protected
+    timeout 5 ./protected
+done
+for code in 'struct B{protected:int n;}; int f(B &b){return b.n;}' \
+    'struct B{protected:int n;}; struct D:B{int f(B &b){return b.n;}};' \
+    'struct B{protected:int n;}; struct S:B{}; struct D:B{int f(S &s){return s.n;}};' \
+    'struct B{protected:int n;}; struct D:B{int f(){auto p=&B::n;return this->*p;}};' \
+    'struct B{protected:int f(){return 1;}}; struct D:B{int g(B &b){return b.f();}};' \
+    'struct B{protected:static int f(){return 1;}}; int x=B::f();' \
+    'struct B{protected:using T=int;}; B::T x;' \
+    'struct B{protected:int n;}; int main(){B b{1};}' \
+    'class B{int n;}; int main(){B b{1};}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Protected access, base qualification and single-element record initialization OK'
+
 cp "$root"/tests/cxx17/base-life* .
 for file in base-life-main base-life-lib; do
     "$tcpp" -std=c++17 -c "$file.cpp" -o "$file.o"
