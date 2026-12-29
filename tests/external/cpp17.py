@@ -149,7 +149,7 @@ for row in ref_rows:
 # Keep verified C++17 milestones as per-file regressions, independent of the
 # exploratory counts and of changes in acceptance elsewhere in the corpus.
 required = {"decomp1.C", "decomp11.C", "decomp7.C", "cplusplus.C", "cplusplus_1z.C", "decomp18.C", "decomp20.C", "decomp33.C", "decomp40.C", "decomp53.C",
-            "constexpr-if2.C", "constexpr-if34.C", "constexpr-if38.C", "constexpr-if3.C", "constexpr-if10.C", "constexpr-if12.C", "constexpr-if14.C", "constexpr-if19.C", "constexpr-if21.C",
+            "constexpr-if2.C", "constexpr-if34.C", "constexpr-if25.C", "constexpr-if38.C", "constexpr-if3.C", "constexpr-if10.C", "constexpr-if12.C", "constexpr-if14.C", "constexpr-if19.C", "constexpr-if21.C",
             "constexpr-if29.C", "constexpr-if6.C", "constexpr-if7.C", "init-statement1.C",
             "fallthrough1.C", "fallthrough2.C", "init-statement5.C", "constexpr-if18.C",
             "init-statement3.C", "init-statement7.C"}
@@ -174,11 +174,16 @@ for row in rows:
 # Execute unchanged standalone fixtures, including compile-only cases with main. A normal zero exit is required
 # from every compiler, including the self-hosted standalone compiler.
 checkout = sources / "cpp1z"
-for name in runtime_cases + ["fold1.C"]:
+# This compile-only source exposes foo() instead of main. A separate
+# translation unit observes the write through three nested closures.
+driver = checkout / "invoke-constant.cpp"
+driver.write_text("int foo(); int main() { return foo() != 1; }\n")
+for name in runtime_cases + ["fold1.C", "constexpr-if25.C"]:
+    extra = [driver] if name == "constexpr-if25.C" else []
     print("GCC cpp1z runtime checking", name, flush=True)
     for i, compiler in enumerate(compilers):
         program = checkout / f"selection-{i}"
-        subprocess.run([compiler, *compiler_flags(i, name), checkout / name, "-o", program],
+        subprocess.run([compiler, *compiler_flags(i, name), checkout / name, *extra, "-o", program],
                        timeout=10, check=True)
         subprocess.run([program], timeout=5, check=True)
     print("GCC cpp1z runtime OK", name)

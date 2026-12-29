@@ -5,6 +5,11 @@ template <class T> T transform(T n) {
     };
     return add(n, 2);
 }
+struct Constant { static constexpr int value = 42; };
+int visits;
+Constant object;
+Constant &visit() { ++visits; return object; }
+
 int main() {
     int a = 1, b = 4;
     auto by_value = [a, b](int n) { return a + b + n; };
@@ -27,4 +32,23 @@ int main() {
     int arr[2] = {6, 7};
     auto sum = [&arr]{ return arr[0] + arr[1]; };
     if (sum() != 13) __builtin_abort();
+    int count = 0;
+    auto outer = [&](auto first) {
+        [&](auto second) {
+            if constexpr (first.value == 42 && second.value == 42)
+                [&] { count += 42; }();
+        }(Constant{});
+    };
+    outer(Constant{});
+    if (count != 42) return 8;
+    auto own = [count]() mutable {
+        [&count] { ++count; }();
+        return count;
+    };
+    if (own() != 43 || own() != 44 || count != 42) return 9;
+    auto copy = [&count] {
+        return [count]() mutable { return ++count; }();
+    };
+    if (copy() != 43 || count != 42) return 10;
+    if (visit().value != 42 || visits != 1) return 11;
 }

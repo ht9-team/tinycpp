@@ -518,7 +518,7 @@ struct Parser {
     bool accessible(Type *owner, bool restricted);
     Node *receiver();
     Node *static_member(Symbol *sym, Node *object = nullptr);
-    Node *member(Node *object, Token name);
+    Node *member(Node *object, Token name, bool invoke = true);
     Type *member_owner(Type *type, Token name);
     Symbol *member_symbol(Type *type, Token name);
     Node *base_object(Node *object, Type *base);
@@ -3263,6 +3263,9 @@ Node *Parser::static_member(Symbol *sym, Node *object) {
         result->declared_type = result->type->base;
     }
     if (!object || !result) return result;
+    // Naming an object does not read its stored value. In a lambda the
+    // same name can denote a capture through the implicit closure object.
+    if (object->kind == VAR || object->captured_name) return result;
     // Evaluate the object expression once, before the explicit arguments.
     Node *sequence = node(SEQUENCE, node(EXPR, object), result);
     if (sequence) {
@@ -3299,7 +3302,7 @@ Symbol *Parser::member_symbol(Type *type, Token name) {
     return owner ? lookup(name, owner) : nullptr;
 }
 
-Node *Parser::member(Node *object, Token name) {
+Node *Parser::member(Node *object, Token name, bool invoke) {
     if (!object || object->type->kind != RECORD)
         return bad("expected record");
     Type *owner = member_owner(object->type, name);
@@ -3336,7 +3339,7 @@ Node *Parser::member(Node *object, Token name) {
         }
         return n;
     }
-    if (n->type->signature && is("(")) {
+    if (invoke && n->type->signature && is("(")) {
         Node *indirect = call(n->type->signature, nullptr);
         if (indirect)
             indirect->right = n;
@@ -3737,9 +3740,21 @@ bool Parser::capture(Closure *closure, Token name, bool reference, bool automati
         if (same(p->name, name)) return automatic || fail("lambda parameter shadows capture");
     Local *l = locals;
     while (l && !same(l->name, name)) l = l->next;
-    if (!l || l->prototype || !l->type)
-        return automatic || fail("expected local variable in capture");
-    Type *type = l->reference ? l->type->base : l->type;
+    Type *type = nullptr;
+    if (l && !l->prototype && l->type) {
+        type = l->reference ? l->type->base : l->type;
+    } else if (!l && fn.symbol && matches(fn.symbol->name, "$invoke")) {
+        // The enclosing lambda's copy belongs to that closure. Its
+        // reference field, in contrast, still names the original object.
+        Field *outer = fn.symbol->owner->fields;
+        while (outer && !same(outer->name, name)) outer = outer->next;
+        if (outer) {
+            type = outer->reference ? outer->type->base : outer->type;
+            if (!outer->reference && fn.symbol->is_const)
+                type = qualified_type(type, true);
+        }
+    }
+    if (!type) return automatic || fail("expected local variable in capture");
     if (reference) type = pointer(type);
     else if (type->kind == ARRAY || nontrivial(type, 0)) return fail("unsupported copy capture");
     if (!type) return false;
@@ -4000,15 +4015,20 @@ Node *Parser::lambda() {
     for (Field *f = type->fields; f; f = f->next) {
         Local *l = locals;
         while (l && !same(l->name, f->name)) l = l->next;
-        if (!l) return bad("missing lambda capture");
-        Node *value = node(VAR);
-        if (!value) return nullptr;
-        value->type = l->type;
-        value->value = l->slot;
-        if (l->reference) {
-            value = node(DEREF, value);
+        Node *value = nullptr;
+        if (l) {
+            value = node(VAR);
             if (!value) return nullptr;
-            value->type = l->type->base;
+            value->type = l->type;
+            value->value = l->slot;
+            if (l->reference) {
+                value = node(DEREF, value);
+                if (!value) return nullptr;
+                value->type = l->type->base;
+            }
+        } else {
+            value = member(receiver(), f->name, false);
+            if (!value) return nullptr;
         }
         if (f->reference) {
             value = node(ADDR, value);
@@ -4643,6 +4663,8 @@ Node *Parser::unary() {
         } else if (implicit) {
             Symbol *found = member_symbol(owner, name);
             n = found && found->is_static ? static_member(found) : member(receiver(), name);
+            if (n && fn.symbol && matches(fn.symbol->name, "$invoke") && (n->kind == MEMBER || n->kind == DEREF))
+                n->captured_name = true;
         } else {
             n = node(VAR);
             if (!n)

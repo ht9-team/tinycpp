@@ -52,7 +52,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [函数模板示例](tests/cxx17/functions.cpp) 支持一到两个类型参数、按值或按引用及指针推导、显式指定类型、递归与 auto 返回类型。[非类型参数示例](tests/cxx17/template-values.cpp) 包含整数、布尔、auto 常量、类型加整数参数组合和 if constexpr 递归。嵌套实例化允许不同模板使用同名类型形参。定义时检查简单布尔条件中无目标类型的重载函数名。函数模板实例目前只在当前翻译单元内链接，不支持模板重载、偏序或 SFINAE。
 
-[函数内 Lambda 示例](tests/cxx17/lambda.cpp) 支持普通与泛型参数、局部值和引用捕获、mutable、显式返回类型与立即调用。目前不支持初始化捕获、this 捕获、非平凡对象复制和闭包返回。
+[函数内 Lambda 示例](tests/cxx17/lambda.cpp) 支持普通与泛型参数、局部值和引用捕获、嵌套 Lambda 再捕获、mutable、显式返回类型与立即调用。目前不支持初始化捕获、this 捕获、非平凡对象复制和闭包返回。
 
 示例见 [控制流](tests/abi/flow.cpp) 和 [多文件调用](tests/abi/caller.cpp)。[结构体与指针](tests/abi/record-main.cpp) 展示自引用类型、数组参数和字段访问。支持含整数、浮点数和指针的平凡结构体按值传参和[按值返回](tests/cxx17/return-main.cpp)，包括返回值推导、结构化绑定与成员调用。暂不支持非平凡对象按值返回。可以传入多个源文件或先用 `-c` 分别生成目标文件。
 
@@ -193,7 +193,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
-另有 125 个 GCC cpp1z 原始文件作为 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。其中 17 份原始样例还会逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
+另有 125 个 GCC cpp1z 原始文件作为 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。其中 17 份自带 main，另有一份 constexpr-if25.C 通过独立入口调用 foo()。这 18 份均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
 
 另从 GCC cpp0x 目录选取 23 份成员函数引用限定样例和 3 份右值样例，同样按 C++17 模式检查，结果单列于 `references.json`。自研 [Cell 示例](tests/cxx17/rvalue.h) 通过 TinyCPP、G++ 和 Clang++ 交叉编译调用端与实现端，验证符号兼容性与重载结果。
 

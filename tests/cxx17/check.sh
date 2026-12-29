@@ -368,11 +368,12 @@ done
 for body in 'auto f=[n]{n++;};' 'auto f=[]{return n;};' \
     'auto f=[missing]{};' 'auto f=[n](int n){return n;};' \
     'auto f=[&,&n]{};' 'const auto f=[n]() mutable {return ++n;}; f();' \
+    'auto f=[n]{ [&n]{++n;}(); };' 'auto f=[]{ [&n]{++n;}(); };' \
     'auto f=[](auto &x){++x;}; f(1);'; do
     echo "int main(){ int n=1; $body }" >bad.cpp
     reject_source "$body"
 done
-echo 'Lambda capture, mutable copies, generic and immediate calls OK'
+echo 'Lambda capture, nested references, mutable copies, generic and immediate calls OK'
 
 cp "$root/tests/cxx17/order.cpp" "$root/tests/cxx17/order-lib.cpp" .
 for file in order order-lib; do
