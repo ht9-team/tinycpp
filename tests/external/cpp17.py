@@ -82,7 +82,7 @@ def survey(suite, cases, report):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = {"folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic"}.get(report, suite)
+    label = {"folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture"}.get(report, suite)
     print("GCC", label, len(rows), dict(counts))
     for status in sorted(counts):
         print(status, " ".join(r["name"] for r in rows if r["status"] == status))
@@ -236,3 +236,19 @@ for name in capture_runtime + ["lambda-init20.C"]:
                        timeout=10, check=True)
         subprocess.run([program], timeout=5, check=True)
     print("GCC cpp1y runtime OK", name)
+
+receiver_cases = [f"lambda-this{i}" for i in range(1, 9)]
+receiver_rows = survey("cpp1z", receiver_cases, "lambda-this.json")
+for row in receiver_rows:
+    if row["name"] == "lambda-this7.C" and row["status"] != "accepted":
+        raise SystemExit(f"lost generic *this coverage: {row}")
+    if row["name"] in {"lambda-this1.C", "lambda-this8.C"} and row["accepted"][2:] != [False, False]:
+        raise SystemExit(f"invalid this capture in C++17: {row}")
+checkout = sources / "cpp1z"
+driver = checkout / "invoke-this.cpp"
+driver.write_text('#include "lambda-this7.C"\nint main() { X x; x.foo(); }\n')
+for i, compiler in enumerate(compilers):
+    program = checkout / f"receiver-{i}"
+    subprocess.run([compiler, "-std=c++17", driver, "-o", program], timeout=10, check=True)
+    subprocess.run([program], timeout=5, check=True)
+print("GCC cpp1z runtime OK lambda-this7.C")

@@ -380,6 +380,26 @@ for body in 'auto f=[](int, int){}; f(1);' 'auto f=[](void, int){};' \
 done
 echo 'Lambda capture, nested references, mutable copies, unnamed parameters, per-element folds and init-captures OK'
 
+cp "$root/tests/cxx17/lambda-this.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 lambda-this.cpp -o lambda-this
+    timeout 5 ./lambda-this
+done
+for code in \
+    'void f(){auto x=[this]{};}' \
+    'struct A { static void f(){auto x=[*this]{};} };' \
+    'struct A { int i; void f(){ [*this] { ++i; }(); } };' \
+    'struct A { int i; void f()const{ [this]{ ++this->i; }(); } };' \
+    'struct A { int i; void f(){ []{ return i; }(); } };' \
+    'struct A { void f(){ []{ return this; }(); } };' \
+    'struct A { void f(){ [this]{ this=nullptr; }(); } };' \
+    'struct A { int i; void f(){ []{ [this]{ return i; }(); }(); } };'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Lambda this and *this, private members, const receivers and nested copies OK'
+
 cp "$root/tests/cxx17/order.cpp" "$root/tests/cxx17/order-lib.cpp" .
 for file in order order-lib; do
     "$tcpp" -c "$file.cpp" -o "$file.o"

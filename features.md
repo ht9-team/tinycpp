@@ -165,6 +165,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　[初始化捕获和 22 份 GCC 专项调查](https://github.com/ht9-team/tinycpp/actions/runs/52569681122) 通过。增加 this 和 *this 捕获、嵌套访问、私有成员权限、8 份 lambda-this 调查及 lambda-this7.C 执行驱动。
 - 2026-12-30　[无名 Lambda 形参与逐项展开](https://github.com/ht9-team/tinycpp/actions/runs/52567183191) 通过。新增按值与按引用的初始化捕获、相同别名重复声明、22 份 GCC cpp1y 调查和 5 份四方运行回归。lambda-init20.C 的原始类型断言单列。
 - 2026-12-30　[无名类和依赖分支修复](https://github.com/ht9-team/tinycpp/actions/runs/52566295560) 通过。增加无名 Lambda 形参、逐项展开绑定和 GCC fold-lambda.C、constexpr-if26.C 运行回归。
 - 2026-12-30　[成员指针常量求值与 532 种类型特征](https://github.com/ht9-team/tinycpp/actions/runs/52564741031) 通过。增加无名类和舍弃分支中的依赖成员查找与解引用返回，接入 GCC constexpr-if22.C 与 constexpr-if33.C 的运行验证。

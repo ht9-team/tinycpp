@@ -233,7 +233,8 @@ struct Closure {
     Enumerator *enumerators;
     int pack_size;
     Lexer cursor;
-    Type *type, *result;
+    Type *type, *result, *context;
+    Field *object;
     Alias *aliases;
     LambdaParameter *params;
     bool mutable_body, generic, nonthrowing;
@@ -264,6 +265,7 @@ struct Parser {
     int scope, loops, depth;
     PendingBody *pending;
     Type *class_scope;
+    Closure *active_lambda;
     Symbol *initializing_record;
     Node *cleanups, *loop_base, *break_base;
     Node *current_switch;
@@ -312,6 +314,8 @@ struct Parser {
     Node *apply_operator(const Operator *op, Node *lhs, Node *rhs);
     Type *template_value(Generic *g, Type *first, bool reference, int64_t *value, Symbol **address);
     bool capture(Closure *closure, Token name, bool reference, bool automatic, Node *init = nullptr);
+    Node *lexical_object();
+    bool capture_object(Closure *closure, bool copy);
     Node *lambda();
     Symbol *lambda_method(Closure *closure, Node *raw);
     Node *lambda_call(Closure *closure, Node *object);
@@ -3462,7 +3466,8 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
 }
 
 bool Parser::accessible(Type *owner, bool restricted) {
-    return !restricted || (class_scope && class_scope->name == owner->name) || (fn.symbol && fn.symbol->owner && fn.symbol->owner->name == owner->name) ||
+    return !restricted || (active_lambda && active_lambda->context && active_lambda->context->name == owner->name) ||
+           (class_scope && class_scope->name == owner->name) || (fn.symbol && fn.symbol->owner && fn.symbol->owner->name == owner->name) ||
            fail("member is private");
 }
 
@@ -3477,12 +3482,9 @@ Node *Parser::receiver() {
         return nullptr;
     object->type = fn.symbol->owner;
     if (fn.symbol->is_const) {
-        Type *t = (Type *)temporary.alloc(sizeof(Type));
-        if (!t)
-            return bad("out of memory");
-        *t = *object->type;
-        t->read_only = true;
-        object->type = t;
+        // A captured receiver type may outlive this method's AST.
+        object->type = qualified_type(object->type, true);
+        if (!object->type) return nullptr;
     }
     return object;
 }
@@ -4010,6 +4012,24 @@ Node *Parser::storage(bool create) {
     return seq;
 }
 
+// The ABI receiver inside a lambda is the closure. The source-level
+// object comes from the nearest enclosing member function or its copy.
+Node *Parser::lexical_object() {
+    if (!active_lambda) return receiver();
+    if (!active_lambda->object) return bad("this was not captured");
+    return member(receiver(), active_lambda->object->name, false);
+}
+
+bool Parser::capture_object(Closure *closure, bool copy) {
+    if (closure->object) return fail("duplicate this capture");
+    Node *source = lexical_object();
+    Token key = {TK_WORD, tok.at, "$object", 7};
+    if (!source || !capture(closure, key, !copy, false, source)) return false;
+    closure->object = closure->type->fields;
+    if (copy) closure->object->type = source->type;
+    return true;
+}
+
 bool Parser::capture(Closure *closure, Token name, bool reference, bool automatic, Node *init) {
     Type *owner = closure->type;
     for (Field *f = owner->fields; f; f = f->next)
@@ -4035,6 +4055,12 @@ bool Parser::capture(Closure *closure, Token name, bool reference, bool automati
             if (!outer->reference && fn.symbol->is_const)
                 type = qualified_type(type, true);
         }
+    }
+    if (!type && automatic && closure->context && !closure->object) {
+        Type *owner_class = member_owner(closure->context, name);
+        Symbol *method = owner_class ? lookup(name, owner_class) : nullptr;
+        if (owner_class && !(method && method->is_static) && !member_alias(owner_class, name))
+            return capture_object(closure, false);
     }
     if (!type) return automatic || fail("expected local variable in capture");
     if (reference) type = pointer(type);
@@ -4153,6 +4179,7 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
     child.state = state;
     child.unit = unit;
     child.aliases = closure->aliases;
+    child.active_lambda = closure;
     if (pack_parameter.length) {
         child.pack_argument = pack_parameter;
         child.pack = items;
@@ -4201,6 +4228,7 @@ Node *Parser::lambda() {
     *type = {RECORD, 0, 1, nullptr, &c->name, nullptr, nullptr, false, nullptr, nullptr};
     c->type = type;
     c->aliases = aliases;
+    c->context = active_lambda ? active_lambda->context : fn.symbol->owner;
     c->pack_type = pack_type;
     c->pack_argument = pack_argument;
     c->pack = pack;
@@ -4225,6 +4253,13 @@ Node *Parser::lambda() {
     if (!take("]")) {
         if (defaults && !expect(",", "expected ',' after capture default")) return nullptr;
         do {
+            bool copy_object = take("*");
+            if (copy_object || is("this")) {
+                if (!take("this") || (!copy_object && defaults && !by_ref))
+                    return bad("invalid this capture in C++17");
+                if (!capture_object(c, copy_object)) return nullptr;
+                continue;
+            }
             bool reference = take("&");
             if (!identifier() || is("this")) return bad("invalid lambda capture");
             Token name = tok;
@@ -4302,7 +4337,9 @@ Node *Parser::lambda() {
         if (is("{")) ++braces;
         if (is("}")) --braces;
         if (defaults && !member_name && identifier()) {
-            if (same(tok, pack_argument)) {
+            if (is("this")) {
+                if (!c->object && !capture_object(c, false)) return nullptr;
+            } else if (same(tok, pack_argument)) {
                 for (PackItem *item = pack; item; item = item->next)
                     if (!capture(c, item->argument, by_ref, true)) return nullptr;
             } else if (!capture(c, tok, by_ref, true)) return nullptr;
@@ -4323,7 +4360,10 @@ Node *Parser::lambda() {
         Local *l = locals;
         while (l && !same(l->name, f->name)) l = l->next;
         Node *value = nullptr;
-        if (initializers && initializers->field == f) {
+        if (f == c->object) {
+            value = lexical_object();
+            if (!value) return nullptr;
+        } else if (initializers && initializers->field == f) {
             value = initializers->value;
             initializers = initializers->next;
         } else if (l) {
@@ -4676,6 +4716,13 @@ Node *Parser::fold(bool *found) {
 }
 
 Node *Parser::unary() {
+    if (active_lambda && take("this")) {
+        Node *object = lexical_object();
+        if (!object) return nullptr;
+        Node *address = node(ADDR, object);
+        if (!address || !(address->type = pointer(object->type))) return nullptr;
+        return postfix(address);
+    }
     if (is("(") && (pack_type.length || pack_argument.length) && !expanding) {
         bool found = false;
         Node *result = fold(&found);
@@ -5002,9 +5049,13 @@ Node *Parser::unary() {
         while (local && !same(local->name, name))
             local = local->next;
         Type *owner = class_scope ? class_scope : fn.symbol ? fn.symbol->owner : nullptr;
-        bool implicit = false;
+        bool implicit = false, enclosing = false;
         if (!local && owner) {
             implicit = member_owner(owner, name) != nullptr;
+            if (!implicit && active_lambda && member_owner(active_lambda->context, name)) {
+                owner = active_lambda->context;
+                implicit = enclosing = true;
+            }
         }
         bool template_value = instantiating &&
             ((instantiating->value_parameter && same(name, instantiating->parameter)) ||
@@ -5053,8 +5104,9 @@ Node *Parser::unary() {
             Type *declaring = member_owner(owner, name);
             Generic *g = member_template(declaring, name);
             Symbol *found = declaring ? lookup(name, declaring) : nullptr;
-            if (g) n = member_template_call(g, nullptr);
-            else n = found && found->is_static ? static_member(found) : member(receiver(), name);
+            if (g) n = member_template_call(g, enclosing && !g->is_static ? lexical_object() : nullptr);
+            else if (found && found->is_static) n = static_member(found);
+            else n = member(enclosing ? lexical_object() : receiver(), name);
             if (n && fn.symbol && matches(fn.symbol->name, "$invoke") && (n->kind == MEMBER || n->kind == DEREF))
                 n->captured_name = true;
         } else {
