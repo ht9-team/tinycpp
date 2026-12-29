@@ -4,11 +4,12 @@
 #include <stdint.h>
 #include <stddef.h>
 
-// Zero-filled blocks. No pointer into the function arena may outlive codegen.
+// Zero-filled blocks. Retained constexpr bodies transfer their whole arena.
 struct Block;
 struct Arena {
     Block *head;
     void *alloc(size_t bytes);
+    void absorb(Arena *source);
     void clear();
     ~Arena();
 };

@@ -7,6 +7,8 @@
 #include "tcppmem.h"
 #include "tcpptype.h"
 
+struct Node;
+
 struct Field {
     Token name;
     Type *type;
@@ -20,6 +22,7 @@ struct Parameter {
     Parameter *next;
     bool has_default, reference;
     int64_t default_value;
+    int local_slot;
     int abi_slot; // 0..5 register, 6+ stack word
     Token name;
 };
@@ -38,6 +41,8 @@ struct Symbol {
     Symbol *next;
     int64_t *constant_value;
     Symbol *overload;
+    bool is_constexpr;
+    Node *constant_body;
 };
 
 struct Relocation {

@@ -213,3 +213,33 @@ for body in 'goto a; if constexpr(true){a:;}' \
     done
 done
 echo 'Condition declarations and constexpr control-flow boundaries OK'
+
+cp "$root/tests/cxx17/constant.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 constant.cpp -o constant
+    timeout 5 ./constant
+done
+for code in 'constexpr int f(int x){return 3/x;} static_assert(f(0));' \
+    'constexpr int f(int x){return x+1;} constexpr int n=f(2147483647);' \
+    'int n; constexpr int f(int x){return x ? x : n;} static_assert(f(0));' \
+    'constexpr int f(int x){return x ? f(x+1) : 1;} static_assert(f(1));' \
+    'constexpr int f(int n){int k;return n;}' \
+    'constexpr int f(int n){goto end; end:return n;}' \
+    'int f(int x){return x;} constexpr int n=f(1);' \
+    'constexpr int f(int n); static_assert(f(1));'; do
+    echo "$code" >bad.cpp
+    for compiler in "$tcpp" g++ clang++; do
+        status=0
+        timeout 10 "$compiler" -std=c++17 -pedantic-errors -fsyntax-only bad.cpp >out 2>log || status=$?
+        if test "$status" -ne 1; then
+            echo "unexpected exit $status from $compiler for $code" >&2
+            exit 1
+        fi
+    done
+done
+echo 'constexpr int spin(int n){while(n){} return n;} static_assert(spin(1));' >bad.cpp
+status=0
+timeout 5 "$tcpp" -fsyntax-only bad.cpp 2>log || status=$?
+test "$status" -eq 1
+grep -Fq 'expected a constant assertion' log
+echo 'Constant calls, recursion, integer control flow and evaluation limits OK'

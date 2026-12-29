@@ -288,7 +288,8 @@ struct Parser {
     Node *init_value(Type *type, int slot, Symbol *global, int offset, Node *n);
     bool top_level();
     bool declarator(Type *type, Token name, Type *owner, bool in_class,
-                    bool restricted, bool internal, bool external, bool c_linkage, bool local_decl = false);
+                    bool restricted, bool internal, bool external, bool c_linkage, bool local_decl = false,
+                    bool compile_time = false);
     bool definition(Symbol *sym);
     bool finish_pending();
     bool accessible(Type *owner, bool restricted);
@@ -2086,8 +2087,8 @@ Node *Parser::declaration(Node *loop, Node **decision) {
             if (!*tail)
                 return nullptr;
             tail = &(*tail)->next;
-        } else if (type->read_only) {
-            return bad("const variable requires an initializer");
+        } else if (type->read_only || (fn.symbol && fn.symbol->is_constexpr)) {
+            return bad("variable requires an initializer");
         }
         if (required && !locals->constant_value) return bad("expected constant initializer");
         if (!schedule(object, 0))
@@ -2316,6 +2317,7 @@ Node *Parser::statement() {
     } else if (named) {
         n = named_jump(true);
     } else if (take("goto")) {
+        if (fn.symbol->is_constexpr) return bad("goto in constexpr function");
         n = named_jump(false);
     } else if (is("case") || is("default")) {
         n = case_label();
@@ -2620,9 +2622,11 @@ bool Parser::top_level() {
     }
     type = array(type);
     if (!type) return false;
-    if (required && (owner || is("("))) return fail("constexpr functions are unsupported");
+    if (required && (owner || type->kind >= VOID_TYPE || matches(name, "main")))
+        return fail("expected constexpr integer declaration");
     if (owner || is("("))
-        return declarator(type, name, owner, false, false, internal, external, c_linkage);
+        return declarator(type, name, owner, false, false, internal || required, external,
+                          c_linkage, false, required);
     for (;;) {
         if (required) {
             if (type->kind >= VOID_TYPE) return fail("expected constexpr integer");
@@ -2643,7 +2647,8 @@ bool Parser::top_level() {
 }
 
 bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
-                        bool restricted, bool internal, bool external, bool c_linkage, bool local_decl) {
+                        bool restricted, bool internal, bool external, bool c_linkage, bool local_decl,
+                        bool compile_time) {
     bool constructor = owner && same(*owner->name, name);
     bool destructor = owner && matches(name, "~");
     if (owner && !is("("))
@@ -2747,6 +2752,11 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         if (type != &int_type || (arity != 0 && !argv))
             return fail("expected int main() or int main(int, char **)");
     }
+    if (compile_time) {
+        if (variadic) return fail("constexpr variadic function is unsupported");
+        for (Parameter *p = params; p; p = p->next)
+            if (p->type->kind >= VOID_TYPE) return fail("expected constexpr integer parameter");
+    }
     Symbol *head = lookup(name, owner);
     Symbol *sym = head;
     if (head && arity >= 0 && head->arity >= 0) {
@@ -2768,7 +2778,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     if (owner && !in_class && !sym)
         return fail("undeclared member function");
     if (sym) {
-        if (sym->variadic != variadic || is_const != sym->is_const || sym->arity != arity || !same_type(sym->type, type))
+        if (sym->is_constexpr != compile_time || sym->variadic != variadic ||
+            is_const != sym->is_const || sym->arity != arity || !same_type(sym->type, type))
             return fail("conflicting declaration");
         Parameter *old = sym->params;
         for (Parameter *param = params; param; param = param->next) {
@@ -2790,6 +2801,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             return fail("out of memory");
         sym->name = name;
         sym->overload = head;
+        sym->is_constexpr = compile_time;
         sym->arity = arity;
         sym->variadic = variadic;
         sym->owner = owner;
@@ -2959,6 +2971,7 @@ bool Parser::definition(Symbol *sym) {
         if (!add_local(p->name, p->type, true))
             return false;
         locals->reference = p->reference;
+        p->local_slot = locals->slot;
     }
     fn.symbol = sym;
     if (sym->variadic) {
@@ -2994,6 +3007,10 @@ bool Parser::definition(Symbol *sym) {
 #endif
     if (!x86_64_generate(unit, &fn))
         return fail("cannot emit function");
+    if (sym->is_constexpr) {
+        sym->constant_body = fn.body;
+        unit->persistent.absorb(&temporary);
+    }
 #ifdef TCPP_WITH_PASSES
     if (pass && pass->on_x86_64_code) {
         FunctionCode code = {sym->link_name, unit->text.data + sym->offset, sym->size};
@@ -3032,8 +3049,162 @@ static int64_t narrowed(Type *type, int64_t value) {
     return value;
 }
 
+struct ConstantCell {
+    int slot;
+    int64_t value;
+    ConstantCell *next;
+};
+
+struct ConstantFrame {
+    Arena storage;
+    ConstantCell *cells;
+
+    ConstantCell *cell(int slot, bool create) {
+        for (ConstantCell *c = cells; c; c = c->next)
+            if (c->slot == slot) return c;
+        if (!create) return nullptr;
+        ConstantCell *c = (ConstantCell *)storage.alloc(sizeof(ConstantCell));
+        if (!c) return nullptr;
+        *c = {slot, 0, cells};
+        cells = c;
+        return c;
+    }
+};
+
+enum ConstantFlow { EVAL_ERROR, EVAL_NEXT, EVAL_RETURN, EVAL_BREAK, EVAL_CONTINUE };
+
+struct ConstantEvaluation {
+    ConstantFrame *frame;
+    int budget, depth;
+    bool expression(Node *n, int64_t *result);
+    bool invoke(Node *n, int64_t *result);
+    bool update(Node *n, int64_t *result);
+    int execute(Node *n, int64_t *result);
+};
+
 static bool evaluate(Node *n, int64_t *result) {
-    if (!n) return false;
+    ConstantEvaluation evaluation = {nullptr, 100000, 0};
+    return evaluation.expression(n, result);
+}
+
+bool ConstantEvaluation::invoke(Node *n, int64_t *result) {
+    Symbol *sym = n->symbol;
+    if (!sym || !sym->constant_body || depth >= 64) return false;
+    ConstantFrame callee = {};
+    // Calls store arguments in reverse evaluation order, tagged by ABI slot.
+    for (Node *arg = n->left; arg; arg = arg->next) {
+        Parameter *p = sym->params;
+        while (p && p->abi_slot != arg->abi_slot) p = p->next;
+        if (!p) return false;
+        ConstantCell *cell = callee.cell(p->local_slot, true);
+        if (!cell || !expression(arg, &cell->value)) return false;
+        cell->value = narrowed(p->type, cell->value);
+    }
+    ConstantFrame *parent = frame;
+    frame = &callee;
+    ++depth;
+    int flow = execute(sym->constant_body, result);
+    --depth;
+    frame = parent;
+    if (flow != EVAL_RETURN) return false;
+    *result = narrowed(sym->type, *result);
+    return true;
+}
+
+int ConstantEvaluation::execute(Node *n, int64_t *result) {
+    if (!n) return EVAL_NEXT;
+    if (--budget < 0) return EVAL_ERROR;
+    int64_t value = 0;
+    switch (n->kind) {
+    case BLOCK:
+        for (Node *s = n->left; s && s != n->right; s = s->next) {
+            int flow = execute(s, result);
+            if (flow != EVAL_NEXT) return flow;
+        }
+        return EVAL_NEXT;
+    case EXPR:
+        return expression(n->left, &value) ? EVAL_NEXT : EVAL_ERROR;
+    case ZERO_FILL: {
+        if (n->left->kind != VAR || n->left->symbol || n->left->type->kind >= VOID_TYPE)
+            return EVAL_ERROR;
+        ConstantCell *c = frame->cell(n->left->value, true);
+        if (!c) return EVAL_ERROR;
+        c->value = 0;
+        return EVAL_NEXT;
+    }
+    case IF:
+        if (!expression(n->left, &value)) return EVAL_ERROR;
+        return execute(value ? n->right : n->third, result);
+    case LOOP:
+        if (execute(n->left, result) != EVAL_NEXT) return EVAL_ERROR;
+        while (--budget >= 0) {
+            if (n->right && !n->value) {
+                if (!expression(n->right, &value)) return EVAL_ERROR;
+                if (!value) return EVAL_NEXT;
+            }
+            int flow = execute(n->fourth, result);
+            if (flow == EVAL_RETURN || flow == EVAL_ERROR) return flow;
+            if (flow == EVAL_BREAK) return EVAL_NEXT;
+            if (n->right && n->value) {
+                if (!expression(n->right, &value)) return EVAL_ERROR;
+                if (!value) return EVAL_NEXT;
+            }
+            if (n->third && !expression(n->third, &value)) return EVAL_ERROR;
+        }
+        return EVAL_ERROR;
+    case RETURN:
+        return !n->right && expression(n->left, result) ? EVAL_RETURN : EVAL_ERROR;
+    case BREAK: return EVAL_BREAK;
+    case CONTINUE: return EVAL_CONTINUE;
+    default: return EVAL_ERROR;
+    }
+}
+
+bool ConstantEvaluation::update(Node *n, int64_t *result) {
+    Node *dest = n->left;
+    if (!frame || dest->kind != VAR || dest->symbol || dest->type->kind >= VOID_TYPE)
+        return false;
+    int64_t rhs = n->value;
+    if (n->right && !expression(n->right, &rhs)) return false;
+    ConstantCell *c = frame->cell(dest->value, n->kind == ASSIGN);
+    if (!c) return false;
+    int64_t old = c->value;
+    if (n->kind != ASSIGN) {
+        // Use the same target-width arithmetic and overflow checks as literals.
+        Node op = {}, left = {}, right = {};
+        op.kind = n->kind == COMPOUND ? (Kind)n->value : ADD;
+        op.left = &left;
+        op.right = &right;
+        op.type = dest->type->size < 4 ? &int_type : dest->type;
+        left.kind = right.kind = NUM;
+        left.type = right.type = op.type;
+        left.value = old;
+        right.value = rhs;
+        if (!expression(&op, &rhs)) return false;
+    }
+    c->value = narrowed(dest->type, rhs);
+    *result = n->kind == POSTINC ? old : c->value;
+    return true;
+}
+
+bool ConstantEvaluation::expression(Node *n, int64_t *result) {
+    if (!n || --budget < 0) return false;
+    if (n->kind == CALL) return invoke(n, result);
+    if (n->kind == SEQUENCE) {
+        int64_t ignored;
+        if (n->left->kind == EXPR) {
+            if (!expression(n->left->left, &ignored)) return false;
+        } else if (!frame || execute(n->left, &ignored) != EVAL_NEXT) return false;
+        return expression(n->right, result);
+    }
+    if (n->kind == ASSIGN || n->kind == COMPOUND || n->kind == PREINC || n->kind == POSTINC)
+        return update(n, result);
+    if (n->kind == VAR && frame && !n->symbol) {
+        ConstantCell *cell = frame->cell(n->value, false);
+        if (!cell) return false;
+        *result = cell->value;
+        return true;
+    }
     if (n->kind == VAR && n->constant_value) {
         *result = *n->constant_value;
         return true;
@@ -3043,7 +3214,7 @@ static bool evaluate(Node *n, int64_t *result) {
         return true;
     }
     int64_t a, b;
-    if (!evaluate(n->left, &a)) return false;
+    if (!expression(n->left, &a)) return false;
     bool wide = wide_integer(n->type);
     bool u = unsigned_integer(n->type);
     int64_t low = wide ? INT64_MIN : INT32_MIN;
@@ -3059,12 +3230,12 @@ static bool evaluate(Node *n, int64_t *result) {
         return true;
     case INV: *result = narrowed(n->type, ~a); return true;
     case NOT: *result = !a; return true;
-    case CHOOSE: return evaluate(a ? n->right : n->third, result);
+    case CHOOSE: return expression(a ? n->right : n->third, result);
     case LAND: if (!a) { *result = 0; return true; } break;
     case LOR: if (a) { *result = 1; return true; } break;
     default: break;
     }
-    if (!evaluate(n->right, &b)) return false;
+    if (!expression(n->right, &b)) return false;
     uint64_t x = (uint64_t)a, y = (uint64_t)b;
     bool compare_unsigned = unsigned_integer(n->left->type) || unsigned_integer(n->right->type);
     if (compare_unsigned && !wide_integer(n->left->type) && !wide_integer(n->right->type)) {

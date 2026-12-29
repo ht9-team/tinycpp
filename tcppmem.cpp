@@ -25,6 +25,15 @@ void *Arena::alloc(size_t bytes) {
     return result;
 }
 
+void Arena::absorb(Arena *source) {
+    if (!source->head || source == this) return;
+    Block *last = source->head;
+    while (last->next) last = last->next;
+    last->next = head;
+    head = source->head;
+    source->head = nullptr;
+}
+
 Arena::~Arena() {
     clear();
 }
