@@ -20,6 +20,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [C++17 语法示例](tests/cxx17/deduction.cpp) 演示整数 const 与 constexpr、局部 auto、左值引用、标量 static_cast、if constexpr 和带初始化语句的 if/switch。支持 [if、while 和 switch 的标量条件声明](tests/cxx17/conditions.cpp)，检查跳入 if constexpr 分支的非法控制流。允许只含预处理指令或完全为空的翻译单元。[整数 constexpr 函数](tests/cxx17/constant.cpp) 支持递归、局部整数、分支和循环。常量求值上限为 64 层调用、10 万步，不支持指针和类对象的编译期解释。预处理支持反斜线续行。[范围循环与结构化绑定](tests/cxx17/range.cpp) 支持遍历内建定长数组，按值或按左值引用拆分数组和聚合对象。暂不支持迭代器范围及 tuple 协议。
 
+[求值顺序与引用返回](tests/cxx17/order.cpp) 展示函数和成员返回左值引用、匿名形参、局部函数指针别名与间接调用。暂不支持全局引用对象和聚合按值返回。
+
 [重载示例](tests/cxx17/overload-main.cpp) 覆盖普通函数、构造函数、const 成员、整数提升、指针与引用。尚不支持用户定义转换、重载集合取地址或重载调用中的无类型花括号实参。
 
 [内联与属性示例](tests/cxx17/inline-main.cpp) 展示多个翻译单元共享 inline 变量、函数与类内定义，支持检查紧邻 case/default 的 [[fallthrough]]，能解析 [[maybe_unused]] 等属性，当前没有完整的属性警告系统。

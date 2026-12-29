@@ -1,4 +1,4 @@
-"""Compare acceptance of pinned GCC C++17 sources without running their code."""
+"""Compare acceptance of pinned GCC C++17 sources and execute selected runtime regressions."""
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -95,6 +95,9 @@ required = {"cplusplus.C", "cplusplus_1z.C", "decomp18.C", "decomp33.C",
             "constexpr-if3.C", "constexpr-if6.C", "constexpr-if7.C", "init-statement1.C",
             "fallthrough1.C", "fallthrough2.C", "init-statement5.C", "constexpr-if18.C",
             "init-statement3.C", "init-statement7.C"}
+runtime_cases = ["init-statement3.C", "init-statement7.C"] + [
+    f"eval-order{i}.C" for i in range(4, 9)]
+required.update(runtime_cases)
 limited = {f"constexpr-if{i}.C" for i in (4, 5, 8, 9)}
 for row in rows:
     name = row["name"]
@@ -104,9 +107,10 @@ for row in rows:
                             not all("jump enters constexpr if" in d for d in row["diagnostics"][2:])):
         raise SystemExit(f"missing control-flow diagnostic for {name}")
 
-# Execute two unchanged dg-do run fixtures. Both use __builtin_abort to
-# report wrong results. A normal zero exit is required from every compiler.
-for name in ("init-statement3.C", "init-statement7.C"):
+# Execute unchanged dg-do run fixtures. A normal zero exit is required
+# from every compiler, including the self-hosted standalone compiler.
+for name in runtime_cases:
+    print("GCC cpp1z runtime checking", name, flush=True)
     for i, compiler in enumerate(compilers):
         program = checkout / f"selection-{i}"
         subprocess.run([compiler, "-std=c++17", checkout / name, "-o", program],

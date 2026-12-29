@@ -79,6 +79,25 @@ struct Generator {
             address(n->left);
             pair(0x48, 0x05);
             word(n->value);
+        } else if (n->kind == SEQUENCE) {
+            statement(n->left);
+            address(n->right);
+        } else if (n->kind == CHOOSE) {
+            Label no = {}, end = {};
+            expr(n->left);
+            test(n->left->type);
+            jump(&no, 0x84);
+            address(n->right);
+            jump(&end);
+            bind(&no);
+            address(n->third);
+            bind(&end);
+        } else if (n->kind == ASSIGN || n->kind == COMPOUND || n->kind == PREINC) {
+            expr(n);
+            if (n->type->kind != RECORD && n->type->kind != ARRAY) {
+                pair(0x48, 0x89);
+                emit(0xc8); // the scalar store left the destination in rcx
+            }
         } else if (n->kind == VAR) {
             pair(0x48, 0x8d);
             if (n->symbol) {
@@ -159,6 +178,13 @@ void Generator::call(Node *n) {
         count = n->value < 6 ? n->value : 6;
         stack = n->value - count;
     }
+    // C++17 sequences the callee before its arguments. Protect the
+    // address across nested calls and include its slot in stack alignment.
+    if (n->right) {
+        expr(n->right);
+        emit(0x50);
+        ++depth;
+    }
     int pad = (depth + stack) & 1;
     int slots = count + stack + pad;
     if (slots) {
@@ -190,9 +216,9 @@ void Generator::call(Node *n) {
         }
     }
     if (n->right) {
-        expr(n->right);
-        pair(0x49, 0x89);
-        emit(0xc3); // mov r11, rax
+        pair(0x4c, 0x8b);
+        pair(0x9c, 0x24);
+        word(8 * slots); // mov r11, [rsp + slots*8]
     }
     for (int i = 0; i < count; ++i) {
         if (i >= 4)
@@ -209,6 +235,7 @@ void Generator::call(Node *n) {
         emit(0xe8);
         relocate(n->symbol, 4); // R_X86_64_PLT32
     }
+    if (n->right) ++pad;
     if (stack + pad) {
         pair(0x48, 0x81);
         emit(0xc4);
@@ -391,6 +418,12 @@ void Generator::expr(Node *n) {
 }
 
 void Generator::calculate(Kind kind, Type *left, Type *right) {
+    if (kind == ADD && !pointer_like(left) && pointer_like(right)) {
+        pair(0x48, 0x91); // scale the index after both expressions have run
+        Type *index = left;
+        left = right;
+        right = index;
+    }
     if (pointer_like(left) && (kind == ADD || kind == SUB)) {
         if (pointer_like(right)) {
             pair(0x48, 0x29);

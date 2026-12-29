@@ -357,3 +357,35 @@ for body in 'auto f=[n]{n++;};' 'auto f=[]{return n;};' \
     done
 done
 echo 'Lambda capture, mutable copies, generic and immediate calls OK'
+
+cp "$root/tests/cxx17/order.cpp" "$root/tests/cxx17/order-lib.cpp" .
+for file in order order-lib; do
+    "$tcpp" -c "$file.cpp" -o "$file.o"
+    g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "host-$file.o"
+done
+for lib in order-lib.o host-order-lib.o; do
+    for app in order.o host-order.o; do
+        g++ "$app" "$lib" -o ordered
+        timeout 5 ./ordered
+    done
+done
+"$tcpp" order.o order-lib.o -o ordered
+timeout 5 ./ordered
+for code in 'int &f(); int *f();' 'int &f(){return 42;}' \
+    'int f(int x); int f(int){return x;}' \
+    'int f(){ { using T = int; } T x = 1; return x; }' \
+    'int f(int x){ (true ? x : 0) = 2; return x; }' \
+    'void f(){typedef int (*F)(int); F f=0; f();}'; do
+    echo "$code" >bad.cpp
+    for compiler in "$tcpp" g++ clang++; do
+        status=0
+        set -- -std=c++17 -fsyntax-only bad.cpp
+        if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
+        timeout 5 "$compiler" "$@" >out 2>log || status=$?
+        if test "$status" -ne 1; then
+            echo "unexpected exit $status by $compiler of $code" >&2
+            exit 1
+        fi
+    done
+done
+echo 'Reference returns, expression sequencing, indirect calls and unnamed parameters OK'

@@ -253,7 +253,7 @@ struct Parser {
 
     bool add_local(Token name, Type *type, bool parameter = false) {
         for (Local *l = locals; l && l->scope == scope; l = l->next)
-            if (same(l->name, name))
+            if (name.length && same(l->name, name))
                 return fail("duplicate local declaration");
         if (!type->size || type->size > 16777216 - fn.frame)
             return fail("invalid size or excessive stack frame");
@@ -327,7 +327,8 @@ struct Parser {
     bool top_level();
     bool declarator(Type *type, Token name, Type *owner, bool in_class,
                     bool restricted, bool internal, bool external, bool c_linkage, bool local_decl = false,
-                    bool compile_time = false, bool shared = false, bool infer = false);
+                    bool compile_time = false, bool shared = false, bool infer = false,
+                    bool returns_reference = false);
     bool definition(Symbol *sym);
     bool finish_pending();
     bool accessible(Type *owner, bool restricted);
@@ -578,6 +579,7 @@ bool Parser::function_template(Generic *g) {
     if (same(tok, g->parameter) || is("auto")) next();
     else if (!base_type()) return false;
     take("*");
+    take("&");
     if (!identifier() || generic(tok, true) || lookup(tok)) return fail("invalid function template name");
     g->name = tok;
     next();
@@ -1100,11 +1102,9 @@ Type *Parser::base_type() {
                     name.length = 7;
                 }
                 if (is("(")) {
-                    if (!declarator(field, name, t, true, restricted, false, false, false))
+                    if (!declarator(field, name, t, true, restricted, false, false, false,
+                                    false, false, false, false, reference))
                         return nullptr;
-                    Symbol *decl = lookup(name, t);
-                    if (!decl) return nullptr;
-                    decl->returns_reference = reference;
                     method = true;
                     break;
                 }
@@ -1161,7 +1161,13 @@ Type *Parser::base_type() {
 }
 
 static bool lvalue(Node *n) {
-    return n && (n->kind == VAR || n->kind == DEREF || n->kind == MEMBER);
+    if (!n) return false;
+    if (n->kind == SEQUENCE) return lvalue(n->right);
+    if (n->kind == CHOOSE)
+        return lvalue(n->right) && lvalue(n->third) && same_type(n->right->type, n->third->type)
+               && same_type(n->type, n->right->type);
+    return n->kind == VAR || n->kind == DEREF || n->kind == MEMBER ||
+           n->kind == PREINC || n->kind == ASSIGN || n->kind == COMPOUND;
 }
 
 static bool writable(Node *n) {
@@ -1233,9 +1239,11 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
         n->type = a->type;
         n->right = convert(a->type, b);
     } else if (p || q) {
-        if (kind == ADD && !p && q)
-            return binary(ADD, b, a);
-        if ((kind == ADD || kind == SUB) && p && !q && a->type->base->size) {
+        if (kind == ADD && !p && q && b->type->base->size) {
+            // Keep the source order even for index[pointer].
+            n->type = b->type->kind == ARRAY ? pointer(b->type->base) : b->type;
+            if (!n->type) return nullptr;
+        } else if ((kind == ADD || kind == SUB) && p && !q && a->type->base->size) {
             n->type = a->type->kind == ARRAY ? pointer(a->type->base) : a->type;
             if (!n->type)
                 return nullptr;
@@ -1484,6 +1492,15 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw) {
     }
     if (count < sym->arity || (count != sym->arity && !sym->variadic))
         return bad("argument count mismatch");
+    if (object && args && args->next) {
+        // The implicit receiver precedes every explicit argument.
+        Node **last = &args;
+        while ((*last)->next) last = &(*last)->next;
+        Node *self = *last;
+        *last = nullptr;
+        self->next = args;
+        args = self;
+    }
     Node *n = node(CALL, args);
     if (n) {
         n->symbol = sym;
@@ -2061,6 +2078,12 @@ Node *Parser::unary() {
     } else {
         return bad("expected expression");
     }
+    if (is("(") && n->type->signature) {
+        Node *indirect = call(n->type->signature, nullptr);
+        if (!indirect) return nullptr;
+        indirect->right = n;
+        n = indirect;
+    }
     if (is("(") && n->type->kind == RECORD) {
         for (Closure *c = unit->closures; c; c = c->next)
             if (c->type->name == n->type->name) return lambda_call(c, n);
@@ -2158,6 +2181,11 @@ Node *Parser::expr(int minimum) {
             lhs = node(CHOOSE, lhs, yes);
             if (lhs) {
                 Type *a = yes->type, *b = no->type;
+                if (lvalue(yes) && lvalue(no) && same_type(a, b)) {
+                    lhs->type = a;
+                    lhs->third = no;
+                    continue;
+                }
                 if (a->kind == ARRAY)
                     a = pointer(a->base);
                 if (b->kind == ARRAY)
@@ -2625,6 +2653,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
 }
 
 Node *Parser::block() {
+    Alias *outer_aliases = aliases;
     Node *stop = cleanups;
     Node *list = node(BLOCK);
     if (!list)
@@ -2640,6 +2669,7 @@ Node *Parser::block() {
     }
     *tail = cleanup(stop);
     cleanups = stop;
+    aliases = outer_aliases;
     return list;
 }
 
@@ -2659,7 +2689,9 @@ Node *Parser::scoped_statement(bool for_body, bool fixed) {
     // A for-init variable cannot be redeclared by the outermost body.
     // Destruction of body objects still happens once per iteration.
     if (!for_body) ++scope;
+    Alias *outer_aliases = aliases;
     Node *n = for_body && take("{") ? block() : statement();
+    aliases = outer_aliases;
     if (!for_body) --scope;
     locals = saved;
     return leave_scope(n, stop);
@@ -2832,6 +2864,9 @@ Node *Parser::statement() {
     }
     if (take("static_assert")) {
         if (!assertion()) return nullptr;
+        n = node(BLOCK);
+    } else if (is("typedef") || is("using")) {
+        if (!top_level()) return nullptr;
         n = node(BLOCK);
     } else if (named) {
         n = named_jump(true);
@@ -3151,6 +3186,12 @@ bool Parser::top_level() {
         return enumeration();
     if (take("typedef")) {
         Type *t = stars(base_type());
+        if (!t) return false;
+        if (take("(")) {
+            Token name;
+            t = callback(t, &name);
+            return t && type_alias(name, t) && semi();
+        }
         if (!identifier() || !type_alias(tok, t))
             return fail("invalid typedef");
         next();
@@ -3206,6 +3247,12 @@ bool Parser::top_level() {
     Type *type = stars(base);
     if (!type)
         return false;
+    bool reference = take("&");
+    if (reference) {
+        if (type->kind == VOID_TYPE) return fail("invalid void reference");
+        type = pointer(type);
+        if (!type) return false;
+    }
     Type *owner = nullptr;
     Token name = tok;
     if (type->kind == RECORD && take("::")) {
@@ -3237,7 +3284,8 @@ bool Parser::top_level() {
         return fail("expected constexpr integer declaration");
     if (owner || is("("))
         return declarator(type, name, owner, false, false, internal, external,
-                          c_linkage, false, required, shared || required);
+                          c_linkage, false, required, shared || required, false, reference);
+    if (reference) return fail("global references are unsupported");
     for (;;) {
         if (required) {
             if (type->kind >= VOID_TYPE) return fail("expected constexpr integer");
@@ -3259,7 +3307,7 @@ bool Parser::top_level() {
 
 bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         bool restricted, bool internal, bool external, bool c_linkage, bool local_decl,
-                        bool compile_time, bool shared, bool infer) {
+                        bool compile_time, bool shared, bool infer, bool returns_reference) {
     bool constructor = owner && same(*owner->name, name);
     bool destructor = owner && matches(name, "~");
     if (owner && !is("("))
@@ -3267,7 +3315,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     Parameter *params = nullptr;
     Parameter **tail = &params;
     int arity = -1;
-    bool unnamed = false, saw_default = false, variadic = false;
+    bool saw_default = false, variadic = false;
     if (take("(")) {
         if (type->kind == ARRAY || type->kind == RECORD)
             return fail("aggregate return by value is unsupported");
@@ -3276,8 +3324,6 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             {
                 do {
                     if (take("...")) {
-                        if (!arity || owner)
-                            return fail("invalid variadic signature");
                         variadic = true;
                         break;
                     }
@@ -3300,8 +3346,6 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                             if (prev->name.text && same(prev->name, param_name))
                                 return fail("duplicate parameter name");
                         next();
-                    } else {
-                        unnamed = true;
                     }
                     if (take("[")) {
                         int32_t ignored;
@@ -3391,12 +3435,12 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     if (owner && !in_class && !sym)
         return fail("undeclared member function");
     if (sym) {
-        if (sym->infer_return != infer || sym->is_constexpr != compile_time || sym->variadic != variadic ||
+        if (sym->returns_reference != returns_reference || sym->infer_return != infer || sym->is_constexpr != compile_time || sym->variadic != variadic ||
             is_const != sym->is_const || sym->arity != arity || !same_type(sym->type, type))
             return fail("conflicting declaration");
         Parameter *old = sym->params;
         for (Parameter *param = params; param; param = param->next) {
-            if (param->name.text && !local_decl) {
+            if (!local_decl && !is(";")) {
                 old->name = param->name;
                 old->type = param->type;
             }
@@ -3416,6 +3460,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->overload = head;
         sym->is_constexpr = compile_time;
         sym->infer_return = infer;
+        sym->returns_reference = returns_reference;
         sym->arity = arity;
         sym->variadic = variadic;
         sym->owner = owner;
@@ -3477,8 +3522,6 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         }
         return true;
     }
-    if (unnamed)
-        return fail("parameter name required in definition");
     if (!in_class)
         return definition(sym);
     // Save a cursor into the translation unit. Later members must be visible.

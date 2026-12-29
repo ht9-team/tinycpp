@@ -135,7 +135,7 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle) {
     } else {
         p = write_name(p, &name);
     }
-    if (!explicit_params)
+    if (!explicit_params && !symbol->variadic)
         *p++ = 'v';
     for (Parameter *param = explicit_params; param; param = param->next) {
         p = write_type(a, p, param->type, &list, false, param->reference);
