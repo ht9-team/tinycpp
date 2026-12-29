@@ -112,7 +112,7 @@ fold_cases = [f"fold{i}" for i in range(1, 14)] + [
 fold_rows = survey("cpp1z", fold_cases, "folds.json")
 for row in fold_rows:
     name = row["name"]
-    if name in {"fold1.C", "fold5.C", "fold7.C", "fold11.C"} and row["status"] != "accepted":
+    if name in {"fold1.C", "fold4.C", "fold5.C", "fold7.C", "fold11.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost fold coverage for {name}")
     if name in {"fold3.C", "fold6.C"}:
         reason = "empty unary fold" if name == "fold3.C" else "expected cast-expression in fold"

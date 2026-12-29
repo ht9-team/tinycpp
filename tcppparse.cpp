@@ -48,6 +48,8 @@ struct ConstantCell {
     int slot;
     int64_t value;
     ConstantCell *next;
+    ConstantCell *target;
+    bool immutable;
 };
 
 struct ConstantObject {
@@ -56,7 +58,7 @@ struct ConstantObject {
     bool store(Arena *storage, int offset, int64_t value) {
         ConstantCell *field = (ConstantCell *)storage->alloc(sizeof(ConstantCell));
         if (!field) return false;
-        *field = {offset, value, fields};
+        *field = {offset, value, fields, nullptr, true};
         fields = field;
         return true;
     }
@@ -163,12 +165,15 @@ struct Generic {
 struct LambdaParameter {
     Token name;
     Type *type;
-    bool reference, read_only, rvalue;
+    bool reference, read_only, rvalue, expansion;
     LambdaParameter *next;
 };
 
 struct Closure {
     Token name, body;
+    Token pack_type, pack_argument;
+    PackItem *pack;
+    int pack_size;
     Lexer cursor;
     Type *type, *result;
     Alias *aliases;
@@ -201,6 +206,7 @@ struct Parser {
     Import *imports;
     QualifiedRecord *incomplete;
     Generic *generics, *instantiating;
+    Token pack_type, pack_argument;
     PackItem *pack, *expanding;
     int pack_size;
     int template_depth;
@@ -245,12 +251,12 @@ struct Parser {
         }
         if (tok.kind != TK_WORD)
             return;
-        if (expanding && instantiating) {
-            if (same(tok, instantiating->pack)) {
+        if (expanding) {
+            if (same(tok, pack_type)) {
                 tok = expanding->type_name;
                 return;
             }
-            if (same(tok, instantiating->pack_argument)) {
+            if (same(tok, pack_argument)) {
                 tok = expanding->argument;
                 return;
             }
@@ -1052,6 +1058,8 @@ Node *Parser::template_call(Generic *g) {
         if (type && !child.type_alias(g->parameter, type, ref, rv)) return nullptr;
         if (second && !child.type_alias(g->second, second, second_ref, second_rv)) return nullptr;
         child.enumerators = g->captured_values;
+        child.pack_type = g->pack;
+        child.pack_argument = g->pack_argument;
         child.pack = items;
         child.pack_size = count;
         int index = 0;
@@ -2111,8 +2119,7 @@ static bool better(Symbol *a, Symbol *b, Node *object, Node *raw) {
 }
 
 bool Parser::pack_name(Token name) {
-    return instantiating && instantiating->pack.length && name.kind == TK_WORD &&
-           (same(name, instantiating->pack) || same(name, instantiating->pack_argument));
+    return name.kind == TK_WORD && name.length && (same(name, pack_type) || same(name, pack_argument));
 }
 
 // Expand a trailing ellipsis in one argument before overload selection or
@@ -2124,7 +2131,7 @@ bool Parser::arguments(Node **out, const char *end, Symbol *sym, Parameter *hint
         Token first = tok;
         Lexer resume = lexer;
         bool expansion = false;
-        if (instantiating && instantiating->pack.length && !expanding) {
+        if ((pack_type.length || pack_argument.length) && !expanding) {
             Token part = first;
             int nesting = 0;
             bool found = false;
@@ -2151,8 +2158,8 @@ bool Parser::arguments(Node **out, const char *end, Symbol *sym, Parameter *hint
                     lexer = start;
                     expanding = item;
                     tok = first;
-                    if (same(first, instantiating->pack)) tok = item->type_name;
-                    if (same(first, instantiating->pack_argument)) tok = item->argument;
+                    if (same(first, pack_type)) tok = item->type_name;
+                    if (same(first, pack_argument)) tok = item->argument;
                 }
                 if (sym && sym->overload && is("{"))
                     return fail("overloaded braced argument is unsupported");
@@ -2437,7 +2444,15 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
     method->params = self;
     method->arity = 1;
     Parameter *last = self;
-    for (LambdaParameter *p = closure->params; p; p = p->next) {
+    PackItem *items = nullptr;
+    PackItem **append = &items;
+    int count = 0;
+    Token pack_parameter = {};
+    for (LambdaParameter *p = closure->params; p;) {
+        if (p->expansion) {
+            pack_parameter = p->name;
+            if (!raw) break;
+        }
         Type *type = p->type;
         if (!type) {
             if (!raw) {
@@ -2464,6 +2479,29 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
         last->reference = p->reference;
         last->rvalue = rvalue;
         last->name = p->name;
+        if (p->expansion) {
+            if (count == 256 || method->arity >= 1024) {
+                fail("lambda parameter pack too large");
+                return nullptr;
+            }
+            char digits[16];
+            integer_key(count++, digits);
+            Token suffix = {TK_WORD, p->name.at, digits, 4};
+            PackItem *item = (PackItem *)arena->alloc(sizeof(PackItem));
+            if (!item) {
+                fail("out of memory");
+                return nullptr;
+            }
+            if (!combine(&item->argument, p->name, suffix)) return nullptr;
+            last->name = item->argument;
+            item->type = type;
+            item->reference = p->reference;
+            item->rvalue = rvalue;
+            *append = item;
+            append = &item->next;
+        } else {
+            p = p->next;
+        }
         last->abi_slot = method->arity++;
     }
     if (!parameter_slots(method)) return nullptr;
@@ -2482,6 +2520,16 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
     child.state = state;
     child.unit = unit;
     child.aliases = closure->aliases;
+    if (pack_parameter.length) {
+        child.pack_argument = pack_parameter;
+        child.pack = items;
+        child.pack_size = count;
+    } else {
+        child.pack_type = closure->pack_type;
+        child.pack_argument = closure->pack_argument;
+        child.pack = closure->pack;
+        child.pack_size = closure->pack_size;
+    }
     child.enumerators = enumerators;
     child.names = names;
     child.generics = generics;
@@ -2519,6 +2567,10 @@ Node *Parser::lambda() {
     *type = {RECORD, 0, 1, nullptr, &c->name, nullptr, nullptr, false, nullptr};
     c->type = type;
     c->aliases = aliases;
+    c->pack_type = pack_type;
+    c->pack_argument = pack_argument;
+    c->pack = pack;
+    c->pack_size = pack_size;
     c->next = unit->closures;
     unit->closures = c;
     bool defaults = take("="), by_ref = false;
@@ -2537,8 +2589,13 @@ Node *Parser::lambda() {
             bool reference = take("&");
             if ((defaults && reference == by_ref) || !identifier() || is("this"))
                 return bad("invalid lambda capture");
-            if (!capture(c, tok, reference, false)) return nullptr;
+            Token name = tok;
             next();
+            if (take("...")) {
+                if (!same(name, pack_argument)) return bad("capture expansion requires a parameter pack");
+                for (PackItem *item = pack; item; item = item->next)
+                    if (!capture(c, item->argument, reference, false)) return nullptr;
+            } else if (!capture(c, name, reference, false)) return nullptr;
         } while (take(","));
         if (!expect("]", "expected ']' after lambda captures")) return nullptr;
     }
@@ -2556,11 +2613,15 @@ Node *Parser::lambda() {
                 }
                 p->rvalue = take("&&");
                 p->reference = p->rvalue || take("&");
+                p->expansion = !p->type && take("...");
                 if (!identifier()) return bad("expected lambda parameter name");
                 for (Field *f = type->fields; f; f = f->next)
                     if (same(f->name, tok)) return bad("lambda parameter shadows capture");
                 p->name = tok;
+                for (LambdaParameter *prior = c->params; prior; prior = prior->next)
+                    if (same(prior->name, p->name)) return bad("duplicate lambda parameter");
                 next();
+                if (p->expansion && !is(")")) return bad("expected trailing lambda parameter pack");
                 *tail = p;
                 tail = &p->next;
             } while (take(","));
@@ -2582,7 +2643,12 @@ Node *Parser::lambda() {
         if (tok.kind == TK_END || state->error.message) return bad("unterminated lambda body");
         if (is("{")) ++braces;
         if (is("}")) --braces;
-        if (defaults && !member_name && identifier() && !capture(c, tok, by_ref, true)) return nullptr;
+        if (defaults && !member_name && identifier()) {
+            if (same(tok, pack_argument)) {
+                for (PackItem *item = pack; item; item = item->next)
+                    if (!capture(c, item->argument, by_ref, true)) return nullptr;
+            } else if (!capture(c, tok, by_ref, true)) return nullptr;
+        }
         member_name = is(".") || is("->") || is("::");
         next();
     }
@@ -2849,7 +2915,7 @@ Node *Parser::fold(bool *found) {
 }
 
 Node *Parser::unary() {
-    if (is("(") && instantiating && instantiating->pack.length && !expanding) {
+    if (is("(") && (pack_type.length || pack_argument.length) && !expanding) {
         bool found = false;
         Node *result = fold(&found);
         if (found || state->error.message) return postfix(result);
@@ -4103,7 +4169,7 @@ Node *Parser::statement() {
                 return bad("inconsistent auto return type");
             fn.symbol->return_known = true;
         }
-        if (fn.symbol->type == &void_type && (!fn.symbol->infer_return || is(";"))) {
+        if (fn.symbol->type == &void_type && is(";")) {
             --depth;
             if (!semi())
                 return nullptr;
@@ -4128,11 +4194,12 @@ Node *Parser::statement() {
             fn.symbol->returns_reference = ref;
             fn.symbol->returns_rvalue = rv;
             fn.symbol->return_known = true;
-            if (result == &void_type) {
-                if (!semi()) return nullptr;
-                --depth;
-                return node(RETURN, value, cleanup(nullptr));
-            }
+        }
+        if (value && fn.symbol->type == &void_type) {
+            if (value->type->kind != VOID_TYPE) return bad("void function cannot return a value");
+            if (!semi()) return nullptr;
+            --depth;
+            return node(RETURN, value, cleanup(nullptr));
         }
         if (value && fn.symbol->returns_reference) {
             if ((fn.symbol->returns_rvalue ? !value->xvalue : !lvalue(value)) ||
@@ -4538,7 +4605,7 @@ bool Parser::top_level() {
         class_scope = nullptr;
         return ok && semi();
     }
-    if (required && ((type->kind >= VOID_TYPE && (!integer_record(type) || is("("))) || matches(name, "main")))
+    if (required && ((type->kind > VOID_TYPE && (!integer_record(type) || is("("))) || matches(name, "main")))
         return fail("expected constexpr integer declaration");
     if (owner || is("("))
         return declarator(type, name, owner, false, false, internal, external,
@@ -4766,8 +4833,11 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     }
     if (compile_time) {
         if (variadic) return fail("constexpr variadic function is unsupported");
-        for (Parameter *p = owner && !is_static ? params->next : params; p; p = p->next)
-            if (p->type->kind >= VOID_TYPE) return fail("expected constexpr integer parameter");
+        for (Parameter *p = owner && !is_static ? params->next : params; p; p = p->next) {
+            Type *t = p->type;
+            if (t->kind == POINTER && !t->signature) t = t->base;
+            if (t->kind >= VOID_TYPE) return fail("expected constexpr integer or integer address");
+        }
     }
     Symbol *sym = head;
     if (head && arity >= 0 && head->arity >= 0) {
@@ -5115,7 +5185,7 @@ struct ConstantFrame {
         if (!create) return nullptr;
         ConstantCell *c = (ConstantCell *)storage.alloc(sizeof(ConstantCell));
         if (!c) return nullptr;
-        *c = {slot, 0, cells};
+        *c = {slot, 0, cells, nullptr, false};
         cells = c;
         return c;
     }
@@ -5127,6 +5197,8 @@ struct ConstantEvaluation {
     ConstantFrame *frame;
     int budget, depth;
     bool expression(Node *n, int64_t *result);
+    bool bind_address(Node *n, ConstantCell *cell, Arena *storage);
+    ConstantCell *dereference(Node *n);
     bool invoke(Node *n, int64_t *result);
     bool initialize(ConstantObject *object, Arena *storage, Node *init, int slot);
     ConstantObject *object(Node *n, Arena *storage);
@@ -5173,6 +5245,48 @@ ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage) {
     return o && initialize(o, storage, n->left, n->value) ? o : nullptr;
 }
 
+// Pointer parameters refer only to live evaluator cells. Never manufacture
+// target addresses from host pointers or from the bit pattern of an integer.
+ConstantCell *ConstantEvaluation::dereference(Node *n) {
+    if (!frame || n->kind != DEREF || n->left->kind != VAR || n->left->symbol) return nullptr;
+    ConstantCell *address = frame->cell(n->left->value, false);
+    return address ? address->target : nullptr;
+}
+
+bool ConstantEvaluation::bind_address(Node *n, ConstantCell *cell, Arena *storage) {
+    if (--budget < 0) return false;
+    if (n->kind == NUM && !n->value) return true;
+    if (frame && n->kind == VAR && !n->symbol && n->type->kind == POINTER) {
+        ConstantCell *source = frame->cell(n->value, false);
+        if (!source) return false;
+        cell->target = source->target;
+        return true;
+    }
+    if (n->kind == ADDR && n->left->kind == DEREF) {
+        cell->target = dereference(n->left);
+        return cell->target != nullptr;
+    }
+    if (n->kind == ADDR && n->left->kind == VAR && frame && !n->left->symbol) {
+        cell->target = frame->cell(n->left->value, false);
+        if (cell->target && n->left->type->read_only) cell->target->immutable = true;
+        return cell->target != nullptr;
+    }
+    ConstantCell *target = (ConstantCell *)storage->alloc(sizeof(ConstantCell));
+    if (!target) return false;
+    cell->target = target;
+    if (n->kind == ADDR && n->left->kind == VAR && n->left->constant_value) {
+        target->value = *n->left->constant_value;
+        target->immutable = true;
+        return true;
+    }
+    if (n->kind != TEMPORARY || n->left->kind != EXPR || n->left->left->kind != ASSIGN)
+        return false;
+    Node *init = n->left->left;
+    if (!expression(init->right, &target->value)) return false;
+    target->value = narrowed(init->left->type, target->value);
+    return true;
+}
+
 bool ConstantEvaluation::invoke(Node *n, int64_t *result) {
     Symbol *sym = n->symbol;
     if (!sym || !sym->constant_body || depth >= 64) return false;
@@ -5191,7 +5305,12 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result) {
             continue;
         }
         ConstantCell *cell = callee.cell(p->local_slot, true);
-        if (!cell || !expression(arg, &cell->value)) return false;
+        if (!cell) return false;
+        if (p->type->kind == POINTER) {
+            if (!bind_address(arg, cell, &callee.storage)) return false;
+            continue;
+        }
+        if (!expression(arg, &cell->value)) return false;
         cell->value = narrowed(p->type, cell->value);
     }
     ConstantFrame *parent = frame;
@@ -5200,6 +5319,10 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result) {
     int flow = execute(sym->constant_body, result);
     --depth;
     frame = parent;
+    if (flow == EVAL_NEXT && sym->type->kind == VOID_TYPE) {
+        *result = 0;
+        return true;
+    }
     if (flow != EVAL_RETURN) return false;
     *result = narrowed(sym->type, *result);
     return true;
@@ -5256,12 +5379,12 @@ int ConstantEvaluation::execute(Node *n, int64_t *result) {
 
 bool ConstantEvaluation::update(Node *n, int64_t *result) {
     Node *dest = n->left;
-    if (!frame || dest->kind != VAR || dest->symbol || dest->type->kind >= VOID_TYPE)
+    if (!frame || (dest->kind != VAR && dest->kind != DEREF) || dest->symbol || dest->type->kind >= VOID_TYPE)
         return false;
     int64_t rhs = n->value;
     if (n->right && !expression(n->right, &rhs)) return false;
-    ConstantCell *c = frame->cell(dest->value, n->kind == ASSIGN);
-    if (!c) return false;
+    ConstantCell *c = dest->kind == DEREF ? dereference(dest) : frame->cell(dest->value, n->kind == ASSIGN);
+    if (!c || c->immutable) return false;
     int64_t old = c->value;
     if (n->kind != ASSIGN) {
         // Use the same target-width arithmetic and overflow checks as literals.
@@ -5284,6 +5407,12 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
 bool ConstantEvaluation::expression(Node *n, int64_t *result) {
     if (!n || --budget < 0) return false;
     if (n->kind == REINTERPRET) return false;
+    if (n->kind == DEREF && n->type->kind < VOID_TYPE) {
+        ConstantCell *target = dereference(n);
+        if (!target) return false;
+        *result = target->value;
+        return true;
+    }
     if (n->kind == CALL) return invoke(n, result);
     if (n->kind == MEMBER && n->type->kind < VOID_TYPE) {
         Arena storage = {};
@@ -5307,6 +5436,7 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
     if (n->kind == ASSIGN || n->kind == COMPOUND || n->kind == PREINC || n->kind == POSTINC)
         return update(n, result);
     if (n->kind == VAR && frame && !n->symbol) {
+        if (n->type->kind == POINTER) return false;
         ConstantCell *cell = frame->cell(n->value, false);
         if (!cell) return false;
         *result = cell->value;

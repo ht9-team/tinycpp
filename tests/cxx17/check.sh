@@ -693,7 +693,14 @@ for compiler in g++ clang++; do
     "$compiler" -pedantic-errors -std=c++17 packs.cpp -o reference-packs
     timeout 5 ./reference-packs
 done
-for code in 'template<class... T> auto f(T... xs){return (... + xs);} int g(){return f();}' \
+for code in 'constexpr int f(const int *p){return *p;} static_assert(f(nullptr)==0);' \
+    'int x; constexpr int f(int *p){return *p;} static_assert(f(&x)==0);' \
+    'int x; constexpr int f(int &n){return ++n;} static_assert(f(x)==1);' \
+    'void f(){auto g=[](auto &... xs){(++xs,...);}; g(1);}' \
+    'void f(){auto g=[](auto... xs){return (xs + ...);}; g();}' \
+    'void f(){int n=0; auto g=[n...]{return n;};}' \
+    'void f(){auto g=[](auto... xs){return xs;}; g(1);}' \
+    'template<class... T> auto f(T... xs){return (... + xs);} int g(){return f();}' \
     'template<class... T> auto f(T... xs){return (xs + ... * 1);} int g(){return f(1);}' \
     'template<class... T> auto f(T... xs){return (xs + ... + xs);} int g(){return f(1);}' \
     'template<class... T> auto f(T... xs){return (1 + ... + 2);} int g(){return f(1);}' \

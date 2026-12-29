@@ -42,6 +42,31 @@ static_assert(widths<int, long, char>() == 13 && widths<>() == 0);
 static_assert(total<>() == 0 && total<8, -2, 36>() == 42 && total<9, 0, 2>() == 11);
 static_assert(product<2, 3, 7L> == 42 && sizeof(product<2, 3, 7L>) == 8);
 static_assert(flags<false, true>() && !flags<false, false>());
+template<class... T> constexpr auto read_all(T... ps) { return (... + *ps); }
+constexpr void increment(int &x) { ++x; }
+constexpr void pass_on(int &x) { return increment(x); }
+constexpr int alias_test(int *p, int &same) {
+    pass_on(*p);
+    same += 2;
+    return *p;
+}
+constexpr int local_alias() {
+    int x = 39;
+    int n = alias_test(&x, x);
+    return n == x ? x : 0;
+}
+constexpr int read_ref(const int &n) { return n; }
+const int first = 20, second = 22;
+static_assert(read_all(&first, &second) == 42);
+static_assert(local_alias() == 42);
+static_assert(read_ref(42) == 42);
+template<class... T> int captured(T... xs) {
+    auto by_value = [xs...] { return (0 + ... + xs); };
+    auto by_reference = [&xs...] { (++xs, ...); };
+    auto implicit = [&] { return sum(xs...); };
+    by_reference();
+    return by_value() + implicit();
+}
 int main() {
     int a = 1, b = 2, c = 3;
     increase();
@@ -55,5 +80,16 @@ int main() {
     if (relay(a, 40) != 42 || a != 42) return 4;
     if (add_to(b, 10, 20, 9) != 42 || b != 42) return 5;
     if (subtract(8, 3, 2) != 2) return 6;
+    if (captured(10, 10) != 42 || captured() != 0) return 7;
+    auto fold = [](auto... values) { return (0 + ... + values); };
+    if (fold() != 0 || fold(20, 22L) != 42 || fold(1, 2, 3) != 6 || fold(5, 6L) != 11) return 8;
+    auto add = [](int start, auto... more) { return start + sum(more...) + sizeof...(more); };
+    if (add(42) != 42 || add(30, 4, 6) != 42) return 9;
+    auto change = [](auto &... refs) { (++refs, ...); };
+    change(a, b);
+    if (a != 43 || b != 43) return 10;
+    auto forward = [](auto &&... v) { return dispatch(static_cast<decltype(v)>(v)...); };
+    if (forward(c, 38) != 42 || c != 42) return 11;
+    if (read_all(&first, &second) != 42 || local_alias() != 42 || read_ref(42) != 42) return 12;
     return 0;
 }
