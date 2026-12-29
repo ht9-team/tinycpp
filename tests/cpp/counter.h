@@ -8,3 +8,4 @@ private:
     int value;
     void adjust(int amount) { value += amount; }
 };
+int diff(const Counter *a, Counter *b, const Counter *c);

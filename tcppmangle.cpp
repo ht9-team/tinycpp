@@ -15,25 +15,34 @@ static char *write_name(char *p, const Token *name) {
 
 struct Substitution {
     Type *type;
+    bool qualified;
     unsigned index;
     Substitution *next;
 };
 
-static char *write_type(Arena *a, char *p, Type *t, Substitution **list) {
-    if (t->kind == UINT_TYPE || t->kind == UCHAR_TYPE) {
+// Itanium substitutions are numbered after their component types. Ignore
+// top-level cv on value parameters, but encode it on a pointer's pointee.
+static bool same_unqualified(Type *a, Type *b) {
+    if (a->kind != b->kind || a->name != b->name)
+        return false;
+    return !a->base || same_type(a->base, b->base);
+}
+
+static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qualified) {
+    if (!qualified && (t->kind == UINT_TYPE || t->kind == UCHAR_TYPE)) {
         *p++ = t->kind == UINT_TYPE ? 'j' : 'h';
         return p;
     }
-    if (t->kind == LONG_TYPE || t->kind == ULONG_TYPE || t->kind == VOID_TYPE) {
+    if (!qualified && (t->kind == LONG_TYPE || t->kind == ULONG_TYPE || t->kind == VOID_TYPE)) {
         *p++ = t->kind == LONG_TYPE ? 'l' : t->kind == ULONG_TYPE ? 'm' : 'v';
         return p;
     }
-    if (t->kind == INT_TYPE || t->kind == CHAR_TYPE || t->kind == BOOL_TYPE) {
+    if (!qualified && (t->kind == INT_TYPE || t->kind == CHAR_TYPE || t->kind == BOOL_TYPE)) {
         *p++ = t->kind == INT_TYPE ? 'i' : t->kind == BOOL_TYPE ? 'b' : 'c';
         return p;
     }
     for (Substitution *s = *list; s; s = s->next) {
-        if (!same_type(s->type, t))
+        if (s->qualified != qualified || !same_unqualified(s->type, t))
             continue;
         *p++ = 'S';
         if (s->index) {
@@ -49,31 +58,21 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list) {
         *p++ = '_';
         return p;
     }
-    if (t->kind == POINTER) {
+    if (qualified) {
+        *p++ = 'K';
+        p = write_type(a, p, t, list, false);
+    } else if (t->kind == POINTER) {
         *p++ = 'P';
-        if (t->base->read_only) {
-            *p++ = 'K';
-            Substitution *known = *list;
-            while (known && known->type != t->base)
-                known = known->next;
-            if (!known) {
-                Substitution *q = (Substitution *)a->alloc(sizeof(Substitution));
-                if (!q)
-                    return nullptr;
-                *q = {t->base, *list ? (*list)->index + 1 : 0, *list};
-                *list = q;
-            }
-        }
-        p = write_type(a, p, t->base, list);
-        if (!p)
-            return nullptr;
+        p = write_type(a, p, t->base, list, t->base->read_only);
     } else {
         p = write_name(p, t->name);
     }
+    if (!p)
+        return nullptr;
     Substitution *s = (Substitution *)a->alloc(sizeof(Substitution));
     if (!s)
         return nullptr;
-    *s = {t, *list ? (*list)->index + 1 : 0, *list};
+    *s = {t, qualified, *list ? (*list)->index + 1 : 0, *list};
     *list = s;
     return p;
 }
@@ -127,7 +126,7 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle) {
     if (!explicit_params)
         *p++ = 'v';
     for (Parameter *param = explicit_params; param; param = param->next) {
-        p = write_type(a, p, param->type, &list);
+        p = write_type(a, p, param->type, &list, false);
         if (!p)
             return nullptr;
     }

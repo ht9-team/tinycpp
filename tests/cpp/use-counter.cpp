@@ -7,5 +7,6 @@ int main() {
     const Counter *view = p;
     if (p->add(4) != 7 || y.add() != 11) return 1;
     if (view->current() != 7 || sizeof(Counter) != 4) return 2;
+    if (diff(view, &y, &x) != 3) return 3;
     return 0;
 }

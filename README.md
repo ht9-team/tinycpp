@@ -31,7 +31,7 @@ echo "$?"
 
 ## C++ 成员函数
 
-支持简单 class 和 struct、public/private、this、类内定义、类外定义及 const 方法。[Counter 示例](tests/cpp/counter.h) 展示了如何声明成员与默认参数。暂不支持继承和虚函数。
+支持简单 class 和 struct、public/private、this、类内定义、类外定义及 const 方法。[Counter 示例](tests/cpp/counter.h) 展示了如何声明成员与默认参数。支持跨文件传递重复的 const 结构体指针，暂不支持继承和虚函数。
 
 ## 最小目标头文件
 
