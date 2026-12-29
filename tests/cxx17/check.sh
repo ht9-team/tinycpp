@@ -484,3 +484,19 @@ for code in 'int a[2][] = {{1},{2}};' 'int a[2][2]={{1,2,3}};' \
     reject_source "$code"
 done
 echo 'Multidimensional arrays, partial rows, row pointers, references and mixed ABI OK'
+
+cp "$root/tests/cxx17/temporary.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 temporary.cpp -o temporary
+    timeout 5 ./temporary
+done
+for code in 'struct P{int x;}; int main(){auto &[x]=P{};}' \
+    'struct P{int x;}; int main(){P{}.x = 1;}' \
+    'struct P{int x;}; int main(){P &p=P{};}' \
+    'struct P{int x;}; int main(){auto p=P(1);}' \
+    'int main(){auto n=bool{2};}' 'int main(){auto n=int{1,2};}' \
+    'using B=unsigned char; int f(int x){return B{x};}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Functional conversions, direct initialization and trivial aggregate temporaries OK'

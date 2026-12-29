@@ -73,7 +73,9 @@ struct Generator {
     }
 
     void address(Node *n) {
-        if (n->kind == DEREF) {
+        if (n->kind == TEMPORARY) {
+            expr(n);
+        } else if (n->kind == DEREF) {
             expr(n->left);
         } else if (n->kind == MEMBER) {
             address(n->left);

@@ -307,6 +307,8 @@ struct Parser {
     Type *stars(Type *base);
     Type *array(Type *base, int level = 0);
     bool starts_type();
+    bool type_expression();
+    Node *functional(Type *type);
     bool type_alias(Token name, Type *type, bool reference = false);
     bool enumeration();
     bool scoped_enum();
@@ -333,7 +335,7 @@ struct Parser {
     Node *binding(Type *type, Token name, Node *value, bool reference);
     Node *hidden(Type *type);
     Node *range_element(Node *loop, Node *range, Node *group);
-    Node *decompose(Node *loop, bool reference, bool read_only);
+    Node *decompose(Node *loop, bool reference, bool read_only, bool forwarding);
     Node *declaration(Node *loop = nullptr, Node **decision = nullptr);
     Node *selection_head(Node **init);
     Node *quoted();
@@ -918,6 +920,18 @@ bool Parser::starts_type() {
     return is("decltype") || is("auto") || is("constexpr") || is("long") || is("short") || is("signed") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("struct") || is("class") || alias(tok) || generic(tok);
 }
 
+// Disambiguate a simple type followed by a functional cast from a
+// declaration. Leave grouped pointer and reference declarators intact.
+bool Parser::type_expression() {
+    if (is("decltype") || is("auto") || is("const") || is("constexpr")) return false;
+    Lexer look = lexer;
+    Token marker;
+    if (!next_token(&look, &marker, &state->error)) return false;
+    if (matches(marker, "{")) return true;
+    if (!matches(marker, "(") || !next_token(&look, &marker, &state->error)) return false;
+    return !matches(marker, "*") && !matches(marker, "&");
+}
+
 Type *Parser::pointer(Type *base) {
     if (!base)
         return nullptr;
@@ -1367,10 +1381,11 @@ Type *Parser::base_type(bool *reference) {
 static bool lvalue(Node *n) {
     if (!n) return false;
     if (n->kind == SEQUENCE) return lvalue(n->right);
+    if (n->kind == MEMBER) return lvalue(n->left);
     if (n->kind == CHOOSE)
         return lvalue(n->right) && lvalue(n->third) && same_type(n->right->type, n->third->type)
                && same_type(n->type, n->right->type);
-    return n->kind == VAR || n->kind == DEREF || n->kind == MEMBER ||
+    return n->kind == VAR || n->kind == DEREF ||
            n->kind == PREINC || n->kind == ASSIGN || n->kind == COMPOUND;
 }
 
@@ -1505,7 +1520,7 @@ Node *Parser::receiver() {
 }
 
 Node *Parser::member(Node *object, Token name) {
-    if (!object || object->type->kind != RECORD || !lvalue(object))
+    if (!object || object->type->kind != RECORD || (!lvalue(object) && object->kind != TEMPORARY))
         return bad("expected record");
     Type *owner = object->type;
     Symbol *method = lookup(name, owner);
@@ -1645,7 +1660,8 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw) {
     int count = 0;
     Parameter *param = sym->params;
     if (object) {
-        if (!param || !lvalue(object) || !accessible(sym->owner, sym->restricted))
+        if (!param || (!lvalue(object) && object->kind != TEMPORARY) ||
+            !accessible(sym->owner, sym->restricted))
             return bad("invalid member object");
         if (object->type->read_only && !sym->is_const && !sym->constructor && !sym->destructor)
             return bad("non-const method on const object");
@@ -2081,6 +2097,48 @@ bool Parser::exception_spec(bool *nonthrowing) {
     return close();
 }
 
+static bool list_integer(Type *target, Node *value) {
+    Type *src = representation(value->type);
+    Type *dst = representation(target);
+    if (dst->kind >= VOID_TYPE || src->kind >= VOID_TYPE) return false;
+    bool u = unsigned_integer(src) || src->kind == UCHAR_TYPE || src->kind == USHORT_TYPE;
+    bool v = unsigned_integer(dst) || dst->kind == UCHAR_TYPE || dst->kind == USHORT_TYPE;
+    if (src->kind == BOOL_TYPE) return true;
+    if (dst->kind != BOOL_TYPE && (u == v ? dst->size >= src->size : u && dst->size > src->size))
+        return true;
+    int64_t n;
+    return evaluate(value, &n) && !(n < 0 && u != v) && narrowed(dst, n) == n;
+}
+
+Node *Parser::functional(Type *type) {
+    if (!type) return nullptr;
+    if (type->kind == RECORD) return temporary_record(type);
+    if (type->kind == ARRAY) return bad("invalid array conversion");
+    bool list = take("{");
+    if (!list && !expect("(", "expected functional conversion")) return nullptr;
+    const char *end = list ? "}" : ")";
+    if (take(end)) {
+        Node *zero = node(NUM);
+        if (zero) zero->type = type;
+        return zero;
+    }
+    Node *input = expr();
+    if (!input) return nullptr;
+    if (list) take(",");
+    if (!expect(end, "expected one conversion operand")) return nullptr;
+    if (type->kind != VOID_TYPE) {
+        if (list && type->kind < VOID_TYPE && !list_integer(type, input))
+            return bad("narrowing list conversion");
+        if (!accepts(type, input) && !(type->kind < VOID_TYPE && input->type->kind < VOID_TYPE &&
+              (type->kind == SCOPED_ENUM || (!list && input->type->kind == SCOPED_ENUM))) &&
+            !(type->kind == BOOL_TYPE && !list && pointer_like(input->type)))
+            return bad("invalid functional conversion");
+    }
+    Node *cast = node(CONVERT, input);
+    if (cast) cast->type = type;
+    return cast;
+}
+
 Node *Parser::unary() {
     if (is("__is_trivial") || is("__is_class")) {
         bool record_test = is("__is_class");
@@ -2167,7 +2225,7 @@ Node *Parser::unary() {
         next();
         bool paren = take("(");
         Type *type = nullptr;
-        if (paren && starts_type()) {
+        if (paren && starts_type() && !type_expression()) {
             bool ref = false;
             type = array(declaration_type(&ref));
         } else {
@@ -2235,7 +2293,7 @@ Node *Parser::unary() {
     }
     Node *n = nullptr;
     if (take("(")) {
-        if (starts_type()) {
+        if (starts_type() && !type_expression()) {
             Type *target = stars(base_type());
             if (!target || !close())
                 return nullptr;
@@ -2254,6 +2312,9 @@ Node *Parser::unary() {
         if (!n || !close())
             return nullptr;
         n->declared_type = nullptr;
+    } else if (starts_type() && (type_expression() || generic(tok))) {
+        n = functional(base_type());
+        if (!n) return nullptr;
     } else if (tok.kind == TK_QUOTED) {
         n = quoted();
         if (!n)
@@ -2413,7 +2474,18 @@ Node *Parser::temporary_record(Type *t) {
         return bad("invalid or nontrivial temporary");
     fn.frame = align_to(fn.frame + t->size, t->align);
     int slot = fn.frame;
-    Node *init = initializer(t, slot, nullptr, 0, 0);
+    Node *init = nullptr;
+    if (take("(")) {
+        if (!close()) return nullptr;
+        Node *object = node(VAR);
+        if (!object) return nullptr;
+        object->type = t;
+        object->value = slot;
+        init = node(ZERO_FILL, object);
+    } else {
+        if (!is("{")) return bad("expected record initializer");
+        init = initializer(t, slot, nullptr, 0, 0);
+    }
     if (!init)
         return nullptr;
     Node *value = node(TEMPORARY, init);
@@ -2662,6 +2734,8 @@ Node *Parser::reference_address(Type *target, Node *value) {
     Node *address = nullptr;
     if (lvalue(value) && compatible(target, source)) {
         address = node(ADDR, value);
+    } else if (type->read_only && value->kind == TEMPORARY && compatible(target, source)) {
+        address = node(ADDR, value);
     } else if (type->read_only && type->kind < VOID_TYPE && value->type->kind < VOID_TYPE) {
         if (fn.frame > 16777216 - type->size) return bad("excessive stack frame");
         fn.frame = align_to(fn.frame + type->size, type->align);
@@ -2761,7 +2835,7 @@ Node *Parser::range_element(Node *loop, Node *range, Node *group) {
     return item;
 }
 
-Node *Parser::decompose(Node *loop, bool reference, bool read_only) {
+Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forwarding) {
     Local *names_list = nullptr;
     Local **last = &names_list;
     do {
@@ -2780,7 +2854,10 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only) {
     if (!group) return nullptr;
     Node *source = expr();
     if (range) source = range_element(loop, source, group);
-    if (!source || !lvalue(source)) return bad("expected array or record lvalue");
+    if (!source || (!lvalue(source) && source->kind != TEMPORARY))
+        return bad("expected array or record object");
+    if (source->kind == TEMPORARY && reference && !read_only && !forwarding)
+        return bad("cannot bind mutable lvalue reference to temporary");
     Type *type = source->type;
     bool array = type->kind == ARRAY;
     if (!array && type->kind != RECORD) return bad("cannot decompose scalar");
@@ -2861,7 +2938,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
         }
         if (exact && (reference || is("["))) return bad("invalid decltype(auto) declarator");
         if (inferred && !star && !required && !group->left && take("["))
-            return decompose(loop, reference, read_only);
+            return decompose(loop, reference, read_only, forwarding);
         if ((!inferred && !type) || !identifier())
             return bad("expected local variable name");
         Token name = tok;
@@ -2919,8 +2996,14 @@ Node *Parser::declaration(Node *loop, Node **decision) {
             Lexer look = lexer;
             Token first;
             if (!next_token(&look, &first, &state->error)) return nullptr;
-            if (matches(first, ")") || first.kind == TK_WORD)
-                return prototype(type, name);
+            if (matches(first, ")")) return prototype(type, name);
+            if (first.kind == TK_WORD) {
+                Token saved = tok;
+                tok = first;
+                bool parameter = starts_type();
+                tok = saved;
+                if (parameter) return prototype(type, name);
+            }
         }
         type = array(type);
         if (!type || !add_local(name, type))
@@ -2930,7 +3013,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
             return nullptr;
         object->type = type;
         object->value = locals->slot;
-        locals->barrier = is("=") || is("{") || nontrivial(type, 0);
+        locals->barrier = is("=") || is("{") || is("(") || nontrivial(type, 0);
         if (nested_constructor(type, 0))
             return bad("unsupported nested constructor");
         Symbol *ctor = special(type, true);
@@ -2940,6 +3023,12 @@ Node *Parser::declaration(Node *loop, Node **decision) {
             *tail = node(EXPR, call(ctor, object, !is("(") && !is("{")));
             if (!*tail)
                 return nullptr;
+            tail = &(*tail)->next;
+        } else if (take("(")) {
+            Node *value = expr();
+            if (!value || !close()) return nullptr;
+            *tail = init_value(type, locals->slot, nullptr, 0, value);
+            if (!*tail) return nullptr;
             tail = &(*tail)->next;
         } else if (take("=") || is("{")) {
             *tail = initializer(type, locals->slot, nullptr, 0, 0);
@@ -3120,7 +3209,7 @@ Node *Parser::case_label() {
 Node *Parser::selection_head(Node **init) {
     if (!expect("(", "expected '('")) return nullptr;
     Node *decision = nullptr;
-    if (starts_type()) {
+    if (starts_type() && !type_expression()) {
         *init = declaration(nullptr, &decision);
         if (!*init || decision) return decision;
     } else if (!take(";")) {
@@ -3130,7 +3219,7 @@ Node *Parser::selection_head(Node **init) {
         *init = node(EXPR, first);
         if (!*init) return nullptr;
     }
-    if (!starts_type()) return expr(0);
+    if (!starts_type() || type_expression()) return expr(0);
     Node *second = declaration(nullptr, &decision);
     if (!second || !decision) return bad("expected condition declaration");
     if (*init) {
@@ -3209,7 +3298,7 @@ Node *Parser::statement() {
         n = block();
         --scope;
         locals = saved;
-    } else if (starts_type()) {
+    } else if (starts_type() && !type_expression()) {
         n = declaration();
     } else if (take("return")) {
         if (discarded && fn.symbol->infer_return) {
@@ -3333,7 +3422,7 @@ Node *Parser::statement() {
         if (!n)
             return nullptr;
         if (is_for) {
-            if (starts_type()) {
+            if (starts_type() && !type_expression()) {
                 n->left = declaration(n);
                 if (!n->left) return nullptr;
             } else if (!take(";")) {
@@ -3348,7 +3437,7 @@ Node *Parser::statement() {
             }
             if (!n->fourth && !is(")"))
                 n->third = expr(0);
-        } else if (starts_type()) {
+        } else if (starts_type() && !type_expression()) {
             Node *test = nullptr;
             Node *init = declaration(nullptr, &test);
             if (!init || !test) return bad("expected while condition declaration");
