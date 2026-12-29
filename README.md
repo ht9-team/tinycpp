@@ -16,7 +16,9 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言范围
 
-当前内核从整数 C++ 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 int、unsigned int、short、unsigned short、long、unsigned long、long long、unsigned long long、char、signed char、unsigned char、bool、非限定枚举、typedef 和 using 别名、指针、一维定长数组、命名结构体、sizeof、alignof、多函数、递归、函数声明、逗号分隔的全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、逗号表达式、复合移位、块内函数原型、函数内 goto、分支、32 位整数 switch、while、do…while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。int 为 32 位，long 为 64 位，支持十进制、十六进制、八进制和二进制整数字面量、数字分隔符、U/L/LL 后缀，以及最多 64 位的整数常量计算。内置 Linux x86-64 静态链接器，可直接输出可执行文件。已通过独立自举，语言范围仍是受限 C++ 子集。
+当前内核从整数 C++ 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 int、unsigned int、short、unsigned short、long、unsigned long、long long、unsigned long long、char、signed char、unsigned char、bool、非限定枚举、typedef 和 using 别名、指针、一维定长数组、命名结构体、sizeof、alignof、多函数、递归、函数声明、逗号分隔的全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、逗号表达式、复合移位、块内函数原型、函数内 goto、分支、32/64 位整数 switch、while、do…while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。int 为 32 位，long 为 64 位，支持十进制、十六进制、八进制和二进制整数字面量、数字分隔符、U/L/LL 后缀，以及最多 64 位的整数常量计算。内置 Linux x86-64 静态链接器，可直接输出可执行文件。已通过独立自举，语言范围仍是受限 C++ 子集。
+
+[C++17 语法示例](tests/cxx17/deduction.cpp) 演示整数 const 与 constexpr、局部 auto、左值引用、标量 static_cast、if constexpr 和带初始化语句的 if/switch。当前仅支持整数常量求值，不能在常量表达式中调用用户函数。预处理支持反斜线续行。
 
 示例见 [控制流](tests/abi/flow.cpp) 和 [多文件调用](tests/abi/caller.cpp)。[结构体与指针](tests/abi/record-main.cpp) 展示自引用类型、数组参数和字段访问。支持仅含整数和指针的平凡结构体按值传参，暂不支持聚合返回。可以传入多个源文件或先用 `-c` 分别生成目标文件。
 

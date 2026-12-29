@@ -509,8 +509,16 @@ void Generator::statement(Node *n) {
             if (entry->kind == DEFAULT_LABEL) {
                 fallback = &entry->target;
             } else {
-                emit(0x3d); // cmp eax, imm32
-                word(entry->value);
+                if (n->left->type->size == 8) {
+                    pair(0x48, 0xb9); // movabs rcx, imm64
+                    word((uint32_t)entry->value);
+                    word((uint32_t)((uint64_t)entry->value >> 32));
+                    pair(0x48, 0x39);
+                    emit(0xc8); // cmp rax, rcx
+                } else {
+                    emit(0x3d); // cmp eax, imm32
+                    word(entry->value);
+                }
                 jump(&entry->target, 0x84);
             }
         }

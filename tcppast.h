@@ -23,6 +23,7 @@ struct Node {
     unsigned height;
     int abi_slot;
     Label target;
+    int64_t *constant_value;
 };
 
 struct Function {

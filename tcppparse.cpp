@@ -16,6 +16,7 @@ struct Local {
     Local *next;
     bool reference, barrier;
     Symbol *prototype;
+    int64_t *constant_value;
 };
 
 // Keep immutable scope snapshots until all forward branches are resolved.
@@ -38,6 +39,7 @@ struct Enumerator {
     Enumerator *next;
 };
 
+static int64_t narrowed(Type *type, int64_t value);
 static bool evaluate(Node *n, int64_t *result);
 static bool constant(Node *n, int32_t *result);
 static bool decode(Token token, ObjectImage *bytes);
@@ -68,7 +70,7 @@ static const Keyword reserved[] = {
     {"int"}, {"return"}, {"if"}, {"else"}, {"while"}, {"for"}, {"break"}, {"continue"},
     {"extern"}, {"void"}, {"true"}, {"false"}, {"class"}, {"struct"}, {"switch"}, {"do"},
     {"goto"}, {"case"}, {"default"}, {"char"}, {"long"}, {"short"}, {"signed"}, {"unsigned"}, {"const"},
-    {"bool"}, {"static_assert"}, {"static"}, {"double"}, {"float"}, {"enum"}, {"sizeof"}, {"nullptr"}
+    {"auto"}, {"constexpr"}, {"static_cast"}, {"bool"}, {"static_assert"}, {"static"}, {"double"}, {"float"}, {"enum"}, {"sizeof"}, {"nullptr"}
 };
 
 struct PendingBody {
@@ -226,7 +228,7 @@ struct Parser {
         Local *l = (Local *)temporary.alloc(sizeof(Local));
         if (!l)
             return fail("out of memory");
-        *l = {name, type, fn.frame, scope, locals, false, false, nullptr};
+        *l = {name, type, fn.frame, scope, locals, false, false, nullptr, nullptr};
         locals = l;
         return true;
     }
@@ -244,6 +246,7 @@ struct Parser {
     bool assertion();
 
     Type *base_type();
+    Type *qualified_type(Type *type, bool read_only);
     Type *callback(Type *result, Token *name);
     Type *record(Token name);
     Type *pointer(Type *base);
@@ -269,7 +272,11 @@ struct Parser {
     Node *prototype(Type *type, Token name);
     Node *block();
     Node *scoped_statement(bool for_body = false);
-    Node *declaration(Type *base);
+    bool placeholder(bool *read_only);
+    Type *deduce(Node *value, bool read_only, bool reference, bool star);
+    Node *binding(Type *type, Token name, Node *value, bool reference);
+    Node *declaration();
+    Node *selection_head(Node **init);
     Node *quoted();
     bool strings(ObjectImage *out);
     Node *temporary_record(Type *type);
@@ -555,7 +562,7 @@ Type *Parser::record(Token name) {
 }
 
 bool Parser::starts_type() {
-    return is("long") || is("short") || is("signed") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("struct") || is("class") || record(tok) || alias(tok) || generic(tok);
+    return is("auto") || is("constexpr") || is("long") || is("short") || is("signed") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("struct") || is("class") || record(tok) || alias(tok) || generic(tok);
 }
 
 Type *Parser::pointer(Type *base) {
@@ -691,6 +698,29 @@ Type *Parser::callback(Type *result, Token *name) {
     return type;
 }
 
+Type *Parser::qualified_type(Type *type, bool read_only) {
+    if (!type || type->read_only == read_only) return type;
+    if (type->kind == INT_TYPE) return read_only ? &const_int_type : &int_type;
+    if (type->kind == CHAR_TYPE) return read_only ? &const_char_type : &char_type;
+    Type *qualified = (Type *)unit->persistent.alloc(sizeof(Type));
+    if (!qualified) {
+        fail("out of memory");
+        return nullptr;
+    }
+    *qualified = *type;
+    qualified->read_only = read_only;
+    if (type->kind == RECORD && !type->size) {
+        QualifiedRecord *entry = (QualifiedRecord *)unit->persistent.alloc(sizeof(QualifiedRecord));
+        if (!entry) {
+            fail("out of memory");
+            return nullptr;
+        }
+        *entry = {qualified, incomplete};
+        incomplete = entry;
+    }
+    return qualified;
+}
+
 Type *Parser::base_type() {
     if (take("const")) {
         if (is("const")) {
@@ -698,29 +728,7 @@ Type *Parser::base_type() {
             return nullptr;
         }
         Type *type = base_type();
-        if (!type)
-            return nullptr;
-        if (type == &int_type)
-            return &const_int_type;
-        if (type == &char_type)
-            return &const_char_type;
-        Type *qualified = (Type *)unit->persistent.alloc(sizeof(Type));
-        if (!qualified) {
-            fail("out of memory");
-            return nullptr;
-        }
-        *qualified = *type;
-        qualified->read_only = true;
-        if (type->kind == RECORD && !type->size) {
-            QualifiedRecord *entry = (QualifiedRecord *)unit->persistent.alloc(sizeof(QualifiedRecord));
-            if (!entry) {
-                fail("out of memory");
-                return nullptr;
-            }
-            *entry = {qualified, incomplete};
-            incomplete = entry;
-        }
-        return qualified;
+        return qualified_type(type, true);
     }
     if (take("void"))
         return &void_type;
@@ -958,7 +966,7 @@ static Type *wide_common(Type *a, Type *b) {
 
 Node *Parser::convert(Type *to, Node *value) {
     if (!value || value->type == to || (!wide_integer(to) &&
-        to->kind != UINT_TYPE && to->kind != UCHAR_TYPE && to->kind != USHORT_TYPE &&
+        to->kind != INT_TYPE && to->kind != BOOL_TYPE && to->kind != UINT_TYPE && to->kind != UCHAR_TYPE && to->kind != USHORT_TYPE &&
         to->kind != SCHAR_TYPE && to->kind != SHORT_TYPE && to->kind != CHAR_TYPE))
         return value;
     Node *c = node(CONVERT, value);
@@ -978,6 +986,7 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
     Node *n = node(kind, a, b);
     if (!n)
         return nullptr;
+    if ((kind >= LT && kind <= NE) || kind == LAND || kind == LOR) n->type = &bool_type;
     if (kind == ASSIGN) {
         if (a->type->kind == RECORD && nontrivial(a->type, 0))
             return bad("nontrivial assignment requires explicit copy or move");
@@ -997,7 +1006,8 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
             n->type = &int_type;
         } else if (kind != LAND && kind != LOR &&
                    !(kind >= LT && kind <= NE &&
-                     ((p && q && same_type(a->type->base, b->type->base)) ||
+                     ((p && q && (same_type(a->type->base, b->type->base) ||
+                                   compatible(a->type, b->type) || compatible(b->type, a->type))) ||
                       (p && b->kind == NUM && !b->value) ||
                       (q && a->kind == NUM && !a->value)))) {
             return bad("invalid pointer operation");
@@ -1062,7 +1072,8 @@ Node *Parser::member(Node *object, Token name) {
     Node *n = node(MEMBER, object);
     if (!n)
         return nullptr;
-    n->type = f->type;
+    n->type = owner->read_only ? qualified_type(f->type, true) : f->type;
+    if (!n->type) return nullptr;
     n->value = f->offset;
     if (n->type->signature && is("(")) {
         Node *indirect = call(n->type->signature, nullptr);
@@ -1260,6 +1271,24 @@ Node *Parser::storage(bool create) {
 }
 
 Node *Parser::unary() {
+    if (take("static_cast")) {
+        if (!expect("<", "expected '<' after static_cast")) return nullptr;
+        Type *target = stars(base_type());
+        if (!target || !expect(">", "expected '>'") || !expect("(", "expected '('"))
+            return nullptr;
+        Node *operand = expr(0);
+        if (!operand || !close()) return nullptr;
+        if (target->kind != VOID_TYPE && (target->kind == RECORD ||
+            (!accepts(target, operand) &&
+             !(target->kind == BOOL_TYPE && pointer_like(operand->type)) &&
+             !(target->kind == POINTER && operand->type->kind == POINTER &&
+               operand->type->base->kind == VOID_TYPE &&
+               (!operand->type->base->read_only || target->base->read_only)))))
+            return bad("invalid static_cast");
+        Node *cast = node(CONVERT, operand);
+        if (cast) cast->type = target;
+        return cast;
+    }
     if (take("new")) return storage(true);
     if (take("delete")) return storage(false);
     if (take("__tcpp_va_start")) {
@@ -1291,8 +1320,10 @@ Node *Parser::unary() {
         if (!type || !type->size || (paren && !close()))
             return bad("invalid size query");
         Node *size = node(NUM);
-        if (size)
+        if (size) {
+            size->type = &ulong_type;
             size->value = align ? type->align : type->size;
+        }
         return size;
     }
     if (is("&") || is("*")) {
@@ -1327,6 +1358,7 @@ Node *Parser::unary() {
         Node *n = node(kind, operand);
         if (n && (kind == PREINC || (kind != NOT && (wide_integer(operand->type) || operand->type->kind == UINT_TYPE))))
             n->type = operand->type;
+        if (n && kind == NOT) n->type = &bool_type;
         if (n)
             n->value = delta;
         return n;
@@ -1417,7 +1449,9 @@ Node *Parser::unary() {
             if (!n)
                 return nullptr;
             n->symbol = sym;
+            if (local && !local->type) return bad("variable used before deduction");
             n->type = local ? local->type : sym->type;
+            n->constant_value = local ? local->constant_value : sym->constant_value;
             if (local)
                 n->value = local->slot;
             if (local && local->reference) {
@@ -1691,22 +1725,122 @@ Node *Parser::prototype(Type *type, Token name) {
         return nullptr;
     Local *entry = (Local *)temporary.alloc(sizeof(Local));
     if (!entry) return bad("out of memory");
-    *entry = {name, type, 0, scope, locals, false, false, lookup(name)};
+    *entry = {name, type, 0, scope, locals, false, false, lookup(name), nullptr};
     locals = entry;
     return node(BLOCK);
 }
 
-Node *Parser::declaration(Type *base) {
+bool Parser::placeholder(bool *read_only) {
+    Lexer save = lexer;
+    Token first = tok;
+    bool prefix = take("const");
+    if (!take("auto")) {
+        lexer = save;
+        tok = first;
+        return false;
+    }
+    *read_only = prefix || take("const");
+    return true;
+}
+
+Type *Parser::deduce(Node *value, bool read_only, bool reference, bool star) {
+    if (!value) return nullptr;
+    Type *type = value->type;
+    if (!reference && type->kind == ARRAY) type = pointer(type->base);
+    if (!type || type->kind == VOID_TYPE || (star && type->kind != POINTER)) {
+        fail("cannot deduce auto type");
+        return nullptr;
+    }
+    if (star && read_only) {
+        Type *base = qualified_type(type->base, true);
+        return base ? pointer(base) : nullptr;
+    }
+    return qualified_type(type, read_only || (reference && type->read_only));
+}
+
+Node *Parser::binding(Type *type, Token name, Node *value, bool reference) {
+    if (!type || !value) return nullptr;
+    if (reference) {
+        Type *target = pointer(type);
+        if (!target) return nullptr;
+        Type *source = pointer(value->type);
+        if (!source) return nullptr;
+        Node *address = nullptr;
+        if (lvalue(value) && compatible(target, source)) {
+            address = node(ADDR, value);
+        } else if (type->read_only && type->kind < VOID_TYPE && value->type->kind < VOID_TYPE) {
+            if (fn.frame > 16777216 - type->size) return bad("excessive stack frame");
+            fn.frame = align_to(fn.frame + type->size, type->align);
+            Node *init = init_value(type, fn.frame, nullptr, 0, value);
+            if (!init) return nullptr;
+            address = node(TEMPORARY, init);
+            if (address) address->value = fn.frame;
+        } else {
+            return bad("reference requires a compatible lvalue");
+        }
+        if (!address) return nullptr;
+        address->type = target;
+        type = target;
+        value = address;
+    }
+    if (!add_local(name, type)) return nullptr;
+    locals->reference = reference;
+    locals->barrier = true;
+    return init_value(type, locals->slot, nullptr, 0, value);
+}
+
+Node *Parser::declaration() {
+    bool required = take("constexpr"), read_only = false;
+    bool inferred = placeholder(&read_only);
+    Type *base = inferred ? nullptr : base_type();
+    Type *deduced = nullptr;
+    if (!inferred && !base) return nullptr;
+    if (base && take("const")) base = qualified_type(base, true);
     Node *group = node(BLOCK);
     if (!group)
         return nullptr;
     Node **tail = &group->left;
     do {
-        Type *type = stars(base);
-        if (!type || !identifier())
+        bool star = inferred && take("*");
+        Type *type = inferred ? nullptr : stars(base);
+        bool reference = take("&");
+        if ((!inferred && !type) || !identifier())
             return bad("expected local variable name");
         Token name = tok;
         next();
+        if (inferred || reference) {
+            bool equal = take("=");
+            bool braces = !equal && take("{");
+            bool parens = !equal && !braces && take("(");
+            if (!equal && !braces && !parens) return bad("expected initializer");
+            Local pending_name = {name, nullptr, 0, scope, locals, false, false, nullptr, nullptr};
+            locals = &pending_name;
+            Node *value = expr();
+            locals = pending_name.next;
+            if (!value || (braces && !expect("}", "expected '}'")) || (parens && !close()))
+                return nullptr;
+            if (inferred) {
+                type = deduce(value, read_only, reference, star);
+                if (!type) return nullptr;
+                Type *part = star ? type->base : type;
+                if (deduced && !same_type(deduced, part)) return bad("inconsistent auto deduction");
+                deduced = part;
+            }
+            if (required) {
+                if (reference || type->kind >= VOID_TYPE) return bad("expected constexpr integer");
+                type = qualified_type(type, true);
+            }
+            *tail = binding(type, name, value, reference);
+            if (!*tail) return nullptr;
+            if (required && !locals->constant_value) return bad("expected constant initializer");
+            tail = &(*tail)->next;
+            continue;
+        }
+        if (required) {
+            if (type->kind >= VOID_TYPE) return bad("expected constexpr integer");
+            type = qualified_type(type, true);
+            if (!type) return nullptr;
+        }
         if (is("(") && !group->left && !special(type, true)) {
             Lexer look = lexer;
             Token first;
@@ -1743,6 +1877,7 @@ Node *Parser::declaration(Type *base) {
         } else if (type->read_only) {
             return bad("const variable requires an initializer");
         }
+        if (required && !locals->constant_value) return bad("expected constant initializer");
         if (!schedule(object, 0))
             return nullptr;
     } while (take(","));
@@ -1845,8 +1980,18 @@ Node *Parser::case_label() {
     next();
     Node *label = node(fallback ? DEFAULT_LABEL : CASE_LABEL);
     if (!label) return nullptr;
-    if (!fallback && !evaluate(expr(), &label->value))
-        return bad("expected constant case value");
+    if (!fallback) {
+        Node *value = expr();
+        if (!evaluate(value, &label->value))
+            return bad("expected constant case value");
+        Type *target = current_switch->left->type;
+        int64_t v = label->value;
+        bool large = wide_integer(value->type) && unsigned_integer(value->type) && v < 0;
+        if ((target->kind == UINT_TYPE && (v < 0 || v > UINT32_MAX)) ||
+            (!wide_integer(target) && target->kind != UINT_TYPE && (large || v < INT32_MIN || v > INT32_MAX)) ||
+            (wide_integer(target) && (unsigned_integer(target) ? v < 0 && !large : large)))
+            return bad("narrowing conversion in case label");
+    }
     if (!expect(":", "expected ':' after case")) return nullptr;
     // The dispatch list is independent of the statement tree. A label may
     // appear in a nested loop, including a Duff's device fallthrough.
@@ -1859,13 +2004,29 @@ Node *Parser::case_label() {
     return label->left ? label : nullptr;
 }
 
+Node *Parser::selection_head(Node **init) {
+    if (!expect("(", "expected '('")) return nullptr;
+    if (starts_type()) {
+        *init = declaration();
+        if (!*init) return nullptr;
+    } else if (!take(";")) {
+        Node *first = expr(0);
+        if (!first) return nullptr;
+        if (!take(";")) return first;
+        *init = node(EXPR, first);
+        if (!*init) return nullptr;
+    }
+    return expr(0);
+}
+
 Node *Parser::selection() {
-    if (!expect("(", "expected '(' after switch"))
-        return nullptr;
-    Node *value = expr(0);
-    if (!value || value->type->size > 4 || value->type->kind == VOID_TYPE ||
+    Local *before = locals;
+    Node *stop = cleanups, *init = nullptr;
+    ++scope;
+    Node *value = selection_head(&init);
+    if (!value || value->type->kind == VOID_TYPE ||
         value->type->kind == RECORD || pointer_like(value->type))
-        return bad("expected switch value of at most 32 bits");
+        return bad("expected integer switch value");
     if (!close()) return nullptr;
     Node *n = node(SWITCH, value);
     if (!n) return nullptr;
@@ -1874,11 +2035,18 @@ Node *Parser::selection() {
     break_base = cleanups;
     current_switch = n;
     switch_locals = locals;
-    n->third = scoped_statement();
+    n->third = scoped_statement(true);
     current_switch = saved;
     switch_locals = saved_locals;
     break_base = outer;
-    return n->third ? n : nullptr;
+    --scope;
+    locals = before;
+    if (!n->third) return nullptr;
+    if (init) {
+        init->next = n;
+        n = node(BLOCK, init);
+    }
+    return leave_scope(n, stop);
 }
 
 Node *Parser::statement() {
@@ -1907,7 +2075,7 @@ Node *Parser::statement() {
         --scope;
         locals = saved;
     } else if (starts_type()) {
-        n = declaration(base_type());
+        n = declaration();
     } else if (take("return")) {
         if (fn.symbol->type == &void_type) {
             --depth;
@@ -1930,17 +2098,35 @@ Node *Parser::statement() {
         if (value && semi())
             n = node(RETURN, convert(fn.symbol->type, value), cleanup(nullptr));
     } else if (take("if")) {
-        if (!expect("(", "expected '('"))
-            return nullptr;
-        Node *cond = expr(0);
-        if (!cond || !close())
-            return nullptr;
-        Node *yes = scoped_statement();
-        if (!yes)
-            return nullptr;
-        n = node(IF, cond, yes);
-        if (n && take("else"))
-            n->third = scoped_statement();
+        bool fixed = take("constexpr");
+        Local *saved = locals;
+        Node *stop = cleanups, *init = nullptr;
+        ++scope;
+        Node *cond = selection_head(&init);
+        if (!cond || !close()) return nullptr;
+        int64_t choice = 0;
+        if (fixed && !evaluate(cond, &choice))
+            return bad("if constexpr requires a constant expression");
+        Node *yes = scoped_statement(true);
+        if (!yes) return nullptr;
+        Node *no = nullptr;
+        if (take("else")) {
+            no = scoped_statement(true);
+            if (!no) return nullptr;
+        }
+        if (fixed) {
+            n = choice ? yes : no ? no : node(BLOCK);
+        } else {
+            n = node(IF, cond, yes);
+            if (n) n->third = no;
+        }
+        if (init) {
+            init->next = n;
+            n = node(BLOCK, init);
+        }
+        n = leave_scope(n, stop);
+        --scope;
+        locals = saved;
     } else if (take("do")) {
         n = node(LOOP);
         if (!n)
@@ -1975,7 +2161,7 @@ Node *Parser::statement() {
             return nullptr;
         if (is_for) {
             if (starts_type())
-                n->left = declaration(base_type());
+                n->left = declaration();
             else if (!take(";")) {
                 n->left = node(EXPR, expr(0));
                 if (!semi())
@@ -2113,11 +2299,30 @@ bool Parser::top_level() {
         return type_alias(name, stars(base_type())) && semi();
     }
     bool internal = take("static");
+    bool required = take("constexpr");
     bool external = take("extern");
     bool c_linkage = external && take("\"C\"");
+    bool read_only = false;
+    if (placeholder(&read_only)) {
+        if (!identifier()) return fail("expected variable name");
+        Token var = tok;
+        next();
+        if (!is("=")) return fail("expected auto initializer");
+        Lexer saved = lexer;
+        Token mark = tok;
+        next();
+        Type *type = deduce(expr(), read_only || required, false, false);
+        if (!type || type->kind >= VOID_TYPE) return fail("expected global integer initializer");
+        lexer = saved;
+        tok = mark;
+        return declarator(type, var, nullptr, false, false, internal || type->read_only,
+                          external, c_linkage) && semi();
+    }
     Type *base = base_type();
     if (!base)
         return false;
+    if (take("const")) base = qualified_type(base, true);
+    if (!base) return false;
     if (base->kind == RECORD && take(";"))
         return true;
     Type *type = stars(base);
@@ -2150,10 +2355,17 @@ bool Parser::top_level() {
     }
     type = array(type);
     if (!type) return false;
+    if (required && (owner || is("("))) return fail("constexpr functions are unsupported");
     if (owner || is("("))
         return declarator(type, name, owner, false, false, internal, external, c_linkage);
     for (;;) {
-        if (!declarator(type, name, nullptr, false, false, internal, external, c_linkage))
+        if (required) {
+            if (type->kind >= VOID_TYPE) return fail("expected constexpr integer");
+            type = qualified_type(type, true);
+            if (!type) return false;
+        }
+        bool local_linkage = internal || (type->read_only && !external && !lookup(name));
+        if (!declarator(type, name, nullptr, false, false, local_linkage, external, c_linkage))
             return false;
         if (!take(",")) return semi();
         type = stars(base);
@@ -2541,6 +2753,10 @@ static int64_t narrowed(Type *type, int64_t value) {
 
 static bool evaluate(Node *n, int64_t *result) {
     if (!n) return false;
+    if (n->kind == VAR && n->constant_value) {
+        *result = *n->constant_value;
+        return true;
+    }
     if (n->kind == NUM) {
         *result = narrowed(n->type, n->value);
         return true;
@@ -2747,6 +2963,18 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
         return bad("invalid initializer type");
     if (type->kind == RECORD && nontrivial(type, 0))
         return bad("nontrivial copy initialization is unsupported");
+    if (type->read_only && type->kind < VOID_TYPE &&
+        (global ? global->type == type : locals && locals->slot == slot && locals->type == type)) {
+        int64_t value;
+        if (evaluate(n, &value)) {
+            Arena *arena = global ? &unit->persistent : &temporary;
+            int64_t *saved = (int64_t *)arena->alloc(sizeof(int64_t));
+            if (!saved) return bad("out of memory");
+            *saved = narrowed(type, value);
+            if (global) global->constant_value = saved;
+            else locals->constant_value = saved;
+        }
+    }
     if (global) {
         int64_t value;
         if (!evaluate(n, &value) || (type->kind == POINTER && value))

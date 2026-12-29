@@ -44,7 +44,29 @@ if "$tcpp" -fsyntax-only main.cpp -o demo 2>log; then exit 1; fi
 cmp actual reference
 unset MAKEFLAGS MAKEOVERRIDES MFLAGS CXXFLAGS LDFLAGS
 cmake -G Ninja -S . -B ninja -DCMAKE_CXX_COMPILER="$tcpp"
+if ! grep -q "set(CMAKE_CXX_SIZEOF_DATA_PTR \"8\")" ninja/CMakeFiles/*/CMakeCXXCompiler.cmake; then grep -C 8 -E "\[ERROR\]|CMakeCXXCompilerABI.cpp" ninja/CMakeFiles/CMakeConfigureLog.yaml | tail -80 || true; fi
 cmake --build ninja --verbose
 ctest --test-dir ninja --output-on-failure
 ./ninja/demo >reference
 cmp actual reference
+cp "$root/tests/cxx17/deduction.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 deduction.cpp -o deduction
+    ./deduction
+done
+for code in 'auto x;' 'auto x = x;' 'auto x = 1, y = 2LL;' \
+    'int &x = 2;' 'int x=0; long &a=x;' 'const int a=1; auto &b=a; b++;' \
+    'int x=2; constexpr int k=x;' 'constexpr auto a=1; a=2;' \
+    'int n=1; if constexpr(n) return 2;' 'if(auto i=1;i){} return i;' \
+    'if(auto i=1;i){int i=2;}' 'int x=1; static_cast<int *>(x);' \
+    'switch(1U){case -1: break;}' 'switch(1){case 4294967296LL: break;}' \
+    'switch(1LL){case 0xffffffffffffffffULL: break;}'; do
+    echo "int main(){ $code }" >bad.cpp
+    for compiler in "$tcpp" g++ clang++; do
+        if "$compiler" -std=c++17 -fsyntax-only bad.cpp >out 2>log; then
+            echo "unexpected acceptance by $compiler of $code" >&2
+            exit 1
+        fi
+    done
+done
+echo 'C++17 deduction, references, constants, selection and wide dispatch OK'

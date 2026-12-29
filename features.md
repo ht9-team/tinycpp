@@ -96,7 +96,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 ### F13 自研 C++17 语法与构建 · in progress
 
 - **目标**　共享内核完成 C++17 标准语法、语义和可运行的代码生成，持续验证自举与常见构建系统。宿主 GCC 和 Clang 仅作开发和对照工具。
-- **进展**　扩展 LP64 整数、常量求值、static_assert、-std=c++17、-fsyntax-only 与[多文件 Make 构建](https://github.com/ht9-team/tinycpp/actions/runs/52492512503)。增加普通 ar 归档按需链接、-L/-l、CMake/Ninja 静态库示例和 CTest。用 tests/cxx17、已有自举和外部用例验收。
+- **进展**　扩展 LP64 整数、常量求值、static_assert、-std=c++17、-fsyntax-only 与[多文件 Make 构建](https://github.com/ht9-team/tinycpp/actions/runs/52492512503)。增加普通 ar 归档按需链接、-L/-l、CMake/Ninja 静态库示例和 CTest。增加初步 auto 推导、局部引用、constexpr 整数、static_cast、选择语句初始化、if constexpr、64 位 switch 与预处理续行。用 tests/cxx17、已有自举和外部用例验收。
 - **待办**　持续补齐类型推导、引用、表达式、重载、模板、常量表达式、浮点、类与继承、异常和 RTTI、预处理、标准库及链接能力。分别检查语法、诊断、ABI、运行行为和项目构建。
 
 ## 技术原则

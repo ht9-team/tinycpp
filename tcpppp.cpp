@@ -332,7 +332,29 @@ bool Preprocessor::file(IncludeFile input, ObjectImage *out, int depth, bool com
     Guard guards[64] = {};
     int level = 0;
     bool active = true;
-    Lexer lexer = {input.contents, 0, {1, 1}};
+    // Translation phase 2 precedes comments, identifiers and quoted tokens.
+    // Macro bodies may outlive this file, so the joined bytes live in the arena.
+    Source source = input.contents;
+    char *joined = nullptr;
+    size_t length = 0;
+    for (size_t i = 0; i < source.size; ++i) {
+        if (source.data[i] == 92 && i + 1 < source.size &&
+            (source.data[i + 1] == '\n' || source.data[i + 1] == '\r')) {
+            if (!joined) {
+                joined = (char *)arena.alloc(source.size);
+                if (!joined) return error("out of memory");
+                memcpy(joined, source.data, i);
+                length = i;
+            }
+            ++i;
+            if (source.data[i] == '\r' && i + 1 < source.size && source.data[i + 1] == '\n')
+                ++i;
+        } else if (joined) {
+            joined[length++] = source.data[i];
+        }
+    }
+    if (joined) source = {joined, length};
+    Lexer lexer = {source, 0, {1, 1}};
     Token tok = {};
     Diagnostic diag = {};
     if (!next_token(&lexer, &tok, &diag)) {

@@ -36,6 +36,7 @@ struct Symbol {
     bool restricted, is_const, constructor, destructor, returns_reference;
     size_t offset, size, index;
     Symbol *next;
+    int64_t *constant_value;
 };
 
 struct Relocation {

@@ -57,3 +57,21 @@ EOF_STACK
 echo '#pragma push_macro("not a name")' > fail.cpp
 if "$tcpp" -E fail.cpp 2>err; then exit 1; fi
 grep -qF 'invalid macro name' err
+cat > joined.cpp <<'EOF_JOIN'
+#define NUMBER(x) \
+    ((x) + 2)
+#if defined(NUMBER) && \
+    NUMBER(40) == 42
+int ma\
+in() {
+    // another comment \
+    return 1;
+    return NUMBER(40) != 42;
+}
+#else
+#error Bad continuation
+#endif
+EOF_JOIN
+"$tcpp" -run joined.cpp
+printf 'int ma\\\r\nin() {return 0;}\r\n' >crlf.cpp
+"$tcpp" -run crlf.cpp
