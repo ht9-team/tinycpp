@@ -19,7 +19,7 @@ struct Dependency {
 
 struct Options {
     Arena *paths;
-    Dependency *headers, *last_header;
+    Dependency *headers, *last_header, *responses;
     bool dependencies, phony;
     const char *depfile, *target;
     const char *inputs[64];
@@ -37,6 +37,7 @@ struct Options {
     const char *directories[64];
     size_t directory_count;
     const char *defines[64];
+    bool undefines[64];
     size_t define_count;
 };
 
@@ -44,6 +45,7 @@ static void help() {
     puts("TinyCPP " TCPP_VERSION "  (Linux x86-64 ELF)\n"
          "Usage: tcpp [options] FILE... [-o OUTPUT]\n"
          "  FILE...              link sources, ELF64 objects and archives (default: a.out, max 64)\n"
+         "  @FILE                expand quoted arguments (off, max depth 16, 4096 arguments)\n"
          "  -std=c++17           select C++17 mode (default, partial language support)\n"
          "  -fsyntax-only        check sources without writing or linking (default: off)\n"
          "  -static              link a static executable (default)\n"
@@ -59,6 +61,7 @@ static void help() {
          "  -E FILE              preprocess only (default: stdout)\n"
          "  -I DIR               header search path (default: no added directories)\n"
          "  -D NAME[=VALUE]      define a macro (default value: 1)\n"
+         "  -U NAME              undefine a macro in argument order (default: none)\n"
          "  -o OUTPUT            output path (default for -c: a.o)\n"
          "  -h, --help           show this help\n"
          "  --version, --verison show build version\n"
@@ -71,6 +74,7 @@ static void help() {
          "Examples:\n"
          "  tcpp main.cpp -o hello\n"
          "  tcpp -std=c++17 -fsyntax-only main.cpp library.cpp\n"
+         "  tcpp @compile.rsp -UDEBUG -c main.cpp -o main.o\n"
          "  tcpp -run main.cpp first second\n"
          "  tcpp -c main.cpp\n"
          "  tcpp -c main.cpp -MMD -MP -MF main.d -MT main.o -o main.o\n"
@@ -95,12 +99,12 @@ static void log_line(const Options *opt, const char *level, const char *fmt, ...
     fputc('\n', stderr);
 }
 
-static bool read_source(const char *path, Source *source) {
+static bool read_source(const char *path, Source *source, size_t limit = SIZE_MAX) {
     FILE *f = fopen(path, "rb");
     if (!f)
         return false;
     long size = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
-    if (size < 0 || fseek(f, 0, SEEK_SET) != 0) {
+    if (size < 0 || (size_t)size > limit || fseek(f, 0, SEEK_SET) != 0) {
         fclose(f);
         return false;
     }
@@ -115,6 +119,72 @@ static bool read_source(const char *path, Source *source) {
     *source = {data, (size_t)size};
     return true;
 }
+
+// Response files are transient build inputs. Protect them from output
+// replacement without adding them to Make dependency lists.
+struct Arguments {
+    char *items[4097];
+    int count, files;
+    size_t bytes;
+    bool run, option_value;
+
+    bool add(Options *opt, char *arg, int depth) {
+        if (run || arg[0] != '@' || !arg[1]) {
+            if (count == 4096) return false;
+            items[count++] = arg;
+            if (option_value) option_value = false;
+            else if (!strcmp(arg, "-run")) run = true;
+            else option_value = !strcmp(arg, "-o") || !strcmp(arg, "--config") ||
+                                !strcmp(arg, "-D") || !strcmp(arg, "-U") || !strcmp(arg, "-I") ||
+                                !strcmp(arg, "-L") || !strcmp(arg, "-l") ||
+                                !strcmp(arg, "-MF") || !strcmp(arg, "-MT");
+            return true;
+        }
+        if (depth >= 16 || ++files > 256) return false;
+        Source file;
+        if (!read_source(arg + 1, &file, 4194304 - bytes)) return false;
+        bytes += file.size;
+        Dependency *input = (Dependency *)opt->paths->alloc(sizeof(Dependency));
+        char *text = (char *)opt->paths->alloc(file.size + 1);
+        if (text) memcpy(text, file.data, file.size);
+        free((void *)file.data);
+        if (!text || !input || memchr(text, 0, file.size)) return false;
+        input->path = arg + 1;
+        input->next = opt->responses;
+        opt->responses = input;
+        // Unquote in place. Quotes can start midway through an option.
+        size_t i = 0;
+        while (i < file.size) {
+            char ch = text[i];
+            if (ch == ' ' || (ch >= '\t' && ch <= '\r')) {
+                ++i;
+                continue;
+            }
+            char *start = text + i;
+            size_t end = i;
+            char quote = 0;
+            while (i < file.size) {
+                ch = text[i++];
+                if (!quote && (ch == ' ' || (ch >= '\t' && ch <= '\r'))) break;
+                if (ch == 92) {
+                    if (i == file.size) return false;
+                    ch = text[i++];
+                } else if (quote && ch == quote) {
+                    quote = 0;
+                    continue;
+                } else if (!quote && (ch == 39 || ch == '"')) {
+                    quote = ch;
+                    continue;
+                }
+                text[end++] = ch;
+            }
+            if (quote) return false;
+            text[end] = 0;
+            if (!add(opt, start, depth + 1)) return false;
+        }
+        return true;
+    }
+};
 
 static const char *find_library(Options *opt, Arena *arena, const char *name) {
     if (memchr(name, '/', strlen(name)))
@@ -196,6 +266,14 @@ static bool valid_destination(const Options *opt, const char *path) {
             struct stat src;
             if (stat(opt->inputs[i], &src) != 0)
                 return false;
+            if (src.st_dev == dest.st_dev && src.st_ino == dest.st_ino) {
+                errno = EINVAL;
+                return false;
+            }
+        }
+        for (Dependency *d = opt->responses; d; d = d->next) {
+            struct stat src;
+            if (stat(d->path, &src) != 0) return false;
             if (src.st_dev == dest.st_dev && src.st_ino == dest.st_ino) {
                 errno = EINVAL;
                 return false;
@@ -366,11 +444,22 @@ int main(int argc, char **argv) {
     tcpp_runtime_init(argv + argc + 1);
 #endif
     Options opt = {};
+    Arena paths = {};
+    opt.paths = &paths;
+    Arguments expanded = {};
+    for (int i = 1; i < argc; ++i) {
+        if (!expanded.add(&opt, argv[i], 0)) {
+            log_line(&opt, "ERROR", "invalid, unreadable or excessive response arguments at %s", argv[i]);
+            return 2;
+        }
+    }
+    argc = expanded.count;
+    argv = expanded.items;
     char **run_args = nullptr;
     bool compile = false, pp_only = false, explicit_link = false, syntax_only = false;
     Settings settings = {};
     bool configured = false;
-    for (int i = 1; i < argc; ++i) {
+    for (int i = 0; i < argc; ++i) {
         const char *arg = argv[i];
         if (!strcmp(arg, "-h") || !strcmp(arg, "--help")) {
             help();
@@ -427,7 +516,7 @@ int main(int argc, char **argv) {
                 opt.library[opt.count] = true;
                 opt.inputs[opt.count++] = value;
             }
-        } else if (!strncmp(arg, "-I", 2) || !strncmp(arg, "-D", 2)) {
+        } else if (!strncmp(arg, "-I", 2) || !strncmp(arg, "-D", 2) || !strncmp(arg, "-U", 2)) {
             const char *value = arg[2] ? arg + 2 : i + 1 < argc ? argv[++i] : nullptr;
             if (!value || !*value || (arg[1] == 'I' ? opt.directory_count : opt.define_count) == 64) {
                 log_line(&opt, "ERROR", "expected a value for -%c (limit 64)", arg[1]);
@@ -435,8 +524,10 @@ int main(int argc, char **argv) {
             }
             if (arg[1] == 'I')
                 opt.directories[opt.directory_count++] = value;
-            else
+            else {
+                opt.undefines[opt.define_count] = arg[1] == 'U';
                 opt.defines[opt.define_count++] = value;
+            }
         } else if (!strcmp(arg, "-MD") || !strcmp(arg, "-MMD")) {
             opt.dependencies = true;
         } else if (!strcmp(arg, "-MP")) {
@@ -497,7 +588,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     TCPPState state = {};
-    state.pp = {nullptr, opt.defines, opt.define_count, &opt, read_header};
+    state.pp = {nullptr, opt.defines, opt.define_count, &opt, read_header, opt.undefines};
     if (opt.stats || opt.layout) {
 #ifdef TCPP_WITH_PASSES
         state.pass = opt.layout ? &layout_pass : &stats_pass;
@@ -507,8 +598,6 @@ int main(int argc, char **argv) {
         return 2;
 #endif
     }
-    Arena paths = {};
-    opt.paths = &paths;
     ObjectImage objects[64] = {};
     ObjectImage executable = {};
     for (size_t i = 0; i < opt.count; ++i) {

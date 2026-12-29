@@ -24,6 +24,7 @@ struct PPOptions {
     size_t define_count;
     void *context;
     bool (*include)(void *, Arena *, const char *, const char *, bool, IncludeFile *);
+    const bool *undefines;
 };
 
 struct TCPPState {

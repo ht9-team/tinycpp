@@ -630,8 +630,15 @@ bool preprocess(TCPPState *state, Source source, ObjectImage *out) {
         return false;
     for (size_t i = 0; i < state->pp.define_count; ++i) {
         const char *d = state->pp.defines[i];
-        if (!pp.file({"<command line>", {d, strlen(d)}}, out, 0, true))
+        if (state->pp.undefines && state->pp.undefines[i]) {
+            Lexer lexer = {{d, strlen(d)}, 0, {1, 1}};
+            Token name;
+            if (!next_token(&lexer, &name, &state->error) || name.kind != TK_WORD ||
+                name.length != lexer.source.size) return pp.error("expected macro name after -U");
+            pp.remove(name);
+        } else if (!pp.file({"<command line>", {d, strlen(d)}}, out, 0, true)) {
             return false;
+        }
     }
     return pp.file({state->pp.input, source}, out, 0);
 }

@@ -81,3 +81,49 @@ grep -qF '[DEBUG]' cfg.log
 cmp configured.o stats.o
 echo '{"schemaVersion":2}' >future.json
 reject "$plain" --config future.json -c main.cpp
+
+"$plain" -h >help
+grep -Fq '@FILE' help
+grep -Fq -- '-U NAME' help
+mkdir 'include dir'
+echo '#define RESULT 42' >'include dir/val.h'
+cat >'response file.cpp' <<'EOF_RESPONSE'
+#include <val.h>
+#if defined(OFF) || VALUE != 42
+#error invalid macro order
+#endif
+int main(int argc, char **argv) {
+    if (argc == 1) return RESULT != VALUE;
+    return argc != 3 || argv[1][0] != '@' || argv[2][0] != 0;
+}
+EOF_RESPONSE
+printf '%s\r\n' '-DOFF -DVALUE=3 -U OFF -UVALUE' '-DVALUE=42 -I"include dir"' >flags.rsp
+printf "%s\n" "@flags.rsp -c 'response file.cpp' -MMD -o response\\ file.o" >compile.rsp
+"$plain" @compile.rsp
+"$plain" -DOFF -D VALUE=3 -UOFF -U VALUE -DVALUE=42 -I'include dir' -c 'response file.cpp' -o direct.o
+cmp direct.o 'response file.o'
+grep -F 'include\ dir/val.h' 'response file.d'
+if grep -Fq '.rsp' 'response file.d'; then exit 1; fi
+echo '"response file.o" -o program' >link.rsp
+"$plain" @link.rsp
+timeout 5 ./program
+echo '@flags.rsp -run "response file.cpp" @missing.rsp ""' >run.rsp
+"$plain" @run.rsp
+"$plain" @flags.rsp -run 'response file.cpp' @missing.rsp ''
+cp flags.rsp original.rsp
+ln flags.rsp alias.rsp
+reject "$plain" @compile.rsp -o alias.rsp
+reject "$plain" @compile.rsp -MF flags.rsp
+cmp flags.rsp original.rsp
+reject "$plain" -U'NAME=1' -E main.cpp
+echo '@loop.rsp' >loop.rsp
+printf 'a\000b' >nul.rsp
+printf '"unclosed' >quote.rsp
+printf 'bad\\' >slash.rsp
+for path in missing loop nul quote slash; do
+    status=0
+    timeout 5 "$plain" "@$path.rsp" >out 2>err || status=$?
+    test "$status" -eq 2
+    grep -Fq '[ERROR]' err
+done
+echo 'Nested response files, macro ordering, protected inputs and run arguments OK'

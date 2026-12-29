@@ -145,6 +145,13 @@ cmp actual reference
 ./ninja/demo >reference
 cmp actual reference
 echo 'Make and Ninja transitive header updates OK'
+CMAKE_NINJA_FORCE_RESPONSE_FILE=1 cmake -G Ninja -S . -B forced -DCMAKE_CXX_COMPILER="$tcpp"
+ninja -C forced -d keeprsp -v >forced-log
+grep -F '@' forced-log | grep -F '.rsp'
+test -n "$(find forced -name '*.rsp' -print -quit)"
+ctest --test-dir forced --output-on-failure
+cmp ninja/demo forced/demo
+echo 'Forced Ninja response files and identical executable OK' 
 
 mkdir 'with space'
 printf '#define N 42\n' >'with space/price$#.h'
