@@ -23,7 +23,7 @@ for target in arm64-v8a:aarch64 x86_64:x86_64; do
     "$ndk/llvm-readelf" -d "$lib/libtinycpp.so" > "$out/$abi.dynamic"
     if grep -Fq 'libc++_shared' "$out/$abi.dynamic"; then exit 1; fi
 done
-javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$platform" -d "$out/classes" apps/android/Main.java
+javac -encoding UTF-8 --release 8 -classpath "$platform" -d "$out/classes" apps/android/Main.java
 "$tool/d8" --lib "$platform" --min-api 24 --output "$out/apk" "$out"/classes/org/ht9/tinycpp/*.class
 "$tool/aapt2" link -I "$platform" --manifest apps/android/AndroidManifest.xml --version-name "$version" \
     --version-code "${GITHUB_RUN_NUMBER:-1}" -o "$out/base.apk"
