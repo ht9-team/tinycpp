@@ -308,3 +308,27 @@ for code in 'enum class Bad : unsigned char { x=256 };' \
     grep -Fq '[ERROR]' log
 done
 echo 'Scoped enums, distinct overloads, integer representation and mixed ABI OK'
+
+cp "$root/tests/cxx17/functions.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 functions.cpp -o functions
+    timeout 5 ./functions
+done
+for code in 'auto f(int n){if(n)return 1;return 1L;}' \
+    'auto f(int n){if(n)return;return 1;}' 'auto f(){return f();}' \
+    'auto f(); int g(){return f();}' \
+    'template<class T> T sum(T a,T b){return a+b;} int g(){return sum(1,2L);}' \
+    'template<class T> T load(T *a){return *a;} int g(){return load(2);}' \
+    'template<class T> int first(){return 1;} int g(){return first();}' \
+    'template<class T> int field(T x){return x.bad;} int g(){return field(0);}'; do
+    echo "$code" >bad.cpp
+    for compiler in "$tcpp" g++ clang++; do
+        status=0
+        timeout 5 "$compiler" -std=c++17 -fsyntax-only bad.cpp >out 2>log || status=$?
+        if test "$status" -ne 1; then
+            echo "unexpected exit $status by $compiler of $code" >&2
+            exit 1
+        fi
+    done
+done
+echo 'Function template deduction, explicit instantiation, recursion and auto return OK'

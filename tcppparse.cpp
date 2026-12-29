@@ -91,9 +91,16 @@ struct QualifiedRecord {
     QualifiedRecord *next;
 };
 
+struct Pattern {
+    bool dependent, reference, pointer, read_only;
+    Pattern *next;
+};
+
 struct Generic {
     Token name, parameter, second, first, area;
-    bool extent;
+    bool extent, function;
+    Pattern *parameters;
+    Alias *captured;
     Lexer cursor;
     Generic *next;
 };
@@ -119,12 +126,17 @@ struct Parser {
     QualifiedRecord *incomplete;
     Generic *generics, *instantiating;
     int template_depth;
+    bool discarded;
 
     bool combine(Token *out, Token prefix, Token suffix);
     bool qualify();
     bool namespace_body();
-    Generic *generic(Token name);
+    Generic *generic(Token name, bool function = false);
     bool generic_definition();
+    bool function_template(Generic *g);
+    Node *template_call(Generic *g);
+    Node *finish_call(Symbol *sym, Node *object, Node *raw);
+    bool type_key(Type *type, Token *key);
     Type *instantiate(Generic *g);
 
     bool fail(const char *msg) {
@@ -164,7 +176,8 @@ struct Parser {
                 break;
             }
         }
-        if (instantiating && same(tok, instantiating->name))
+        if (instantiating && same(tok, instantiating->name) &&
+            (!instantiating->function || tok.text == instantiating->name.text))
             tok = instance_name;
     }
 
@@ -292,7 +305,7 @@ struct Parser {
     bool top_level();
     bool declarator(Type *type, Token name, Type *owner, bool in_class,
                     bool restricted, bool internal, bool external, bool c_linkage, bool local_decl = false,
-                    bool compile_time = false, bool shared = false);
+                    bool compile_time = false, bool shared = false, bool infer = false);
     bool definition(Symbol *sym);
     bool finish_pending();
     bool accessible(Type *owner, bool restricted);
@@ -486,9 +499,9 @@ bool Parser::namespace_body() {
     return true;
 }
 
-Generic *Parser::generic(Token name) {
+Generic *Parser::generic(Token name, bool function) {
     for (Generic *g = generics; g; g = g->next)
-        if (same(g->name, name)) return g;
+        if (g->function == function && same(g->name, name)) return g;
     return nullptr;
 }
 
@@ -506,12 +519,12 @@ bool Parser::generic_definition() {
         g->second = tok;
         next();
     }
-    if (!take(">") || !(is("struct") || is("class")))
-        return fail("expected class template");
+    if (!expect(">", "expected '>' after template parameters")) return false;
     g->parameter = param;
     g->first = tok;
     g->area = area;
     g->cursor = lexer;
+    if (!is("struct") && !is("class")) return function_template(g);
     next();
     if (!identifier() || !qualify() || generic(tok) || record(tok))
         return fail("invalid or duplicate template name");
@@ -530,6 +543,132 @@ bool Parser::generic_definition() {
     g->next = generics;
     generics = g;
     return true;
+}
+
+// Retain one named type parameter and the argument patterns needed for
+// deduction. The body is instantiated only on first use of a specialization.
+bool Parser::function_template(Generic *g) {
+    if (g->second.length || area.length) return fail("expected one function template parameter");
+    g->function = true;
+    g->captured = aliases;
+    take("inline");
+    take("constexpr");
+    if (same(tok, g->parameter) || is("auto")) next();
+    else if (!base_type()) return false;
+    take("*");
+    if (!identifier() || generic(tok, true) || lookup(tok)) return fail("invalid function template name");
+    g->name = tok;
+    next();
+    if (!expect("(", "expected function template parameters")) return false;
+    Pattern **tail = &g->parameters;
+    if (!take(")")) {
+        do {
+            Pattern *p = (Pattern *)unit->persistent.alloc(sizeof(Pattern));
+            if (!p) return fail("out of memory");
+            p->read_only = take("const");
+            p->dependent = same(tok, g->parameter);
+            if (p->dependent) next();
+            else if (!base_type()) return false;
+            p->pointer = take("*");
+            p->reference = take("&");
+            if (!identifier()) return fail("expected named function template parameter");
+            next();
+            *tail = p;
+            tail = &p->next;
+        } while (take(","));
+        if (!close()) return false;
+    }
+    if (!expect("{", "expected function template definition")) return false;
+    int nesting = 1;
+    while (nesting) {
+        if (tok.kind == TK_END || state->error.message) return fail("unterminated function template");
+        if (is("{")) ++nesting;
+        if (is("}")) --nesting;
+        next();
+    }
+    g->next = generics;
+    generics = g;
+    return true;
+}
+
+bool Parser::type_key(Type *type, Token *key) {
+    if (!type || type->signature || type->kind == ARRAY || type->kind == VOID_TYPE)
+        return fail("unsupported template type");
+    Token part = {TK_WORD, tok.at, "P", 1};
+    if (type->read_only) {
+        part.text = "K";
+        if (!combine(key, *key, part)) return false;
+        part.text = "P";
+    }
+    if (type->kind == POINTER)
+        return combine(key, *key, part) && type_key(type->base, key);
+    if (type->name) return combine(key, *key, *type->name);
+    part.text = &"0123456789ABC"[(int)type->kind];
+    return combine(key, *key, part);
+}
+
+Node *Parser::template_call(Generic *g) {
+    if (template_depth >= 16) return bad("template nesting limit exceeded");
+    next();
+    Type *type = nullptr;
+    if (take("<")) {
+        type = stars(base_type());
+        if (!type || !expect(">", "expected '>' after function template argument")) return nullptr;
+    }
+    bool explicit_type = type != nullptr;
+    if (!expect("(", "expected template call")) return nullptr;
+    Node *raw = nullptr;
+    Node **tail = &raw;
+    Pattern *p = g->parameters;
+    if (!take(")")) {
+        do {
+            Node *arg = expr();
+            if (!arg || !p) return bad("invalid function template arguments");
+            if (!explicit_type && p->dependent) {
+                Type *part = arg->type;
+                if (!p->reference && part->kind == ARRAY) part = pointer(part->base);
+                if (!part) return nullptr;
+                if (p->pointer) {
+                    if (part->kind != POINTER) return bad("expected pointer argument");
+                    part = part->base;
+                }
+                if (p->read_only || (!p->reference && !p->pointer))
+                    part = qualified_type(part, false);
+                if (!part || (type && !same_type(type, part)))
+                    return bad("inconsistent function template deduction");
+                type = part;
+            }
+            *tail = arg;
+            tail = &arg->next;
+            p = p->next;
+        } while (take(","));
+        if (!close()) return nullptr;
+    }
+    if (p || !type) return bad("cannot deduce function template argument");
+    Token unique = g->name;
+    Token tag = {TK_WORD, tok.at, "fn", 2};
+    if (!combine(&unique, unique, tag) || !type_key(type, &unique)) return nullptr;
+    Symbol *sym = lookup(unique);
+    if (!sym) {
+        Parser child = {};
+        child.state = state;
+        child.unit = unit;
+        Alias bound = {g->parameter, type, g->captured};
+        child.aliases = &bound;
+        child.enumerators = enumerators;
+        child.names = names;
+        child.generics = generics;
+        child.instantiating = g;
+        child.instance_name = unique;
+        child.template_depth = template_depth + 1;
+        child.lexer = g->cursor;
+        child.tok = g->first;
+        if (!child.top_level() || !child.finish_pending()) return nullptr;
+        sym = lookup(unique);
+        if (!sym || !sym->defined) return bad("missing function specialization");
+        sym->internal = true;
+    }
+    return finish_call(sym, nullptr, raw);
 }
 
 // Reparse one saved class definition in a fresh function arena. Only the
@@ -1247,6 +1386,10 @@ Node *Parser::call(Symbol *sym, Node *object, bool implicit) {
         } while (take(","));
         if (!expect(end, "unterminated argument list")) return nullptr;
     }
+    return finish_call(sym, object, raw);
+}
+
+Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw) {
     if (sym->overload) {
         Symbol *best = nullptr;
         for (Symbol *s = sym; s; s = s->overload)
@@ -1257,6 +1400,7 @@ Node *Parser::call(Symbol *sym, Node *object, bool implicit) {
                 return bad("ambiguous overload");
         sym = best;
     }
+    if (sym->infer_return && !sym->return_known) return bad("call before return type deduction");
     Node *args = nullptr;
     int count = 0;
     Parameter *param = sym->params;
@@ -1577,6 +1721,8 @@ Node *Parser::unary() {
         if (local && local->prototype)
             sym = local->prototype;
         if (!local && !sym && !implicit) {
+            Generic *g = generic(name, true);
+            if (g) return template_call(g);
             Enumerator *e = enumerator(name);
             if (!e)
                 return bad("undeclared identifier");
@@ -2415,13 +2561,37 @@ Node *Parser::statement() {
     } else if (starts_type()) {
         n = declaration();
     } else if (take("return")) {
-        if (fn.symbol->type == &void_type) {
+        if (discarded && fn.symbol->infer_return) {
+            if (!is(";") && !expr(0)) return nullptr;
+            if (!semi()) return nullptr;
+            --depth;
+            return node(BLOCK);
+        }
+        if (fn.symbol->infer_return && is(";")) {
+            if (fn.symbol->return_known && fn.symbol->type != &void_type)
+                return bad("inconsistent auto return type");
+            fn.symbol->return_known = true;
+        }
+        if (fn.symbol->type == &void_type && (!fn.symbol->infer_return || is(";"))) {
             --depth;
             if (!semi())
                 return nullptr;
             return node(RETURN, node(NUM), cleanup(nullptr));
         }
         Node *value = expr(0);
+        if (value && fn.symbol->infer_return) {
+            Type *result = value->type->kind == VOID_TYPE ? &void_type : deduce(value, false, false, false);
+            if (!result || result->kind == RECORD) return bad("unsupported deduced return type");
+            if (fn.symbol->return_known && !same_type(fn.symbol->type, result))
+                return bad("inconsistent auto return type");
+            fn.symbol->type = result;
+            fn.symbol->return_known = true;
+            if (result == &void_type) {
+                if (!semi()) return nullptr;
+                --depth;
+                return node(RETURN, value, cleanup(nullptr));
+            }
+        }
         if (value && fn.symbol->returns_reference) {
             if (!lvalue(value) || (value->kind == VAR && !value->symbol))
                 return bad("cannot return a reference to a local or temporary");
@@ -2448,13 +2618,17 @@ Node *Parser::statement() {
         int64_t choice = 0;
         if (fixed && !evaluate(cond, &choice))
             return bad("if constexpr requires a constant expression");
+        bool outer_discard = discarded;
+        discarded = outer_discard || (fixed && !choice);
         Node *yes = scoped_statement(true, fixed);
         if (!yes) return nullptr;
         Node *no = nullptr;
         if (take("else")) {
+            discarded = outer_discard || (fixed && choice);
             no = scoped_statement(true, fixed);
             if (!no) return nullptr;
         }
+        discarded = outer_discard;
         if (fixed) {
             n = choice ? yes : no ? no : node(BLOCK);
         } else {
@@ -2718,6 +2892,11 @@ bool Parser::top_level() {
         if (!identifier()) return fail("expected variable name");
         Token var = tok;
         next();
+        if (is("(")) {
+            if (read_only || matches(var, "main")) return fail("invalid deduced return type");
+            return declarator(&void_type, var, nullptr, false, false, internal, external,
+                              c_linkage, false, required, shared || required, true);
+        }
         if (!is("=")) return fail("expected auto initializer");
         Lexer saved = lexer;
         Token mark = tok;
@@ -2792,7 +2971,7 @@ bool Parser::top_level() {
 
 bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         bool restricted, bool internal, bool external, bool c_linkage, bool local_decl,
-                        bool compile_time, bool shared) {
+                        bool compile_time, bool shared, bool infer) {
     bool constructor = owner && same(*owner->name, name);
     bool destructor = owner && matches(name, "~");
     if (owner && !is("("))
@@ -2924,7 +3103,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     if (owner && !in_class && !sym)
         return fail("undeclared member function");
     if (sym) {
-        if (sym->is_constexpr != compile_time || sym->variadic != variadic ||
+        if (sym->infer_return != infer || sym->is_constexpr != compile_time || sym->variadic != variadic ||
             is_const != sym->is_const || sym->arity != arity || !same_type(sym->type, type))
             return fail("conflicting declaration");
         Parameter *old = sym->params;
@@ -2948,6 +3127,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->name = name;
         sym->overload = head;
         sym->is_constexpr = compile_time;
+        sym->infer_return = infer;
         sym->arity = arity;
         sym->variadic = variadic;
         sym->owner = owner;
@@ -3138,6 +3318,9 @@ bool Parser::definition(Symbol *sym) {
         }
     }
     fn.body = block();
+    if (sym->infer_return) sym->return_known = true;
+    if (sym->is_constexpr && sym->type->kind >= VOID_TYPE)
+        return fail("expected constexpr integer result");
     if (!fn.body || state->error.message || !resolve_branches())
         return false;
     if (initial) {
