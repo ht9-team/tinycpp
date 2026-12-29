@@ -16,7 +16,13 @@ static const unsigned char start_code[] = {
     0x48, 0x8b, 0x3c, 0x24,       // mov rdi,[rsp]
     0x48, 0x8d, 0x74, 0x24, 0x08, // lea rsi,[rsp+8]
     0x48, 0x83, 0xe4, 0xf0,       // and rsp,-16
-    0xe8, 0, 0, 0, 0,             // call main
+    0xe8, 0, 0, 0, 0              // call main
+};
+// Two pushes keep the stack aligned while preserving main's return value.
+static const unsigned char save_status[] = {0x50, 0x50};
+static const unsigned char fini_call[] = {0xff, 0x15, 0, 0, 0, 0};
+static const unsigned char restore_status[] = {0x58, 0x58};
+static const unsigned char exit_code[] = {
     0x89, 0xc7,                   // mov edi,eax
     0xb8, 60, 0, 0, 0,            // SYS_exit
     0x0f, 0x05, 0xf4

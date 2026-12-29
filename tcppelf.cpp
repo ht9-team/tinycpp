@@ -7,7 +7,7 @@ static void put(unsigned char *p, uint64_t value, unsigned width) {
         p[i] = (unsigned char)(value >> (8 * i));
 }
 
-enum SectionIndex { ZERO, TEXT, SYMTAB, STRTAB, GNU_STACK, DATA, RELA_TEXT, RODATA, RELA_DATA, INIT_ARRAY, RELA_INIT_ARRAY, SECTION_COUNT };
+enum SectionIndex { ZERO, TEXT, SYMTAB, STRTAB, GNU_STACK, DATA, RELA_TEXT, RODATA, RELA_DATA, INIT_ARRAY, RELA_INIT_ARRAY, FINI_ARRAY, RELA_FINI_ARRAY, SECTION_COUNT };
 enum { EH_SIZE = 64, SH_SIZE = 64, SYM_SIZE = 24 };
 
 static void section(unsigned char *p, unsigned name, unsigned type,
@@ -29,6 +29,20 @@ static const char names[] = "\0.text\0.symtab\0.strtab\0.note.GNU-stack\0.data\0
 
 static const char init_names[] = ".init_array\0.rela.init_array";
 
+static const char fini_names[] = ".fini_array\0.rela.fini_array";
+
+static void lifetime_sections(unsigned char *table, unsigned index, unsigned name,
+                              unsigned type, size_t offset, size_t count) {
+    unsigned char *entries = table + index * SH_SIZE;
+    section(entries, name, type, 3, offset, count * 8, 8);
+    put(entries + 56, 8, 8);
+    unsigned char *rel = entries + SH_SIZE;
+    section(rel, name + sizeof(".init_array"), 4, 0, offset + count * 8, count * 24, 8);
+    put(rel + 40, SYMTAB, 4);
+    put(rel + 44, index, 4);
+    put(rel + 56, 24, 8);
+}
+
 bool write_elf64(ObjectImage *out, Unit *unit) {
     // Resolve base constructor/destructor aliases only after code placement.
     for (Symbol *s = unit->symbols; s; s = s->next) {
@@ -43,8 +57,10 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
         unit->symbols = alias;
     }
     const size_t initializers = unit->initializer_count;
-    const unsigned sections = initializers ? SECTION_COUNT : INIT_ARRAY;
-    const size_t name_size = sizeof(names) + (initializers ? sizeof(init_names) : 0);
+    const size_t finalizers = unit->finalizer_count;
+    const unsigned sections = finalizers ? SECTION_COUNT : initializers ? FINI_ARRAY : INIT_ARRAY;
+    const size_t name_size = sizeof(names) + (initializers || finalizers ? sizeof(init_names) : 0) +
+                             (finalizers ? sizeof(fini_names) : 0);
     size_t strings = name_size;
     size_t count = 1;
     for (Symbol *s = unit->symbols; s; s = s->next) {
@@ -69,7 +85,9 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
         data_relsize += 24;
     const size_t init = data_rela + data_relsize;
     const size_t init_rela = init + 8 * initializers;
-    const size_t sym = init_rela + 24 * initializers;
+    const size_t fini = init_rela + 24 * initializers;
+    const size_t fini_rela = fini + 8 * finalizers;
+    const size_t sym = fini_rela + 24 * finalizers;
     const size_t str = sym + count * SYM_SIZE;
     const size_t sh = align8(str + strings);
     const size_t total = sh + sections * SH_SIZE;
@@ -94,7 +112,8 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
     if (unit->rodata.size)
         memcpy(h + rodata, unit->rodata.data, unit->rodata.size);
     memcpy(h + str, names, sizeof(names));
-    if (initializers) memcpy(h + str + sizeof(names), init_names, sizeof(init_names));
+    if (initializers || finalizers) memcpy(h + str + sizeof(names), init_names, sizeof(init_names));
+    if (finalizers) memcpy(h + str + sizeof(names) + sizeof(init_names), fini_names, sizeof(fini_names));
     size_t pos = name_size;
     for (Symbol *s = unit->symbols; s; s = s->next) {
         size_t length = strlen(s->link_name) + 1;
@@ -111,11 +130,11 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
             put(entry + 6, s->literal ? RODATA : s->arity >= 0 ? TEXT : DATA, 2);
         put(entry + 8, s->offset, 8);
         put(entry + 16, s->size, 8);
-        if (s->init_order) {
+        if (s->init_order || s->fini_order) {
             // Symbols are prepended, but constructors run in source order.
-            size_t index = s->init_order - 1;
-            if (index >= initializers) return false;
-            unsigned char *r = h + init_rela + 24 * index;
+            size_t index = (s->init_order ? s->init_order : s->fini_order) - 1;
+            if (index >= (s->init_order ? initializers : finalizers)) return false;
+            unsigned char *r = h + (s->init_order ? init_rela : fini_rela) + 24 * index;
             put(r, 8 * index, 8);
             put(r + 8, ((uint64_t)s->index << 32) | 1, 8);
         }
@@ -156,15 +175,7 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
     put(rel + 40, SYMTAB, 4);
     put(rel + 44, DATA, 4);
     put(rel + 56, 24, 8);
-    if (initializers) {
-        unsigned char *entries = table + INIT_ARRAY * SH_SIZE;
-        section(entries, sizeof(names), 14, 3, init, initializers * 8, 8);
-        put(entries + 56, 8, 8);
-        rel = table + RELA_INIT_ARRAY * SH_SIZE;
-        section(rel, sizeof(names) + sizeof(".init_array"), 4, 0, init_rela, initializers * 24, 8);
-        put(rel + 40, SYMTAB, 4);
-        put(rel + 44, INIT_ARRAY, 4);
-        put(rel + 56, 24, 8);
-    }
+    if (initializers || finalizers) lifetime_sections(table, INIT_ARRAY, sizeof(names), 14, init, initializers);
+    if (finalizers) lifetime_sections(table, FINI_ARRAY, sizeof(names) + sizeof(init_names), 15, fini, finalizers);
     return true;
 }

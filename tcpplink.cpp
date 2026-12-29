@@ -66,7 +66,8 @@ struct InputObject {
                 // GCC may add an allocated read-only .note.gnu.property.
                 bool note = s->sh_type == SHT_NOTE &&
                             !(s->sh_flags & (SHF_EXECINSTR | SHF_WRITE));
-                bool init = s->sh_type == SHT_INIT_ARRAY && !(s->sh_flags & SHF_EXECINSTR) &&
+                bool init = (s->sh_type == SHT_INIT_ARRAY || s->sh_type == SHT_FINI_ARRAY) &&
+                            !(s->sh_flags & SHF_EXECINSTR) &&
                             s->sh_size % 8 == 0 && (!s->sh_entsize || s->sh_entsize == 8);
                 if ((!note && !init && s->sh_type != SHT_NOBITS && s->sh_type != SHT_PROGBITS) ||
                     (s->sh_flags & (SHF_TLS | SHF_COMPRESSED)) ||
@@ -345,17 +346,19 @@ struct Linker {
 
     // First reserve one entry stub per pointer. Once all sections have
     // final addresses, fill each RIP-relative displacement in link order.
-    bool initializers(size_t start, bool emit, bool no_runtime) {
+    bool lifetime_calls(size_t start, bool emit, bool no_runtime, bool finish) {
+        size_t width = finish ? sizeof(fini_call) : sizeof(init_call);
+        unsigned kind = finish ? SHT_FINI_ARRAY : SHT_INIT_ARRAY;
         for (InputObject *o = objects; o; o = o->next) {
             for (size_t i = 1; i < o->section_count; ++i) {
                 InputSection *s = &o->sections[i];
-                if (s->header.sh_type != SHT_INIT_ARRAY || !(s->header.sh_flags & SHF_ALLOC)) continue;
+                if (s->header.sh_type != kind || !(s->header.sh_flags & SHF_ALLOC)) continue;
                 size_t count = s->header.sh_size / 8;
                 if (!count) continue;
                 if (no_runtime) return fail("initializers require the built-in startup code");
                 if (!emit) {
-                    if (count > (max_image - out->size) / sizeof(init_call) ||
-                        !out->resize(out->size + count * sizeof(init_call)))
+                    if (count > (max_image - out->size) / width ||
+                        !out->resize(out->size + count * width))
                         return fail("initializer table too large");
                     continue;
                 }
@@ -365,10 +368,14 @@ struct Linker {
                     memcpy(&target, out->data + slot, 8);
                     if (target < base + objects_start || target >= base + objects_end)
                         return fail("invalid initializer target");
-                    memcpy(out->data + start, init_call, sizeof(init_call));
-                    start += sizeof(init_call);
-                    uint32_t displacement = (uint32_t)(slot - start);
-                    memcpy(out->data + start - 4, &displacement, 4);
+                    // Fill the exit sequence backwards, across objects as
+                    // well as within a single translation unit.
+                    if (finish) start -= width;
+                    if (finish) memcpy(out->data + start, fini_call, width);
+                    else memcpy(out->data + start, init_call, width);
+                    uint32_t displacement = (uint32_t)(slot - (start + width));
+                    memcpy(out->data + start + width - 4, &displacement, 4);
+                    if (!finish) start += width;
                 }
             }
         }
@@ -460,12 +467,24 @@ bool link_linux(ObjectImage *objects, size_t count, bool no_runtime,
     Elf64_Phdr ph[4] = {};
     const size_t start = round_up(sizeof(h) + sizeof(ph), 16);
     if (!output->resize(start)) return l.fail("out of memory");
-    if (!l.initializers(start, false, no_runtime)) return false;
+    if (!l.lifetime_calls(start, false, no_runtime, false)) return false;
     const size_t main_start = output->size;
     if (!output->resize(main_start + (no_runtime ? 0 : sizeof(start_code))))
         return l.fail("out of memory");
+    size_t after_main = output->size;
+    if (!l.lifetime_calls(0, false, no_runtime, true)) return false;
+    size_t fini_end = output->size;
     if (!no_runtime) {
         memcpy(output->data + main_start, start_code, sizeof(start_code));
+        if (fini_end != after_main) {
+            fini_end += sizeof(save_status);
+            if (!output->resize(fini_end + sizeof(restore_status))) return l.fail("out of memory");
+            memcpy(output->data + after_main, save_status, sizeof(save_status));
+            memcpy(output->data + fini_end, restore_status, sizeof(restore_status));
+        }
+        size_t stop = output->size;
+        if (!output->resize(stop + sizeof(exit_code))) return l.fail("out of memory");
+        memcpy(output->data + stop, exit_code, sizeof(exit_code));
         if (l.wants_syscall && !l.find("__tcpp_syscall")) {
             size_t offset = output->size;
             if (!l.define("__tcpp_syscall", nullptr, base + offset) ||
@@ -497,7 +516,8 @@ bool link_linux(ObjectImage *objects, size_t count, bool no_runtime,
         if (!l.relocate(o))
             return false;
     if (!no_runtime) {
-        if (!l.initializers(start, true, false)) return false;
+        if (!l.lifetime_calls(start, true, false, false) ||
+            !l.lifetime_calls(fini_end, true, false, true)) return false;
         uint32_t displacement = (uint32_t)(entry->value - (base + main_start + 20));
         memcpy(output->data + main_start + 16, &displacement, 4);
     }

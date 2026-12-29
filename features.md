@@ -165,6 +165,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　[全局动态初始化与 ELF 启动互操作](https://github.com/ht9-team/tinycpp/actions/runs/52586416913) 通过。新增全局类对象构造与正常退出时的逆序析构，验证跨翻译单元和两套链接器的输出、退出码、仅析构对象及 GCC lambda-init10.C。
 - 2026-12-30　[嵌套类模板和三份指针及成员模板回归](https://github.com/ht9-team/tinycpp/actions/runs/52585306588) 通过。加入全局动态初始化、非局部初始化捕获、ELF 初始化表、两套链接器交叉运行及 GCC lambda-init3.C 和 lambda-init4.C。
 - 2026-12-30　[数组引用推导和 iterator 自举](https://github.com/ht9-team/tinycpp/actions/runs/52583733675) 通过。新增嵌套类模板、成员别名模板、外层作用域与实例隔离，以及 auto 指针非类型形参和偏特化。增加 GCC nontype-auto5、10、11 的实例化驱动。
 - 2026-12-30　[嵌套值推导、静态 auto 成员与 266 份 GCC 调查](https://github.com/ht9-team/tinycpp/actions/runs/52582282791) 通过。补充函数模板的数组引用推导、原生数组 iterator 操作、常量长度和 GCC nontype-auto4.C 四方运行驱动。单列 G++ 与 TinyCPP 对 auto 界限类型的差异，所有编译器仍执行同一组取值与写回检查。

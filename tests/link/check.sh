@@ -121,6 +121,45 @@ do
 done
 echo 'ELF init arrays, dynamic globals, nonlocal lambdas and mixed startup order OK'
 
+# Use the array-based termination ABI with both compilers. The default
+# hosted G++ ABI uses __cxa_atexit, which requires a separate runtime.
+printf 'start1\nstart2\nopen\nmain\nclose\nstop2\nstop1\nlast\n' >lifetime-expected
+for srcfile in lifetime-lib lifetime-main; do
+    "$tcpp" -std=c++17 -c "$root/tests/link/$srcfile.cpp" -o "$srcfile.o"
+    g++ -std=c++17 -pedantic-errors -O0 -fno-pie -fno-stack-protector -fno-exceptions -fno-use-cxa-atexit \
+        -c "$root/tests/link/$srcfile.cpp" -o "host-$srcfile.o"
+    readelf -SW "$srcfile.o" | grep -E '\.fini_array +FINI_ARRAY'
+    readelf -rW "$srcfile.o" | grep -F '.rela.fini_array'
+done
+for lib in lifetime-lib.o host-lifetime-lib.o; do
+    for app in lifetime-main.o host-lifetime-main.o; do
+        echo "Global object lifetime with $lib $app"
+        "$tcpp" "$lib" "$app" -o lifetime
+        check_image lifetime
+        g++ -no-pie "$lib" "$app" -o lifetime-host
+        for exe in lifetime lifetime-host; do
+            status=0
+            timeout 5 "./$exe" X >lifetime-actual || status=$?
+            if test "$status" -ne 37; then cat lifetime-actual; echo "$exe exit $status" >&2; exit 1; fi
+            diff -u lifetime-expected lifetime-actual
+        done
+    done
+done
+# A destructor alone also requires exit handling, even with no init entries.
+cat >final-only.cpp <<'EOF_CPP'
+extern "C" int puts(const char *);
+struct Final { ~Final() { puts("done"); } };
+Final x;
+int main() { return 0; }
+EOF_CPP
+"$tcpp" -c final-only.cpp -o final-only.o
+"$tcpp" final-only.o -o final-only
+timeout 5 ./final-only >final-output
+grep -Fx done final-output
+reject -nostdlib start.o final-only.o -o bare
+grep -Fq 'initializers require' err
+echo 'Global constructors, reverse finalization and preserved main status OK'
+
 cat >argv.cpp <<'EOF_CPP'
 extern "C" int puts(const char *);
 int main(int argc, char *argv[]) {

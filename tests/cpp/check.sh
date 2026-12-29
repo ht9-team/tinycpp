@@ -37,7 +37,9 @@ for source in 'class X { X() {} }; int main() { X x; }' \
     'struct X { X(int n) {} }; int main() { X x; }' \
     'struct X { int i; X() : i(1), i(2) {} };' \
     'struct X { int i; void f() const { this->i = 2; } };' \
-    'struct X { ~X() {} }; X x;'; do
+    'class X { ~X() {} }; X x;' \
+    'class X { X() {} }; X x;' \
+    'struct X { X(int n) {} }; X x;'; do
     echo "$source" >bad.cpp
     if "$tcpp" -c bad.cpp -o bad.o 2>log; then exit 1; fi
     grep -qF '[ERROR]' log

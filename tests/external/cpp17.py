@@ -204,7 +204,7 @@ for name in runtime_cases + ["auto1.C", "fold1.C", "fold-lambda.C", "constexpr-i
 # negative companion to the single-argument pack case in the same manifest.
 capture_cases = ["lambda-init"] + [f"lambda-init{i}" for i in range(1, 21)] + ["lambda-init15a"]
 capture_rows = survey("cpp1y", capture_cases, "captures.json")
-capture_runtime = ["lambda-init.C", "lambda-init1.C", "lambda-init3.C", "lambda-init4.C", "lambda-init5.C", "lambda-init11.C", "lambda-init14.C", "lambda-init15.C", "lambda-init18.C"]
+capture_runtime = ["lambda-init10.C", "lambda-init.C", "lambda-init1.C", "lambda-init3.C", "lambda-init4.C", "lambda-init5.C", "lambda-init11.C", "lambda-init14.C", "lambda-init15.C", "lambda-init18.C"]
 for row in capture_rows:
     name = row["name"]
     # The Ubuntu G++ and Clang releases can disagree on the declared
@@ -230,6 +230,8 @@ checkout = sources / "cpp1y"
 observe = checkout / "observe-capture.cpp"
 observe.write_text("void foo(); int calls; void bar(int i) { calls += i + 1; }\n"
                    "int main() { foo(); return calls != 2; }\n")
+constructed = checkout / "constructed.cpp"
+constructed.write_text('#include "lambda-init10.C"\nint main() { return sizeof(a) != 1; }\n')
 for name in capture_runtime + ["lambda-init20.C"]:
     extra = [observe] if name == "lambda-init18.C" else []
     print("GCC cpp1y runtime checking", name, flush=True)
@@ -238,7 +240,8 @@ for name in capture_runtime + ["lambda-init20.C"]:
             print("Reference rejected during syntax survey", compiler, name, flush=True)
             continue
         program = checkout / f"capture-{i}"
-        subprocess.run([compiler, *compiler_flags(i, name), checkout / name, *extra, "-o", program],
+        source = constructed if name == "lambda-init10.C" else checkout / name
+        subprocess.run([compiler, *compiler_flags(i, name), source, *extra, "-o", program],
                        timeout=10, check=True)
         subprocess.run([program], timeout=5, check=True)
     print("GCC cpp1y runtime OK", name)

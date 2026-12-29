@@ -143,9 +143,11 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 
 自举探针还检查生成的 ELF 未定义符号，并用静态宿主单独运行内存模块的分配、扩容与析构用例。
 
-[全局动态初始化](tests/link/init-lib.cpp) 支持命名空间作用域的函数调用、普通全局变量读取、立即调用的 Lambda 和保存的简单闭包。支持显式初始化捕获，禁止非局部捕获默认值。普通全局对象在各翻译单元内按声明顺序初始化，内置链接器按目标文件顺序处理各单元。可运行 `tcpp tests/link/init-lib.cpp -run tests/link/init-main.cpp Alpha Beta`。带初始化表的目标文件需要启动代码，不能与 `-nostdlib` 一起使用。暂不处理动态 inline 变量、初始化优先级和全局析构表。
+[全局动态初始化](tests/link/init-lib.cpp) 支持命名空间作用域的函数调用、普通全局变量读取、立即调用的 Lambda 和保存的简单闭包。支持显式初始化捕获，禁止非局部捕获默认值。普通全局对象在各翻译单元内按声明顺序初始化，内置链接器按目标文件顺序处理各单元。可运行 `tcpp tests/link/init-lib.cpp -run tests/link/init-main.cpp Alpha Beta`。带初始化表的目标文件需要启动代码，不能与 `-nostdlib` 一起使用。暂不处理动态 inline 变量和初始化优先级。
 
-[生命周期示例](tests/cpp/lifetime.cpp) 覆盖局部对象的直接构造、标量成员初始化列表和逆序析构，包含提前返回、break、continue 与析构型成员数组。暂不支持带构造函数的数组、非平凡全局对象的构造析构、异常展开和自定义拷贝语义。
+[全局对象生命周期](tests/link/lifetime-lib.cpp) 支持普通全局类对象的默认、圆括号和花括号构造，以及从 main 正常返回后的逆序析构。链接 G++ 的全局析构对象时需使用 `-fno-use-cxa-atexit -fno-exceptions -fno-pie` 生成初始化表和终止表。内置运行时尚无 `__cxa_atexit`，不支持提前退出清理、动态 inline 对象及嵌套的非平凡成员构造。
+
+[生命周期示例](tests/cpp/lifetime.cpp) 覆盖局部对象的直接构造、标量成员初始化列表和逆序析构，包含提前返回、break、continue 与析构型成员数组。暂不支持带构造函数的数组、异常展开和自定义拷贝语义。
 
 [函数类型示例](tests/cxx17/function-types-main.cpp) 使用 `typedef int Unary(int)`、`using Safe = int(int) noexcept` 和模板中的 `R(const T &...)`。支持全局回调表、显式取址、函数引用形参、函数类型和函数指针作为模板实参、函数参数调整、引用及省略号回调、`std::is_function_v`。尚未覆盖成员函数指针和所有嵌套声明符。
 
@@ -225,7 +227,7 @@ GCC cpp0x 目录下的 30 份变参模板原始样例按 C++17 模式单独统�
 
 8 份 GCC cpp1z 的 `lambda-this` 样例单独记录在 `lambda-this.json`。其中 `lambda-this7.C` 由驱动创建对象并调用成员函数，验证泛型 Lambda 复制接收对象。
 
-另有 22 份 GCC cpp1y 的 `lambda-init` 原始样例按 C++17 模式调查，逐例结果保存在 `captures.json`。其中 9 份由四种编译器配置分别运行，包括用独立驱动核对嵌套 Lambda 对外部函数的两次调用。另对 lambda-init20.C 单列参考编译器的 decltype 差异，两代 TinyCPP 都必须编译并运行原例。
+另有 22 份 GCC cpp1y 的 `lambda-init` 原始样例按 C++17 模式调查，逐例结果保存在 `captures.json`。其中 10 份由四种编译器配置分别运行，包括用独立驱动核对嵌套 Lambda 对外部函数的两次调用。另对 lambda-init20.C 单列参考编译器的 decltype 差异，两代 TinyCPP 都必须编译并运行原例。
 
 另有 24 份 GCC cpp1z 的 `nontype-auto` 用例，结果存放在 `nontype-auto.json`。对其中 9 份无 main 的原例另写驱动，并为第 4 例补齐三个模板定义，分别编译、链接和运行。全部 GCC 专项调查共 266 份，互有分歧的参考结果单列。
 

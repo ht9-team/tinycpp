@@ -576,6 +576,8 @@ struct Parser {
     Node *initializer(Type *type, int slot, Symbol *global, int offset, int level);
     bool data_address(Symbol *global, int offset, Symbol *target, int addend);
     Node *init_value(Type *type, int slot, Symbol *global, int offset, Node *n);
+    bool direct_global(Type *type);
+    bool lifetime_function(Symbol *global, Node *action, bool finish);
     Node *dynamic_initializer(Symbol *global, Node *value);
     bool top_level();
     bool declarator(Type *type, Token name, Type *owner, bool in_class,
@@ -7574,6 +7576,19 @@ bool Parser::enumeration() {
     return semi();
 }
 
+// A parenthesized expression after a global class object can call its
+// constructor. Keep empty lists and parameter declarations as functions.
+bool Parser::direct_global(Type *type) {
+    if (!is("(") || !special(type, true)) return false;
+    Lexer saved = lexer;
+    Token first = tok;
+    next();
+    bool direct = !is(")") && !is("...") && (!starts_type() || type_expression());
+    lexer = saved;
+    tok = first;
+    return direct;
+}
+
 bool Parser::top_level() {
     if (!attributes()) return false;
     if (take("static_assert")) return assertion();
@@ -7738,7 +7753,7 @@ bool Parser::top_level() {
     }
     if (required && ((type->kind > VOID_TYPE && type->kind != MEMBER_POINTER && (!integer_record(type) || is("("))) || matches(name, "main")))
         return fail("expected constexpr integer declaration");
-    if (owner || is("("))
+    if (owner || (is("(") && !direct_global(type)))
         return declarator(type, name, owner, false, false, internal, external,
                           c_linkage, false, required, shared || required, false, reference, false, false, false, rvalue);
     if (reference) return fail("global references are unsupported");
@@ -7758,7 +7773,7 @@ bool Parser::top_level() {
         name = tok;
         next();
         type = array(type);
-        if (!type || is("(")) return fail("expected global object");
+        if (!type || (is("(") && !direct_global(type))) return fail("expected global object");
     }
 }
 
@@ -7803,7 +7818,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     int arity = -1;
     bool saw_default = false, variadic = false;
     Token method_pack = {};
-    if (take("(")) {
+    if ((owner || local_decl || !direct_global(type)) && take("(")) {
         if (type->kind == ARRAY || type->kind == FUNCTION_TYPE)
             return fail("invalid function result type");
         arity = 0;
@@ -8093,15 +8108,31 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         return fail("duplicate definition");
     sym->defined = true;
     if (arity < 0) {
-        if (nontrivial(type, 0))
-            return fail("global object lifetime is unsupported");
+        bool lifetime = nontrivial(type, 0);
+        if (lifetime && (type->kind != RECORD || owner || shared || compile_time ||
+                         nested_constructor(type, 0) || deduced_init))
+            return fail("unsupported global object lifetime");
         if (!type->size)
             return fail("incomplete global type");
         sym->offset = (unit->data.size + type->align - 1) & ~(size_t)(type->align - 1);
         sym->size = type->size;
         if (!unit->data.resize(sym->offset + sym->size))
             return fail("data section too large");
-        if (sym->constant_value) {
+        Node *object = nullptr;
+        if (lifetime) {
+            object = node(VAR);
+            if (!object) return false;
+            object->type = type;
+            object->symbol = sym;
+        }
+        Symbol *ctor = lifetime ? special(type, true) : nullptr;
+        if (ctor) {
+            if (take("=") && !is("{")) return fail("expected direct global construction");
+            global_expression = true;
+            Node *invoke = call(ctor, object, !is("(") && !is("{"));
+            global_expression = false;
+            if (!invoke || !lifetime_function(sym, node(EXPR, invoke), false)) return false;
+        } else if (sym->constant_value) {
             if (is("=") || is("{")) return fail("repeated static member initializer");
             for (int i = 0; i < type->size; ++i)
                 unit->data.data[sym->offset + i] = (unsigned char)((uint64_t)*sym->constant_value >> (8 * i));
@@ -8123,6 +8154,12 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             if (!fill_defaults(type, nullptr, node(BLOCK), 0, sym)) return false;
         } else if (type->read_only || reference_fields(type)) {
             return fail("object requires an initializer");
+        }
+        if (lifetime) {
+            Node *previous = cleanups;
+            if (!schedule(object, 0)) return false;
+            if (cleanups != previous && !lifetime_function(sym, cleanup(previous), true)) return false;
+            cleanups = previous;
         }
         return true;
     }
@@ -8973,18 +9010,30 @@ static bool needs_execution(Node *n) {
            needs_execution(n->third) || needs_execution(n->fourth);
 }
 
-Node *Parser::dynamic_initializer(Symbol *global, Node *value) {
+bool Parser::lifetime_function(Symbol *global, Node *action, bool finish) {
+    if (!action) return false;
     Symbol *entry = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
-    if (!entry) return bad("out of memory");
-    Token prefix = {TK_WORD, global->name.at, "$init", 5};
-    if (!combine(&entry->name, prefix, global->name)) return nullptr;
+    if (!entry) return fail("out of memory");
+    Token prefix = {TK_WORD, global->name.at, finish ? "$fini" : "$init", 5};
+    if (!combine(&entry->name, prefix, global->name)) return false;
     entry->link_name = linkage_name(&unit->persistent, entry, false);
-    if (!entry->link_name) return bad("cannot name global initializer");
+    if (!entry->link_name) return fail("cannot name global lifetime function");
     entry->internal = entry->defined = true;
     entry->type = &void_type;
-    entry->init_order = ++unit->initializer_count;
+    if (finish) entry->fini_order = ++unit->finalizer_count;
+    else entry->init_order = ++unit->initializer_count;
     entry->next = unit->symbols;
     unit->symbols = entry;
+    Function fn_init = {};
+    fn_init.symbol = entry;
+    fn_init.frame = fn.frame;
+    fn_init.body = node(BLOCK, action);
+    if (!fn_init.body || !x86_64_generate(unit, &fn_init))
+        return fail("cannot emit global lifetime function");
+    return true;
+}
+
+Node *Parser::dynamic_initializer(Symbol *global, Node *value) {
     Node *dest = node(VAR);
     if (!dest) return nullptr;
     dest->type = global->type;
@@ -8992,12 +9041,7 @@ Node *Parser::dynamic_initializer(Symbol *global, Node *value) {
     Node *store = node(ASSIGN, dest, convert(global->type, value));
     if (!store || !store->right) return nullptr;
     store->type = global->type;
-    Function init = {};
-    init.symbol = entry;
-    init.frame = fn.frame;
-    init.body = node(BLOCK, node(EXPR, store));
-    if (!init.body || !init.body->left || !x86_64_generate(unit, &init))
-        return bad("cannot emit global initializer");
+    if (!lifetime_function(global, node(EXPR, store), false)) return nullptr;
     return node(BLOCK);
 }
 
