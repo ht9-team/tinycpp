@@ -156,9 +156,26 @@ struct Generator {
     void test(Type *t) {
         if (pointer_like(t) || t->size == 8)
             emit(0x48);
-        pair(0x85, 0xc0);
+        if (floating(t)) pair(0xd1, 0xe0); // discard sign, including -0
+        else pair(0x85, 0xc0);
     }
 
+    // Expressions use raw bits in RAX, so ordinary loads, spills, stack
+    // temporaries and stores do not depend on the floating-point width.
+    void xmm(Type *type, bool read, int reg = 0) {
+        emit(0x66);
+        if (type->size == 8) emit(0x48);
+        pair(0x0f, read ? 0x7e : 0x6e);
+        emit(0xc0 + 9 * reg);
+    }
+
+    void real_op(Type *type, unsigned opcode, unsigned modrm) {
+        emit(type->size == 8 ? 0xf2 : 0xf3);
+        pair(0x0f, opcode);
+        emit(modrm);
+    }
+
+    void real_convert(Type *from, Type *to);
     void calculate(Kind kind, Type *left, Type *right);
 
     void boolean(unsigned cc) {
@@ -174,12 +191,89 @@ struct Generator {
     void statement(Node *n);
 };
 
+void Generator::real_convert(Type *from, Type *to) {
+    from = representation(from);
+    to = representation(to);
+    if (from->kind == to->kind || to->kind == VOID_TYPE) return;
+    if (floating(from)) {
+        xmm(from, false);
+        if (floating(to)) {
+            real_op(from, 0x5a, 0xc0);
+            xmm(to, true);
+            return;
+        }
+        bool upper = unsigned_integer(to) && to->size == 8;
+        Label low = {}, done = {};
+        if (upper) {
+            // Subtract 2^63 before CVTT for the unsigned upper half.
+            immediate(from, from->size == 8 ? 0x43e0000000000000LL : 0x5f000000);
+            pair(0x48, 0x89);
+            emit(0xc1);
+            xmm(from, false, 1);
+            if (from->size == 8) emit(0x66);
+            pair(0x0f, 0x2e);
+            emit(0xc1);
+            jump(&low, 0x82);
+            real_op(from, 0x5c, 0xc1);
+            pair(from->size == 8 ? 0xf2 : 0xf3, 0x48);
+            pair(0x0f, 0x2c);
+            emit(0xc0);
+            pair(0x48, 0x0f);
+            pair(0xba, 0xe8);
+            emit(63);
+            jump(&done);
+            bind(&low);
+        }
+        pair(from->size == 8 ? 0xf2 : 0xf3, 0x48);
+        pair(0x0f, 0x2c);
+        emit(0xc0);
+        if (upper) bind(&done);
+        return;
+    }
+    if (from->size < 8) {
+        if (unsigned_integer(from)) pair(0x89, 0xc0);
+        else pair(0x48, 0x98);
+    }
+    bool upper = unsigned_integer(from) && from->size == 8;
+    Label low = {}, done = {};
+    if (upper) {
+        pair(0x48, 0x85);
+        emit(0xc0);
+        jump(&low, 0x89);
+        // Halve with a sticky bit before signed conversion, then double.
+        pair(0x48, 0x89);
+        emit(0xc2);
+        pair(0x83, 0xe2);
+        emit(1);
+        pair(0x48, 0xd1);
+        emit(0xe8);
+        pair(0x48, 0x09);
+        emit(0xd0);
+        pair(to->size == 8 ? 0xf2 : 0xf3, 0x48);
+        pair(0x0f, 0x2a);
+        emit(0xc0);
+        real_op(to, 0x58, 0xc0);
+        jump(&done);
+        bind(&low);
+    }
+    pair(to->size == 8 ? 0xf2 : 0xf3, 0x48);
+    pair(0x0f, 0x2a);
+    emit(0xc0);
+    if (upper) bind(&done);
+    xmm(to, true);
+}
+
 void Generator::call(Node *n) {
     int count = n->symbol->registers;
     int stack = n->symbol->stack_words;
+    int vectors = n->symbol->vector_registers;
     if (n->symbol->variadic) {
-        count = n->value < 6 ? n->value : 6;
-        stack = n->value - count;
+        for (Node *arg = n->left; arg; arg = arg->next) {
+            int slot = arg->abi_slot;
+            if (slot < 0 && -slot > vectors) vectors = -slot;
+            if (slot >= 6 && slot - 5 > stack) stack = slot - 5;
+            if (slot >= count && slot < 6) count = slot + 1;
+        }
     }
     // C++17 sequences the callee before its arguments. Protect the
     // address across nested calls and include its slot in stack alignment.
@@ -189,7 +283,7 @@ void Generator::call(Node *n) {
         ++depth;
     }
     int pad = (depth + stack) & 1;
-    int slots = count + stack + pad;
+    int slots = count + vectors + stack + pad;
     if (slots) {
         pair(0x48, 0x81);
         emit(0xec);
@@ -201,8 +295,8 @@ void Generator::call(Node *n) {
     for (Node *arg = n->left; arg; arg = arg->next) {
         expr(arg);
         int pos = arg->abi_slot;
-        if (pos >= 6)
-            pos += count - 6;
+        if (pos < 0) pos = count - 1 - pos;
+        else if (pos >= 6) pos += count + vectors - 6;
         if (arg->type->kind == RECORD) {
             pair(0x48, 0x89);
             emit(0xc6); // mov rsi, rax
@@ -236,8 +330,17 @@ void Generator::call(Node *n) {
         emit(0x58 + regs[i]);
         --depth;
     }
-    if (n->symbol->variadic)
-        pair(0x31, 0xc0); // no vector arguments
+    if (vectors) {
+        for (int i = 0; i < vectors; ++i) {
+            pair(0xf3, 0x0f);
+            pair(0x7e, 0x44 + 8 * i);
+            pair(0x24, i * 8);
+        }
+        pair(0x48, 0x83);
+        pair(0xc4, 8 * vectors);
+        depth -= vectors;
+    }
+    if (n->symbol->variadic) pair(0xb0, vectors); // SysV vector argument count
     if (n->right) {
         pair(0x41, 0xff);
         emit(0xd3); // call r11
@@ -279,7 +382,7 @@ void Generator::expr(Node *n) {
         word(8 * n->symbol->registers);
         pair(0xc7, 0x40);
         emit(4);
-        word(48);
+        word(48 + 16 * n->symbol->vector_registers);
         pair(0x48, 0x8d);
         emit(0x8d);
         word(16 + 8 * n->symbol->stack_words);
@@ -296,6 +399,10 @@ void Generator::expr(Node *n) {
         return;
     case REINTERPRET: case CONVERT:
         expr(n->left);
+        if (n->type->kind != BOOL_TYPE && (floating(n->type) || floating(n->left->type))) {
+            real_convert(n->left->type, n->type);
+            if (n->type->size >= 4) return;
+        }
         if (n->type->kind == BOOL_TYPE) {
             test(n->left->type);
             boolean(0x95);
@@ -334,6 +441,7 @@ void Generator::expr(Node *n) {
         return;
     case CALL:
         call(n);
+        if (floating(n->type)) xmm(n->type, true);
         if (n->type->kind == RECORD) {
             if (!indirect_result(n->type)) {
                 // Caller slots are rounded up to a full eightbyte.
@@ -379,7 +487,12 @@ void Generator::expr(Node *n) {
         } else {
             emit(0x50); // evaluate lvalue only once
             load(n->type);
-            calculate((Kind)n->value, n->type, n->right->type);
+            Type *common = n->calculation_type;
+            if (common && floating(common)) {
+                real_convert(n->type, common);
+                calculate((Kind)n->value, common, common);
+                real_convert(common, n->type);
+            } else calculate((Kind)n->value, n->type, n->right->type);
             emit(0x59);
         }
         store(n->type);
@@ -392,10 +505,21 @@ void Generator::expr(Node *n) {
             pair(0x48, 0x89);
             emit(0xc2); // save old value in rdx
         }
-        if (n->type->size == 8)
-            emit(0x48);
-        emit(0x05);
-        word(n->value * (n->type->kind == POINTER ? n->type->base->size : 1));
+        if (floating(n->type)) {
+            if (n->type->size == 8) {
+                pair(0x48, 0xb9);
+                word(0);
+                word(0x3ff00000);
+            } else {
+                emit(0xb9);
+                word(0x3f800000);
+            }
+            calculate(n->value > 0 ? ADD : SUB, n->type, n->type);
+        } else {
+            if (n->type->size == 8) emit(0x48);
+            emit(0x05);
+            word(n->value * (n->type->kind == POINTER ? n->type->base->size : 1));
+        }
         emit(0x59);
         store(n->type);
         if (n->kind == POSTINC) {
@@ -408,6 +532,10 @@ void Generator::expr(Node *n) {
         if (n->kind == NOT) {
             test(n->left->type);
             boolean(0x94);
+        } else if (floating(n->type)) {
+            if (n->type->size == 8) emit(0x48);
+            pair(0x0f, 0xba);
+            pair(0xf8, n->type->size * 8 - 1);
         } else {
             if (n->type->size == 8)
                 emit(0x48);
@@ -451,6 +579,25 @@ void Generator::expr(Node *n) {
 }
 
 void Generator::calculate(Kind kind, Type *left, Type *right) {
+    if (floating(left)) {
+        xmm(left, false);
+        xmm(right, false, 1);
+        if (kind >= LT && kind <= NE) {
+            if (left->size == 8) emit(0x66);
+            pair(0x0f, 0x2e); // UCOMISS/UCOMISD, unordered sets ZF, PF and CF
+            emit(kind == LT || kind == LE ? 0xc8 : 0xc1);
+            if (kind == EQ || kind == NE) {
+                pair(0x0f, kind == EQ ? 0x9b : 0x9a);
+                emit(0xc2);
+                boolean(kind == EQ ? 0x94 : 0x95);
+                pair(kind == EQ ? 0x20 : 0x08, 0xd0);
+            } else boolean(kind == LT || kind == GT ? 0x97 : 0x93);
+        } else {
+            real_op(left, kind == ADD ? 0x58 : kind == SUB ? 0x5c : kind == MUL ? 0x59 : 0x5e, 0xc1);
+            xmm(left, true);
+        }
+        return;
+    }
     if (kind == ADD && !pointer_like(left) && pointer_like(right)) {
         pair(0x48, 0x91); // scale the index after both expressions have run
         Type *index = left;
@@ -570,6 +717,7 @@ void Generator::statement(Node *n) {
             emit(0x5a); // pop rdx
             depth -= 2;
         }
+        if (floating(result)) xmm(result, false);
         pair(0xc9, 0xc3); // leave, ret
         break;
     }
@@ -679,6 +827,7 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
     Node *first = fn->body->left;
     if (first && !first->next && first->kind == RETURN && !first->right && first->left->kind == NUM) {
         g.expr(first->left);
+        if (floating(symbol->type)) g.xmm(symbol->type, false);
         g.emit(0xc3);
     } else {
         g.emit(0x55);
@@ -705,6 +854,11 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
                 g.pair(0x89, 0x85 + regs[i] * 8);
                 g.word(-fn->save_area + 8 * i);
             }
+            for (int i = 0; i < 8; ++i) {
+                g.pair(0x0f, 0x11);
+                g.emit(0x85 + 8 * i);
+                g.word(-fn->save_area + 48 + 16 * i);
+            }
         }
         int offset = 0;
         for (Parameter *param = symbol->params; param; param = param->next) {
@@ -718,6 +872,12 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
             for (int part = 0; part < words; ++part) {
                 int slot = param->abi_slot + part;
                 unsigned reg = 0;
+                if (slot < 0) {
+                    g.pair(type->size == 8 ? 0xf2 : 0xf3, 0x0f);
+                    g.pair(0x11, 0x85 + 8 * (-slot - 1));
+                    g.word(-offset);
+                    continue;
+                }
                 if (slot >= 6) {
                     if (record || type->size == 8)
                         g.emit(0x48);

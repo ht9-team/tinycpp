@@ -72,11 +72,15 @@ bool next_token(Lexer *l, Token *token, Diagnostic *error) {
         token->kind = TK_WORD;
         while (letter(peek(l)) || digit(peek(l)))
             advance(l);
-    } else if (digit(peek(l))) {
+    } else if (digit(peek(l)) || (peek(l) == '.' && digit(peek(l, 1)))) {
         token->kind = TK_DECIMAL;
-        // Keep the suffix and C++14 digit separators in the same token.
-        while (digit(peek(l)) || letter(peek(l)) || peek(l) == 39)
+        bool sign = false;
+        while (digit(peek(l)) || letter(peek(l)) || peek(l) == 39 || peek(l) == '.' ||
+               (sign && (peek(l) == '+' || peek(l) == '-'))) {
+            char c = peek(l);
+            sign = c == 'e' || c == 'E' || c == 'p' || c == 'P';
             advance(l);
+        }
     } else {
         token->kind = TK_PUNCT;
         char first = peek(l);

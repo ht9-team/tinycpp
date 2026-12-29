@@ -20,7 +20,9 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言范围
 
-当前内核从整数 C++ 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 int、unsigned int、short、unsigned short、long、unsigned long、long long、unsigned long long、char、signed char、unsigned char、bool、非限定枚举、[enum class 与 enum struct](tests/cxx17/enum.h)、typedef 和 using 别名、指针、[多维定长数组和行引用](tests/cxx17/matrix.cpp)、命名结构体、sizeof、alignof、多函数、递归、函数声明、逗号分隔的全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、逗号表达式、复合移位、块内函数原型、函数内 goto、分支、32/64 位整数 switch、while、do…while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。int 为 32 位，long 为 64 位，支持十进制、十六进制、八进制和二进制整数字面量、数字分隔符、U/L/LL 后缀，以及最多 64 位的整数常量计算。内置 Linux x86-64 静态链接器，可直接输出可执行文件。已通过独立自举，语言范围仍是受限 C++ 子集。
+当前内核从 C++17 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 float、double、int、unsigned int、short、unsigned short、long、unsigned long、long long、unsigned long long、char、signed char、unsigned char、bool、非限定枚举、[enum class 与 enum struct](tests/cxx17/enum.h)、typedef 和 using 别名、指针、[多维定长数组和行引用](tests/cxx17/matrix.cpp)、命名结构体、sizeof、alignof、多函数、递归、函数声明、逗号分隔的全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、逗号表达式、复合移位、块内函数原型、函数内 goto、分支、32/64 位整数 switch、while、do…while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。int 为 32 位，long 为 64 位，支持十进制、十六进制、八进制和二进制整数字面量、数字分隔符、U/L/LL 后缀，以及最多 64 位的整数常量计算。内置 Linux x86-64 静态链接器，可直接输出可执行文件。已通过独立自举，语言范围仍是受限 C++ 子集。
+
+[浮点示例](tests/cxx17/float-main.cpp) 展示十进制与十六进制字面量、混合运算、转换、constexpr、负零和无序比较。Linux x86-64 按 SysV ABI 传递和返回 float 与 double 标量。尚不支持 long double、浮点环境控制或按值传递含浮点字段的小型聚合体。字面量有固定精度工作区，超出范围会诊断。
 
 [C++17 语法示例](tests/cxx17/deduction.cpp) 演示整数 const 与 constexpr、局部 auto、左值引用、标量 static_cast、if constexpr 和带初始化语句的 if/switch。支持 [if、while 和 switch 的标量条件声明](tests/cxx17/conditions.cpp)，检查跳入 if constexpr 分支的非法控制流。允许只含预处理指令或完全为空的翻译单元。[整数 constexpr 函数](tests/cxx17/constant.cpp) 支持递归、局部整数、分支和循环。常量求值上限为 64 层调用、10 万步，支持[含整数字段的平凡常量对象](tests/cxx17/constant-members.cpp)、临时聚合读取、整型 constexpr 成员函数和成员 auto 返回推导。常量求值支持整数指针及引用形参、调用方局部整数的读写和 constexpr void 函数。尚不支持通用指针算术、非平凡构造与字段写入。预处理支持反斜线续行。[范围循环与结构化绑定](tests/cxx17/range.cpp) 支持遍历内建定长数组，按值或按左值引用拆分数组和聚合对象。[成员范围](tests/cxx17/member-range.cpp) 支持 begin/end 返回同类型指针的左值对象和临时对象和绑定到左值的 auto&&，暂不支持自定义迭代器与哨兵、ADL 或 tuple 协议。
 
@@ -30,7 +32,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [引用成员示例](tests/cxx17/reference-fields.cpp) 演示聚合与构造函数中的左值引用绑定、按值复制后的引用关系、结构化绑定与仅包含数据的局部类。同一块内结构化绑定与类名冲突时报告错误。尚不支持引用字段的静态存储初始化及局部类方法。
 
-[静态成员示例](tests/cxx17/static-main.cpp) 演示 static constexpr 整数与静态函数、inline static 数据、类外定义及跨文件共享。静态函数可用类名或对象调用。暂不支持静态与非静态同名重载、静态对象动态初始化或类内非 inline 的 static const 整数初始化。
+[静态成员示例](tests/cxx17/static-main.cpp) 演示 static constexpr 整数与静态函数、inline static 数据、类外定义及跨文件共享。静态函数可用类名或对象调用。暂不支持静态与非静态同名重载或静态对象动态初始化。
 
 [临时对象示例](tests/cxx17/temporary.cpp) 演示标量函数式转换、局部直接初始化、平凡聚合的 T{} 与 T()、成员访问、常引用和结构化绑定。
 
@@ -125,7 +127,7 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 
 ### 三代自举
 
-Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、stage2 和 stage3，宿主 cc 仅负责链接启动对象和静态 libc。`make bootstrap-check` 比较后两代的每个目标文件与编译器本身，再分别运行七组回归。独立版还在没有宿主工具链和系统库的 chroot 中重建两次，与种子逐字节比较。制品中的 `tcpp-stage3` 是自举版本，`include/` 包含目标头文件。可变参数支持整数和指针，暂不支持浮点。
+Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、stage2 和 stage3，宿主 cc 仅负责链接启动对象和静态 libc。`make bootstrap-check` 比较后两代的每个目标文件与编译器本身，再分别运行七组回归。独立版还在没有宿主工具链和系统库的 chroot 中重建两次，与种子逐字节比较。制品中的 `tcpp-stage3` 是自举版本，`include/` 包含目标头文件。可变参数调用支持整数、指针和按默认规则提升到 double 的 float。精简运行时的格式化输出仍限于已有整数和字符串格式。
 
 ### 独立运行时
 

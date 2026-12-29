@@ -1,5 +1,6 @@
 #include "tcpp.h"
 #include <string.h>
+#include "tcppfloat.h"
 
 static bool same(Token a, Token b) {
     return a.length == b.length && !memcmp(a.text, b.text, a.length);
@@ -389,7 +390,7 @@ struct Parser {
         int64_t value;
         Type *type;
         if (!literal(&value, &type)) return false;
-        if (value < 0 || value > INT32_MAX)
+        if (floating(type) || value < 0 || value > INT32_MAX)
             return fail("integer exceeds supported bound");
         *result = (int32_t)value;
         return true;
@@ -489,6 +490,15 @@ bool Parser::literal(int64_t *result, Type **type) {
         } else if (len > 1 && (p[1] == 'b' || p[1] == 'B')) {
             radix = 2;
             i = 2;
+        }
+    }
+    for (size_t j = i; j < len; ++j) {
+        char c = p[j];
+        if (c == '.' || (radix == 16 ? c == 'p' || c == 'P' : c == 'e' || c == 'E')) {
+            if (!real_literal(tok, radix == 16, result, type))
+                return fail("invalid or out-of-range floating literal");
+            next();
+            return true;
         }
     }
     uint64_t value = 0;
@@ -684,7 +694,7 @@ bool Parser::generic_definition() {
         g->automatic_value = take("auto");
         if (!g->automatic_value) {
             g->value_type = base_type();
-            if (!g->value_type || g->value_type->kind >= SCOPED_ENUM)
+            if (!g->value_type || g->value_type->kind >= FLOAT_TYPE)
                 return fail("expected integral template parameter");
         }
     }
@@ -1027,7 +1037,7 @@ bool Parser::type_key(Type *type, Token *key) {
         part.length = 9;
         return combine(key, *key, part) && combine(key, *key, *type->name);
     }
-    part.text = &"0123456789ABCV"[(int)type->kind];
+    part.text = &"0123456789ABFDCV"[(int)type->kind];
     return combine(key, *key, part);
 }
 
@@ -1041,13 +1051,13 @@ static void integer_key(int64_t value, char *digits) {
 
 Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *value) {
     Node *arg = expr(11);
-    if (!arg || arg->type->kind >= SCOPED_ENUM || !evaluate(arg, value)) {
+    if (!arg || arg->type->kind >= FLOAT_TYPE || !evaluate(arg, value)) {
         fail("expected integral constant template argument");
         return nullptr;
     }
     Type *type = g->dependent_value ? first : g->extent ? &int_type :
                  g->automatic_value ? qualified_type(arg->type, false) : g->value_type;
-    if (!type || (g->dependent_value && reference) || type->kind >= SCOPED_ENUM ||
+    if (!type || (g->dependent_value && reference) || type->kind >= FLOAT_TYPE ||
         narrowed(type, *value) != *value ||
         (type->size == 8 && unsigned_integer(type) != unsigned_integer(arg->type) && *value < 0)) {
         fail("template argument out of range");
@@ -1067,7 +1077,7 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
         if (take("__integer_pack")) {
             Type *element = g->dependent_value ? first : g->extent ? &int_type : g->value_type;
             int64_t length = 0;
-            if (!element || element->kind >= SCOPED_ENUM || ref || !take("(") ||
+            if (!element || element->kind >= FLOAT_TYPE || ref || !take("(") ||
                 !evaluate(expr(), &length) || !close() || !take("...") ||
                 length < 0 || length > 256 - *count ||
                 (length && narrowed(element, length - 1) != length - 1)) {
@@ -1563,7 +1573,7 @@ bool Parser::starts_type() {
             if (same(l->name, tok)) return false;
         return true;
     }
-    return is("typename") || is("decltype") || is("auto") || is("constexpr") || is("long") || is("short") || is("signed") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("struct") || is("class") || alias(tok) || generic(tok);
+    return is("typename") || is("decltype") || is("auto") || is("constexpr") || is("float") || is("double") || is("long") || is("short") || is("signed") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("struct") || is("class") || alias(tok) || generic(tok);
 }
 
 // Only a known nested type can turn a qualified name into a declaration.
@@ -1748,17 +1758,13 @@ Type *Parser::callback(Type *result, Token *name) {
                 return nullptr;
             }
             (*tail)->type = pt;
-            (*tail)->abi_slot = sym->arity++;
-            if (sym->registers < 6)
-                ++sym->registers;
-            else
-                ++sym->stack_words;
+            ++sym->arity;
             tail = &(*tail)->next;
         } while (take(","));
         if (!close())
             return nullptr;
     }
-    if (!exception_spec(&sym->nonthrowing)) return nullptr;
+    if (!parameter_slots(sym) || !exception_spec(&sym->nonthrowing)) return nullptr;
     return type;
 }
 
@@ -1923,6 +1929,8 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
         Type *type = base_type(reference, rvalue);
         return reference && *reference ? type : qualified_type(type, true);
     }
+    if (take("float")) return &float_type;
+    if (take("double")) return &double_type;
     if (take("void"))
         return &void_type;
     bool explicit_signed = take("signed");
@@ -2174,7 +2182,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
                     if (required) field = qualified_type(field, true);
                     bool defined_here = required || shared;
                     if (!defined_here && (is("=") || is("{")) &&
-                        (!field->read_only || field->kind >= VOID_TYPE)) {
+                        (!field->read_only || field->kind >= FLOAT_TYPE)) {
                         fail("in-class initializer requires inline, constexpr or const integral type");
                         return nullptr;
                     }
@@ -2268,7 +2276,7 @@ static bool writable(Node *n) {
 
 static bool accepts(Type *to, Node *n) {
     return compatible(to, n->type) ||
-           (to->kind == POINTER && n->kind == NUM && n->value == 0);
+           (to->kind == POINTER && n->kind == NUM && !floating(n->type) && n->value == 0);
 }
 
 static bool wide_integer(Type *t) {
@@ -2289,6 +2297,8 @@ static Type *wide_common(Type *a, Type *b) {
 // Select one user conversion followed by a standard integer conversion.
 // Explicit bool is considered in conditions, but not for copy initialization.
 Node *Parser::scalar(Node *input, Type *target, bool direct) {
+    if (input && direct && target->kind == BOOL_TYPE && floating(input->type))
+        return convert(target, input);
     if (!input || input->type->kind != RECORD || target->kind >= SCOPED_ENUM) return input;
     bool boolean = target->kind == BOOL_TYPE;
     Token key = {TK_WORD, tok.at, boolean ? "$cvb" : "$cvi", 4};
@@ -2305,7 +2315,7 @@ Node *Parser::scalar(Node *input, Type *target, bool direct) {
 }
 
 Node *Parser::convert(Type *to, Node *value) {
-    if (!value || value->type == to || (!wide_integer(to) &&
+    if (!value || value->type == to || (!wide_integer(to) && !floating(to) &&
         to->kind != INT_TYPE && to->kind != BOOL_TYPE && to->kind != UINT_TYPE && to->kind != UCHAR_TYPE && to->kind != USHORT_TYPE &&
         to->kind != SCHAR_TYPE && to->kind != SHORT_TYPE && to->kind != CHAR_TYPE))
         return value;
@@ -2351,6 +2361,14 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
             return bad("incompatible assignment");
         n->type = a->type;
         n->right = convert(a->type, b);
+    } else if (floating(a->type) || floating(b->type)) {
+        if (p || q || (kind != ADD && kind != SUB && kind != MUL && kind != DIVIDE &&
+            (kind < LT || kind > NE))) return bad("invalid floating-point operation");
+        Type *common = a->type->kind == DOUBLE_TYPE || b->type->kind == DOUBLE_TYPE ?
+                       &double_type : &float_type;
+        n->left = convert(common, a);
+        n->right = convert(common, b);
+        if (kind < LT || kind > NE) n->type = common;
     } else if (p || q) {
         if (kind == ADD && !p && q && b->type->base->size) {
             // Keep the source order even for index[pointer].
@@ -2511,6 +2529,7 @@ static int conversion_rank(Parameter *param, Node *arg) {
         if (same_type(dst->base, src->base)) return 0;
         if (dst->base->kind != VOID_TYPE) return 1;
     }
+    if (src->kind == FLOAT_TYPE && dst->kind == DOUBLE_TYPE) return 2;
     if (src->size < 4 && src->kind < VOID_TYPE && dst->kind == INT_TYPE) return 2;
     return 3;
 }
@@ -2664,6 +2683,7 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw) {
     Node *args = nullptr;
     int count = 0;
     Parameter *param = sym->params;
+    int gp = sym->registers, xmm = sym->vector_registers, stack = sym->stack_words;
     if (object) {
         if (!param || object->type->kind != RECORD ||
             !accessible(sym->owner, sym->restricted))
@@ -2684,7 +2704,10 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw) {
         if (!param && sym->variadic) {
             if (count >= 1024 || arg->type->kind == RECORD || arg->type->kind == VOID_TYPE)
                 return bad("invalid variadic argument");
-            arg->abi_slot = count + indirect_result(sym->type);
+            if (arg->type->kind == FLOAT_TYPE) arg = convert(&double_type, arg);
+            if (!arg) return nullptr;
+            if (floating(arg->type)) arg->abi_slot = xmm < 8 ? -(++xmm) : 6 + stack++;
+            else arg->abi_slot = gp < 6 ? gp++ : 6 + stack++;
         } else {
             if (param && param->reference) {
                 arg = reference_address(param->type, arg, param->rvalue);
@@ -2707,7 +2730,7 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw) {
         if (!arg)
             return nullptr;
         arg->value = param->default_value;
-        arg->type = &long_type;
+        arg->type = floating(param->type) ? param->type : &long_type;
         arg = convert(param->type, arg);
         if (!arg)
             return nullptr;
@@ -2790,7 +2813,7 @@ Node *Parser::storage(bool create) {
         length->value = 1;
         if (take("[")) {
             length = expr();
-            if (!length || pointer_like(length->type) || length->type->kind == RECORD ||
+            if (!length || floating(length->type) || pointer_like(length->type) || length->type->kind == RECORD ||
                 length->type->kind == VOID_TYPE || !expect("]", "expected ']'"))
                 return bad("expected array element count");
         }
@@ -3160,7 +3183,7 @@ bool Parser::exception_spec(bool *nonthrowing) {
     if (!take("(")) return true;
     int64_t result;
     Node *condition = expr(0);
-    if (!condition || condition->type->kind >= SCOPED_ENUM ||
+    if (!condition || condition->type->kind >= FLOAT_TYPE ||
         !evaluate(condition, &result) || (result != 0 && result != 1))
         return fail("expected constant boolean noexcept condition");
     *nonthrowing = result != 0;
@@ -3171,6 +3194,13 @@ static bool list_integer(Type *target, Node *value) {
     Type *src = representation(value->type);
     Type *dst = representation(target);
     if (dst->kind >= VOID_TYPE || src->kind >= VOID_TYPE) return false;
+    if (floating(src) || floating(dst)) {
+        if (!floating(dst)) return false;
+        if (floating(src) && src->size <= dst->size) return true;
+        int64_t raw, rounded, restored;
+        if (!evaluate(value, &raw) || !real_cast(src, dst, raw, &rounded)) return false;
+        return floating(src) || (real_cast(dst, src, rounded, &restored) && raw == restored);
+    }
     bool u = unsigned_integer(src) || src->kind == UCHAR_TYPE || src->kind == USHORT_TYPE;
     bool v = unsigned_integer(dst) || dst->kind == UCHAR_TYPE || dst->kind == USHORT_TYPE;
     if (src->kind == BOOL_TYPE) return true;
@@ -3251,8 +3281,8 @@ Node *Parser::pointer_cast(bool change_const) {
     if (to->kind == POINTER && pointer_like(from))
         valid = cast_pointee(to->base, from->base, change_const);
     else if (!change_const && to->kind == POINTER)
-        valid = !value->null_literal && from->kind <= SCOPED_ENUM;
-    else if (!change_const && to->kind < SCOPED_ENUM)
+        valid = !value->null_literal && (from->kind < FLOAT_TYPE || from->kind == SCOPED_ENUM);
+    else if (!change_const && to->kind < FLOAT_TYPE)
         valid = (pointer_like(from) || value->null_literal) ? to->size == 8 : to->kind == from->kind;
     if (!valid) return bad(change_const ? "invalid const_cast" : "invalid reinterpret_cast");
     Node *result = node(change_const ? CONVERT : REINTERPRET, value);
@@ -3278,11 +3308,12 @@ Node *Parser::apply_operator(const Operator *op, Node *lhs, Node *rhs) {
     if (op->precedence != 1 || op->kind == ASSIGN) return binary(op->kind, lhs, rhs);
     if (!writable(lhs) || lhs->type->kind == RECORD) return bad("assignment requires a variable");
     Node *operation = binary(op->kind, lhs, rhs);
-    if (!operation || !accepts(lhs->type, operation) || operation->left != lhs)
+    if (!operation || !accepts(lhs->type, operation) || (operation->left != lhs && !floating(operation->type)))
         return bad("invalid compound assignment");
     Node *n = node(COMPOUND, lhs, operation->right);
     if (n) {
         n->type = lhs->type;
+        n->calculation_type = operation->type;
         n->value = op->kind;
     }
     return n;
@@ -3548,12 +3579,13 @@ Node *Parser::unary() {
         if (kind != PREINC) operand = scalar(operand, kind == NOT ? &bool_type : &int_type, kind == NOT);
         if (!operand) return nullptr;
         if (operand->type->kind == SCOPED_ENUM) return bad("invalid unary operator on scoped enum");
+        if (kind == INV && floating(operand->type)) return bad("expected integer operand");
         if (kind == PREINC && (!writable(operand) || operand->type == &bool_type))
             return bad("increment requires a variable");
         if ((kind == INV || kind == NEG) && pointer_like(operand->type))
             return bad("invalid unary operator for pointer");
         Node *n = node(kind, operand);
-        if (n && (kind == PREINC || (kind != NOT && (wide_integer(operand->type) || operand->type->kind == UINT_TYPE))))
+        if (n && (kind == PREINC || (kind != NOT && (wide_integer(operand->type) || floating(operand->type) || operand->type->kind == UINT_TYPE))))
             n->type = operand->type;
         if (n && kind == NOT) n->type = &bool_type;
         if (n)
@@ -3570,6 +3602,8 @@ Node *Parser::unary() {
             if (!operand)
                 return nullptr;
             if (target->kind == RECORD || operand->type->kind == RECORD ||
+                (pointer_like(target) && floating(operand->type)) ||
+                (floating(target) && pointer_like(operand->type)) ||
                 (operand->type->kind == VOID_TYPE && target->kind != VOID_TYPE))
                 return bad("unsupported cast");
             Node *cast = node(CONVERT, operand);
@@ -3838,6 +3872,8 @@ Node *Parser::expr(int minimum) {
                     if (!compatible(a, b))
                         return bad("incompatible conditional operands");
                     lhs->type = a->kind == SCOPED_ENUM ? a :
+                                a->kind == DOUBLE_TYPE || b->kind == DOUBLE_TYPE ? &double_type :
+                                floating(a) || floating(b) ? &float_type :
                                 wide_integer(a) || wide_integer(b) ? wide_common(a, b) :
                                 a->kind == UINT_TYPE || b->kind == UINT_TYPE ? &uint_type : a;
                     lhs->right = convert(lhs->type, yes);
@@ -4491,7 +4527,7 @@ Node *Parser::case_label() {
     if (!label) return nullptr;
     if (!fallback) {
         Node *value = expr();
-        if (!evaluate(value, &label->value))
+        if (!evaluate(value, &label->value) || floating(value->type))
             return bad("expected constant case value");
         Type *target = current_switch->left->type;
         if ((target->kind == SCOPED_ENUM || value->type->kind == SCOPED_ENUM) &&
@@ -4546,7 +4582,7 @@ Node *Parser::selection() {
     Node *stop = cleanups, *init = nullptr;
     ++scope;
     Node *value = scalar(selection_head(&init), &int_type);
-    if (!value || value->type->kind == VOID_TYPE ||
+    if (!value || floating(value->type) || value->type->kind == VOID_TYPE ||
         value->type->kind == RECORD || pointer_like(value->type))
         return bad("expected integer switch value");
     if (!close()) return nullptr;
@@ -4847,7 +4883,7 @@ bool Parser::scoped_enum() {
     *name = tok;
     next();
     Type *base = take(":") ? base_type() : &int_type;
-    if (!base || base->kind >= SCOPED_ENUM || base->kind == BOOL_TYPE)
+    if (!base || base->kind >= FLOAT_TYPE || base->kind == BOOL_TYPE)
         return fail("expected integer enum base");
     *type = {SCOPED_ENUM, base->size, base->align, base, name, nullptr, nullptr, false, nullptr};
     if (!type_alias(*name, type)) return false;
@@ -4863,7 +4899,7 @@ bool Parser::scoped_enum() {
         next();
         if (take("=")) {
             Node *init = expr();
-            if (!init || init->type->kind >= SCOPED_ENUM || !evaluate(init, &value))
+            if (!init || init->type->kind >= FLOAT_TYPE || !evaluate(init, &value))
                 return fail("expected integer enum constant");
             bool large = unsigned_integer(init->type) && value < 0;
             overflow = unsigned_integer(base) ? value < 0 && !large : large;
@@ -5091,11 +5127,15 @@ bool Parser::parameter_slots(Symbol *sym) {
     // The hidden return pointer takes RDI before this and all source parameters.
     sym->registers = sym->arity >= 0 && indirect_result(sym->type) ? 1 : 0;
     sym->stack_words = 0;
+    sym->vector_registers = 0;
     // All supported fields have INTEGER class. If the complete record
     // cannot fit, no register is consumed by any of its eightbytes.
     for (Parameter *p = sym->params; p; p = p->next) {
         int words = (p->type->size + 7) / 8;
-        if (words <= 2 && sym->registers + words <= 6) {
+        if (floating(p->type)) {
+            if (sym->vector_registers < 8) p->abi_slot = -(++sym->vector_registers);
+            else p->abi_slot = 6 + sym->stack_words++;
+        } else if (words <= 2 && sym->registers + words <= 6) {
             p->abi_slot = sym->registers;
             sym->registers += words;
         } else {
@@ -5230,7 +5270,10 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                     if (named)
                         (*tail)->name = param_name;
                     if (take("=")) {
-                        if (!evaluate(expr(), &(*tail)->default_value))
+                        Node *default_arg = expr();
+                        if (!default_arg || ((floating(pt) || floating(default_arg->type)) &&
+                            !accepts(pt, default_arg)) ||
+                            !evaluate(convert(pt, default_arg), &(*tail)->default_value))
                             return fail("expected constant default argument");
                         if (pt->kind == POINTER && (*tail)->default_value)
                             return fail("invalid pointer default");
@@ -5593,7 +5636,7 @@ bool Parser::definition(Symbol *sym) {
     }
     fn.symbol = sym;
     if (sym->variadic) {
-        fn.frame = align_to(fn.frame, 8) + 48;
+        fn.frame = align_to(fn.frame, 16) + 176;
         fn.save_area = fn.frame;
     }
     Node *initial = sym->constructor ? member_initializers() : nullptr;
@@ -5903,7 +5946,15 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
         left.type = right.type = op.type;
         left.value = old;
         right.value = rhs;
+        if (n->calculation_type && floating(n->calculation_type)) {
+            op.type = n->calculation_type;
+            left.type = right.type = op.type;
+            if (!real_cast(dest->type, op.type, old, &left.value)) return false;
+        } else if (floating(dest->type) && !n->right) {
+            if (!real_cast(&int_type, dest->type, rhs, &right.value)) return false;
+        }
         if (!expression(&op, &rhs)) return false;
+        if (floating(op.type) && !real_cast(op.type, dest->type, rhs, &rhs)) return false;
     }
     c->value = narrowed(dest->type, rhs);
     *result = n->kind == POSTINC ? old : c->value;
@@ -5965,9 +6016,15 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
     switch (n->kind) {
     case CONVERT:
         if (n->type->kind == VOID_TYPE || pointer_like(n->type)) return false;
+        if (floating(n->type) || floating(n->left->type))
+            return real_cast(n->left->type, n->type, a, result);
         *result = narrowed(n->type, a);
         return true;
     case NEG:
+        if (floating(n->type)) {
+            *result = (int64_t)((uint64_t)a ^ (1ULL << (8 * n->type->size - 1)));
+            return true;
+        }
         if (!u && a == low) return false;
         *result = narrowed(n->type, (int64_t)((uint64_t)0 - (uint64_t)a));
         return true;
@@ -5979,6 +6036,7 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
     default: break;
     }
     if (!expression(n->right, &b)) return false;
+    if (floating(n->left->type)) return real_binary(n->kind, n->left->type, a, b, result);
     uint64_t x = (uint64_t)a, y = (uint64_t)b;
     bool compare_unsigned = unsigned_integer(n->left->type) || unsigned_integer(n->right->type);
     if (compare_unsigned && !wide_integer(n->left->type) && !wide_integer(n->right->type)) {
@@ -6035,7 +6093,7 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
 
 static bool constant(Node *n, int32_t *result) {
     int64_t value;
-    if (!evaluate(n, &value) || value < INT32_MIN || value > INT32_MAX)
+    if (!evaluate(n, &value) || floating(n->type) || value < INT32_MIN || value > INT32_MAX)
         return false;
     *result = (int32_t)value;
     return true;
@@ -6159,6 +6217,10 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
         return bad("invalid initializer type");
     if (type->kind == RECORD && nontrivial(type, 0))
         return bad("nontrivial copy initialization is unsupported");
+    if (floating(type) || floating(n->type)) {
+        n = convert(type, n);
+        if (!n) return nullptr;
+    }
     if (type->read_only && type->kind < VOID_TYPE &&
         (global ? global->type == type : locals && locals->slot == slot && locals->type == type)) {
         int64_t value;
@@ -6203,8 +6265,12 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
     bool aggregate = type->kind == RECORD || type->kind == ARRAY;
     bool string = type->kind == ARRAY && type->base->kind == CHAR_TYPE &&
                   tok.kind == TK_QUOTED && tok.text[0] == '"';
-    if ((!aggregate || type->kind == RECORD) && !is("{"))
-        return init_value(type, slot, global, offset, expr());
+    if ((!aggregate || type->kind == RECORD) && !is("{")) {
+        Node *value = expr();
+        if (level && value && (floating(type) || floating(value->type)) && !list_integer(type, value))
+            return bad("narrowing floating-point initializer");
+        return init_value(type, slot, global, offset, value);
+    }
     bool elided = level && type->kind == ARRAY && !string && !is("{");
     if (!string && !elided && !expect("{", "expected initializer list"))
         return nullptr;

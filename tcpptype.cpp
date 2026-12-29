@@ -11,6 +11,13 @@ Type long_type = {LONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nu
 Type ulong_type = {ULONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr};
 Type llong_type = {LLONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr};
 Type ullong_type = {ULLONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr};
+Type float_type = {FLOAT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr};
+Type double_type = {DOUBLE_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr};
+
+bool floating(Type *type) {
+    return type->kind == FLOAT_TYPE || type->kind == DOUBLE_TYPE;
+}
+
 Type void_type = {VOID_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr};
 Type char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr};
 

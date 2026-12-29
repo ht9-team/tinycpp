@@ -786,3 +786,30 @@ for code in 'std::make_integer_sequence<int, -1> bad;' 'std::make_index_sequence
     test "$status" -eq 1 && grep -Fq 'invalid integer pack range' log || { cat log >&2; exit 1; }
 done
 echo 'Sequence generators, bounded ranges and deduction from class template arguments OK'
+
+cp "$root"/tests/cxx17/float.h "$root"/tests/cxx17/float-*.cpp .
+for src in float-main float-lib; do
+    "$tcpp" -std=c++17 -c "$src.cpp" -o "$src.o"
+    g++ -std=c++17 -pedantic-errors -c "$src.cpp" -o "gcc-$src.o"
+    clang++ -std=c++17 -pedantic-errors -c "$src.cpp" -o "clang-$src.o"
+done
+for app in float-main.o gcc-float-main.o clang-float-main.o; do
+    for lib in float-lib.o gcc-float-lib.o clang-float-lib.o; do
+        echo "Checking floating ABI $app $lib"
+        g++ "$app" "$lib" -o real
+        timeout 5 ./real
+    done
+done
+"$tcpp" float-main.o float-lib.o -o real
+timeout 5 ./real
+for code in 'double x = 0x1.2;' 'double x = 1e+;' 'double x = 1.0u;' \
+    'double x=1.2.3;' 'double x=1e2fL;' 'int f(){return 1.5 % 2;}' \
+    'int f(){return ~.5f;}' 'int f(){return 1 << 1.f;}' 'int x[1.5];' \
+    'void f(){switch(1.5){}}' 'int *p=0.0;' 'int i{1.25};' \
+    'float x{16777217};' 'float f(double x){float y{x}; return y;}' \
+    'constexpr double d=1.0/0.;' 'constexpr int x=static_cast<int>(1e100);' \
+    'template<double V> struct A{};' 'template<auto V> struct A{}; A<1.5> a;'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Floating literals, constexpr, arithmetic, unordered comparisons and mixed SysV ABI OK'

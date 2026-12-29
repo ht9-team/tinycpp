@@ -27,7 +27,7 @@ struct Parameter {
     bool has_default, reference, rvalue;
     int64_t default_value;
     int local_slot;
-    int abi_slot; // 0..5 register, 6+ stack word
+    int abi_slot; // 0..5 GP register, -1..-8 XMM, 6+ stack word
     Token name;
 };
 
@@ -37,7 +37,7 @@ struct Symbol {
     Type *type;
     Parameter *params;
     int arity; // -1 for objects
-    int registers, stack_words;
+    int registers, vector_registers, stack_words;
     bool defined, literal, internal, variadic, block_only;
     Type *owner;
     bool restricted, is_const, is_static, constructor, destructor, returns_reference;
