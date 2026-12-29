@@ -302,7 +302,7 @@ void Generator::expr(Node *n) {
         address(n->left);
         --depth;
         emit(0x59); // pop rcx
-        if (n->type->kind == RECORD) {
+        if (n->type->kind == RECORD || n->type->kind == ARRAY) {
             pair(0x48, 0x89);
             emit(0xc7); // mov rdi, rax
             pair(0x48, 0x89);

@@ -275,7 +275,10 @@ struct Parser {
     bool placeholder(bool *read_only);
     Type *deduce(Node *value, bool read_only, bool reference, bool star);
     Node *binding(Type *type, Token name, Node *value, bool reference);
-    Node *declaration();
+    Node *hidden(Type *type);
+    Node *range_element(Node *loop, Node *range, Node *group);
+    Node *decompose(Node *loop, bool reference, bool read_only);
+    Node *declaration(Node *loop = nullptr);
     Node *selection_head(Node **init);
     Node *quoted();
     bool strings(ObjectImage *out);
@@ -1797,7 +1800,119 @@ Node *Parser::binding(Type *type, Token name, Node *value, bool reference) {
     return init_value(type, locals->slot, nullptr, 0, value);
 }
 
-Node *Parser::declaration() {
+Node *Parser::hidden(Type *type) {
+    if (!type || !type->size || fn.frame > 16777216 - type->size)
+        return bad("invalid hidden object size");
+    fn.frame = align_to(fn.frame + type->size, type->align);
+    Node *var = node(VAR);
+    if (var) {
+        var->type = type;
+        var->value = fn.frame;
+    }
+    return var;
+}
+
+// Lower array iteration to a pair of pointers. Only the first initializer
+// evaluates the source, even when the array is a member of a call result.
+Node *Parser::range_element(Node *loop, Node *range, Node *group) {
+    if (!range || range->type->kind != ARRAY)
+        return bad("range requires a fixed-size array");
+    Type *element = range->type->base;
+    if (range->type->read_only) element = qualified_type(element, true);
+    if (!element) return nullptr;
+    Type *ptr = pointer(element);
+    Node *begin = hidden(ptr), *end = hidden(ptr);
+    Node *count = node(NUM);
+    if (!begin || !end || !count) return nullptr;
+    count->value = range->type->size / element->size;
+    group->left = init_value(ptr, begin->value, nullptr, 0, range);
+    if (!group->left) return nullptr;
+    group->left->next = init_value(ptr, end->value, nullptr, 0, binary(ADD, begin, count));
+    if (!group->left->next) return nullptr;
+    loop->right = binary(NE, begin, end);
+    loop->third = node(PREINC, begin);
+    if (!loop->right || !loop->third) return nullptr;
+    loop->third->value = 1;
+    loop->third->type = ptr;
+    Node *item = node(DEREF, begin);
+    if (item) item->type = element;
+    return item;
+}
+
+Node *Parser::decompose(Node *loop, bool reference, bool read_only) {
+    Local *names_list = nullptr;
+    Local **last = &names_list;
+    do {
+        if (!identifier()) return bad("expected structured binding name");
+        Local *entry = (Local *)temporary.alloc(sizeof(Local));
+        if (!entry) return bad("out of memory");
+        entry->name = tok;
+        *last = entry;
+        last = &entry->next;
+        next();
+    } while (take(","));
+    if (!expect("]", "expected ']'")) return nullptr;
+    bool range = loop && take(":");
+    if (!range && !expect("=", "expected structured binding initializer")) return nullptr;
+    Node *group = node(BLOCK);
+    if (!group) return nullptr;
+    Node *source = expr();
+    if (range) source = range_element(loop, source, group);
+    if (!source || !lvalue(source)) return bad("expected array or record lvalue");
+    Type *type = source->type;
+    bool array = type->kind == ARRAY;
+    if (!array && type->kind != RECORD) return bad("cannot decompose scalar");
+    if (!reference && nontrivial(type, 0)) return bad("nontrivial structured copy is unsupported");
+    Node *bindings = node(BLOCK);
+    if (!bindings) return nullptr;
+    Node **tail = &bindings->left;
+    Node *object = nullptr;
+    if (reference) {
+        Type *ptr = pointer(type);
+        Node *storage = hidden(ptr), *address = node(ADDR, source);
+        if (!storage || !address) return nullptr;
+        address->type = ptr;
+        *tail = init_value(ptr, storage->value, nullptr, 0, address);
+        object = node(DEREF, storage);
+        if (object) object->type = type;
+    } else {
+        object = hidden(type);
+        if (!object) return nullptr;
+        Node *copy = node(ASSIGN, object, source);
+        if (!copy) return nullptr;
+        copy->type = type;
+        *tail = node(EXPR, copy);
+    }
+    if (!object || !*tail) return nullptr;
+    tail = &(*tail)->next;
+    Field *field = type->fields;
+    int offset = 0;
+    for (Local *l = names_list; l; l = l->next) {
+        if (array ? offset >= type->size : !field) return bad("too many structured binding names");
+        if (!array && !accessible(type, field->restricted)) return nullptr;
+        Node *part = node(MEMBER, object);
+        if (!part) return nullptr;
+        part->type = array ? type->base : field->type;
+        part->value = array ? offset : field->offset;
+        if (read_only || (reference && type->read_only))
+            part->type = qualified_type(part->type, true);
+        else if (array && !reference)
+            part->type = qualified_type(part->type, false);
+        if (!part->type) return nullptr;
+        *tail = binding(part->type, l->name, part, true);
+        if (!*tail) return nullptr;
+        tail = &(*tail)->next;
+        if (array) offset += part->type->size;
+        else field = field->next;
+    }
+    if (array ? offset != type->size : field != nullptr)
+        return bad("too few structured binding names");
+    if (!range) return semi() ? bindings : nullptr;
+    loop->fourth = bindings;
+    return group;
+}
+
+Node *Parser::declaration(Node *loop) {
     bool required = take("constexpr"), read_only = false;
     bool inferred = placeholder(&read_only);
     Type *base = inferred ? nullptr : base_type();
@@ -1812,10 +1927,19 @@ Node *Parser::declaration() {
         bool star = inferred && take("*");
         Type *type = inferred ? nullptr : stars(base);
         bool reference = take("&");
+        if (inferred && !star && !required && !group->left && take("["))
+            return decompose(loop, reference, read_only);
         if ((!inferred && !type) || !identifier())
             return bad("expected local variable name");
         Token name = tok;
         next();
+        if (loop && !group->left && !required && take(":")) {
+            Node *item = range_element(loop, expr(), group);
+            if (!item) return nullptr;
+            if (inferred) type = deduce(item, read_only, reference, star);
+            loop->fourth = binding(type, name, item, reference);
+            return loop->fourth ? group : nullptr;
+        }
         if (inferred || reference) {
             bool equal = take("=");
             bool braces = !equal && take("{");
@@ -2168,19 +2292,20 @@ Node *Parser::statement() {
         if (!n)
             return nullptr;
         if (is_for) {
-            if (starts_type())
-                n->left = declaration();
-            else if (!take(";")) {
+            if (starts_type()) {
+                n->left = declaration(n);
+                if (!n->left) return nullptr;
+            } else if (!take(";")) {
                 n->left = node(EXPR, expr(0));
                 if (!semi())
                     return nullptr;
             }
-            if (!take(";")) {
+            if (!n->fourth && !take(";")) {
                 n->right = expr(0);
                 if (!semi())
                     return nullptr;
             }
-            if (!is(")"))
+            if (!n->fourth && !is(")"))
                 n->third = expr(0);
         } else {
             n->right = expr(0);
@@ -2192,7 +2317,13 @@ Node *Parser::statement() {
         Node *saved_break = break_base;
         break_base = cleanups;
         loop_base = cleanups;
+        Node *iteration = n->fourth;
         n->fourth = scoped_statement(is_for);
+        if (!n->fourth) return nullptr;
+        if (iteration) {
+            iteration->next = n->fourth;
+            n->fourth = node(BLOCK, iteration);
+        }
         loop_base = outer;
         break_base = saved_break;
         n = leave_scope(n, stop);

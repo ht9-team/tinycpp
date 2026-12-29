@@ -239,3 +239,7 @@ examples/cxx17 使用同一组源码验证 Make 直接链接和 CMake/Ninja 的 
 auto 按初始化表达式的类型推导，按值时移除顶层 const 并使数组退化，引用保留数组大小和限定。局部引用用地址槽表示，读取经过 DEREF，绑定的整数临时量存放在当前栈帧。const 与 constexpr 整数常量独立保存在所属作用域的 Arena 中，变量保留可寻址的存储。sizeof 和 alignof 使用目标 unsigned long。当前仅支持无模板依赖的 if constexpr，两个分支都检查语法和类型，仅生成选中分支。选择语句初始化对象的清理覆盖正常退出、return 与 break。64 位 switch 使用完整立即数比较。预处理先拼接反斜线续行，再切分注释和词法单元，诊断使用逻辑行号。
 
 tests/cxx17/deduction.cpp 和反例分别用 TinyCPP、G++ 和 Clang++ 验证。静态库与多代 CTest 的[首次 Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/52493480709/job/162397234376)成功，续行和后置 const 接入后，CMake 已能自动探测目标 ABI。测试还核对生成配置的指针宽度。遇到类名与函数同名时，选择语句优先按普通名字查找解析调用，显式 struct 仍可指定类型。
+
+### 数组范围循环与结构化绑定
+
+内建定长数组的范围表达式只求值一次。解析器分配匿名的起止指针，把循环转换为已有的 LOOP 节点，逐轮执行元素初始化后进入循环体。continue 指向指针递增，break 指向循环出口。结构化绑定的隐藏对象保存平凡副本或原始对象的地址，绑定名按字段偏移或元素大小引用子对象。检查数组长度、字段数量、访问权限和 const。暂不支持 tuple 协议、自定义迭代器与非平凡复制。tests/cxx17/range.cpp 覆盖嵌套循环、析构、求值次数和复制隔离。

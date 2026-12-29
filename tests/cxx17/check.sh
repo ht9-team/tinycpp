@@ -73,3 +73,21 @@ for code in 'auto x;' 'auto x = x;' 'auto x = 1, y = 2LL;' \
     done
 done
 echo 'C++17 deduction, references, constants, selection and wide dispatch OK'
+cp "$root/tests/cxx17/range.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 range.cpp -o range
+    timeout 5 ./range
+done
+for code in 'auto [a] = v;' 'auto [a,b,c] = v;' 'auto [a,a] = v;' \
+    'const auto &[a,b] = v; a=1;' 'auto [a,b] = v[0];' \
+    'for (auto x : v[0]){}' 'for (auto &x : v){int x;}' \
+    'for (auto x : v){} return x;' 'for (const auto &x : v) ++x;'; do
+    echo "int main(){ int v[2]={}; $code }" >bad.cpp
+    for compiler in "$tcpp" g++ clang++; do
+        if "$compiler" -std=c++17 -fsyntax-only bad.cpp >out 2>log; then
+            echo "unexpected acceptance by $compiler of $code" >&2
+            exit 1
+        fi
+    done
+done
+echo 'Array range loops and structured bindings OK'
