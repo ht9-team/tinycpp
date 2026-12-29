@@ -238,6 +238,18 @@ struct FunctionBinding {
     FunctionBinding *next;
 };
 
+struct Guide {
+    Lexer cursor;
+    Generic *written;
+    Guide *next;
+    bool direct_only;
+};
+
+struct ClassInit {
+    Node *args;
+    bool copy, braces;
+};
+
 struct Generic {
     Token name, parameter, second, first, area;
     Token pack, pack_argument;
@@ -272,6 +284,7 @@ struct Generic {
     Lexer alias_cursor;
     int64_t case_value;
     bool replaced, exact_value, outside;
+    Guide *guides;
 };
 
 // Candidate signatures are transient. Only the winning binding can cause
@@ -281,6 +294,7 @@ struct CallCandidate {
     FunctionBinding binding;
     Symbol *signature;
     CallCandidate *next;
+    Guide *guide;
 };
 
 struct LambdaParameter {
@@ -376,6 +390,14 @@ struct Parser {
                            bool *ref, bool *rv, int64_t *value = nullptr, Symbol **address = nullptr,
                            Type *first_value = nullptr, int64_t number = 0, Symbol *target = nullptr);
     bool function_template(Generic *g);
+    bool template_parameters(Generic *g);
+    bool written_guide(Generic *primary, Generic *model, bool direct);
+    Generic *class_placeholder(bool *read_only);
+    Type *deduce_class(Generic *g, ClassInit *init, Token *name);
+    Type *copy_candidate(Generic *g, Type *type, bool *ambiguous);
+    Type *guide_result(Generic *g, CallCandidate *choice);
+    Node *init_class(Node *object, ClassInit *init);
+    Node *constructor_args(Symbol *ctor, Node *object, bool copy, bool base, Node *raw, bool braces, bool parens);
     bool merge_template(Generic *g, Generic *prior);
     Symbol *substitute_function(Generic *g, FunctionBinding *args, bool declare);
     bool nested_pattern(Generic *g, Pattern *p);
@@ -413,7 +435,7 @@ struct Parser {
     Node *increment_method(Node *object, int delta, bool post);
     bool type_key(Type *type, Token *key);
     Type *instantiate(Generic *g, Generic *definition = nullptr,
-                      bool *reference = nullptr, bool *rvalue = nullptr, Type *deduced = nullptr);
+                      bool *reference = nullptr, bool *rvalue = nullptr, Type *deduced = nullptr, FunctionBinding *binding = nullptr);
     Node *list_literal(Type *list = nullptr, bool deferred = false);
     Node *store_list(Node *literal, Symbol *storage, int offset);
 
@@ -635,7 +657,7 @@ struct Parser {
     Node *quoted();
     bool strings(ObjectImage *out);
     Node *temporary_record(Type *type, bool copy_list = false);
-    Node *initializer(Type *type, int slot, Symbol *global, int offset, int level);
+    Node *initializer(Type *type, int slot, Symbol *global, int offset, int level, ClassInit *parsed = nullptr);
     bool data_address(Symbol *global, int offset, Symbol *target, int addend);
     Node *init_value(Type *type, int slot, Symbol *global, int offset, Node *n);
     bool direct_global(Type *type);
@@ -646,7 +668,7 @@ struct Parser {
                     int access, bool internal, bool external, bool c_linkage, bool local_decl = false,
                     bool compile_time = false, bool shared = false, bool infer = false,
                     bool returns_reference = false, bool exact_return = false, bool is_static = false,
-                    bool direct_only = false, bool returns_rvalue = false, Node *deduced_init = nullptr);
+                    bool direct_only = false, bool returns_rvalue = false, Node *deduced_init = nullptr, ClassInit *parsed = nullptr);
     bool parameter_slots(Symbol *sym);
     bool indirect_parameter(Type *type, int level);
     Node *argument_object(Parameter *param, Node *source);
@@ -1175,7 +1197,18 @@ bool Parser::generic_definition(Type *owner, int access) {
         *table = g;
         return semi();
     }
-    if (!is("struct") && !is("class")) return function_template(g);
+    if (!is("struct") && !is("class")) {
+        bool direct = take("explicit");
+        Generic *primary = generic(tok);
+        if (primary) {
+            Lexer look = lexer;
+            Token open;
+            if (next_token(&look, &open, &state->error) && matches(open, "("))
+                return written_guide(primary, g, direct);
+        }
+        if (direct) return fail("expected deduction guide");
+        return function_template(g);
+    }
     next();
     if (!identifier() || (owner ? !valid_member_type(owner, tok) : !qualify() || record(tok)))
         return fail("invalid class template name");
@@ -1284,6 +1317,7 @@ bool Parser::generic_definition(Type *owner, int access) {
     } else {
         if (prior) {
             if (!merge_template(g, prior)) return false;
+            g->guides = prior->guides;
             g->equal_types = prior->equal_types;
             g->value_cases = prior->value_cases;
             g->deduced_cases = prior->deduced_cases;
@@ -1315,11 +1349,29 @@ bool Parser::generic_definition(Type *owner, int access) {
     }
     if (!expect("{", "expected class template body")) return false;
     int nesting = 1;
+    bool member_start = true, direct = false;
     while (nesting) {
-        if (tok.kind == TK_END || state->error.message)
-            return fail("unterminated template");
+        if (tok.kind == TK_END || state->error.message) return fail("unterminated template");
+        // Save constructor headers without instantiating their class or body.
+        if (nesting == 1 && member_start && same(tok, g->name)) {
+            Lexer look = lexer;
+            Token open;
+            if (next_token(&look, &open, &state->error) && matches(open, "(")) {
+                Guide *guide = (Guide *)unit->persistent.alloc(sizeof(Guide));
+                if (!guide) return fail("out of memory");
+                *guide = {lexer, nullptr, g->guides, direct};
+                g->guides = guide;
+            }
+        }
         if (is("{")) ++nesting;
         if (is("}")) --nesting;
+        if (nesting == 1) {
+            if (is(";") || is("}") || is(":")) {
+                member_start = true;
+                direct = false;
+            } else if (is("explicit")) direct = true;
+            else if (!is("constexpr") && !is("inline")) member_start = false;
+        }
         next();
     }
     return semi();
@@ -1517,6 +1569,72 @@ static bool matching_pattern(Pattern *a, Pattern *b) {
     return !a && !b;
 }
 
+bool Parser::template_parameters(Generic *g) {
+    if (!expect("(", "expected function template parameters")) return false;
+    Pattern **tail = &g->parameters;
+    bool default_seen = false;
+    if (!take(")")) {
+        do {
+            Pattern *p = (Pattern *)unit->persistent.alloc(sizeof(Pattern));
+            if (!p) return fail("out of memory");
+            p->read_only = take("const");
+            p->expansion = g->pack.length && !g->value_parameter && !g->extent && same(tok, g->pack);
+            p->second = g->second.length && !g->extent && same(tok, g->second);
+            p->dependent = p->expansion || p->second || (!g->value_parameter && same(tok, g->parameter));
+            if (p->dependent) next();
+            else if (!nested_pattern(g, p)) {
+                p->fixed = base_type();
+                if (!p->fixed) return false;
+            }
+            if (!p->read_only) p->read_only = take("const");
+            p->array_bound = (g->value_parameter || g->extent) && !g->pack.length &&
+                             !g->dependent_pointer && !g->dependent_member && take("(");
+            p->pointer = !p->array_bound && take("*");
+            p->forwarding = !p->array_bound && take("&&");
+            p->reference = p->forwarding || take("&");
+            if (p->expansion) {
+                if (!expect("...", "unexpanded type parameter pack")) return false;
+                if (identifier()) {
+                    if (same(tok, g->pack)) return fail("parameter shadows template pack");
+                    g->pack_argument = tok;
+                    next();
+                }
+                if (!is(")")) return fail("expected trailing function parameter pack");
+            } else {
+                if (identifier()) {
+                    p->name = tok;
+                    next();
+                }
+                if (p->array_bound) {
+                    if (!p->reference || !close() || !take("[") ||
+                        !same(tok, g->extent ? g->second : g->parameter))
+                        return fail("expected array reference with template bound");
+                    next();
+                    if (!expect("]", "expected end of array bound")) return false;
+                }
+                if (take("=")) {
+                    if (is(",") || is(")")) return fail("missing default argument");
+                    int level = 0;
+                    while (level || (!is(",") && !is(")"))) {
+                        if (tok.kind == TK_END || is(";") || state->error.message)
+                            return fail("unterminated template default argument");
+                        if (is("(") || is("[") || is("{")) ++level;
+                        if ((is(")") || is("]") || is("}")) && --level < 0)
+                            return fail("invalid template default argument");
+                        next();
+                    }
+                    p->has_default = true;
+                    default_seen = true;
+                } else if (default_seen) return fail("missing trailing default argument");
+            }
+            *tail = p;
+            tail = &p->next;
+        } while (take(","));
+        if (!close()) return false;
+    }
+    return true;
+}
+
 // Save patterns for deduction. Parse each body on first use of its specialization.
 bool Parser::function_template(Generic *g) {
     g->function = true;
@@ -1589,68 +1707,7 @@ bool Parser::function_template(Generic *g) {
         return semi();
     }
     Lexer start = lexer;
-    if (!expect("(", "expected function template parameters")) return false;
-    Pattern **tail = &g->parameters;
-    bool default_seen = false;
-    if (!take(")")) {
-        do {
-            Pattern *p = (Pattern *)unit->persistent.alloc(sizeof(Pattern));
-            if (!p) return fail("out of memory");
-            p->read_only = take("const");
-            p->expansion = g->pack.length && !g->value_parameter && !g->extent && same(tok, g->pack);
-            p->second = g->second.length && !g->extent && same(tok, g->second);
-            p->dependent = p->expansion || p->second || (!g->value_parameter && same(tok, g->parameter));
-            if (p->dependent) next();
-            else if (!nested_pattern(g, p)) {
-                p->fixed = base_type();
-                if (!p->fixed) return false;
-            }
-            if (!p->read_only) p->read_only = take("const");
-            p->array_bound = (g->value_parameter || g->extent) && !g->pack.length &&
-                             !g->dependent_pointer && !g->dependent_member && take("(");
-            p->pointer = !p->array_bound && take("*");
-            p->forwarding = !p->array_bound && take("&&");
-            p->reference = p->forwarding || take("&");
-            if (p->expansion) {
-                if (!expect("...", "unexpanded type parameter pack")) return false;
-                if (identifier()) {
-                    if (same(tok, g->pack)) return fail("parameter shadows template pack");
-                    g->pack_argument = tok;
-                    next();
-                }
-                if (!is(")")) return fail("expected trailing function parameter pack");
-            } else {
-                if (identifier()) {
-                    p->name = tok;
-                    next();
-                }
-                if (p->array_bound) {
-                    if (!p->reference || !close() || !take("[") ||
-                        !same(tok, g->extent ? g->second : g->parameter))
-                        return fail("expected array reference with template bound");
-                    next();
-                    if (!expect("]", "expected end of array bound")) return false;
-                }
-                if (take("=")) {
-                    if (is(",") || is(")")) return fail("missing default argument");
-                    int level = 0;
-                    while (level || (!is(",") && !is(")"))) {
-                        if (tok.kind == TK_END || is(";") || state->error.message)
-                            return fail("unterminated template default argument");
-                        if (is("(") || is("[") || is("{")) ++level;
-                        if ((is(")") || is("]") || is("}")) && --level < 0)
-                            return fail("invalid template default argument");
-                        next();
-                    }
-                    p->has_default = true;
-                    default_seen = true;
-                } else if (default_seen) return fail("missing trailing default argument");
-            }
-            *tail = p;
-            tail = &p->next;
-        } while (take(","));
-        if (!close()) return false;
-    }
+    if (!template_parameters(g)) return false;
     if (g->owner && !g->is_static) {
         g->is_const = take("const");
         if (is("&") || is("&&")) {
@@ -2399,7 +2456,7 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
             if (p->read_only || (!p->reference && !p->pointer))
                 part = qualified_type(part, false);
             if (!part) return false;
-            bool folded = p->forwarding && !p->read_only && !p->pointer && lval;
+            bool folded = g->function && p->forwarding && !p->read_only && !p->pointer && lval;
             if (p->expansion) {
                 if (++count > 256) return fail("template parameter pack too large");
                 PackItem *item = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
@@ -2562,6 +2619,194 @@ static bool preferred(CallCandidate *a, CallCandidate *b, Node *raw) {
     return covers(right, left, raw) && !covers(left, right, raw);
 }
 
+// A deduction guide chooses a specialization. It never emits a function.
+bool Parser::written_guide(Generic *primary, Generic *model, bool direct) {
+    if (primary->alias_template || primary->owner || ((primary->area.length || area.length) && !same(primary->area, area)))
+        return fail("deduction guide must be in the class template scope");
+    model->name = tok;
+    model->function = true;
+    next();
+    if (!template_parameters(model) || !expect("->", "expected deduction guide result") ||
+        !same(tok, primary->name)) return fail("expected a specialization of this class template");
+    Lexer result = lexer;
+    next();
+    if (!expect("<", "expected deduction guide template arguments")) return false;
+    int depth = 1;
+    do {
+        if (is(";") || is("{") || tok.kind == TK_END) return fail("invalid deduction guide result");
+        if (is("<")) ++depth;
+        if (is(">")) --depth;
+        if (is(">>")) depth -= 2;
+        next();
+    } while (depth > 0);
+    if (depth || !semi()) return false;
+    for (Guide *other = primary->guides; other; other = other->next)
+        if (other->written && same_template_head(model, other->written) &&
+            matching_pattern(model->parameters, other->written->parameters))
+            return fail("duplicate deduction guide");
+    Guide *guide = (Guide *)unit->persistent.alloc(sizeof(Guide));
+    if (!guide) return fail("out of memory");
+    *guide = {result, model, primary->guides, direct};
+    primary->guides = guide;
+    return true;
+}
+
+// Leave ordinary template-ids and qualified names for the normal type parser.
+Generic *Parser::class_placeholder(bool *read_only) {
+    Lexer saved = lexer;
+    Token first = tok;
+    bool prefix = read_only && take("const");
+    Generic *g = generic(tok);
+    if (g && !g->alias_template && !g->owner) {
+        next();
+        if ((read_only && identifier()) || (!read_only && (is("(") || is("{")))) {
+            if (read_only) *read_only = prefix;
+            return g;
+        }
+    }
+    lexer = saved;
+    tok = first;
+    return nullptr;
+}
+
+// The copy deduction candidate also matches a unique specialization in
+// the base graph. Accessibility is checked when binding the actual source.
+Type *Parser::copy_candidate(Generic *g, Type *type, bool *ambiguous) {
+    if (type->kind != RECORD) return nullptr;
+    for (ClassArguments *a = unit->class_arguments; a; a = a->next)
+        if (a->source == g && same(a->key, *type->name)) return qualified_type(type, false);
+    Type *result = nullptr;
+    for (Field *f = type->fields; f; f = f->next) {
+        if (f->name.length) continue;
+        Type *base = copy_candidate(g, f->type, ambiguous);
+        if (!base) continue;
+        if (result && result->name != base->name) *ambiguous = true;
+        result = base;
+    }
+    return result;
+}
+
+Type *Parser::guide_result(Generic *g, CallCandidate *choice) {
+    FunctionBinding *args = &choice->binding;
+    if (!choice->guide->written) return instantiate(g, nullptr, nullptr, nullptr, nullptr, args);
+    Generic *model = choice->source;
+    Parser child = {};
+    child.state = state;
+    child.unit = unit;
+    child.generics = generics;
+    child.names = names;
+    child.area = model->area;
+    child.aliases = model->captured;
+    child.enumerators = model->captured_values;
+    child.template_depth = template_depth;
+    if (args->type && !child.type_alias(model->parameter, args->type, args->ref, args->rv)) return nullptr;
+    if (args->second && !child.type_alias(model->second, args->second, args->second_ref, args->second_rv))
+        return nullptr;
+    if (model->pack.length && !child.bind_pack(model, args->items, args->count)) return nullptr;
+    child.lexer = choice->guide->cursor;
+    child.tok = g->name;
+    Type *result = child.instantiate(g);
+    return result && child.semi() ? result : nullptr;
+}
+
+static bool better_guide(CallCandidate *a, CallCandidate *b, Node *args) {
+    if (preferred(a, b, args)) return true;
+    if (preferred(b, a, args)) return false;
+    bool tied = true;
+    better(a->signature, b->signature, nullptr, args, &tied);
+    if (!tied) return false;
+    if (!a->source->parameter.length && b->source->parameter.length) return true;
+    return a->guide->written && !b->guide->written;
+}
+
+Type *Parser::deduce_class(Generic *g, ClassInit *init, Token *name) {
+    if (name) {
+        *name = tok;
+        next();
+        init->copy = take("=");
+    }
+    init->braces = take("{");
+    bool implicit = init->copy && !init->braces;
+    if (implicit) {
+        init->args = expr();
+        if (!init->args) return nullptr;
+    } else if ((!init->braces && !expect("(", "expected class initializer")) ||
+               !arguments(&init->args, init->braces ? "}" : ")", nullptr, nullptr)) return nullptr;
+    Node *raw = init->args;
+    bool ambiguous = false;
+    Type *copied = raw && !raw->next ? copy_candidate(g, raw->type, &ambiguous) : nullptr;
+    CallCandidate *candidates = nullptr;
+    for (Guide *guide = g->guides; guide; guide = guide->next) {
+        if (implicit && guide->direct_only) continue;
+        Generic *model = guide->written;
+        if (!model) {
+            if (g->value_parameter || g->extent) continue;
+            model = (Generic *)temporary.alloc(sizeof(Generic));
+            if (!model) {
+                fail("out of memory");
+                return nullptr;
+            }
+            *model = *g;
+            Parser header = {};
+            header.unit = unit;
+            header.state = state;
+            header.aliases = g->captured;
+            header.enumerators = g->captured_values;
+            header.generics = generics;
+            header.names = names;
+            header.area = g->area;
+            header.lexer = guide->cursor;
+            header.next();
+            if (!header.template_parameters(model)) {
+                if (state->error.message && !strcmp(state->error.message, "out of memory")) return nullptr;
+                state->error = {};
+                continue;
+            }
+        }
+        CallCandidate *entry = (CallCandidate *)temporary.alloc(sizeof(CallCandidate));
+        if (!entry) {
+            fail("out of memory");
+            return nullptr;
+        }
+        entry->source = model;
+        entry->guide = guide;
+        if (model->parameter.length && !deduce_call(model, &entry->binding, raw, nullptr, false)) {
+            if (state->error.message && !strcmp(state->error.message, "out of memory")) return nullptr;
+            state->error = {};
+            continue;
+        }
+        if (!candidate_signature(entry)) {
+            if (state->error.message) return nullptr;
+            continue;
+        }
+        if (!viable(entry->signature, nullptr, raw)) continue;
+        entry->next = candidates;
+        candidates = entry;
+    }
+    CallCandidate *best = candidates;
+    for (CallCandidate *c = candidates; c; c = c->next)
+        if (c != best && better_guide(c, best, raw)) best = c;
+    if (copied && !ambiguous && (!best || (!best->guide->written && copied->name == raw->type->name))) {
+        init->args = base_object(raw, copied);
+        return init->args ? copied : nullptr;
+    }
+    if (!best) {
+        fail("cannot deduce class template arguments");
+        return nullptr;
+    }
+    for (CallCandidate *c = candidates; c; c = c->next) {
+        if (c != best && !better_guide(best, c, raw)) {
+            fail("ambiguous class template argument deduction");
+            return nullptr;
+        }
+    }
+    if (init->copy && best->guide->direct_only) {
+        fail("explicit deduction guide in copy-list-initialization");
+        return nullptr;
+    }
+    return guide_result(g, best);
+}
+
 Node *Parser::template_call(Generic *g, Instantiation *request, Node *object) {
     if (template_depth >= 16) return bad("template nesting limit exceeded");
     if (!g->owner) next();
@@ -2720,9 +2965,10 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object) {
 
 // Reparse one saved class definition in a fresh function arena. Only the
 // unit-level symbols and types survive the temporary parser.
-Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool *rvalue, Type *deduced) {
-    if (!deduced) next();
-    if ((!deduced && !expect("<", "expected template argument")) || template_depth >= 16) {
+Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool *rvalue, Type *deduced, FunctionBinding *binding) {
+    bool supplied = deduced || binding;
+    if (!supplied) next();
+    if ((!supplied && !expect("<", "expected template argument")) || template_depth >= 16) {
         fail("template nesting limit exceeded");
         return nullptr;
     }
@@ -2740,7 +2986,11 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
     int count = 0;
     if (!g->value_parameter && !g->first_pack) {
         ++template_depth;
-        if (deduced) arg = deduced;
+        if (binding) {
+            arg = binding->type;
+            ref = binding->ref;
+            rv = binding->rv;
+        } else if (deduced) arg = deduced;
         else if (is(">") || is(">>")) arg = default_argument(g->first_default, nullptr, false, false, &ref, &rv);
         else arg = type_id(&ref, &rv);
         reference_tag.text = rv ? "O" : "R";
@@ -2757,7 +3007,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             return nullptr;
         omitted = is(">") || is(">>");
     }
-    if (g->second.length && !omitted && !expect(",", "missing second template argument")) return nullptr;
+    if (!supplied && g->second.length && !omitted && !expect(",", "missing second template argument")) return nullptr;
     if (g->pack.length) {
         if (g->value_tail) {
             if (omitted) value_type = default_argument(g->first_default, nullptr, false, false,
@@ -2766,7 +3016,10 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             if (!value_type || !type_key(value_type, &unique) || !value_key(&unique, bound, address))
                 return nullptr;
         }
-        if (g->first_pack ? !is(">") && !is(">>") : take(",")) {
+        if (binding) {
+            items = binding->items;
+            count = binding->count;
+        } else if (g->first_pack ? !is(">") && !is(">>") : take(",")) {
             ++template_depth;
             PackItem **end = read_pack(g->value_tail ? g->value_tail : g, arg, ref, &items, &count);
             --template_depth;
@@ -2782,7 +3035,11 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         if (!type_key(value_type, &unique) || !value_key(&unique, bound, address)) return nullptr;
     } else if (g->second.length) {
         ++template_depth;
-        if (omitted) second = default_argument(g->second_default, arg, ref, rv, &second_ref, &second_rv,
+        if (binding) {
+            second = binding->second;
+            second_ref = binding->second_ref;
+            second_rv = binding->second_rv;
+        } else if (omitted) second = default_argument(g->second_default, arg, ref, rv, &second_ref, &second_rv,
                                                nullptr, nullptr, value_type, bound, address);
         else second = type_id(&second_ref, &second_rv);
         reference_tag.text = second_rv ? "O" : "R";
@@ -2791,15 +3048,15 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             !type_key(second, &unique)) return nullptr;
     }
     if (definition) definition->after_pattern = lexer;
-    if (!deduced && is(">>") && !definition) {
+    if (!supplied && is(">>") && !definition) {
         ++tok.text;
         --tok.length;
         ++tok.at.column;
-    } else if (!deduced && !expect(">", "expected '>' after template arguments")) {
+    } else if (!supplied && !expect(">", "expected '>' after template arguments")) {
         return nullptr;
     }
     Type *known = record(unique);
-    if (!known && (g->pack.length || !g->second.length) && !g->alias_template) {
+    if (!known && !g->alias_template) {
         ClassArguments *list = (ClassArguments *)unit->persistent.alloc(sizeof(ClassArguments));
         if (!list) {
             fail("out of memory");
@@ -3000,7 +3257,7 @@ bool Parser::type_expression() {
     Lexer look = lexer;
     Token marker;
     if (!next_token(&look, &marker, &state->error)) return false;
-    if (matches(marker, "{")) return true;
+    if (matches(marker, "{") || (matches(marker, "(") && generic(tok))) return true;
     if (matches(marker, "::")) return qualified_expression();
     // Distinguish a nested type from a qualified value after a template-id.
     if (generic(tok) && matches(marker, "<")) {
@@ -5186,6 +5443,23 @@ Node *Parser::construct(Symbol *ctor, Node *object, bool copy, bool base, Node *
     } else if (braces || parens) {
         if (!arguments(&raw, braces ? "}" : ")", ctor, ctor->params->next)) return nullptr;
     }
+    return constructor_args(ctor, object, copy, base, raw, braces, parens);
+}
+
+Node *Parser::init_class(Node *object, ClassInit *init) {
+    if (!object) return nullptr;
+    Type *type = object->type;
+    Symbol *ctor = special(type, true);
+    Node *args = init->args;
+    if (ctor) return constructor_args(ctor, object, init->copy, false, args, init->braces, !init->copy);
+    if (args && !args->next && same_unqualified_type(type, args->type))
+        return copy_part(object, args, false, false, 0, init->copy && !init->braces);
+    if (!init->braces) return bad("expected aggregate list initialization");
+    return initializer(type, object->value, object->symbol, 0, 0, init);
+}
+
+Node *Parser::constructor_args(Symbol *ctor, Node *object, bool copy, bool base, Node *raw, bool braces, bool parens) {
+    bool implicit = copy && !braces;
     if (raw && !raw->next && same_unqualified_type(object->type, raw->type))
         return copy_part(object, raw, false, base, 0, implicit);
     if (braces && !raw && aggregate_constructors(ctor)) {
@@ -6708,6 +6982,15 @@ Node *Parser::unary() {
             return nullptr;
         n->declared_type = nullptr;
     } else if (starts_type() && (type_expression() || generic(tok))) {
+        Generic *primary = class_placeholder(nullptr);
+        if (primary) {
+            ClassInit init = {};
+            Type *deduced = deduce_class(primary, &init, nullptr);
+            if (!deduced) return nullptr;
+            Node *object = hidden(deduced);
+            Node *action = init_class(object, &init);
+            return action ? postfix(object_expression(object, action, object)) : nullptr;
+        }
         Type *type = base_type();
         if (!type) return nullptr;
         if (take("::")) {
@@ -8103,6 +8386,25 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
     if (persistent && fn.symbol->is_constexpr) return bad("static local in constexpr function");
     bool exact = exact_placeholder(), base_reference = false;
     bool inferred = exact || placeholder(&read_only);
+    Generic *primary = inferred ? nullptr : class_placeholder(&read_only);
+    if (primary) {
+        if (persistent || decision) return bad("unsupported deduced class declaration");
+        ClassInit init = {};
+        Token name = {};
+        Type *type = deduce_class(primary, &init, &name);
+        if (!type || !semi()) return nullptr;
+        type = qualified_type(type, read_only || required);
+        if (!type || !add_local(name, type)) return nullptr;
+        locals->barrier = true;
+        Node *object = stored_part(type, locals->slot, nullptr, 0);
+        Node *action = init_class(object, &init);
+        if (!action || !schedule(object, 0)) return nullptr;
+        if (required) {
+            locals->constant_object = constant_record(&temporary, action, locals->slot);
+            if (!locals->constant_object) return bad("expected constant class initializer");
+        }
+        return action;
+    }
     bool tag = is("struct") || is("class");
     bool base_rvalue = false;
     Type *base = inferred ? nullptr : base_type(&base_reference, &base_rvalue);
@@ -8972,6 +9274,36 @@ bool Parser::top_level() {
                           external, c_linkage, false, required, shared, false, false, false,
                           false, false, false, list ? nullptr : value) && semi();
     }
+    bool direct = take("explicit");
+    Generic *guide_class = generic(tok);
+    if (guide_class) {
+        Lexer look = lexer;
+        Token open;
+        if (next_token(&look, &open, &state->error) && matches(open, "(")) {
+            if (internal || required || external || shared) return fail("invalid deduction guide specifier");
+            Generic *model = (Generic *)unit->persistent.alloc(sizeof(Generic));
+            if (!model) return fail("out of memory");
+            model->area = area;
+            model->captured = aliases;
+            model->captured_values = enumerators;
+            return written_guide(guide_class, model, direct);
+        }
+    }
+    if (direct) return fail("expected deduction guide");
+    Generic *primary = class_placeholder(&read_only);
+    if (primary) {
+        if (external || !qualify()) return fail("invalid deduced class declaration");
+        ClassInit init = {};
+        Token var = {};
+        global_expression = true;
+        Type *type = deduce_class(primary, &init, &var);
+        global_expression = false;
+        if (!type) return false;
+        type = qualified_type(type, read_only || required);
+        return type && declarator(type, var, nullptr, false, false, internal || (type->read_only && !shared),
+                                  false, false, false, required, shared, false, false, false, false,
+                                  false, false, nullptr, &init) && semi();
+    }
     bool base_reference = false, base_rvalue = false;
     Type *base = base_type(&base_reference, &base_rvalue);
     if (!base)
@@ -9121,7 +9453,7 @@ bool Parser::parameter_slots(Symbol *sym) {
 
 bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         int access, bool internal, bool external, bool c_linkage, bool local_decl,
-                        bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static, bool direct_only, bool returns_rvalue, Node *deduced_init) {
+                        bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static, bool direct_only, bool returns_rvalue, Node *deduced_init, ClassInit *parsed) {
     Type *grantor = in_class && !owner ? class_scope : nullptr;
     bool conversion = owner && (matches(name, "$cvb") || matches(name, "$cvi"));
     bool constructor = owner && same(*owner->name, name);
@@ -9469,14 +9801,14 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         if (!unit->data.resize(sym->offset + sym->size))
             return fail("data section too large");
         Node *object = nullptr;
-        if (lifetime) {
+        if (lifetime || parsed) {
             object = node(VAR);
             if (!object) return false;
             object->type = type;
             object->symbol = sym;
         }
         Symbol *ctor = lifetime ? special(type, true) : nullptr;
-        if (constant_class && (lifetime || deduced_init || is("="))) {
+        if (constant_class && (parsed || lifetime || deduced_init || is("="))) {
             // Build the same initializer as an automatic object, then
             // serialize its fields without emitting a startup function.
             Node *dest = hidden(type);
@@ -9484,7 +9816,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             global_expression = true;
             initializing_record = sym;
             Node *init = nullptr;
-            if (deduced_init) init = init_value(type, dest->value, nullptr, 0, deduced_init);
+            if (parsed) init = init_class(dest, parsed);
+            else if (deduced_init) init = init_value(type, dest->value, nullptr, 0, deduced_init);
             else if (ctor) init = construct(ctor, dest, take("="));
             else if (take("=") || is("{")) init = initializer(type, dest->value, nullptr, 0, 0);
             else if (needs_constructor(type, 0) || has_defaults(type))
@@ -9497,9 +9830,9 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                 return fail("expected constant construction");
             return true;
         }
-        if (ctor) {
+        if (parsed || ctor) {
             global_expression = true;
-            Node *init = construct(ctor, object, take("="));
+            Node *init = parsed ? init_class(object, parsed) : construct(ctor, object, take("="));
             global_expression = false;
             if (!init || !lifetime_function(sym, init, false)) return false;
         } else if (sym->constant_value) {
@@ -10719,7 +11052,7 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
     return node(EXPR, assign);
 }
 
-Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int level) {
+Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int level, ClassInit *parsed) {
     if (level > 64)
         return bad("initializer nesting limit exceeded");
     bool aggregate = type->kind == RECORD || type->kind == ARRAY;
@@ -10750,14 +11083,14 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
     }
     bool string = type->kind == ARRAY && type->base->kind == CHAR_TYPE &&
                   tok.kind == TK_QUOTED && tok.text[0] == '"';
-    if ((!aggregate || type->kind == RECORD) && !is("{")) {
+    if (!parsed && (!aggregate || type->kind == RECORD) && !is("{")) {
         Node *value = expr();
         if (level && value && (floating(type) || floating(value->type)) && !list_integer(type, value))
             return bad("narrowing floating-point initializer");
         return init_value(type, slot, global, offset, value);
     }
     bool elided = level && type->kind == ARRAY && !string && !is("{");
-    if (!string && !elided && !expect("{", "expected initializer list"))
+    if (!parsed && !string && !elided && !expect("{", "expected initializer list"))
         return nullptr;
     Node *group = node(BLOCK);
     if (!group)
@@ -10794,11 +11127,15 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
 
     Field *field = type->fields;
     int index = 0;
-    while (elided ? !is("}") : !take("}")) {
+    while (parsed ? parsed->args != nullptr : elided ? !is("}") : !take("}")) {
         // A single same-class expression initializes the whole object.
         // Parse it once and reuse it for the first field otherwise.
         Node *input = nullptr;
-        if (!index && type->kind == RECORD && !is("{") && (!field || field->type->kind != ARRAY)) {
+        if (parsed) {
+            input = parsed->args;
+            parsed->args = input->next;
+            input->next = nullptr;
+        } else if (!index && type->kind == RECORD && !is("{") && (!field || field->type->kind != ARRAY)) {
             input = expr();
             if (!input) return nullptr;
             if (input->type->kind == RECORD && base_offset(input->type, type) >= 0) {
@@ -10870,6 +11207,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
             return nullptr;
         tail = &(*tail)->next;
         ++index;
+        if (parsed) continue;
         // The enclosing list owns its comma or closing brace.
         if (elided && (index == type->size / type->base->size || is("}"))) break;
         if (!take(",")) {

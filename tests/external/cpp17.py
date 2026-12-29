@@ -27,7 +27,7 @@ compilers = ["g++", "clang++", root / "build/plain/tcpp", root / "build/standalo
 def compiler_flags(index, name):
     flags = ["-std=c++17"]
     if index >= 2 and (name.startswith("constexpr-initlist") or
-                       name in {"fold1.C", "lambda-init5.C", "lambda-init8.C"}):
+                       name in {"fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C"}):
         flags += ["-I", root / "libcxx/include"]
     return flags
 
@@ -126,7 +126,7 @@ def survey(suite, cases, report):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = {"initlists.json": "cpp0x constexpr initializer lists", "folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture",
+    label = {"deduction.json": "cpp1z class deduction", "initlists.json": "cpp0x constexpr initializer lists", "folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture",
              "nontype-auto.json": "cpp1z nontype-auto", "elision.json": "cpp1z copy elision"}.get(report, suite)
     print("GCC", label, len(rows), dict(counts))
     for status in sorted(counts):
@@ -193,6 +193,24 @@ for name, body in [
     for i, compiler in enumerate(compilers):
         exercise(i, name, checkout / f"inherit-{name}-{i}", source)
     print("GCC inherit runtime OK", name, flush=True)
+
+deduction = survey("cpp1z", [f"class-deduction{i}" for i in range(1, 21)], "deduction.json")
+for i, row in enumerate(deduction, 1):
+    if i in {1, 5, 6, 15, 18, 19} and row["status"] != "accepted":
+        raise SystemExit(f"lost class template deduction: {row}")
+    if i in {7, 8, 10, 11} and row["status"] != "all-rejected":
+        raise SystemExit(f"invalid deduction guide accepted: {row}")
+checkout = sources / "cpp1z"
+for number in (5, 6, 15, 18, 19):
+    name = f"class-deduction{number}.C"
+    source = checkout / name
+    if number in (5, 6):
+        source = checkout / f"execute-{name}"
+        original = "a1" if number == 5 else "b"
+        source.write_text(f'#include "{name}"\nint main(){{ A<int> *p=&a; {original}.i=42; return p->i; }}\n')
+    for i in range(len(compilers)):
+        exercise(i, name, checkout / f"deduce-{number}-{i}", source)
+    print("GCC cpp1z deduction runtime OK", name, flush=True)
 
 variadic_cases = [f"variadic{i}" for i in range(1, 21)] + [
     f"variadic-sizeof{i}" for i in (1, 2, 3, 4, "4a")] + [
@@ -493,7 +511,7 @@ for number, source in [(2, checkout / "elide2.C"), (5, bases), (6, constructed),
         exercise(i, row["name"], checkout / f"elide-{number}-{i}", source, skip=gcc_rejects and i == 0)
     print("GCC cpp1z runtime", row["name"], runtime["cpp1z/" + row["name"]], flush=True)
 
-if len(runtime) < 74 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 79 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

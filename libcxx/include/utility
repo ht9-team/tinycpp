@@ -26,6 +26,7 @@ template<class A, class B> struct pair {
     A first;
     B second;
 };
+template<class A, class B> pair(A, B) -> pair<A, B>;
 template<class A, class B> auto make_pair(A a, B b) {
     return pair<A, B>{a, b};
 }

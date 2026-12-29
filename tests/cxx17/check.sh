@@ -67,6 +67,32 @@ cmake --build ninja --verbose
 ctest --test-dir ninja --output-on-failure
 ./ninja/demo >reference
 cmp actual reference
+cp "$root/tests/cxx17/class-deduction.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    set -- -pedantic-errors
+    if test "$compiler" = "$tcpp"; then set -- -I "$root/libcxx/include"; fi
+    "$compiler" -std=c++17 "$@" class-deduction.cpp -o class-deduction
+    timeout 5 ./class-deduction
+done
+for code in \
+    'template<class T> struct A{T n;}; A a{1};' \
+    'template<class T> struct A{A(T,T);}; A a(1,2L);' \
+    'template<class T> struct A{explicit A(T);}; A a=1;' \
+    'template<class T> struct A{explicit A(T);}; A a={1};' \
+    'template<class T> struct A{A(T&);}; A a(1);' \
+    'template<class T> struct A{A(T&&);}; int x; A a(x);' \
+    'template<class T> struct A{A(T);}; A a;' \
+    'template<class T> struct A{}; template<class U> A(U);' \
+    'template<class T> struct A{}; template<class U> A(U)->A<U>{}' \
+    'template<class T> struct A{}; template<class U> A(U)->int;' \
+    'template<class T> struct A{}; template<class U> A(U)->A<U>; template<class V> A(V)->A<V>;' \
+    'template<class T> struct A{}; struct D:A<int>,A<long>{}; D d; A a(d);'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'C++17 class template deduction, copy candidates, written guides and single evaluation OK'
+
 cp "$root/tests/cxx17/deduction.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 deduction.cpp -o deduction

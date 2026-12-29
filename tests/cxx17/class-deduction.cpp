@@ -1,0 +1,67 @@
+#include <utility>
+#include <type_traits>
+
+template<class T> struct Box {
+    T value;
+    constexpr Box(T v) : value(v) {}
+};
+template<class T> struct Borrow {
+    T *ptr;
+    explicit Borrow(T &v) : ptr(&v) {}
+};
+template<class L, class R> struct Entry {
+    L left;
+    R right;
+    Entry(L l, R r) : left(l), right(r) {}
+};
+template<class T> struct Equal {
+    T sum;
+    Equal(T a, T b) : sum(a + b) {}
+};
+template<class T> struct Record { T n; };
+template<class U> Record(U) -> Record<U>;
+Record(short) -> Record<long>;
+template<class T> struct Cell { T n; };
+struct Prefix { long padding; };
+struct Derived : Prefix, Cell<int> {};
+
+Box global(42);
+constexpr Box fixed{42L};
+static_assert(fixed.value == 42);
+static_assert(std::is_same_v<decltype(global), Box<int>>);
+static_assert(std::is_same_v<decltype(fixed), const Box<long>>);
+Cell<int> source{41};
+Cell saved(source);
+Derived derived{{7}, {42}};
+Cell sliced(derived);
+int calls;
+int next_value() { ++calls; return 42; }
+template<class T> auto wrap(T v) { return Box(v); }
+
+int main() {
+    Box b = next_value();
+    Box c{b};
+    Box d = c;
+    static_assert(std::is_same_v<decltype(d), Box<int>>);
+    if (global.value != 42 || d.value != 42 || calls != 1) return 1;
+    if (Box{next_value()}.value != 42 || calls != 2 || wrap(42L).value != 42) return 2;
+    source.n = 7;
+    if (saved.n != 41 || sliced.n != 42) return 3;
+    Borrow ref(saved.n);
+    ++*ref.ptr;
+    if (saved.n != 42) return 4;
+    Entry pair{19, 23L};
+    static_assert(std::is_same_v<decltype(pair), Entry<int, long>>);
+    if (pair.left + pair.right != 42) return 5;
+    Equal sum(21, 21);
+    if (sum.sum != 42) return 6;
+    short x = 42;
+    Record r{x};
+    static_assert(std::is_same_v<decltype(r), Record<long>>);
+    Record other{42};
+    static_assert(std::is_same_v<decltype(other), Record<int>>);
+    if (r.n != 42 || other.n != 42) return 7;
+    std::pair p{20, 22L};
+    static_assert(std::is_same_v<decltype(p), std::pair<int, long>>);
+    return p.first + p.second != 42;
+}
