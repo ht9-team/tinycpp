@@ -28,6 +28,16 @@ static const unsigned char syscall_code[] = {
     0x0f, 0x05, 0xc3
 };
 
+// Deliver SIGABRT to the calling process and exit if a handler returns.
+static const char abort_source[] =
+    "extern \"C\" long __tcpp_syscall(long, ...);\n"
+    "extern \"C\" void abort() {\n"
+    "  long pid = __tcpp_syscall(39);\n"
+    "  __tcpp_syscall(62, pid, 6);\n"
+    "  __tcpp_syscall(60, 134);\n"
+    "  for (;;) {}\n"
+    "}\n";
+
 // Compile this source with TinyCPP only when puts is referenced.
 static const char puts_source[] =
     "extern \"C\" int write(int, const char *, int);\n"

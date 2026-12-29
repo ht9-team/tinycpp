@@ -332,3 +332,24 @@ for code in 'auto f(int n){if(n)return 1;return 1L;}' \
     done
 done
 echo 'Function template deduction, explicit instantiation, recursion and auto return OK'
+
+cp "$root/tests/cxx17/lambda.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 lambda.cpp -o lambda
+    timeout 5 ./lambda
+done
+for body in 'auto f=[n]{n++;};' 'auto f=[]{return n;};' \
+    'auto f=[missing]{};' 'auto f=[n](int n){return n;};' \
+    'auto f=[&,&n]{};' 'const auto f=[n]() mutable {return ++n;}; f();' \
+    'auto f=[](auto &x){++x;}; f(1);'; do
+    echo "int main(){ int n=1; $body }" >bad.cpp
+    for compiler in "$tcpp" g++ clang++; do
+        status=0
+        timeout 5 "$compiler" -std=c++17 -fsyntax-only bad.cpp >out 2>log || status=$?
+        if test "$status" -ne 1; then
+            echo "unexpected exit $status by $compiler of $body" >&2
+            exit 1
+        fi
+    done
+done
+echo 'Lambda capture, mutable copies, generic and immediate calls OK'

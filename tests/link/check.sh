@@ -174,3 +174,17 @@ echo 'extern "C" int answer(); int main(){return answer()!=7;}' >use.cpp
 "$tcpp" use.cpp libweak.a -o weak_archive
 ./weak_archive
 echo 'Weak archive members and strong definition precedence OK'
+
+ulimit -c 0
+printf '#include <stdlib.h>\nint main(){abort();}\n' >abort.cpp
+echo 'int main(){__builtin_abort();}' >builtin.cpp
+for file in abort.cpp builtin.cpp; do
+    "$tcpp" -I "$root/include" "$file" -o abort-test
+    python3 - <<'PY'
+import signal, subprocess
+status = subprocess.run(["./abort-test"], timeout=3).returncode
+if status != -signal.SIGABRT:
+    raise SystemExit(f"expected SIGABRT, got {status}")
+PY
+done
+echo 'Built-in abort raises SIGABRT in the child OK'

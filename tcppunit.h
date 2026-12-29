@@ -8,13 +8,14 @@
 #include "tcpptype.h"
 
 struct Node;
+struct Closure;
 
 struct Field {
     Token name;
     Type *type;
     int offset;
     Field *next;
-    bool restricted;
+    bool restricted, reference;
 };
 
 struct Parameter {
@@ -56,6 +57,8 @@ struct Unit {
     Arena persistent;
     Symbol *symbols;
     Type *records;
+    Closure *closures;
+    unsigned closure_count;
     Relocation *relocs;
     ObjectImage text, data, rodata;
 };

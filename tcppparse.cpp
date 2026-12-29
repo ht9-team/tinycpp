@@ -105,6 +105,24 @@ struct Generic {
     Generic *next;
 };
 
+struct LambdaParameter {
+    Token name;
+    Type *type;
+    bool reference, read_only;
+    LambdaParameter *next;
+};
+
+struct Closure {
+    Token name, body;
+    Lexer cursor;
+    Type *type, *result;
+    Alias *aliases;
+    LambdaParameter *params;
+    bool mutable_body, generic;
+    Symbol *method;
+    Closure *next;
+};
+
 struct Parser {
     Lexer lexer;
     Token tok;
@@ -135,6 +153,10 @@ struct Parser {
     bool generic_definition();
     bool function_template(Generic *g);
     Node *template_call(Generic *g);
+    bool capture(Closure *closure, Token name, bool reference, bool automatic);
+    Node *lambda();
+    Symbol *lambda_method(Closure *closure, Node *raw);
+    Node *lambda_call(Closure *closure, Node *object);
     Node *finish_call(Symbol *sym, Node *object, Node *raw);
     bool type_key(Type *type, Token *key);
     Type *instantiate(Generic *g);
@@ -1106,7 +1128,7 @@ Type *Parser::base_type() {
                     return nullptr;
                 }
                 size = align_to(size, field->align);
-                *f = {name, field, size, t->fields, restricted};
+                *f = {name, field, size, t->fields, restricted, false};
                 t->fields = f;
                 size += field->size;
                 if (field->align > t->align)
@@ -1291,6 +1313,11 @@ Node *Parser::member(Node *object, Token name) {
     n->type = owner->read_only ? qualified_type(f->type, true) : f->type;
     if (!n->type) return nullptr;
     n->value = f->offset;
+    if (f->reference) {
+        n = node(DEREF, n);
+        if (n) n->type = f->type->base;
+        return n;
+    }
     if (n->type->signature && is("(")) {
         Node *indirect = call(n->type->signature, nullptr);
         if (indirect)
@@ -1564,7 +1591,264 @@ Node *Parser::storage(bool create) {
     return seq;
 }
 
+bool Parser::capture(Closure *closure, Token name, bool reference, bool automatic) {
+    Type *owner = closure->type;
+    for (Field *f = owner->fields; f; f = f->next)
+        if (same(f->name, name)) return automatic || fail("duplicate lambda capture");
+    for (LambdaParameter *p = closure->params; p; p = p->next)
+        if (same(p->name, name)) return automatic || fail("lambda parameter shadows capture");
+    Local *l = locals;
+    while (l && !same(l->name, name)) l = l->next;
+    if (!l || l->prototype || !l->type)
+        return automatic || fail("expected local variable in capture");
+    Type *type = l->reference ? l->type->base : l->type;
+    if (reference) type = pointer(type);
+    else if (type->kind == ARRAY || nontrivial(type, 0)) return fail("unsupported copy capture");
+    if (!type) return false;
+    int offset = align_to(owner->size, type->align);
+    if (type->size > 16777216 - offset) return fail("excessive closure size");
+    Field *f = (Field *)unit->persistent.alloc(sizeof(Field));
+    if (!f) return fail("out of memory");
+    *f = {name, type, offset, owner->fields, true, reference};
+    owner->fields = f;
+    owner->size = offset + type->size;
+    if (owner->align < type->align) owner->align = type->align;
+    return true;
+}
+
+Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
+    if (closure->method) return closure->method;
+    if (template_depth >= 16) {
+        fail("lambda nesting limit exceeded");
+        return nullptr;
+    }
+    Arena *arena = &unit->persistent;
+    Symbol *method = (Symbol *)arena->alloc(sizeof(Symbol));
+    Parameter *self = (Parameter *)arena->alloc(sizeof(Parameter));
+    if (!method || !self) {
+        fail("out of memory");
+        return nullptr;
+    }
+    method->name = {TK_WORD, closure->name.at, "$invoke", 7};
+    method->owner = closure->type;
+    method->type = closure->result ? closure->result : &void_type;
+    method->infer_return = !closure->result;
+    method->internal = method->defined = true;
+    method->is_const = !closure->mutable_body;
+    self->type = pointer(closure->type);
+    if (!self->type) return nullptr;
+    self->name = {TK_WORD, closure->name.at, "this", 4};
+    method->params = self;
+    method->arity = 1;
+    Parameter *last = self;
+    for (LambdaParameter *p = closure->params; p; p = p->next) {
+        Type *type = p->type;
+        if (!type) {
+            if (!raw) {
+                fail("missing generic lambda argument");
+                return nullptr;
+            }
+            type = deduce(raw, p->read_only, p->reference, false);
+        }
+        if (raw) raw = raw->next;
+        if (!type || type->kind == VOID_TYPE || (!p->reference && type->kind == RECORD)) {
+            fail("expected scalar or reference lambda parameter");
+            return nullptr;
+        }
+        last->next = (Parameter *)arena->alloc(sizeof(Parameter));
+        if (!last->next) {
+            fail("out of memory");
+            return nullptr;
+        }
+        last = last->next;
+        last->type = p->reference ? pointer(type) : type;
+        if (!last->type) return nullptr;
+        last->reference = p->reference;
+        last->name = p->name;
+        last->abi_slot = method->arity++;
+    }
+    method->registers = method->arity > 6 ? 6 : method->arity;
+    method->stack_words = method->arity - method->registers;
+    method->link_name = linkage_name(arena, method, true);
+    if (!method->link_name) {
+        fail("cannot name lambda");
+        return nullptr;
+    }
+    if (closure->generic) {
+        for (Symbol *s = unit->symbols; s; s = s->next)
+            if (s->owner == closure->type && !strcmp(method->link_name, s->link_name)) return s;
+    }
+    method->next = unit->symbols;
+    unit->symbols = method;
+    Parser child = {};
+    child.state = state;
+    child.unit = unit;
+    child.aliases = closure->aliases;
+    child.enumerators = enumerators;
+    child.names = names;
+    child.generics = generics;
+    child.template_depth = template_depth + 1;
+    child.lexer = closure->cursor;
+    child.tok = closure->body;
+    if (!child.definition(method)) return nullptr;
+    if (!closure->generic) closure->method = method;
+    return method;
+}
+
+Node *Parser::lambda_call(Closure *closure, Node *object) {
+    if (!expect("(", "expected lambda call")) return nullptr;
+    Node *raw = nullptr;
+    Node **tail = &raw;
+    if (!take(")")) {
+        do {
+            Node *arg = expr();
+            if (!arg) return nullptr;
+            *tail = arg;
+            tail = &arg->next;
+        } while (take(","));
+        if (!close()) return nullptr;
+    }
+    Symbol *method = lambda_method(closure, raw);
+    return method ? finish_call(method, object, raw) : nullptr;
+}
+
+Node *Parser::lambda() {
+    if (!fn.symbol) return bad("expected lambda in a function");
+    Arena *arena = &unit->persistent;
+    Closure *c = (Closure *)arena->alloc(sizeof(Closure));
+    Type *type = (Type *)arena->alloc(sizeof(Type));
+    char *id = (char *)arena->alloc(12);
+    if (!c || !type || !id) return bad("out of memory");
+    unsigned serial = ++unit->closure_count;
+    int length = 1;
+    id[0] = '$';
+    do {
+        id[length++] = (char)('0' + serial % 10);
+        serial /= 10;
+    } while (serial);
+    c->name = {TK_WORD, tok.at, id, (size_t)length};
+    *type = {RECORD, 0, 1, nullptr, &c->name, nullptr, nullptr, false, nullptr};
+    c->type = type;
+    c->aliases = aliases;
+    c->next = unit->closures;
+    unit->closures = c;
+    bool defaults = take("="), by_ref = false;
+    if (!defaults && is("&")) {
+        Lexer look = lexer;
+        Token after;
+        if (!next_token(&look, &after, &state->error)) return nullptr;
+        if (matches(after, ",") || matches(after, "]")) {
+            defaults = by_ref = true;
+            next();
+        }
+    }
+    if (!take("]")) {
+        if (defaults && !expect(",", "expected ',' after capture default")) return nullptr;
+        do {
+            bool reference = take("&");
+            if ((defaults && reference == by_ref) || !identifier() || is("this"))
+                return bad("invalid lambda capture");
+            if (!capture(c, tok, reference, false)) return nullptr;
+            next();
+        } while (take(","));
+        if (!expect("]", "expected ']' after lambda captures")) return nullptr;
+    }
+    if (take("(")) {
+        LambdaParameter **tail = &c->params;
+        int count = 0;
+        if (!take(")")) {
+            do {
+                LambdaParameter *p = (LambdaParameter *)arena->alloc(sizeof(LambdaParameter));
+                if (!p || ++count > 1023) return bad("too many lambda parameters");
+                if (placeholder(&p->read_only)) c->generic = true;
+                else {
+                    p->type = stars(base_type());
+                    if (!p->type) return nullptr;
+                }
+                p->reference = take("&");
+                if (!identifier()) return bad("expected lambda parameter name");
+                for (Field *f = type->fields; f; f = f->next)
+                    if (same(f->name, tok)) return bad("lambda parameter shadows capture");
+                p->name = tok;
+                next();
+                *tail = p;
+                tail = &p->next;
+            } while (take(","));
+            if (!close()) return nullptr;
+        }
+        c->mutable_body = take("mutable");
+        if (take("->")) {
+            c->result = stars(base_type());
+            if (!c->result || c->result->kind == RECORD) return bad("unsupported lambda result");
+        }
+    }
+    c->body = tok;
+    c->cursor = lexer;
+    if (!expect("{", "expected lambda body")) return nullptr;
+    int braces = 1;
+    bool member_name = false;
+    while (braces) {
+        if (tok.kind == TK_END || state->error.message) return bad("unterminated lambda body");
+        if (is("{")) ++braces;
+        if (is("}")) --braces;
+        if (defaults && !member_name && identifier() && !capture(c, tok, by_ref, true)) return nullptr;
+        member_name = is(".") || is("->") || is("::");
+        next();
+    }
+    type->size = type->size ? align_to(type->size, type->align) : 1;
+    if (!c->generic && !lambda_method(c, nullptr)) return nullptr;
+    Node *object = hidden(type);
+    Node *setup = node(BLOCK);
+    if (!object || !setup) return nullptr;
+    Node **tail = &setup->left;
+    *tail = node(ZERO_FILL, object);
+    if (!*tail) return nullptr;
+    tail = &(*tail)->next;
+    for (Field *f = type->fields; f; f = f->next) {
+        Local *l = locals;
+        while (l && !same(l->name, f->name)) l = l->next;
+        if (!l) return bad("missing lambda capture");
+        Node *value = node(VAR);
+        if (!value) return nullptr;
+        value->type = l->type;
+        value->value = l->slot;
+        if (l->reference) {
+            value = node(DEREF, value);
+            if (!value) return nullptr;
+            value->type = l->type->base;
+        }
+        if (f->reference) {
+            value = node(ADDR, value);
+            if (!value) return nullptr;
+            value->type = f->type;
+        }
+        *tail = init_value(f->type, object->value, nullptr, f->offset, value);
+        if (!*tail) return nullptr;
+        tail = &(*tail)->next;
+    }
+    Node *result = is("(") ? lambda_call(c, object) : object;
+    if (!result) return nullptr;
+    Node *sequence = node(SEQUENCE, setup, result);
+    if (sequence) sequence->type = result->type;
+    return sequence;
+}
+
 Node *Parser::unary() {
+    if (take("[")) return lambda();
+    if (is("__builtin_abort")) {
+        Symbol *target = lookup(tok);
+        if (!target) {
+            target = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+            if (!target) return bad("out of memory");
+            target->name = tok;
+            target->link_name = "abort";
+            target->type = &void_type;
+            target->next = unit->symbols;
+            unit->symbols = target;
+        }
+        next();
+        return call(target, nullptr);
+    }
     if (take("static_cast")) {
         if (!expect("<", "expected '<' after static_cast")) return nullptr;
         Type *target = stars(base_type());
@@ -1776,6 +2060,10 @@ Node *Parser::unary() {
             return nullptr;
     } else {
         return bad("expected expression");
+    }
+    if (is("(") && n->type->kind == RECORD) {
+        for (Closure *c = unit->closures; c; c = c->next)
+            if (c->type->name == n->type->name) return lambda_call(c, n);
     }
     while (is("[") || is(".") || is("->")) {
         if (is("[") && n->type->kind == RECORD) {

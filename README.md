@@ -26,6 +26,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [函数模板示例](tests/cxx17/functions.cpp) 支持单个具名类型参数、按值或按引用及指针推导、显式指定类型、递归与 auto 返回类型。函数模板实例目前只在当前翻译单元内链接，不支持模板重载、偏序或 SFINAE。
 
+[函数内 Lambda 示例](tests/cxx17/lambda.cpp) 支持普通与泛型参数、局部值和引用捕获、mutable、显式返回类型与立即调用。目前不支持初始化捕获、this 捕获、非平凡对象复制和闭包返回。
+
 示例见 [控制流](tests/abi/flow.cpp) 和 [多文件调用](tests/abi/caller.cpp)。[结构体与指针](tests/abi/record-main.cpp) 展示自引用类型、数组参数和字段访问。支持仅含整数和指针的平凡结构体按值传参，暂不支持聚合返回。可以传入多个源文件或先用 `-c` 分别生成目标文件。
 
 ## 使用 Linux CLI
@@ -48,7 +50,7 @@ echo "$?"
 - 默认语言模式为 C++17，可显式传入 -std=c++17，预定义 __cplusplus 为 201703L。当前实现为子集。-fsyntax-only 检查一个或多个翻译单元，不写入目标文件。支持整数 static_assert。参见 [多文件 Make 示例](examples/cxx17/)，在解压目录使用 make -C examples/cxx17 CXX="$PWD/plain/tcpp" 构建。
 - `-run FILE [ARGS...]` 直接编译运行受信任程序，后续参数原样传给程序。可在 `-run` 前放置其他输入文件和编译选项。程序可使用 `int main(int argc, char **argv)`。此模式需要可执行的 /tmp，使用独立子进程，无沙箱隔离。
 - [CMake 示例](examples/cxx17/CMakeLists.txt) 用 `cmake -S examples/cxx17 -B out -G Ninja -DCMAKE_CXX_COMPILER="$PWD/plain/tcpp"` 配置，执行 `cmake --build out && ctest --test-dir out` 构建并运行。需要 CMake、Ninja、ar 和 ranlib。CMake 将编译器标为 unknown，可探测目标指针宽度。TinyCPP 负责源码编译和可执行文件链接。
-- `-static` 显式选择静态链接，最多接受 64 个输入文件。内置启动代码、简化的 write 和 puts，支持 GNU/LLVM 普通静态归档。用 `tcpp main.o -Llib -lwide -o demo` 按顺序链接，库只在显式 `-L` 目录中查找。指定 `-nostdlib` 时需要输入提供 `_start`。
+- `-static` 显式选择静态链接，最多接受 64 个输入文件。内置启动代码、简化的 write、puts 和 abort，支持 GNU/LLVM 普通静态归档。用 `tcpp main.o -Llib -lwide -o demo` 按顺序链接，库只在显式 `-L` 目录中查找。指定 `-nostdlib` 时需要输入提供 `_start`。
 - `-E` 只预处理，默认输出到标准输出。`-I DIR` 增加头文件目录，`-D NAME[=VALUE]` 预定义宏。支持单行对象宏、基础函数宏、条件编译、文件包含、#pragma once 和 push_macro/pop_macro。不支持字符串化、拼接和可变参数宏。
 - 用 tcpp -c main.cpp -MMD -MP -o main.o 同时写入 main.d。-MF 指定依赖文件，-MT 指定原样输出的 Make 目标。-MP 为头文件补空规则。当前没有隐式系统搜索路径，-MD 与 -MMD 均追踪所有实际读取的头文件。
 - `-c` 编译一个文件，`-o` 指定目标文件，默认 `a.o`。首次运行示例预期退出码为 42。直接传入源文件或目标文件时，默认静态链接到 `a.out`。

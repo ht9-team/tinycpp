@@ -404,7 +404,13 @@ bool link_linux(ObjectImage *objects, size_t count, bool no_runtime,
         if (!l.add(&objects[i]))
             return false;
 
-    ObjectImage runtime = {};
+    ObjectImage runtime = {}, abort_runtime = {};
+    if (!no_runtime && l.needed("abort")) {
+        TCPPState compiler = {};
+        if (!tcpp_compile(&compiler, {abort_source, sizeof(abort_source) - 1}, &abort_runtime) ||
+            !l.add(&abort_runtime))
+            return l.fail("cannot compile built-in abort");
+    }
     if (!no_runtime && l.wants_puts && !l.find("puts")) {
         TCPPState compiler = {};
         if (!tcpp_compile(&compiler, {puts_source, sizeof(puts_source) - 1}, &runtime) ||

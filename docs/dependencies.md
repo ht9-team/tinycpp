@@ -16,6 +16,6 @@ Android 界面只使用系统 SDK 控件、系统文件选择器和 HTTPS API。
 ## 仅供测试的外部源码
 
 - [Writing a C Compiler Test Suite](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d) 采用 MIT 许可。Actions 按提交检出，读取前九章用例和 Linux x86-64 栈对齐检查。保留上游仓库许可文件。
-- [GCC 14.2 testsuite](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 属 GCC 源码树，许可见上游 COPYING3 及各文件声明。按提交取明确列出的六个 dg-do run 源文件，另取 tests/external/cpp17.py 中固定的 125 个 cpp1z 输入做语法调查。原始文件仅写入 CI 临时工作区，调查不运行上游程序，不按 DejaGNU 指令执行额外命令。这里验证运行语义，未执行 GCC 专属警告和优化选项检查。
+- [GCC 14.2 testsuite](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 属 GCC 源码树，许可见上游 COPYING3 及各文件声明。按提交取明确列出的六个 dg-do run 源文件，另取 tests/external/cpp17.py 中固定的 125 个 cpp1z 输入做语法调查。原始文件仅写入 CI 临时工作区，语法调查后，仅对明确列出的 init-statement3.C 和 init-statement7.C 运行由四个编译器生成的本地测试程序，不按 DejaGNU 指令执行额外命令。这里验证运行语义，未执行 GCC 专属警告和优化选项检查。
 
 不执行上游驱动或安装脚本。原始程序与其目标文件留在 Actions 临时目录，不进入 TinyCPP 可执行文件、静态库或发布包。报告只包含路径、结果及简短诊断。
