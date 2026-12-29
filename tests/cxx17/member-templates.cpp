@@ -41,6 +41,10 @@ template<class T> T clone_or_copy(const T &p) {
 }
 template<class T> int via_pointer(T *p) {
     if constexpr (sizeof(T) == 8) return *p;
+    else return (*p).n;
+}
+template<class T> int via_arrow(T *p) {
+    if constexpr (sizeof(T) == 8) return *p;
     else return p->n;
 }
 template<class T> auto read_value(T x) {
@@ -85,6 +89,7 @@ int main() {
     Copy w = clone_or_copy(v);
     if (w.n != 42 || clone_or_copy(plain) != 42) return 11;
     if (via_pointer(&plain) != 42 || via_pointer(&w) != 42) return 12;
+    if (via_arrow(&plain) != 42 || via_arrow(&w) != 42) return 14;
     if (read_value(Number{42}) != 42 || read_value(plain) != 42) return 13;
     Secret s;
     return s.answer() != 42;

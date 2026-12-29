@@ -457,6 +457,7 @@ for compiler in "$tcpp" g++ clang++; do
 done
 for code in \
     'struct {int x;} a; struct {int x;} b; void f(){a=b;}' \
+    'struct A{}; template<class T> int f(T *p){if constexpr(true) return *p; else return 1;} int g(){A a;return f(&a);}' \
     'template<class T> void f(T x){if constexpr(true) x.missing();} void g(){f(1);}' \
     'template<class T> void f(T x){if constexpr(false) x.missing(undeclared);} void g(){f(1);}' \
     'template<class T> void f(T x){if constexpr(false){int x=0; x.bad();}} void g(){f(1);}' \

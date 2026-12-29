@@ -165,7 +165,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
-- 2026-12-30　[成员指针常量求值与 532 种类型特征](https://github.com/ht9-team/tinycpp/actions/runs/52564741031) 通过。增加无名类和舍弃分支中的依赖成员查找，接入 GCC constexpr-if22.C 与 constexpr-if33.C 的运行验证。
+- 2026-12-30　[成员指针常量求值与 532 种类型特征](https://github.com/ht9-team/tinycpp/actions/runs/52564741031) 通过。增加无名类和舍弃分支中的依赖成员查找与解引用返回，接入 GCC constexpr-if22.C 与 constexpr-if33.C 的运行验证。
 - 2026-12-30　[数据成员指针 ABI 和 GCC 折叠语法](https://github.com/ht9-team/tinycpp/actions/runs/52563080455) 通过。新增依赖类名、成员指针值包、常量求值和 36 组类型特征。
 - 2026-12-30　[显式成员实例化和 GCC ref-qual18.C](https://github.com/ht9-team/tinycpp/actions/runs/52561850628) 通过。新增数据成员指针、折叠及九种交叉链接组合。
 - 2026-12-30　[成员函数模板和 GCC decomp56.C](https://github.com/ht9-team/tinycpp/actions/runs/52560765473) 通过。新增成员函数模板显式实例化、引用限定重载及 GCC ref-qual18.C 回归。

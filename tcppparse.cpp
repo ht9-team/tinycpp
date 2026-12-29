@@ -5060,7 +5060,7 @@ bool Parser::dependent_receiver(Node *n) {
     if (!discarded || !instantiating || !instantiating->function || !fn.symbol ||
         !same(fn.symbol->name, instance_name)) return false;
     if (n->deferred_member) return true;
-    if (n->kind == DEREF && n->declared_reference) n = n->left;
+    while (n->kind == DEREF) n = n->left;
     if (n->kind != VAR || n->symbol) return false;
     Parameter *param = fn.symbol->params;
     if (fn.symbol->owner && !fn.symbol->is_static) param = param->next;
@@ -6186,7 +6186,7 @@ Node *Parser::statement() {
         }
         Node *value = !fn.symbol->infer_return && fn.symbol->type->kind == RECORD && is("{") ?
                       temporary_record(fn.symbol->type) : expr(0);
-        if (value && value->deferred_member && discarded) {
+        if (value && dependent_receiver(value)) {
             if (!semi()) return nullptr;
             --depth;
             return node(BLOCK);
