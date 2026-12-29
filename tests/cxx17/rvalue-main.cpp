@@ -43,5 +43,18 @@ int main() {
     static_assert(!noexcept(item.read()));
     Cell &&named = static_cast<Cell &&>(item);
     if (named.read() != 11 || static_cast<Cell &&>(named).read() != 13) return 11;
+    using Address = __UINTPTR_TYPE__;
+    static_assert(sizeof(Address) == sizeof(Cell *));
+    Address bits = reinterpret_cast<Address>(&item);
+    if (reinterpret_cast<Cell *>(bits)->read() != 11) return 12;
+    const Cell *view = &item;
+    const_cast<Cell *>(view)->value = 40;
+    const_cast<Cell &>(*view).value++;
+    if (item.read() != 42 || const_cast<Cell &&>(*view).read() != 44) return 13;
+    const unsigned char *bytes = reinterpret_cast<const unsigned char *>(view);
+    if (reinterpret_cast<const Cell *>(bytes) != view) return 14;
+    if (&reinterpret_cast<const int &>(item) != &item.value) return 15;
+    __INTPTR_TYPE__ signed_bits = reinterpret_cast<__INTPTR_TYPE__>(view);
+    if (reinterpret_cast<const Cell *>(signed_bits) != view) return 16;
     return 0;
 }

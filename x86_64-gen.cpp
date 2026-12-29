@@ -289,7 +289,7 @@ void Generator::expr(Node *n) {
             word((uint32_t)n->value);
         }
         return;
-    case CONVERT:
+    case REINTERPRET: case CONVERT:
         expr(n->left);
         if (n->type->kind == BOOL_TYPE) {
             test(n->left->type);

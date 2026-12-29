@@ -395,3 +395,9 @@ tests/cxx17/rvalue-main.cpp 和 rvalue-lib.cpp 验证九种编译器组合、内
 单一候选与重载集合共用 accepts_object。非 const 的 & 要求左值，const & 可绑定临时量，&& 要求右值。同为可行候选时，右值优先绑定 &&。函数体中的 this 是指针纯右值，*this 始终是左值。例如 Cell{41}.named() 在 && 成员体内调用 read()，选择 & 版本。尚未支持指向成员的指针及 volatile 限定。
 
 tests/external/cpp17.py 在相同 GCC 提交的 cpp0x 目录另取 ref-qual1 至 21、ref-qual-mangle1、ref-qual-multi-neg、rv-cast、rv-this 和 rv-this2。沿用四编译器调查逻辑，结果独立写入 references.json。指定负例还需两代 TinyCPP 均报告对应的首条诊断。实际符号通过 tests/cxx17/rvalue-* 的九种混合链接和内置链接验证。
+
+### 对象地址与限定转换
+
+预处理器在用户 -D、-U 之前定义 __INTPTR_TYPE__ 为 long、__UINTPTR_TYPE__ 为 unsigned long，与目标 include/stdint.h 一致。pointer_cast 读取目标类型、引用类别和操作数。reinterpret_cast 支持对象指针与目标字长整数往返、对象指针间转换及已有对象的引用视图，拒绝指针转窄整数与移除 const。const_cast 要求底层对象类型一致。引用转换沿用原地址，保留目标值类别。转换结果可以继续下标或访问成员。
+
+REINTERPRET 与 CONVERT 共用 x86-64 生成路径，常量解释器拒绝已求值的 REINTERPRET。当前不支持函数指针、成员指针、volatile 和完整的多级限定转换。类型检查不能保证整数恢复的地址有效，也不能保证目标对象的对齐和生命周期。tests/cxx17/rvalue-main.cpp 验证合法对象的指针往返、成员访问和别名，GCC ref-qual17.C 验证原始语法。

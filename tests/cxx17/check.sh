@@ -649,6 +649,16 @@ done
 "$tcpp" rvalue-main.o rvalue-lib.o -o rvalues
 timeout 5 ./rvalues
 for code in 'void f(){int i=0; int &&r=i;}' \
+    'void f(int *p){reinterpret_cast<int>(p);}' \
+    'void f(const int *p){reinterpret_cast<char *>(p);}' \
+    'void f(const int &x){reinterpret_cast<int &>(x);}' \
+    'void f(){reinterpret_cast<int *>(nullptr);}' \
+    'void f(){reinterpret_cast<long>(1);}' \
+    'void f(){const_cast<int &>(1);}' \
+    'void f(int *p){const_cast<long *>(p);}' \
+    'void f(const int *p){const_cast<long &>(*p);}' \
+    'void f(){const_cast<int *>(0);}' \
+    'static_assert(reinterpret_cast<int>(1) == 1);' \
     'struct A{void f() &;}; void g(){A{}.f();}' \
     'struct A{void f() &&;}; void g(A &&a){a.f();}' \
     'struct A{void f() const &&;}; void g(const A &a){a.f();}' \

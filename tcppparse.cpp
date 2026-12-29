@@ -94,10 +94,11 @@ static const Operator operators[] = {
 };
 
 struct Keyword {
-    char text[16];
+    char text[20];
 };
 
 static const Keyword reserved[] = {
+    {"reinterpret_cast"}, {"const_cast"},
     {"int"}, {"return"}, {"if"}, {"else"}, {"while"}, {"for"}, {"break"}, {"continue"},
     {"extern"}, {"void"}, {"true"}, {"false"}, {"class"}, {"struct"}, {"switch"}, {"do"},
     {"goto"}, {"case"}, {"default"}, {"char"}, {"long"}, {"short"}, {"signed"}, {"unsigned"}, {"const"},
@@ -359,6 +360,7 @@ struct Parser {
     Node *binary(Kind kind, Node *a, Node *b);
     Node *expr(int minimum = 1);
     Node *unary();
+    Node *pointer_cast(bool change_const);
     Node *postfix(Node *n);
     Node *storage(bool create);
     Node *runtime_call(const char *name, Node *a, Node *b = nullptr);
@@ -2516,7 +2518,59 @@ Node *Parser::functional(Type *type) {
     return cast;
 }
 
+// Reference casts use the same qualification checks as casting the address.
+// Only const_cast may discard const, and it must preserve the underlying type.
+static bool cast_pointee(Type *to, Type *from, bool change_const) {
+    while (to && from) {
+        if (to->signature || from->signature) return false;
+        if (!change_const && from->read_only && !to->read_only) return false;
+        if (to->kind != POINTER || from->kind != POINTER)
+            return !change_const || same_unqualified_type(to, from);
+        if (!change_const && !to->read_only && to->base->read_only != from->base->read_only)
+            return false;
+        to = to->base;
+        from = from->base;
+    }
+    return false;
+}
+
+Node *Parser::pointer_cast(bool change_const) {
+    next();
+    bool ref = false, rv = false;
+    if (!expect("<", "expected '<' after cast name")) return nullptr;
+    Type *to = declaration_type(&ref, &rv);
+    if (!to || !expect(">", "expected '>'") || !expect("(", "expected '('")) return nullptr;
+    Node *value = expr(0);
+    if (!value || !close()) return nullptr;
+    Type *from = value->type;
+    if (to->signature || from->signature) return bad("unsupported function pointer cast");
+    if (ref) {
+        if ((!lvalue(value) && !(rv && (value->xvalue || from->kind == RECORD))) ||
+            !cast_pointee(to, from, change_const))
+            return bad("invalid reference cast");
+        Node *address = node(ADDR, value);
+        if (!address || !(address->type = pointer(to))) return nullptr;
+        Node *result = node(DEREF, address);
+        if (!result) return nullptr;
+        result->type = to;
+        result->xvalue = rv;
+        return postfix(result);
+    }
+    bool valid = false;
+    if (to->kind == POINTER && pointer_like(from))
+        valid = cast_pointee(to->base, from->base, change_const);
+    else if (!change_const && to->kind == POINTER)
+        valid = !value->null_literal && from->kind <= SCOPED_ENUM;
+    else if (!change_const && to->kind < SCOPED_ENUM)
+        valid = (pointer_like(from) || value->null_literal) ? to->size == 8 : to->kind == from->kind;
+    if (!valid) return bad(change_const ? "invalid const_cast" : "invalid reinterpret_cast");
+    Node *result = node(change_const ? CONVERT : REINTERPRET, value);
+    if (!result || !(result->type = qualified_type(to, false))) return nullptr;
+    return postfix(result);
+}
+
 Node *Parser::unary() {
+    if (is("reinterpret_cast") || is("const_cast")) return pointer_cast(is("const_cast"));
     if (is("__is_trivial") || is("__is_class")) {
         bool record_test = is("__is_class");
         next();
@@ -2599,7 +2653,7 @@ Node *Parser::unary() {
             return bad("invalid static_cast");
         Node *cast = node(CONVERT, operand);
         if (cast) cast->type = target;
-        return cast;
+        return postfix(cast);
     }
     if (take("new")) return storage(true);
     if (take("delete")) return storage(false);
@@ -4927,6 +4981,7 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
 
 bool ConstantEvaluation::expression(Node *n, int64_t *result) {
     if (!n || --budget < 0) return false;
+    if (n->kind == REINTERPRET) return false;
     if (n->kind == CALL) return invoke(n, result);
     if (n->kind == MEMBER && n->type->kind < VOID_TYPE) {
         Arena storage = {};
