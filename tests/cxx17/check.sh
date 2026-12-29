@@ -230,8 +230,11 @@ for code in 'constexpr int f(int x){return 3/x;} static_assert(f(0));' \
     echo "$code" >bad.cpp
     for compiler in "$tcpp" g++ clang++; do
         status=0
-        timeout 10 "$compiler" -std=c++17 -pedantic-errors -fsyntax-only bad.cpp >out 2>log || status=$?
+        set -- -std=c++17 -fsyntax-only bad.cpp
+        if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
+        timeout 10 "$compiler" "$@" >out 2>log || status=$?
         if test "$status" -ne 1; then
+            cat log >&2
             echo "unexpected exit $status from $compiler for $code" >&2
             exit 1
         fi
