@@ -917,3 +917,9 @@ tests/external/traits.py 将 32 种函数签名与 5 种外层形式交叉，对
 单个 auto 值主模板可用 R (*F)(A...) 或带 noexcept 的同形参数声明偏特化。signature_pattern 读取函数指针声明，在偏特化实参位置核对 F。匹配读取实参的指针类型，不从目标符号恢复已经转换掉的异常说明。signature_pack 绑定参数包，结果类型和返回引用独立绑定，F 沿用静态符号或已知空值。缓存键仍包含转换后的类型和符号名，同签名的不同函数不会合并。
 
 function_operand 在常量求值前识别函数指针解引用后再次退化的表达式。静态符号和调用帧都能求解 (*F)(args...)，空指针仍不可调用。tests/cxx17/template-addresses.cpp 验证空包、同签名不同目标、引用写回及 constexpr 结果。GCC nontype-auto13.C 由附加入口调用上游 test 和第二组参数。未支持成员函数指针及多个独立函数地址的联合推导。
+
+## 一元模板的参数包
+
+template_pack_head 识别 template<class> class... M 及 typename 写法。read_pack 按模板身份保存 Generic 指针，实参无需提前实例化。pack_key 记录类作用域、名字长度和名称，重复、换序及空包各有确定的实例标识。展开时由当前 PackItem 的临时名字解析回原模板，沿用原始声明的作用域、偏特化及别名替换。
+
+当模板名本身来自包时，预读跨过配平的尖括号，定位 M<T>... 或 typename M<T>::type... 最外层的省略号。普通嵌套实参仍自行消费内部展开。tests/cxx17/class-packs.cpp 及 GCC variadic18 和 variadic-sizeof1 检查转发、空包、计数、变换顺序和引用类别。尚未覆盖有额外默认实参或可变参数的模板形参匹配。

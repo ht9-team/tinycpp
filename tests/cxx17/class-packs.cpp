@@ -144,7 +144,29 @@ static_assert(std::is_same_v<Extend<long &, Tags<int>>::type, Tags<int, long &>>
 static_assert(std::is_same_v<Extend<Other<char>, int &&>::type, Other<int &&, char>>);
 static_assert(std::is_same_v<Extend<int, Tags<>>::type, Tags<int>>);
 
+template<class T> struct ByPointer { using type = T *; };
+template<class T> struct ByReference { using type = T &; };
+template<class T> using AddConst = const T;
+template<template<class> class... M> struct Models {
+    static constexpr int count = sizeof...(M);
+};
+template<class T, template<class> typename... F> struct Apply {
+    using types = Tags<typename F<T>::type...>;
+    using models = Models<F...>;
+    static int count() { return sizeof...(F); }
+};
+template<class T, template<class> class... M> using Map = Tags<M<T>...>;
+using Applied = Apply<int, ByPointer, ByReference>;
+static_assert(Models<>::count == 0 && Models<ByPointer, ByPointer>::count == 2);
+static_assert(std::is_same_v<Apply<int>::types, Tags<>>);
+static_assert(std::is_same_v<Applied::types, Tags<int *, int &>>);
+static_assert(std::is_same_v<Applied::models, Models<ByPointer, ByReference>>);
+static_assert(!std::is_same_v<Applied::models, Models<ByReference, ByPointer>>);
+static_assert(std::is_same_v<Map<long, AddConst, ByPointer>, Tags<const long, ByPointer<long>>>);
+static_assert(std::is_same_v<Map<long>, Tags<>>);
+
 int main() {
+    if (Applied::count() != 2 || Apply<int>::count() != 0) return 13;
     if (Measure<Tags<int, long>>::bytes() != 12 || Measure<Tags<>>::bytes() != 0) return 12;
     Tags<int, char, long> tags;
     if (describe(tags) != 42 || describe<int, char>(tags) != 42 || list_size(tags) != 3) return 7;

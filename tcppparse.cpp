@@ -228,6 +228,7 @@ struct PackItem {
     Symbol *address;
     Token type_name, argument;
     PackItem *next;
+    Generic *model;
 };
 
 // Preserve the primary arguments independently of whichever class
@@ -282,7 +283,7 @@ struct ClassInit {
 struct Generic {
     Token name, parameter, second, first, area;
     Token pack, pack_argument, exception_parameter, callback_parameter;
-    bool first_pack;
+    bool first_pack, model_pack;
     bool extent, function, value_parameter, automatic_value, forward;
     bool variable, dependent_value, dependent_pointer, dependent_member, alias_template;
     Type *value_type;
@@ -439,6 +440,7 @@ struct Parser {
     bool merge_template(Generic *g, Generic *prior);
     Symbol *substitute_function(Generic *g, FunctionBinding *args, bool declare);
     bool nested_pattern(Generic *g, Pattern *p);
+    bool template_pack_head(Generic *g);
     bool nested_specialization(Generic *prior, Generic *g);
     bool signature_pattern(Generic *g, bool named);
     bool signature_specialization(Generic *prior, Generic *g);
@@ -1123,6 +1125,7 @@ bool Parser::valid_member_type(Type *owner, Token name) {
 
 Generic *Parser::generic(Token name, bool function) {
     if (!function) {
+        if (expanding && expanding->model && same(name, expanding->type_name)) return expanding->model;
         Type *scope = class_scope ? class_scope : fn.symbol ? fn.symbol->owner : nullptr;
         Generic *member = member_type_template(scope, name);
         if (member) return member;
@@ -1373,7 +1376,7 @@ bool Parser::nested_specialization(Generic *prior, Generic *g) {
 ClassArguments *Parser::pack_arguments(Type *type, bool reference) {
     if (reference || !type || type->kind != RECORD || type->read_only) return nullptr;
     for (ClassArguments *a = unit->class_arguments; a; a = a->next)
-        if (a->has_pack && !a->values && same(a->key, *type->name)) return a;
+        if (a->has_pack && !a->values && !a->source->model_pack && same(a->key, *type->name)) return a;
     return nullptr;
 }
 
@@ -1385,6 +1388,23 @@ static bool same_type_pack(PackItem *a, PackItem *b) {
         b = b->next;
     }
     return !a && !b;
+}
+
+// A template argument retains the primary declaration until expansion.
+// Its parameter name is local to the nested template head.
+bool Parser::template_pack_head(Generic *g) {
+    if (!take("<") || (!take("class") && !take("typename")))
+        return fail("expected unary type template parameter");
+    if (identifier()) next();
+    if (!take(">") || (!take("class") && !take("typename")) || !take("..."))
+        return fail("expected unary template template parameter pack");
+    if (identifier()) {
+        if (!g->first_pack && same(tok, g->parameter)) return fail("duplicate template parameter");
+        g->pack = tok;
+        next();
+    } else g->pack = {TK_WORD, tok.at, "$models", 7};
+    g->model_pack = true;
+    return true;
 }
 
 bool Parser::generic_definition(Type *owner, int access) {
@@ -1411,7 +1431,11 @@ bool Parser::generic_definition(Type *owner, int access) {
         return instantiate(primary, g) != nullptr;
     }
     Token param = {};
-    if (!take("class") && !take("typename")) {
+    if (take("template")) {
+        g->first_pack = true;
+        if (!template_pack_head(g)) return false;
+        param = g->pack;
+    } else if (!take("class") && !take("typename")) {
         g->value_parameter = true;
         if (!value_parameter_type(g, &param)) return false;
     }
@@ -1451,33 +1475,37 @@ bool Parser::generic_definition(Type *owner, int access) {
             g->value_tail = tail;
         }
     } else if (!g->first_pack && take(",")) {
-        g->dependent_value = same(tok, param);
-        if (g->dependent_value) {
-            next();
-            g->dependent_pointer = take("*");
-        }
-        g->extent = g->dependent_value || (!take("class") && !take("typename"));
-        if (g->extent && !g->dependent_value && !value_parameter_type(g, &g->second)) return false;
-        bool variadic = false;
-        if (!g->second.length) {
-            variadic = take("...");
-            if (identifier()) {
-                g->second = tok;
+        if (take("template")) {
+            if (!template_pack_head(g)) return false;
+        } else {
+            g->dependent_value = same(tok, param);
+            if (g->dependent_value) {
                 next();
-            } else if (is(">") || is("=")) {
-                g->second = {TK_WORD, tok.at, "$second", 7};
-            } else return fail("invalid second template parameter");
+                g->dependent_pointer = take("*");
+            }
+            g->extent = g->dependent_value || (!take("class") && !take("typename"));
+            if (g->extent && !g->dependent_value && !value_parameter_type(g, &g->second)) return false;
+            bool variadic = false;
+            if (!g->second.length) {
+                variadic = take("...");
+                if (identifier()) {
+                    g->second = tok;
+                    next();
+                } else if (is(">") || is("=")) {
+                    g->second = {TK_WORD, tok.at, "$second", 7};
+                } else return fail("invalid second template parameter");
+            }
+            if (same(g->second, param)) return fail("repeated template parameter");
+            if (variadic) {
+                g->pack = g->second;
+                g->second = {};
+            }
+            if (!save_default(&g->second_default, g)) return false;
         }
-        if (same(g->second, param)) return fail("repeated template parameter");
-        if (variadic) {
-            g->pack = g->second;
-            g->second = {};
-        }
-        if (!save_default(&g->second_default, g)) return false;
     }
-    // A type pack in a function template may precede a parameter
-    // that can be deduced from the function parameter list.
-    if (!g->value_parameter && !g->extent && g->pack.length && take(",")) {
+    // A following parameter can be deduced from a function parameter
+    // list or a class partial specialization argument.
+    if (!g->value_parameter && !g->extent && !g->model_pack && g->pack.length && take(",")) {
         if (!g->first_pack && same(tok, g->parameter)) {
             if (!signature_pattern(g, true)) return false;
         } else {
@@ -1488,6 +1516,8 @@ bool Parser::generic_definition(Type *owner, int access) {
         }
     }
     if (!expect(">", "expected '>' after template parameters")) return false;
+    if (g->model_pack && !is("class") && !is("struct") && !is("using"))
+        return fail("expected class or alias template for template pack");
     if (g->callback_parameter.length && !is("class") && !is("struct"))
         return fail("expected class partial specialization for callback");
     if (g->exception_parameter.length && (is("class") || is("struct") || is("using")))
@@ -1557,6 +1587,7 @@ bool Parser::generic_definition(Type *owner, int access) {
         !prior->automatic_value || prior->auto_pointers > 1 || prior->pack.length || prior->second.length))
         return fail("expected unary auto primary for callback specialization");
     if (take("<")) {
+        if (g->model_pack || (prior && prior->model_pack)) return fail("unsupported template pack specialization");
         if (g->first_default || g->second_default) return fail("default on partial specialization");
         if (g->callback_parameter.length) {
             if (!signature_specialization(prior, g)) return false;
@@ -1907,7 +1938,7 @@ bool Parser::nested_pattern(Generic *g, Pattern *p) {
 }
 
 bool Parser::merge_template(Generic *g, Generic *prior) {
-    if (!prior->forward || prior->value_parameter != g->value_parameter ||
+    if (!prior->forward || prior->model_pack != g->model_pack || prior->value_parameter != g->value_parameter ||
         prior->automatic_value != g->automatic_value || prior->exact_value != g->exact_value ||
         prior->auto_pointers != g->auto_pointers ||
         ((prior->alias_pattern.length || g->alias_pattern.length) && !same(prior->alias_pattern, g->alias_pattern)) ||
@@ -2539,12 +2570,19 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
         bool expand = false;
         if (!expanding && pack_type.length) {
             Token part = tok;
-            int nesting = 0;
+            int nesting = 0, angles = 0;
+            bool models = pack ? pack->model != nullptr : lexical && lexical->model_pack;
             bool found = false, query = false;
             while (part.kind != TK_END) {
-                if (!nesting && (matches(part, ",") || matches(part, ">") || matches(part, ">>") ||
-                                 matches(part, "<") || matches(part, ";"))) break;
-                if (!nesting && matches(part, "...") && !query) {
+                // For M<T>::type..., M is itself the pack. Only skip
+                // template arguments after finding this outer expansion.
+                if (!nesting && matches(part, "<") && found && models) ++angles;
+                else if (!nesting && angles && (matches(part, ">") || matches(part, ">>"))) {
+                    angles -= matches(part, ">>") ? 2 : 1;
+                    if (angles < 0) break;
+                } else if (!nesting && !angles && (matches(part, ",") || matches(part, ">") ||
+                           matches(part, ">>") || matches(part, "<") || matches(part, ";"))) break;
+                if (!nesting && !angles && matches(part, "...") && !query) {
                     if (!found) {
                         fail("template expansion requires a parameter pack");
                         return nullptr;
@@ -2578,10 +2616,21 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
                     fail("out of memory");
                     return nullptr;
                 }
-                if (g->value_parameter || g->extent)
-                    item->type = template_value(g, first, ref, &item->value, &item->address);
-                else item->type = type_id(&item->reference, &item->rvalue);
-                if (!item->type) return nullptr;
+                if (g->model_pack) {
+                    Generic *model = generic(tok);
+                    if (!model || model->value_parameter || model->pack.length || model->second.length ||
+                        (model->owner && !accessible(model->owner, model->access))) {
+                        fail("expected a unary type template argument");
+                        return nullptr;
+                    }
+                    item->model = model->imported_type ? model->imported_type : model;
+                    next();
+                } else {
+                    if (g->value_parameter || g->extent)
+                        item->type = template_value(g, first, ref, &item->value, &item->address);
+                    else item->type = type_id(&item->reference, &item->rvalue);
+                    if (!item->type) return nullptr;
+                }
                 if (expand && (!is("...") || lexer.offset != end.offset)) {
                     fail("invalid template pack pattern");
                     return nullptr;
@@ -2603,6 +2652,19 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
 bool Parser::pack_key(Generic *g, PackItem *items, Token *unique) {
     Token tag = {TK_WORD, tok.at, "J", 1};
     if (!combine(unique, *unique, tag)) return false;
+    if (g->model_pack) {
+        for (PackItem *item = items; item; item = item->next) {
+            Generic *model = item->model;
+            if (!model) return fail("missing template argument");
+            char digits[16];
+            integer_key(model->name.length, digits);
+            Token size = {TK_WORD, tok.at, digits, 16};
+            Token scope = {TK_WORD, tok.at, model->owner ? "M" : "F", 1};
+            if (!combine(unique, *unique, scope) || (model->owner && !type_key(model->owner, unique)) ||
+                !combine(unique, *unique, size) || !combine(unique, *unique, model->name)) return false;
+        }
+        return true;
+    }
     // Encode a homogeneous zero-based range by its type and length. This
     // applies to ordinary argument lists too, preserving type identity.
     if (items && items->type->kind != POINTER && items->type->kind != MEMBER_POINTER &&
@@ -2643,6 +2705,7 @@ bool Parser::bind_pack(Generic *g, PackItem *items, int count) {
         Token hidden = {TK_WORD, tok.at, "$arg", 4};
         if (!combine(&item->type_name, g->pack, suffix) ||
             !combine(&item->argument, hidden, suffix)) return false;
+        if (g->model_pack) continue;
         if (g->value_parameter || g->extent) {
             Enumerator *e = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
             if (!e) return fail("out of memory");
@@ -3015,7 +3078,7 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
             if (actual->kind != RECORD) return fail("expected a class template argument");
             ClassArguments *list = unit->class_arguments;
             while (list && !same(list->key, *actual->name)) list = list->next;
-            if (!list || !list->has_pack || list->values != (g->value_parameter || g->extent))
+            if (!list || !list->has_pack || list->source->model_pack || list->values != (g->value_parameter || g->extent))
                 return fail("incompatible class template pack");
             PackItem *source = list->items;
             if (p->skip_head && !source) return fail("missing leading class template argument");
@@ -4308,7 +4371,7 @@ Type *Parser::callback(Type *result, Token *name, bool global, bool result_ref, 
 // Each member or function type may name the same type pack differently.
 bool Parser::parameter_pattern(Pattern *pattern, Token *name) {
     if (pack_type.length && (!instantiating ||
-        (!instantiating->value_parameter && !instantiating->extent))) {
+        (!instantiating->value_parameter && !instantiating->extent && !instantiating->model_pack))) {
         Lexer saved = lexer;
         Token first = tok;
         pattern->read_only = take("const");
@@ -4336,6 +4399,7 @@ bool Parser::parameter_pattern(Pattern *pattern, Token *name) {
 bool Parser::expand_parameters(Pattern *pattern, Parameter **tail, int *arity) {
     for (PackItem *item = pack; item; item = item->next) {
         Type *pt = item->type;
+        if (!pt) return fail("expected type pack in function parameters");
         if (pattern->read_only && !item->reference) pt = qualified_type(pt, true);
         if (pattern->pointer) {
             if (item->reference) return fail("cannot form pointer to reference");

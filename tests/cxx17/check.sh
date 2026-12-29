@@ -1506,6 +1506,11 @@ for code in 'template<class...> struct A{}; template<class T,class... U> void f(
     'template<class...> struct A{}; template<class> struct X{}; template<class...T> struct X<A<T...>>{}; template<class...U> struct X<A<U...>>{};' \
     'template<class...> struct A{}; template<class,class> struct X; template<class H,class...T> struct X<A<T...>,H>{}; template<class H,class...T> struct X<H,A<T...>>{}; X<A<>,A<int>> x;' \
     'template<class...> struct A{}; template<class> struct X{}; template<class H,class...T> struct X<A<T...>>{};' \
+    'template<template<class> class... M> struct A{}; A<int> x;' \
+    'template<template<class> class... M> struct A{}; template<int> struct B{}; A<B> x;' \
+    'template<template<class> class... M> struct A{}; template<class,class> struct B{}; A<B> x;' \
+    'template<template<class> class... M> struct A{}; template<class> struct B{}; A<B<int>> x;' \
+    'template<template<class> class... M> struct A; template<class... M> struct A{};' \
     'class A{using Key=int;}; A::Key k;' \
     'struct A{using Key=int; int Key;};' 'struct A{int Key; typedef long Key;};' \
     'struct A{using Key=int; using Key=long;};' \
