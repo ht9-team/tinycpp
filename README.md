@@ -22,7 +22,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [默认成员初值示例](tests/cxx17/member-defaults.cpp) 覆盖标量常量初值、指向前面字段的引用成员、`mutable`、构造函数覆盖、嵌套数组和静态存储。支持类类型字段的默认构造和构造函数初始化列表。暂不支持任意运行时默认表达式。
 
-[继承示例](tests/cxx17/inheritance-main.cpp) 使用 public、protected 和 private 非虚单继承与多重继承。class 默认私有继承，struct 默认公开继承。基类路径的可访问性不会改变 is_base_of 的结果。支持[基类构造与析构](tests/cxx17/base-life-main.cpp)、模板基类、空基类布局、继承成员、按值切片、指针与引用转换、显式向下转换，以及所有数据成员来自同一类时的结构化绑定。精简 type_traits 提供 `is_base_of` 和 `is_base_of_v`。基类按声明顺序构造、逆序析构。[受保护成员示例](tests/cxx17/protected.cpp) 展示派生类通过自身和下级派生对象访问 protected 成员，包含基类限定调用、友元、Lambda 和数据成员指针。[基类参数包示例](tests/cxx17/base-packs.cpp) 展示 `T...`、`Box<T>...`、`Index<N>...` 及构造函数初始化列表中的 `Box<T>(values)...`。[类内 using 示例](tests/cxx17/member-using.cpp) 支持单独公开基类字段、类型、静态成员与普通成员函数，支持逗号分隔的声明和 `using Bases::operator()...;` 等重载合并，也可引入返回引用的 `operator[]`。暂不支持继承构造函数、虚基类、虚函数及非平凡派生对象按值传递。
+[继承示例](tests/cxx17/inheritance-main.cpp) 使用 public、protected 和 private 非虚单继承与多重继承。class 默认私有继承，struct 默认公开继承。基类路径的可访问性不会改变 is_base_of 的结果。支持[基类构造与析构](tests/cxx17/base-life-main.cpp)、模板基类、空基类布局、继承成员、按值切片、指针与引用转换、显式向下转换，以及所有数据成员来自同一类时的结构化绑定。精简 type_traits 提供 `is_base_of` 和 `is_base_of_v`。基类按声明顺序构造、逆序析构。[受保护成员示例](tests/cxx17/protected.cpp) 展示派生类通过自身和下级派生对象访问 protected 成员，包含基类限定调用、友元、Lambda 和数据成员指针。[基类参数包示例](tests/cxx17/base-packs.cpp) 展示 `T...`、`Box<T>...`、`Index<N>...` 及构造函数初始化列表中的 `Box<T>(values)...`。[类内 using 示例](tests/cxx17/member-using.cpp) 支持单独公开基类字段、类型、静态成员与普通成员函数，支持逗号分隔的声明和 `using Bases::operator()...;` 等重载合并，也可引入返回引用的 `operator[]`。静态成员函数取址后可用普通函数指针调用，指针调用须显式传递原声明中有默认值的参数。暂不支持继承构造函数、虚基类、虚函数及非平凡派生对象按值传递。
 
 ## 下载与选择
 

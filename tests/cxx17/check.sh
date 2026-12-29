@@ -1412,6 +1412,9 @@ for code in 'class B{int n;}; struct D:B{using B::n;};' \
     'struct B{int n;}; struct D:private B{using B::n;}; B *f(D *d){return d;}' \
     'struct B{int f();}; class D:public B{using B::f;}; int f(D &d){return d.f();}' \
     'struct A{int f(int);}; struct B{int f(int);}; struct D:A,B{using A::f,B::f;}; int f(D &d){return d.f(1);}' \
+    'class B{static int f(int);}; auto p=&B::f;' \
+    'int f(int n=1); int g(){auto p=&f; return p();}' \
+    'struct B{static int f(int n=1);}; struct D:B{using B::f;}; int g(){auto p=&D::f; return p();}' \
     'struct B{int f(int);private:int f(long);}; struct D:B{using B::f;};'; do
     echo "$code" >bad.cpp
     reject_source "$code"

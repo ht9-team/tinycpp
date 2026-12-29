@@ -400,7 +400,8 @@ struct Parser {
     Node *lambda();
     Symbol *lambda_method(Closure *closure, Node *raw);
     Node *lambda_call(Closure *closure, Node *object);
-    Node *finish_call(Symbol *sym, Node *object, Node *raw, bool braces = false, bool converting = false, bool selected = false, MemberUsing *via = nullptr);
+    Node *finish_call(Symbol *sym, Node *object, Node *raw, bool braces = false, bool converting = false, bool selected = false, MemberUsing *via = nullptr, Node *callee = nullptr);
+    Node *indirect_call(Node *callee);
     Node *construct(Symbol *ctor, Node *object, bool copy, bool base = false, Node *input = nullptr);
     bool operator_name(Token *name, bool importing = false);
     bool free_operator_name(Token *name);
@@ -4753,12 +4754,7 @@ Node *Parser::member(Node *object, Token name, bool invoke) {
         }
         return n;
     }
-    if (invoke && n->type->signature && is("(")) {
-        Node *indirect = call(n->type->signature, nullptr);
-        if (indirect)
-            call_target(indirect)->right = n;
-        return indirect;
-    }
+    if (invoke && n->type->signature && is("(")) return indirect_call(n);
     return n;
 }
 
@@ -5184,7 +5180,17 @@ Node *Parser::introduced_call(MemberUsing *entry, Node *object) {
     return head->is_static ? sequence_receiver(object, result) : result;
 }
 
-Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, bool converting, bool selected, MemberUsing *via) {
+// Access is checked when the address is formed. The pointer type carries
+// the ABI signature, but neither overloads nor default arguments.
+Node *Parser::indirect_call(Node *callee) {
+    Symbol *sig = callee->type->signature;
+    Node *raw = nullptr;
+    if (!expect("(", "expected indirect call") || !arguments(&raw, ")", nullptr, sig->params))
+        return nullptr;
+    return finish_call(sig, nullptr, raw, false, false, true, nullptr, callee);
+}
+
+Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, bool converting, bool selected, MemberUsing *via, Node *callee) {
     if ((sym->overload || sym->hidden_friend) && !selected) {
         Symbol *best = nullptr;
         for (Symbol *s = sym; s; s = s->overload)
@@ -5205,7 +5211,7 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
             object = base_object(object, via->owner);
             if (!object) return nullptr;
         }
-    } else if (sym->is_static && !accessible(sym->owner, sym->access)) return nullptr;
+    } else if (!callee && sym->is_static && !accessible(sym->owner, sym->access)) return nullptr;
     if (sym->infer_return && !sym->return_known) return bad("call before return type deduction");
     Node *args = nullptr;
     int count = 0;
@@ -5267,7 +5273,7 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
         args = arg;
         ++count;
     }
-    while (param && param->has_default) {
+    while (!callee && param && param->has_default) {
         Node *arg = node(NUM);
         if (!arg)
             return nullptr;
@@ -5304,7 +5310,7 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
         self->next = args;
         args = self;
     }
-    Node *n = node(CALL, args);
+    Node *n = node(CALL, args, callee);
     if (n) {
         for (Node *arg = args; arg; arg = arg->next) {
             if (!arg->after_call) continue;
@@ -6766,10 +6772,8 @@ Node *Parser::postfix(Node *n) {
     if (!n) return nullptr;
     while (is("[") || is(".") || is("->") || is("(")) {
         if (is("(") && n->type->signature) {
-            Node *indirect = call(n->type->signature, nullptr);
-            if (!indirect) return nullptr;
-            call_target(indirect)->right = n;
-            n = indirect;
+            n = indirect_call(n);
+            if (!n) return nullptr;
         } else if (is("(")) {
             if (n->type->kind == RECORD) {
                 for (Closure *c = unit->closures; c; c = c->next)
