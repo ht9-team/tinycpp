@@ -36,6 +36,16 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 | `tinycpp-android` | 双 ABI 测试签名 APK 和模拟器截图，JNI 由系统加载 |
 | `tinycpp-core-windows-x86_64`、`tinycpp-core-android-arm64` | 可嵌入的静态内核和 C 接口头文件 |
 
+Linux 制品附带可直接运行的 C++17 示例。解压后在制品根目录执行以下命令，四个示例成功时都返回 0。GitHub 制品解压后可能需要恢复可执行位。
+
+```sh
+chmod +x tcpp-standalone
+./tcpp-standalone -std=c++17 -run tests/cxx17/special-members.cpp
+./tcpp-standalone -std=c++17 -run tests/cxx17/range-lifetime.cpp
+./tcpp-standalone -std=c++17 -run tests/cxx17/iterators.cpp
+./tcpp-standalone -std=c++17 tests/cxx17/value-abi-lib.cpp -run tests/cxx17/value-abi-main.cpp
+```
+
 ## 语言范围
 
 当前内核从 C++17 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 float、double、int、unsigned int、short、unsigned short、long、unsigned long、long long、unsigned long long、char、signed char、unsigned char、bool、非限定枚举、[enum class 与 enum struct](tests/cxx17/enum.h)、typedef 和 using 别名、指针、[多维定长数组和行引用](tests/cxx17/matrix.cpp)、命名结构体、sizeof、alignof、多函数、递归、函数声明、逗号分隔的全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、逗号表达式、复合移位、块内函数原型、函数内 goto、分支、32/64 位整数 switch、while、do…while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。int 为 32 位，long 为 64 位，支持十进制、十六进制、八进制和二进制整数字面量、数字分隔符、U/L/LL 后缀，以及最多 64 位的整数常量计算。内置 Linux x86-64 静态链接器，可直接输出可执行文件。已通过独立自举，语言范围仍是受限 C++ 子集。
@@ -80,7 +90,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [条件重载示例](tests/libcxx/sfinae.cpp) 使用自研 `<type_traits>` 中的 `std::enable_if_t`、`std::void_t`、`is_integral`、`is_floating_point` 和 `is_arithmetic`。例如 `template<class T, std::enable_if_t<std::is_integral_v<T>, int> = 0> int f(T);` 可限制候选只接受整数。支持形如 `template<int N, class T = int>` 的类、别名和函数模板，并允许对固定整数值偏特化类模板。暂不支持任意多个混合参数及完整表达式 SFINAE。
 
-[函数内 Lambda 示例](tests/cxx17/lambda.cpp) 支持普通与泛型参数、无名形参和尾部无名参数包、局部值和引用捕获、嵌套 Lambda 再捕获、mutable、显式返回类型与立即调用。可在折叠中逐项创建 Lambda，例如 `([i]{ return T(i); }() + ...)`。支持 `[x = expression, &alias = object]`、单项圆括号与花括号初始化捕获。[成员函数中的 Lambda](tests/cxx17/lambda-this.cpp) 可用 `[this]` 访问原对象，或用 `[*this]` 保存平凡对象副本。前者要求对象在调用时仍然存活。后者默认只读，可以在非 const 成员中用 `[*this]() mutable` 修改副本。暂不支持非平凡对象复制和默认成员初值中的 Lambda。
+[函数内 Lambda 示例](tests/cxx17/lambda.cpp) 支持普通与泛型参数、无名形参和尾部无名参数包、局部值和引用捕获、嵌套 Lambda 再捕获、mutable、显式返回类型与立即调用。可在折叠中逐项创建 Lambda，例如 `([i]{ return T(i); }() + ...)`。支持 `[x = expression, &alias = object]`、单项圆括号与花括号初始化捕获。[成员函数中的 Lambda](tests/cxx17/lambda-this.cpp) 可用 `[this]` 访问原对象，或用 `[*this]` 通过复制构造保存对象副本。前者要求对象在调用时仍然存活。后者默认只读，可以在非 const 成员中用 `[*this]() mutable` 修改副本。暂不支持默认成员初值中的 Lambda。
 
 示例见 [控制流](tests/abi/flow.cpp) 和 [多文件调用](tests/abi/caller.cpp)。[结构体与指针](tests/abi/record-main.cpp) 展示自引用类型、数组参数和字段访问。支持含整数、浮点数和指针的平凡结构体按值传参和[按值返回](tests/cxx17/return-main.cpp)，包括返回值推导、结构化绑定与成员调用。暂不支持非平凡对象按值返回。可以传入多个源文件或先用 `-c` 分别生成目标文件。
 
@@ -227,9 +237,11 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 ## 外部测试
 
+下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。已接入 56 个运行用例，部分需要附加驱动。
+
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
-另有 125 个 GCC cpp1z 原始文件作为 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 20 份自带 main，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。这 23 份均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
+另有 125 个 GCC cpp1z 原始文件作为 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 24 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。这 27 份均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
 
 另从 GCC cpp0x 目录选取 23 份成员函数引用限定样例和 3 份右值样例，同样按 C++17 模式检查，结果单列于 `references.json`。自研 [Cell 示例](tests/cxx17/rvalue.h) 通过 TinyCPP、G++ 和 Clang++ 交叉编译调用端与实现端，验证符号兼容性与重载结果。
 

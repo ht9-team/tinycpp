@@ -165,6 +165,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　Linux 制品加入四组自研 C++17 可运行示例及打包后验证。tinycpp-comparison 新增 gcc-runtime.json，逐次记录 56 个上游样例在四种编译器配置下的执行情况，单列参考编译器拒绝及超时。
 - 2026-12-30　[按值参数跨编译器调用和 GCC decomp27.C](https://github.com/ht9-team/tinycpp/actions/runs/52596440057) 通过。新增临时范围延寿、每轮副本清理、非平凡对象结构化绑定和定长数组捕获，验收见 tests/cxx17/range-lifetime.cpp。
 - 2026-12-30　[显式默认、删除定义与闭包复制](https://github.com/ht9-team/tinycpp/actions/runs/52594861592) 通过。新增类对象按值参数的隐式指针传输、调用方清理和非平凡临时对象，见 tests/cxx17/value-abi-*、GCC decomp27.C 和三种编译器的九种对象组合。
 - 2026-12-30　[异类型哨兵、嵌套类与隐藏友元](https://github.com/ht9-team/tinycpp/actions/runs/52592779071) 通过。新增显式默认与删除定义、成员逐项复制移动和闭包对象生存期。验收见 tests/cxx17/special-members.cpp、GCC lambda-init8.C 和 lambda-this2.C。

@@ -31,6 +31,41 @@ def compiler_flags(index, name):
     return flags
 
 
+# Keep execution evidence separate from syntax acceptance. Persist partial
+# results too, so the always-upload step can show a failed build or timeout.
+runtime = {}
+labels = ["g++", "clang++", "plain", "standalone"]
+runtime_path = root / "build/comparison/gcc-runtime.json"
+
+
+def exercise(index, name, program, source, extra=(), skip=False):
+    case = f"{source.parent.name}/{name}"
+    row = runtime.setdefault(case, {})
+    label = labels[index]
+    if label in row:
+        raise RuntimeError(f"duplicate execution of {case} with {label}")
+    result = row[label] = dict(inputs=[p.name for p in (source, *extra)])
+    try:
+        if skip:
+            result["status"] = "reference-rejected"
+            return
+        cmd = [compilers[index], *compiler_flags(index, name), source, *extra, "-o", program]
+        result["status"] = "compile-failed"
+        result["compile"] = subprocess.run(cmd, timeout=10, check=True).returncode
+        result["status"] = "run-failed"
+        result["exit"] = subprocess.run([program], timeout=5, check=True).returncode
+        result["status"] = "passed"
+    except subprocess.CalledProcessError as exc:
+        result["compile" if result["status"] == "compile-failed" else "exit"] = exc.returncode
+        raise
+    except subprocess.TimeoutExpired:
+        result["status"] = result["status"].replace("failed", "timeout")
+        raise
+    finally:
+        report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), results=runtime)
+        runtime_path.write_text(json.dumps(report, indent=2) + "\n")
+
+
 def inspect(checkout, name):
     src = checkout / (name + ".C")
     accepted, details = [], []
@@ -154,8 +189,7 @@ ref_driver = sources / "cpp0x" / "operator-rvalue.cpp"
 ref_driver.write_text('#include "ref-qual6.C"\nint A::operator+(int n) && {return n - 42;}\n')
 for i, compiler in enumerate(compilers):
     program = ref_driver.with_name(f"operator-rvalue-{i}")
-    subprocess.run([compiler, "-std=c++17", ref_driver, "-o", program], timeout=10, check=True)
-    subprocess.run([program], timeout=5, check=True)
+    exercise(i, "ref-qual6.C", program, ref_driver)
 print("GCC cpp0x runtime OK ref-qual6.C", flush=True)
 
 # Keep verified C++17 milestones as per-file regressions, independent of the
@@ -205,9 +239,7 @@ for name in runtime_cases + ["auto1.C", "fold1.C", "fold-lambda.C", "constexpr-i
     print("GCC cpp1z runtime checking", name, flush=True)
     for i, compiler in enumerate(compilers):
         program = checkout / f"selection-{i}"
-        subprocess.run([compiler, *compiler_flags(i, name), source, *extra, "-o", program],
-                       timeout=10, check=True)
-        subprocess.run([program], timeout=5, check=True)
+        exercise(i, name, program, source, extra)
     print("GCC cpp1z runtime OK", name)
 
 # C++14 init-captures remain part of the C++17 language. Include the
@@ -248,12 +280,13 @@ for name in capture_runtime + ["lambda-init20.C"]:
     for i, compiler in enumerate(compilers):
         if name == "lambda-init20.C" and not next(r for r in capture_rows if r["name"] == name)["accepted"][i]:
             print("Reference rejected during syntax survey", compiler, name, flush=True)
+            if i >= 2:
+                raise RuntimeError("TinyCPP must execute lambda-init20.C")
+            exercise(i, name, None, checkout / name, skip=True)
             continue
         program = checkout / f"capture-{i}"
         source = constructed if name == "lambda-init10.C" else checkout / name
-        subprocess.run([compiler, *compiler_flags(i, name), source, *extra, "-o", program],
-                       timeout=10, check=True)
-        subprocess.run([program], timeout=5, check=True)
+        exercise(i, name, program, source, extra)
     print("GCC cpp1y runtime OK", name)
 
 receiver_cases = [f"lambda-this{i}" for i in range(1, 9)]
@@ -269,8 +302,7 @@ driver.write_text('#include "lambda-this7.C"\nint main() { X x; x.foo(); }\n')
 for name, source in [("lambda-this2.C", checkout / "lambda-this2.C"), ("lambda-this7.C", driver)]:
     for i, compiler in enumerate(compilers):
         program = checkout / f"receiver-{i}"
-        subprocess.run([compiler, "-std=c++17", source, "-o", program], timeout=10, check=True)
-        subprocess.run([program], timeout=5, check=True)
+        exercise(i, name, program, source)
     print("GCC cpp1z runtime OK", name)
 
 list_cases = ["constexpr-initlist"] + [f"constexpr-initlist{i}" for i in range(2, 12)] + ["constexpr-initlist11a"]
@@ -287,17 +319,12 @@ driver = sources / "cpp0x" / "check-list.cpp"
 driver.write_text('#include "constexpr-initlist2.C"\nint main(){int s=0; for(int i:list) s+=i; return s!=10;}\n')
 for i, compiler in enumerate(compilers):
     program = driver.with_name(f"list-{i}")
-    subprocess.run([compiler, *compiler_flags(i, "constexpr-initlist2.C"), driver, "-o", program],
-                   timeout=10, check=True)
-    subprocess.run([program], timeout=5, check=True)
+    exercise(i, "constexpr-initlist2.C", program, driver)
 print("GCC cpp0x runtime OK constexpr-initlist2.C")
 
 for i, compiler in enumerate(compilers):
     program = driver.with_name(f"static-list-{i}")
-    subprocess.run([compiler, *compiler_flags(i, "constexpr-initlist11.C"),
-                    driver.with_name("constexpr-initlist11.C"), "-o", program],
-                   timeout=10, check=True)
-    subprocess.run([program], timeout=5, check=True)
+    exercise(i, "constexpr-initlist11.C", program, driver.with_name("constexpr-initlist11.C"))
 print("GCC cpp0x runtime OK constexpr-initlist11.C")
 
 # P0127 and subsequent bug reports. Keep the upstream files unchanged
@@ -327,8 +354,7 @@ for i, row in enumerate(value_rows, 1):
     driver.write_text(f'#include "{name}"\nint main() {{ {value_drivers[i]} }}\n')
     for j, compiler in enumerate(compilers):
         program = checkout / f"value-{i}-{j}"
-        subprocess.run([compiler, "-std=c++17", driver, "-o", program], timeout=10, check=True)
-        subprocess.run([program], timeout=5, check=True)
+        exercise(j, name, program, driver)
     print("GCC cpp1z runtime OK", name, flush=True)
 
 # The original main calls three declarations. Complete their definitions
@@ -341,6 +367,15 @@ template<class T, T n> void h(int (&)[n]) { static_assert(n == 42 && sizeof(T) =
 """)
 for j, compiler in enumerate(compilers):
     program = checkout / f"bound-{j}"
-    subprocess.run([compiler, "-std=c++17", driver, "-o", program], timeout=10, check=True)
-    subprocess.run([program], timeout=5, check=True)
+    exercise(j, "nontype-auto4.C", program, driver)
 print("GCC cpp1z runtime OK nontype-auto4.C", flush=True)
+
+if len(runtime) < 56 or any(set(row) != set(labels) for row in runtime.values()):
+    raise SystemExit("incomplete GCC runtime matrix")
+all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
+totals = Counter(r["status"] for row in runtime.values() for r in row.values())
+message = (f"GCC runtime: {len(runtime)} files, {all_four} passed on all four compilers, "
+           f"{totals['passed']} successful runs, {totals['reference-rejected']} reference rejections")
+print(message)
+with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+    print(f"\n### GCC execution matrix\n\n{message}\n", file=summary)
