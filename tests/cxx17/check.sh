@@ -827,3 +827,34 @@ for code in 'int h(int); void f(){double (*p)(double)=h;}' \
     reject_source "$code"
 done
 echo 'Floating literals, constexpr, arithmetic, unordered comparisons and mixed SysV ABI OK'
+
+cp "$root"/tests/cxx17/inheritance* .
+for file in inheritance-main inheritance-lib; do
+    "$tcpp" -std=c++17 -c "$file.cpp" -o "$file.o"
+    g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "gcc-$file.o"
+    clang++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "clang-$file.o"
+done
+for app in inheritance-main.o gcc-inheritance-main.o clang-inheritance-main.o; do
+    for lib in inheritance-lib.o gcc-inheritance-lib.o clang-inheritance-lib.o; do
+        echo "Checking public inheritance ABI $app $lib"
+        g++ "$app" "$lib" -o derived
+        timeout 5 ./derived
+    done
+done
+"$tcpp" inheritance-main.o inheritance-lib.o -o derived
+timeout 5 ./derived
+for code in 'struct X; struct Y:X{};' 'struct X:X{};' \
+    'struct X{}; struct Y:X,X{};' 'struct X{}; struct Y:int{};' \
+    'struct X{int n;}; struct Y{int n;}; struct Z:X,Y{}; int f(Z z){return z.n;}' \
+    'struct A{}; struct L:A{}; struct R:A{}; struct D:L,R{}; A *f(D *d){return d;}' \
+    'struct A{int n;}; struct L:A{}; struct R:A{}; struct D:L,R{}; int f(D &d){return d.n;}' \
+    'struct A{}; struct D:A{}; D *f(A *p){return p;}' \
+    'struct A{}; struct D:A{}; A *f(const D *p){return p;}' \
+    'struct A{}; struct D:A{}; A **f(D **p){return p;}' \
+    'class A{int n;}; struct D:A{int f(){return n;}};' \
+    'struct A{int n;}; struct D:A{int i;}; void f(D d){auto [a,b]=d;}' \
+    'struct A{int n;}; struct B{int i;}; struct D:A,B{}; void f(D d){auto [a,b]=d;}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Base subobjects, pointer adjustment, inherited members, decomposition and slicing OK'

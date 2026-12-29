@@ -6,6 +6,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [类模板参数包示例](tests/cxx17/class-packs.cpp) 展示类型包、整型包、`auto...`、`template<class T, T... N>` 和成员函数形参展开。可把一个包转发给另一个可变参数模板，例如 `Layout<T...>::bytes`。精简 `<utility>` 提供 `std::integer_sequence<T, N...>::size()`、`value_type`、`std::index_sequence`、`make_integer_sequence`、`make_index_sequence` 和 `index_sequence_for`。序列生成上限是 256 项。可从形如 `List<Head, Rest...>` 和 `std::index_sequence<I...>` 的函数实参推导尾部包。暂不支持多包同步展开和成员指针运算。
 
+[继承示例](tests/cxx17/inheritance-main.cpp) 使用公开、非虚的单继承与多重继承。支持平凡基类、模板基类、空基类布局、继承成员、按值切片、指针与引用转换、显式向下转换，以及所有数据成员来自同一类时的结构化绑定。精简 type_traits 提供 `is_base_of` 和 `is_base_of_v`。暂不支持非公开继承、虚基类、虚函数及带自定义构造或析构的基类。
+
 ## 下载与选择
 
 打开 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml?query=branch%3Amain)，选择 main 上最近一次成功运行，在 Artifacts 区域下载。GitHub 可能要求登录，制品有保留期限。各端版本取自 [version.h](version.h)。

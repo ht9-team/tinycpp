@@ -2,6 +2,13 @@
 #include <utility>
 struct Tag { int n; };
 struct Named { Named() {} };
+struct First : Tag {};
+struct Second : Tag {};
+struct Diamond : First, Second {};
+static_assert(std::is_base_of_v<const Tag, First>);
+static_assert(std::is_base_of_v<Tag, Diamond> && std::is_base_of_v<Tag, Tag>);
+static_assert(!std::is_base_of_v<Diamond, Tag> && !std::is_base_of_v<Tag &, First>);
+static_assert(!std::is_base_of_v<int, int> && !std::is_base_of_v<Tag *, First *>);
 static_assert(std::true_type::value && !std::false_type::value);
 static_assert(std::is_same<int, int>::value);
 static_assert(std::is_same<int &, int &>::value);

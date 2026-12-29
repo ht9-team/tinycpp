@@ -75,7 +75,7 @@ struct ConstantObject {
 static bool integer_record(Type *type) {
     if (!type || type->kind != RECORD || !type->size) return false;
     for (Field *f = type->fields; f; f = f->next)
-        if (f->type->kind >= VOID_TYPE) return false;
+        if (f->type->kind >= VOID_TYPE && (f->name.length || !integer_record(f->type))) return false;
     return true;
 }
 
@@ -467,6 +467,11 @@ struct Parser {
     Node *receiver();
     Node *static_member(Symbol *sym, Node *object = nullptr);
     Node *member(Node *object, Token name);
+    Type *member_owner(Type *type, Token name);
+    Symbol *member_symbol(Type *type, Token name);
+    Node *base_object(Node *object, Type *base);
+    Node *pointer_adjust(Type *target, Node *value, int offset);
+    bool base_list(Type *type, bool private_default, int *size, int *extent);
     Node *call(Symbol *sym, Node *object, bool implicit = false);
     Symbol *special(Type *owner, bool constructor);
     Node *cleanup(Node *stop);
@@ -824,6 +829,14 @@ bool Parser::generic_definition() {
         if (take(";")) {
             g->forward = true;
             return true;
+        }
+    }
+    // The dependent base list is parsed in the substitution environment.
+    if (take(":")) {
+        while (!is("{")) {
+            if (is(";") || tok.kind == TK_END || state->error.message)
+                return fail("expected class template body after base list");
+            next();
         }
     }
     if (!expect("{", "expected class template body")) return false;
@@ -1518,7 +1531,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         else if (subject->kind == POINTER) unary_case = g->pointer_case;
     }
     if (definition) {
-        if (known || !is("{")) {
+        if (known || (!is("{") && !is(":"))) {
             fail("duplicate, late or incomplete explicit specialization");
             return nullptr;
         }
@@ -1941,13 +1954,13 @@ Type *Parser::base_type(bool *reference, bool *rvalue) {
         Lexer saved = lexer;
         Token sep = tok;
         next();
-        MemberAlias *m = member_alias(type, tok);
+        MemberAlias *m = member_alias(member_owner(type, tok), tok);
         if (!m) {
             lexer = saved;
             tok = sep;
             break;
         }
-        if (!accessible(type, m->restricted)) return nullptr;
+        if (!accessible(m->owner, m->restricted)) return nullptr;
         if ((reference && *reference) || (m->info.reference && !reference)) {
             fail("invalid reference in qualified type");
             return nullptr;
@@ -1963,6 +1976,88 @@ Type *Parser::base_type(bool *reference, bool *rvalue) {
         return nullptr;
     }
     return type;
+}
+
+// Empty bases may share storage with an unrelated subobject. Equal
+// subobject types must still have distinct addresses, including indirect bases.
+static bool empty_class(Type *type) {
+    if (type->kind != RECORD) return false;
+    for (Field *f = type->fields; f; f = f->next)
+        if (f->name.length || !empty_class(f->type)) return false;
+    return true;
+}
+
+static bool contains_at(Type *type, Type *target, int offset) {
+    if (offset < 0 || offset >= type->size) return false;
+    if (type->kind == ARRAY) return contains_at(type->base, target, offset % type->base->size);
+    if (type->kind != RECORD) return false;
+    if (!offset && type->name == target->name) return true;
+    for (Field *f = type->fields; f; f = f->next)
+        if (contains_at(f->type, target, offset - f->offset)) return true;
+    return false;
+}
+
+static bool address_conflict(Type *a, int x, Type *b, int y) {
+    if (x + a->size <= y || y + b->size <= x) return false;
+    if (a->kind == ARRAY) {
+        int start = x >= y ? 0 : (y - x) / a->base->size * a->base->size;
+        for (int i = start; i < a->size && x + i < y + b->size; i += a->base->size)
+            if (address_conflict(a->base, x + i, b, y)) return true;
+        return false;
+    }
+    if (a->kind != RECORD) return false;
+    if (contains_at(b, a, x - y)) return true;
+    for (Field *f = a->fields; f; f = f->next)
+        if (address_conflict(f->type, x + f->offset, b, y)) return true;
+    return false;
+}
+
+static int class_offset(Type *owner, Type *part, int start) {
+    int pos = align_to(start, part->align);
+    for (;;) {
+        Field *f = owner->fields;
+        while (f && !address_conflict(f->type, f->offset, part, pos)) f = f->next;
+        if (!f) return pos;
+        pos += part->align;
+    }
+}
+
+// Itanium leaves POD tail padding intact. For a derived class the next
+// subobject may start immediately after the last data-bearing member.
+static int base_bytes(Type *type) {
+    if (empty_class(type)) return 0;
+    if (type->fields->name.length) return type->size;
+    int end = 0;
+    for (Field *f = type->fields; f; f = f->next) {
+        int n = f->name.length ? f->type->size : base_bytes(f->type);
+        if (n && f->offset + n > end) end = f->offset + n;
+    }
+    return end;
+}
+
+bool Parser::base_list(Type *type, bool private_default, int *size, int *extent) {
+    do {
+        if (!take("public") && (private_default || is("private") || is("protected")))
+            return fail("non-public inheritance is unsupported");
+        if (is("virtual")) return fail("virtual inheritance is unsupported");
+        Type *base = base_type();
+        if (!base || base->kind != RECORD || !base->size || base->read_only)
+            return fail("expected a complete base class");
+        if (nontrivial(base, 0)) return fail("nontrivial base lifetime is unsupported");
+        for (Field *f = type->fields; f; f = f->next)
+            if (base->name == f->type->name) return fail("duplicate direct base class");
+        int bytes = base_bytes(base);
+        int offset = class_offset(type, base, bytes ? *size : 0);
+        if (offset > 16777216 - base->size) return fail("base class layout too large");
+        Field *part = (Field *)unit->persistent.alloc(sizeof(Field));
+        if (!part) return fail("out of memory");
+        *part = {{}, base, offset, type->fields, false, false};
+        type->fields = part;
+        if (base->align > type->align) type->align = base->align;
+        if (bytes) *size = offset + bytes;
+        if (offset + base->size > *extent) *extent = offset + base->size;
+    } while (take(","));
+    return true;
 }
 
 Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
@@ -2096,14 +2191,16 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
         return nullptr;
     }
     next();
-    if (tag && take("{")) {
+    if (tag && (is("{") || is(":"))) {
         if (t->size || t->fields || ++depth > 64) {
             fail("repeated or nested record definition");
             return nullptr;
         }
+        int size = 0, extent = 0;
+        if (take(":") && !base_list(t, restricted, &size, &extent)) return nullptr;
+        if (!expect("{", "expected class definition")) return nullptr;
         Type *enclosing = class_scope;
         class_scope = t;
-        int size = 0;
         while (!take("}")) {
             if (!attributes()) return nullptr;
             if (take("static_assert")) {
@@ -2262,7 +2359,11 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
                     fail("out of memory");
                     return nullptr;
                 }
-                size = align_to(size, field->align);
+                size = extent ? class_offset(t, field, size) : align_to(size, field->align);
+                if (size > 16777216 - field->size) {
+                    fail("class layout too large");
+                    return nullptr;
+                }
                 *f = {name, field, size, t->fields, restricted, reference};
                 t->fields = f;
                 size += field->size;
@@ -2274,6 +2375,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
         }
         class_scope = enclosing;
         --depth;
+        if (extent > size) size = extent;
         t->size = size ? align_to(size, t->align) : 1;
         // Aggregate initialization follows declaration order.
         Field *first = nullptr;
@@ -2360,10 +2462,10 @@ Node *Parser::scalar(Node *input, Type *target, bool direct) {
     if (!input || input->type->kind != RECORD || target->kind >= SCOPED_ENUM) return input;
     bool boolean = target->kind == BOOL_TYPE;
     Token key = {TK_WORD, tok.at, boolean ? "$cvb" : "$cvi", 4};
-    Symbol *method = lookup(key, input->type);
+    Symbol *method = member_symbol(input->type, key);
     if (!method || (method->direct_only && !direct)) {
         key.text = boolean ? "$cvi" : "$cvb";
-        method = lookup(key, input->type);
+        method = member_symbol(input->type, key);
         if (!method || method->direct_only) return bad("no implicit scalar conversion");
     }
     Node *call_node = finish_call(method, input, nullptr);
@@ -2372,7 +2474,38 @@ Node *Parser::scalar(Node *input, Type *target, bool direct) {
     return call_node;
 }
 
+Node *Parser::base_object(Node *object, Type *base) {
+    if (!object || !base) return nullptr;
+    if (object->type->name == base->name) return object;
+    int offset = base_offset(object->type, base);
+    if (offset < 0) return bad("ambiguous or unrelated base class");
+    Node *part = node(MEMBER, object);
+    if (!part) return nullptr;
+    part->type = object->type->read_only ? qualified_type(base, true) : base;
+    if (!part->type) return nullptr;
+    part->value = offset;
+    part->xvalue = !lvalue(object);
+    return part;
+}
+
+Node *Parser::pointer_adjust(Type *target, Node *value, int offset) {
+    Node *cast = node(CONVERT, value);
+    if (cast) {
+        cast->type = target;
+        cast->value = offset;
+    }
+    return cast;
+}
+
 Node *Parser::convert(Type *to, Node *value) {
+    if (value && to->kind == RECORD && value->type->kind == RECORD)
+        return base_object(value, to);
+    if (value && to->kind == POINTER && pointer_like(value->type) &&
+        to->base->kind == RECORD && value->type->base->kind == RECORD &&
+        to->base->name != value->type->base->name) {
+        int offset = base_offset(value->type->base, to->base);
+        if (offset >= 0) return pointer_adjust(to, value, offset);
+    }
     if (!value || value->type == to || (!wide_integer(to) && !floating(to) &&
         to->kind != INT_TYPE && to->kind != BOOL_TYPE && to->kind != UINT_TYPE && to->kind != UCHAR_TYPE && to->kind != USHORT_TYPE &&
         to->kind != SCHAR_TYPE && to->kind != SHORT_TYPE && to->kind != CHAR_TYPE))
@@ -2428,6 +2561,10 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
         n->right = convert(common, b);
         if (kind < LT || kind > NE) n->type = common;
     } else if (p || q) {
+        if (p && q && kind >= LT && kind <= NE) {
+            if (compatible(a->type, b->type)) n->right = convert(a->type, b);
+            else if (compatible(b->type, a->type)) n->left = convert(b->type, a);
+        }
         if (kind == ADD && !p && q && b->type->base->size) {
             // Keep the source order even for index[pointer].
             n->type = b->type->kind == ARRAY ? pointer(b->type->base) : b->type;
@@ -2521,10 +2658,38 @@ Node *Parser::static_member(Symbol *sym, Node *object) {
     return sequence;
 }
 
+// A declaration in the derived class hides all matching base declarations.
+// Repeated paths to a single static declaration are valid. For instance
+// members base_object additionally requires a unique subobject.
+Type *Parser::member_owner(Type *type, Token name) {
+    if (!type || type->kind != RECORD) return nullptr;
+    if (lookup(name, type) || member_alias(type, name)) return type;
+    for (Field *f = type->fields; f; f = f->next)
+        if (f->name.length && same(f->name, name)) return type;
+    Type *found = nullptr;
+    for (Field *f = type->fields; f; f = f->next) {
+        if (f->name.length) continue;
+        Type *candidate = member_owner(f->type, name);
+        if (!candidate) continue;
+        if (found && found->name != candidate->name) {
+            fail("ambiguous inherited member");
+            return nullptr;
+        }
+        found = candidate;
+    }
+    return found;
+}
+
+Symbol *Parser::member_symbol(Type *type, Token name) {
+    Type *owner = member_owner(type, name);
+    return owner ? lookup(name, owner) : nullptr;
+}
+
 Node *Parser::member(Node *object, Token name) {
     if (!object || object->type->kind != RECORD)
         return bad("expected record");
-    Type *owner = object->type;
+    Type *owner = member_owner(object->type, name);
+    if (!owner) return bad("unknown member");
     Symbol *method = lookup(name, owner);
     if (method) {
         if (method->is_static) return static_member(method, object);
@@ -2532,6 +2697,8 @@ Node *Parser::member(Node *object, Token name) {
             return bad("invalid member call");
         return call(method, object);
     }
+    object = base_object(object, owner);
+    if (!object) return nullptr;
     Field *f = owner->fields;
     while (f && !same(f->name, name))
         f = f->next;
@@ -2540,7 +2707,7 @@ Node *Parser::member(Node *object, Token name) {
     Node *n = node(MEMBER, object);
     if (!n)
         return nullptr;
-    n->type = owner->read_only ? qualified_type(f->type, true) : f->type;
+    n->type = object->type->read_only ? qualified_type(f->type, true) : f->type;
     if (!n->type) return nullptr;
     n->value = f->offset;
     n->declared_type = f->type;
@@ -2579,12 +2746,15 @@ static int conversion_rank(Parameter *param, Node *arg) {
         if (lvalue(arg) || (src->read_only && !dst->read_only && same_unqualified_type(dst, src)))
             return -1;
     } else if (param->reference && !dst->read_only &&
-               (!lvalue(arg) || src->read_only || !same_unqualified_type(dst, src))) return -1;
+               (!lvalue(arg) || src->read_only ||
+                (!same_unqualified_type(dst, src) && base_offset(src, dst) < 0))) return -1;
     if (arg->null_literal) return dst->kind == POINTER ? 3 : -1;
     if (same_unqualified_type(dst, src)) return 0;
     if (!accepts(dst, arg)) return -1;
     if (dst->kind == POINTER && pointer_like(src)) {
         if (same_type(dst->base, src->base)) return 0;
+        if (dst->base->kind == RECORD && src->base->kind == RECORD &&
+            dst->base->name != src->base->name) return 2;
         if (dst->base->kind != VOID_TYPE) return 1;
     }
     if (src->kind == FLOAT_TYPE && dst->kind == DOUBLE_TYPE) return 2;
@@ -2630,6 +2800,17 @@ static bool better(Symbol *a, Symbol *b, Node *object, Node *raw) {
     }
     for (Node *arg = raw; arg; arg = arg->next) {
         int x = conversion_rank(p, arg), y = conversion_rank(q, arg);
+        if (x == y && p && q && x >= 2) {
+            Type *left = p->type, *right = q->type;
+            if (left->kind == POINTER && right->kind == POINTER) {
+                left = left->base;
+                right = right->base;
+            }
+            if (left->name != right->name) {
+                if (base_offset(left, right) >= 0) --x;
+                if (base_offset(right, left) >= 0) --y;
+            }
+        }
         if (x == y && p && q && p->reference && q->reference &&
             same_unqualified_type(p->type->base, q->type->base)) {
             if (p->rvalue != q->rvalue && !lvalue(arg)) {
@@ -2743,6 +2924,8 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw) {
     Parameter *param = sym->params;
     int gp = sym->registers, xmm = sym->vector_registers, stack = sym->stack_words;
     if (object) {
+        object = base_object(object, sym->owner);
+        if (!object) return nullptr;
         if (!param || object->type->kind != RECORD ||
             !accessible(sym->owner, sym->restricted))
             return bad("invalid member object");
@@ -3465,6 +3648,23 @@ Node *Parser::unary() {
         if (found || state->error.message) return postfix(result);
     }
     if (is("reinterpret_cast") || is("const_cast")) return pointer_cast(is("const_cast"));
+    if (take("__is_base_of")) {
+        if (!expect("(", "expected '(' after __is_base_of")) return nullptr;
+        bool first_ref = false, second_ref = false;
+        Type *base = declaration_type(&first_ref);
+        if (!base || !expect(",", "expected a derived type")) return nullptr;
+        Type *derived = declaration_type(&second_ref);
+        if (!derived || !close()) return nullptr;
+        if (!first_ref && !second_ref && base->kind == RECORD && derived->kind == RECORD &&
+            base->name != derived->name && !derived->size)
+            return bad("expected complete derived type");
+        Node *value = node(NUM);
+        if (value) {
+            value->type = &bool_type;
+            value->value = !first_ref && !second_ref && base_offset(derived, base) != -1;
+        }
+        return value;
+    }
     if (is("__is_trivial") || is("__is_class")) {
         bool record_test = is("__is_class");
         next();
@@ -3521,8 +3721,13 @@ Node *Parser::unary() {
             Type *ptr = pointer(target), *source = pointer(value->type);
             if (!ptr || !source) return nullptr;
             Node *address = nullptr;
-            if ((lvalue(value) || (rv && value->xvalue)) && compatible(ptr, source)) {
+            int down = base_offset(target, value->type);
+            if ((lvalue(value) || (rv && value->xvalue)) &&
+                (compatible(ptr, source) || (down >= 0 && (!value->type->read_only || target->read_only)))) {
                 address = node(ADDR, value);
+                if (!address) return nullptr;
+                address->type = source;
+                address = down > 0 ? pointer_adjust(ptr, address, -down) : convert(ptr, address);
                 if (address) address->type = ptr;
             } else {
                 address = reference_address(ptr, value, rv);
@@ -3536,6 +3741,14 @@ Node *Parser::unary() {
         }
         Node *operand = scalar(expr(0), target, true);
         if (!operand || !close()) return nullptr;
+        if (target->kind == POINTER && pointer_like(operand->type) &&
+            target->base->kind == RECORD && operand->type->base->kind == RECORD &&
+            (target->base->read_only || !operand->type->base->read_only)) {
+            int up = base_offset(operand->type->base, target->base);
+            int down = base_offset(target->base, operand->type->base);
+            if (up >= 0 || down >= 0)
+                return postfix(pointer_adjust(target, operand, up >= 0 ? up : -down));
+        }
         if (target->kind != VOID_TYPE && (target->kind == RECORD ||
             (!accepts(target, operand) &&
              !(target->kind < VOID_TYPE && operand->type->kind < VOID_TYPE &&
@@ -3680,9 +3893,11 @@ Node *Parser::unary() {
         if (!type) return nullptr;
         if (take("::")) {
             if (type->kind != RECORD || !identifier()) return bad("expected static member name");
-            Symbol *member_sym = lookup(tok, type);
+            Token member_name = tok;
+            Symbol *member_sym = member_symbol(type, tok);
             next();
-            n = static_member(member_sym);
+            if (member_sym && member_sym->is_static) n = static_member(member_sym);
+            else n = member(base_object(receiver(), type), member_name);
         } else {
             n = functional(type);
         }
@@ -3714,10 +3929,7 @@ Node *Parser::unary() {
         Type *owner = class_scope ? class_scope : fn.symbol ? fn.symbol->owner : nullptr;
         bool implicit = false;
         if (!local && owner) {
-            implicit = lookup(name, owner) != nullptr;
-            for (Field *f = owner->fields; f; f = f->next)
-                if (same(f->name, name))
-                    implicit = true;
+            implicit = member_owner(owner, name) != nullptr;
         }
         bool template_value = instantiating &&
             ((instantiating->value_parameter && same(name, instantiating->parameter)) ||
@@ -3757,7 +3969,7 @@ Node *Parser::unary() {
                 n->type->signature = sym;
             }
         } else if (implicit) {
-            Symbol *found = lookup(name, owner);
+            Symbol *found = member_symbol(owner, name);
             n = found && found->is_static ? static_member(found) : member(receiver(), name);
         } else {
             n = node(VAR);
@@ -3836,6 +4048,13 @@ Node *Parser::postfix(Node *n) {
             }
             Token name = tok;
             next();
+            if (take("::")) {
+                Type *base = record(name);
+                if (!base || !identifier()) return bad("expected qualified base member");
+                n = base_object(n, base);
+                name = tok;
+                next();
+            }
             n = member(n, name);
             if (!n)
                 return nullptr;
@@ -3928,6 +4147,8 @@ Node *Parser::expr(int minimum) {
                         lhs->type = b;
                     else
                         return bad("incompatible conditional pointers");
+                    lhs->right = convert(lhs->type, yes);
+                    no = convert(lhs->type, no);
                 } else {
                     if (!compatible(a, b))
                         return bad("incompatible conditional operands");
@@ -4123,6 +4344,11 @@ Node *Parser::reference_address(Type *target, Node *value, bool rvalue) {
     } else {
         return bad("reference requires a compatible lvalue");
     }
+    if (address && address->kind == ADDR && type->kind == RECORD &&
+        value->type->kind == RECORD && type->name != value->type->name) {
+        address->left = base_object(value, type);
+        if (!address->left) return nullptr;
+    }
     if (address) address->type = target;
     return address;
 }
@@ -4167,7 +4393,7 @@ Node *Parser::range_element(Node *loop, Node *range, Node *group) {
     } else if (range->type->kind == RECORD) {
         Token first = {TK_WORD, tok.at, "begin", 5};
         Token last = {TK_WORD, tok.at, "end", 3};
-        Symbol *open = lookup(first, range->type), *close_range = lookup(last, range->type);
+        Symbol *open = member_symbol(range->type, first), *close_range = member_symbol(range->type, last);
         if (!open || !close_range) return bad("range requires begin and end members");
         Type *holder = pointer(range->type);
         Node *slot = hidden(holder), *address = node(ADDR, range);
@@ -4272,15 +4498,31 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
     }
     if (!object || !*tail) return nullptr;
     tail = &(*tail)->next;
+    Type *declaring = type;
     Field *field = type->fields;
     int offset = 0;
+    while (field && !field->name.length) {
+        Field *data = nullptr;
+        while (field && !field->name.length) {
+            if (!empty_class(field->type)) {
+                if (data) return bad("structured binding has multiple data-bearing bases");
+                data = field;
+            }
+            field = field->next;
+        }
+        if (!data) break;
+        if (field) return bad("structured binding mixes derived and inherited fields");
+        declaring = data->type;
+        offset += data->offset;
+        field = declaring->fields;
+    }
     for (Local *l = names_list; l; l = l->next) {
         if (array ? offset >= type->size : !field) return bad("too many structured binding names");
-        if (!array && !accessible(type, field->restricted)) return nullptr;
+        if (!array && !accessible(declaring, field->restricted)) return nullptr;
         Node *part = node(MEMBER, object);
         if (!part) return nullptr;
         part->type = array ? type->base : field->type;
-        part->value = array ? offset : field->offset;
+        part->value = array ? offset : offset + field->offset;
         bool ref_member = field && field->reference;
         if (ref_member) {
             // A const containing object does not make its referent const.
@@ -5856,6 +6098,18 @@ static ConstantObject *constant_record(Arena *storage, Node *init, int slot) {
 
 ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage) {
     if (n->kind == VAR) return n->constant_object;
+    if (n->kind == MEMBER && n->type->kind == RECORD) {
+        ConstantObject *parent = object(n->left, storage);
+        if (!parent) return nullptr;
+        ConstantObject *part = (ConstantObject *)storage->alloc(sizeof(ConstantObject));
+        if (!part) return nullptr;
+        for (ConstantCell *f = parent->fields; f; f = f->next) {
+            int offset = f->slot - n->value;
+            if (offset >= 0 && offset < n->type->size && !part->store(storage, offset, f->value))
+                return nullptr;
+        }
+        return part;
+    }
     if (n->kind == DEREF && frame && n->left->kind == VAR && !n->left->symbol && n->left->value == 8)
         return frame->receiver;
     if (n->kind != TEMPORARY || !integer_record(n->type)) return nullptr;

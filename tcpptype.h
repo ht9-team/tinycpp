@@ -42,6 +42,8 @@ bool same_type(Type *a, Type *b);
 bool indirect_result(Type *type);
 int vector_mask(Type *type);
 bool pointer_like(Type *type);
+// Byte displacement of a public nonvirtual base, -1 for no path, -2 for ambiguity.
+int base_offset(Type *derived, Type *base);
 bool compatible(Type *dst, Type *src);
 int align_to(int bytes, int alignment);
 

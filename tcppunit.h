@@ -14,7 +14,7 @@ struct ClassArguments;
 struct ConstantObject;
 
 struct Field {
-    Token name;
+    Token name; // A zero-length name denotes a direct base subobject.
     Type *type;
     int offset;
     Field *next;

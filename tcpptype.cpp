@@ -93,13 +93,25 @@ bool pointer_like(Type *t) {
     return t->kind == POINTER || t->kind == ARRAY;
 }
 
+int base_offset(Type *derived, Type *base) {
+    if (derived->kind != RECORD || base->kind != RECORD) return -1;
+    if (derived->name == base->name) return 0;
+    int result = -1;
+    for (Field *f = derived->fields; f && !f->name.length; f = f->next) {
+        int offset = base_offset(f->type, base);
+        if (offset == -2 || (offset >= 0 && result >= 0)) return -2;
+        if (offset >= 0) result = f->offset + offset;
+    }
+    return result;
+}
+
 bool compatible(Type *dst, Type *src) {
     if (dst->kind == VOID_TYPE || src->kind == VOID_TYPE || dst->kind == ARRAY)
         return false;
     if (dst->kind == SCOPED_ENUM || src->kind == SCOPED_ENUM)
         return dst->kind == src->kind && dst->name == src->name;
     if (dst->kind == RECORD || src->kind == RECORD)
-        return dst->kind == RECORD && src->kind == RECORD && dst->name == src->name;
+        return base_offset(src, dst) >= 0;
     if (dst->signature || src->signature) {
         // The C++17 function pointer conversion can only drop noexcept.
         if (dst->signature && src->signature && !dst->signature->nonthrowing &&
@@ -118,6 +130,8 @@ bool compatible(Type *dst, Type *src) {
         if (dst->base->kind == VOID_TYPE)
             return dst->base->read_only || !src->base->read_only;
         Type *a = dst->base, *b = src->base;
+        if (a->kind == RECORD && b->kind == RECORD)
+            return (a->read_only || !b->read_only) && base_offset(b, a) >= 0;
         while (a->kind == ARRAY && b->kind == ARRAY) {
             if (a->size != b->size || (b->read_only && !a->read_only)) return false;
             a = a->base;

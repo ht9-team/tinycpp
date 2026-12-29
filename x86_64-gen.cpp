@@ -407,6 +407,14 @@ void Generator::expr(Node *n) {
         return;
     case REINTERPRET: case CONVERT:
         expr(n->left);
+        if (n->kind == CONVERT && n->type->kind == POINTER && n->value) {
+            // A null pointer stays null even when the subobject is displaced.
+            test(n->type);
+            pair(0x74, 6);
+            pair(0x48, 0x05);
+            word(n->value);
+            return;
+        }
         if (n->type->kind != BOOL_TYPE && (floating(n->type) || floating(n->left->type))) {
             real_convert(n->left->type, n->type);
             if (n->type->size >= 4) return;
