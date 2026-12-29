@@ -575,10 +575,10 @@ struct Parser {
     Node *hidden(Type *type);
     Symbol *range_function(Type *type, Token name);
     Node *range_element(Node *loop, Node *range, Node *group);
-    Node *decompose(Node *loop, bool reference, bool read_only, bool forwarding);
+    Node *decompose(Node *loop, bool reference, bool read_only, bool forwarding, Node **iteration_stop);
     Symbol *static_storage(Type *type, bool guard);
     Node *static_local(Token name, Type *type, Node *value, bool required);
-    Node *declaration(Node *loop = nullptr, Node **decision = nullptr);
+    Node *declaration(Node *loop = nullptr, Node **decision = nullptr, Node **iteration_stop = nullptr);
     Node *selection_head(Node **init);
     Node *quoted();
     bool strings(ObjectImage *out);
@@ -3242,6 +3242,10 @@ Type *Parser::qualified_type(Type *type, bool read_only) {
     }
     *qualified = *type;
     qualified->read_only = read_only;
+    if (type->kind == ARRAY && read_only) {
+        qualified->base = qualified_type(type->base, true);
+        if (!qualified->base) return nullptr;
+    }
     if (type->kind == RECORD && !type->size) {
         QualifiedRecord *entry = (QualifiedRecord *)unit->persistent.alloc(sizeof(QualifiedRecord));
         if (!entry) {
@@ -5135,7 +5139,6 @@ bool Parser::capture(Closure *closure, Token name, bool reference, bool automati
     }
     if (!type) return automatic || fail("expected local variable in capture");
     if (reference) type = pointer(type);
-    else if (type->kind == ARRAY) return fail("unsupported array capture");
     if (!type) return false;
     int offset = align_to(owner->size, type->align);
     if (type->size > 16777216 - offset) return fail("excessive closure size");
@@ -5492,7 +5495,9 @@ Node *Parser::lambda() {
             if (!value) return nullptr;
             value->type = f->type;
         }
-        *tail = init_value(f->type, object->value, nullptr, f->offset, value);
+        if (f->type->kind == ARRAY)
+            *tail = copy_part(direct_base(object, f), value, false, false, 0);
+        else *tail = init_value(f->type, object->value, nullptr, f->offset, value);
         if (!*tail) return nullptr;
         tail = &(*tail)->next;
     }
@@ -7132,6 +7137,11 @@ Symbol *Parser::range_function(Type *type, Token name) {
 // C++17 allows the iterator and sentinel to have different types.
 Node *Parser::range_element(Node *loop, Node *range, Node *group) {
     if (!range) return nullptr;
+    // The hidden range reference outlives every per-iteration binding.
+    if (range->kind == SEQUENCE && range->result_slot) {
+        if (!schedule(range->right, 0)) return nullptr;
+        range->third = nullptr;
+    }
     Type *iterator = nullptr;
     Node *start = range, *finish = nullptr;
     Node **tail = &group->left;
@@ -7181,6 +7191,7 @@ Node *Parser::range_element(Node *loop, Node *range, Node *group) {
     tail = &(*tail)->next;
     *tail = init_value(sentinel, end->value, nullptr, 0, finish);
     if (!*tail) return nullptr;
+    if (!schedule(begin, 0) || !schedule(end, 0)) return nullptr;
     // Each use owns its argument links and ABI slots. Only storage is shared.
     Node *step = stored_part(iterator, begin->value, nullptr, 0);
     Node *read = stored_part(iterator, begin->value, nullptr, 0);
@@ -7205,7 +7216,7 @@ Node *Parser::range_element(Node *loop, Node *range, Node *group) {
     return item;
 }
 
-Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forwarding) {
+Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forwarding, Node **iteration_stop) {
     Local *names_list = nullptr;
     Local **last = &names_list;
     do {
@@ -7233,7 +7244,10 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
         take(",");
         if (!expect("}", "expected one structured binding initializer")) return nullptr;
     }
-    if (range) source = range_element(loop, source, group);
+    if (range) {
+        source = range_element(loop, source, group);
+        *iteration_stop = cleanups;
+    }
     if (!source || (!lvalue(source) && source->type->kind != RECORD))
         return bad("expected array or record object");
     if (!lvalue(source) && reference && !read_only && !forwarding)
@@ -7241,12 +7255,15 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
     Type *type = source->type;
     bool array = type->kind == ARRAY;
     if (!array && type->kind != RECORD) return bad("cannot decompose scalar");
-    if (!reference && nontrivial(type, 0)) return bad("nontrivial structured copy is unsupported");
     Node *bindings = node(BLOCK);
     if (!bindings) return nullptr;
     Node **tail = &bindings->left;
     Node *object = nullptr;
-    if (reference) {
+    if (source->kind == SEQUENCE && source->result_slot) {
+        object = source->right;
+        *tail = source->left;
+        if (!schedule(object, 0)) return nullptr;
+    } else if (reference) {
         Type *ptr = pointer(type);
         Node *storage = hidden(ptr), *address = node(ADDR, source);
         if (!storage || !address) return nullptr;
@@ -7257,10 +7274,15 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
     } else {
         object = hidden(type);
         if (!object) return nullptr;
-        Node *copy = node(ASSIGN, object, source);
-        if (!copy) return nullptr;
-        copy->type = type;
-        *tail = node(EXPR, copy);
+        if (nontrivial(type, 0)) {
+            *tail = copy_part(object, source, false, false, 0);
+            if (!*tail || !schedule(object, 0)) return nullptr;
+        } else {
+            Node *copy = node(ASSIGN, object, source);
+            if (!copy) return nullptr;
+            copy->type = type;
+            *tail = node(EXPR, copy);
+        }
     }
     if (!object || !*tail) return nullptr;
     tail = &(*tail)->next;
@@ -7421,7 +7443,7 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required) {
     return node(STATIC_INIT, guard, assign);
 }
 
-Node *Parser::declaration(Node *loop, Node **decision) {
+Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
     Local *before = locals;
     bool persistent = take("static");
     bool required = take("constexpr"), read_only = false;
@@ -7457,7 +7479,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
         if (exact && (reference || is("["))) return bad("invalid decltype(auto) declarator");
         if (persistent && (reference || is("["))) return bad("unsupported static local declarator");
         if (inferred && !star && !required && !group->left && take("["))
-            return decompose(loop, reference, read_only, forwarding);
+            return decompose(loop, reference, read_only, forwarding, iteration_stop);
         if ((!inferred && !type) || !identifier())
             return bad("expected local variable name");
         Token name = tok;
@@ -7476,6 +7498,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
         if (loop && !group->left && !required && take(":")) {
             Node *item = range_element(loop, is("{") ? list_literal() : expr(), group);
             if (!item) return nullptr;
+            *iteration_stop = cleanups;
             if (inferred) type = deduce(item, read_only, reference, star);
             loop->fourth = binding(type, name, item, reference, rvalue && (!forwarding || !lvalue(item)));
             return loop->fourth ? group : nullptr;
@@ -7983,9 +8006,10 @@ Node *Parser::statement() {
         n = node(LOOP);
         if (!n)
             return nullptr;
+        Node *iteration_stop = nullptr;
         if (is_for) {
             if (starts_type() && !type_expression()) {
-                n->left = declaration(n);
+                n->left = declaration(n, nullptr, &iteration_stop);
                 if (!n->left) return nullptr;
             } else if (!take(";")) {
                 n->left = node(EXPR, expr(0));
@@ -8017,14 +8041,15 @@ Node *Parser::statement() {
         ++loops;
         Node *outer = loop_base;
         Node *saved_break = break_base;
-        break_base = cleanups;
-        loop_base = cleanups;
         Node *iteration = n->fourth;
+        break_base = iteration ? iteration_stop : cleanups;
+        loop_base = break_base;
         n->fourth = scoped_statement(is_for || locals != saved);
         if (!n->fourth) return nullptr;
         if (iteration) {
             iteration->next = n->fourth;
-            n->fourth = node(BLOCK, iteration);
+            n->fourth = leave_scope(node(BLOCK, iteration), iteration_stop);
+            if (!n->fourth) return nullptr;
         }
         loop_base = outer;
         break_base = saved_break;

@@ -1420,3 +1420,22 @@ for code in 'struct A { A(const A &) = delete; }; void f(A); void g(A &a){f(a);}
     reject_source "$code"
 done
 echo 'C++ invisible references, caller-owned destruction, copy elision and ABI interoperability OK'
+
+cp "$root/tests/cxx17/range-lifetime.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    if ! "$compiler" -std=c++17 range-lifetime.cpp -o range-lifetime; then
+        nl -ba range-lifetime.cpp
+        exit 1
+    fi
+    timeout 5 ./range-lifetime || { status=$?; echo "$compiler range-lifetime returned $status"; exit "$status"; }
+done
+for code in 'void f(){int a[2]{}; auto bad=[a]{++a[0];};}' \
+    'void f(){int a[2][2]{}; auto bad=[a]{++a[1][0];};}' \
+    'struct X{int n; X(const X &)=delete;}; void f(X &x){auto [n]=x;}' \
+    'struct X{int n; X(const X &)=delete;}; void f(X (&a)[2]){auto get=[a]{};}' \
+    'struct X{int n; X(int); ~X();}; void f(){auto &[n]=X(1);}' \
+    'struct X{int n; X(int); ~X();}; void f(){const auto &[n]=X(1); ++n;}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Per-iteration copy lifetime, temporary ranges, array captures and structured object copies OK'
