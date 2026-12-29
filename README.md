@@ -1,8 +1,8 @@
 # TinyCPP
 
-TinyCPP 是一个参考 TCC 设计的 C++ 编译器项目。当前内核从整数 C++ 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 int、char、bool、非限定枚举、typedef 和 using 别名、指针、一维定长数组、命名结构体、sizeof、alignof、多函数、递归、函数声明、全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、分支、while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。整数为有符号 32 位，十进制字面量上限 2147483647，不支持多位前导零。尚不支持通用 C++、独立链接或自举。
+TinyCPP 是一个参考 TCC 设计的 C++ 编译器项目。当前内核从整数 C++ 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 int、char、bool、非限定枚举、typedef 和 using 别名、指针、一维定长数组、命名结构体、sizeof、alignof、多函数、递归、函数声明、全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、分支、while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。整数为有符号 32 位，十进制字面量上限 2147483647，不支持多位前导零。内置 Linux x86-64 静态链接器，可直接输出可执行文件。尚不支持通用 C++ 或完整自举。
 
-示例见 [控制流](tests/abi/flow.cpp) 和 [多文件调用](tests/abi/caller.cpp)。[结构体与指针](tests/abi/record-main.cpp) 展示自引用类型、数组参数和字段访问。聚合类型暂不支持按值传参和返回。每个源文件分别使用 `-c` 生成目标文件，再用宿主链接器链接。
+示例见 [控制流](tests/abi/flow.cpp) 和 [多文件调用](tests/abi/caller.cpp)。[结构体与指针](tests/abi/record-main.cpp) 展示自引用类型、数组参数和字段访问。聚合类型暂不支持按值传参和返回。可以传入多个源文件或先用 `-c` 分别生成目标文件。
 
 ## 使用 Linux CLI
 
@@ -14,14 +14,15 @@ chmod +x plain/tcpp passes/tcpp
 printf 'int main() { return 42; }\n' > main.cpp
 ./plain/tcpp -c main.cpp
 ./plain/tcpp -E main.cpp -I include -DDEBUG=1 -o main.ii
-cc a.o -o hello
+./plain/tcpp a.o -o hello
 ./hello
 echo "$?"
 ./passes/tcpp -c main.cpp -o stats.o -d -color -fpass=stats
 ```
 
+- `-static` 显式选择静态链接，最多接受 64 个输入文件。内置启动代码、简化的 write 和 puts，暂不搜索系统库或归档。指定 `-nostdlib` 时需要输入提供 `_start`。
 - `-E` 只预处理，默认输出到标准输出。`-I DIR` 增加头文件目录，`-D NAME[=VALUE]` 预定义宏。支持单行对象宏、基础函数宏、条件编译、文件包含与 `#pragma once`。不支持字符串化、拼接和可变参数宏。
-- `-c` 编译一个文件，`-o` 指定目标文件，默认 `a.o`。首次运行示例预期退出码为 42。链接程序需要单独的宿主工具链。
+- `-c` 编译一个文件，`-o` 指定目标文件，默认 `a.o`。首次运行示例预期退出码为 42。直接传入源文件或目标文件时，默认静态链接到 `a.out`。
 - `-h` 或 `--help` 查看参数，`--version` 和兼容拼写 `--verison` 输出相同版本。
 - `-d` 开启详细日志，`-color` 独立控制颜色。两者默认关闭。日志写入标准错误，重定向、设置 `NO_COLOR` 或终端不支持时使用纯文本。
 - `-fpass=stats` 在扩展版中输出函数数量和代码字节数，默认关闭。普通版明确拒绝此选项。
@@ -37,12 +38,12 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 
 ## 多文件示例
 
-[totals](examples/totals/) 将样本存入结构体，用数组遍历求和，并通过宿主 libc 的 puts 输出结果。使用示例目录里的两个源文件和同目录头文件。
+[totals](examples/totals/) 将样本存入结构体，用数组遍历求和，并通过内置的 puts 输出结果。使用示例目录里的两个源文件和同目录头文件。
 
 ```sh
 ./plain/tcpp -c examples/totals/main.cpp -o main.o
 ./plain/tcpp -c examples/totals/totals.cpp -o totals.o
-cc main.o totals.o -o totals
+./plain/tcpp main.o totals.o -o totals
 ./totals
 ```
 

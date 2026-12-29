@@ -16,7 +16,7 @@ TinyCPP（命令名 `tcpp`）是一个参考 TCC 风格的小型自举 C++ 编�
 
 ## 当前能力
 
-M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/52462321646)。[M1 首轮 CI](https://github.com/ht9-team/tinycpp/actions/runs/52464464562) 已验证整数表达式、局部与全局变量、控制流、递归、跨文件函数调用和 ELF64 重定位。Windows x64、Android arm64 静态内核已交叉编译并链接 C 调用程序。尚无独立链接器、完整 C++ 前端、自举或 GUI。
+M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/52462321646)。[M1 首轮 CI](https://github.com/ht9-team/tinycpp/actions/runs/52464464562) 已验证整数表达式、局部与全局变量、控制流、递归、跨文件函数调用和 ELF64 重定位。Windows x64、Android arm64 静态内核已交叉编译并链接 C 调用程序。已验证类型模块局部自举，完整 C++ 前端、自举和 GUI 尚未完成。
 
 [架构设计](docs/architecture.md) 描述数据所有权、扩展接口、配置同步和平台边界。所有构建和测试只在 GitHub Actions 运行。
 
@@ -47,7 +47,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 - **实现**　宿主 C++ 编译器构建 stage0，stage0 编译同一份源码得到 stage1，依次生成 stage2 和 stage3。可先使用单翻译单元构建，保留多文件回归测试。
 - **验收**　固定源码、编译选项、输入顺序、路径处理和工具版本，关闭可选模块。stage2 与 stage3 逐字节比较，分别运行同一套测试。失败时保留产物和首个差异所在的 ELF 节。二进制一致性与程序正确性分开检查。
 
-### F05 静态链接器和最小运行时 · planned
+### F05 静态链接器和最小运行时 · in progress
 
 - **结果**　先让无外部依赖的小程序脱离宿主链接器，再让编译器脱离宿主 libc、启动对象和编译器辅助库。
 - **实现**　`tcpplink.cpp`、`tcppelf.cpp` 先支持 ELF64 静态链接、符号解析和所需重定位。`lib/crt0.S` 负责进程入口，`lib/libtcpp1.cpp` 提供实际用到的运算辅助函数。按未解析符号清单补齐 `libc/` 下的系统调用、内存、字符串、文件和格式化函数。
@@ -140,6 +140,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 
 ## 变更记录
 
+- 2026-12-29　[类型模块局部自举](https://github.com/ht9-team/tinycpp/actions/runs/52466790034) 通过。开始实现静态 ELF 链接、进程入口和最小输出运行时。
 - 2026-12-29　[初始化与多文件示例 CI](https://github.com/ht9-team/tinycpp/actions/runs/52466328520) 通过。加入 bool、非限定枚举、类型别名和 tcpptype.cpp 局部自举检查。
 - 2026-12-29　F02 基础验收通过。加入全局和局部聚合初始化、只读字符串、字符常量与 examples/totals 多文件示例。
 - 2026-12-29　[预处理 CI](https://github.com/ht9-team/tinycpp/actions/runs/52465082507) 通过。加入 char、指针、一维数组和自引用结构体，扩展双向混合链接用例。

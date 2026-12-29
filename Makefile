@@ -5,7 +5,7 @@ COMMON := -std=c++17 -Wall -Wextra -Wpedantic -fno-exceptions -fno-rtti -I.
 CORE := libtcpp.cpp tcppmem.cpp tcpptype.cpp tcppmangle.cpp tcpplex.cpp tcpppp.cpp tcppparse.cpp x86_64-gen.cpp tcppelf.cpp
 PLAIN := $(CORE:%.cpp=build/plain/%.o)
 PASSES := $(CORE:%.cpp=build/passes/%.o) build/passes/passes/stats.o
-LINUX := build/plain/tcpp.o build/passes/tcpp.o
+LINUX := build/plain/tcpp.o build/passes/tcpp.o build/plain/tcpplink.o build/passes/tcpplink.o
 
 ifeq ($(WITH_PASSES),1)
 SELECTED := build/passes
@@ -29,7 +29,7 @@ build/plain/libtcpp.a: $(PLAIN)
 build/passes/libtcpp.a: $(PASSES)
 	$(AR) rcs $@ $^
 
-build/%/tcpp: build/%/tcpp.o build/%/libtcpp.a
+build/%/tcpp: build/%/tcpp.o build/%/tcpplink.o build/%/libtcpp.a
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 build/plain/%.o: %.cpp
@@ -50,6 +50,7 @@ check: tcpp build/plain/tcpp build/passes/tcpp build/repeat build/embed
 	CC="$(CC)" sh tests/smoke/check.sh
 	sh tests/abi/check.sh
 	sh tests/pp/check.sh
+	sh tests/link/check.sh
 	./build/repeat
 
 # Link a real TinyCPP-built module into the compiler. This is a partial
@@ -57,12 +58,13 @@ check: tcpp build/plain/tcpp build/passes/tcpp build/repeat build/embed
 bootstrap-probe: build/plain/tcpp build/passes/tcpp build/embed
 	mkdir -p build/probe
 	build/plain/tcpp -c tcpptype.cpp -o build/probe/tcpptype.o
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) build/plain/tcpp.o build/probe/tcpptype.o $(filter-out build/plain/tcpptype.o,$(PLAIN)) $(LDLIBS) -o build/probe/tcpp
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) build/plain/tcpp.o build/plain/tcpplink.o build/probe/tcpptype.o $(filter-out build/plain/tcpptype.o,$(PLAIN)) $(LDLIBS) -o build/probe/tcpp
 	build/probe/tcpp -c tcpptype.cpp -o build/probe/second.o
 	cmp build/probe/tcpptype.o build/probe/second.o
 	CC="$(CC)" TCPP_PLAIN="$(CURDIR)/build/probe/tcpp" sh tests/smoke/check.sh
 	TCPP_PLAIN="$(CURDIR)/build/probe/tcpp" sh tests/abi/check.sh
 	TCPP_PLAIN="$(CURDIR)/build/probe/tcpp" sh tests/pp/check.sh
+	TCPP_PLAIN="$(CURDIR)/build/probe/tcpp" sh tests/link/check.sh
 
 clean:
 	rm -rf build tcpp

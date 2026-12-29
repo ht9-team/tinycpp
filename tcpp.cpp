@@ -1,5 +1,6 @@
 #include "tcpp.h"
 #include "version.h"
+#include "tcpplink.h"
 #include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -10,7 +11,10 @@
 #include <unistd.h>
 
 struct Options {
-    const char *input;
+    const char *inputs[64];
+    size_t count;
+    bool no_runtime;
+    bool link;
     const char *output;
     bool debug;
     bool color;
@@ -23,7 +27,10 @@ struct Options {
 
 static void help() {
     puts("TinyCPP " TCPP_VERSION "  (Linux x86-64 ELF)\n"
-         "Usage: tcpp (-c | -E) FILE [-o OUTPUT] [options]\n"
+         "Usage: tcpp [options] FILE... [-o OUTPUT]\n"
+         "  FILE...              link source and ELF64 objects (default: a.out, max 64)\n"
+         "  -static              link a static executable (default)\n"
+         "  -nostdlib            omit built-in runtime, require _start\n"
          "  -c FILE              compile one file, no linking\n"
          "  -E FILE              preprocess only (default: stdout)\n"
          "  -I DIR               header search path (default: no added directories)\n"
@@ -35,6 +42,7 @@ static void help() {
          "  -color               color on supported terminals (default: off)\n"
          "  -fpass=stats         function and code sizes (default: off, requires WITH_PASSES=1)\n"
          "Examples:\n"
+         "  tcpp main.cpp -o hello\n"
          "  tcpp -c main.cpp\n"
          "  tcpp -E main.cpp -I include -DDEBUG=1 -o main.ii\n"
          "  tcpp -c main.cpp -I include -DDEBUG=1 -o main.o -d -color -fpass=stats");
@@ -113,14 +121,20 @@ static bool read_header(void *context, Arena *arena, const char *parent,
 }
 
 static bool save_object(const Options *opt, const ObjectImage *obj) {
-    struct stat src, dest;
-    if (stat(opt->input, &src) != 0)
-        return false;
+    struct stat dest;
     if (lstat(opt->output, &dest) == 0) {
-        if (!S_ISREG(dest.st_mode) ||
-            (src.st_dev == dest.st_dev && src.st_ino == dest.st_ino)) {
+        if (!S_ISREG(dest.st_mode)) {
             errno = EINVAL;
             return false;
+        }
+        for (size_t i = 0; i < opt->count; ++i) {
+            struct stat src;
+            if (stat(opt->inputs[i], &src) != 0)
+                return false;
+            if (src.st_dev == dest.st_dev && src.st_ino == dest.st_ino) {
+                errno = EINVAL;
+                return false;
+            }
         }
     } else if (errno != ENOENT) {
         return false;
@@ -134,10 +148,25 @@ static bool save_object(const Options *opt, const ObjectImage *obj) {
     int fd = mkstemp(tmp);
     bool ok = false;
     if (fd >= 0) {
-        ssize_t n = write(fd, obj->data, obj->size);
-        ok = close(fd) == 0 && n == (ssize_t)obj->size && rename(tmp, opt->output) == 0;
-        if (!ok)
+        size_t done = 0;
+        while (done < obj->size) {
+            ssize_t n = write(fd, obj->data + done, obj->size - done);
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0)
+                break;
+            done += (size_t)n;
+        }
+        ok = done == obj->size && (!opt->link || fchmod(fd, 0700) == 0);
+        if (close(fd) != 0)
+            ok = false;
+        if (ok)
+            ok = rename(tmp, opt->output) == 0;
+        if (!ok) {
+            int saved = errno;
             unlink(tmp);
+            errno = saved;
+        }
     }
     free(tmp);
     return ok;
@@ -145,7 +174,7 @@ static bool save_object(const Options *opt, const ObjectImage *obj) {
 
 int main(int argc, char **argv) {
     Options opt = {};
-    bool compile = false, pp_only = false;
+    bool compile = false, pp_only = false, explicit_link = false;
     for (int i = 1; i < argc; ++i) {
         const char *arg = argv[i];
         if (!strcmp(arg, "-h") || !strcmp(arg, "--help")) {
@@ -160,6 +189,10 @@ int main(int argc, char **argv) {
             const char *term = getenv("TERM");
             opt.color = isatty(STDERR_FILENO) && !getenv("NO_COLOR") &&
                         term && strcmp(term, "dumb");
+        } else if (!strcmp(arg, "-static")) {
+            explicit_link = true;
+        } else if (!strcmp(arg, "-nostdlib")) {
+            opt.no_runtime = true;
         } else if (!strcmp(arg, "-E")) {
             pp_only = true;
         } else if (!strncmp(arg, "-I", 2) || !strncmp(arg, "-D", 2)) {
@@ -178,22 +211,23 @@ int main(int argc, char **argv) {
             opt.output = argv[++i];
         } else if (!strcmp(arg, "-fpass=stats")) {
             opt.stats = true;
-        } else if (*arg != '-' && !opt.input) {
-            opt.input = arg;
+        } else if (*arg != '-' && opt.count < 64) {
+            opt.inputs[opt.count++] = arg;
         } else {
             log_line(&opt, "ERROR", "invalid argument '%s' (see -h)", arg);
             return 2;
         }
     }
-    if (!opt.output && compile)
-        opt.output = "a.o";
-    if (compile == pp_only || !opt.input || (opt.output && !*opt.output) ||
-        (pp_only && opt.stats)) {
-        log_line(&opt, "ERROR", "expected -c or -E FILE [-o OUTPUT] (see -h)");
+    opt.link = !compile && !pp_only;
+    if (!opt.output && !pp_only)
+        opt.output = opt.link ? "a.out" : "a.o";
+    if (!opt.count || (compile && pp_only) || (opt.output && !*opt.output) ||
+        (pp_only && opt.stats) || (!opt.link && (opt.count != 1 || explicit_link || opt.no_runtime))) {
+        log_line(&opt, "ERROR", "expected FILE... or one -c / -E input (see -h)");
         return 2;
     }
     TCPPState state = {};
-    state.pp = {opt.input, opt.defines, opt.define_count, &opt, read_header};
+    state.pp = {nullptr, opt.defines, opt.define_count, &opt, read_header};
     if (opt.stats) {
 #ifdef TCPP_WITH_PASSES
         state.pass = &stats_pass;
@@ -202,22 +236,48 @@ int main(int argc, char **argv) {
         return 2;
 #endif
     }
-    Source source = {};
-    if (!read_source(opt.input, &source)) {
-        log_line(&opt, "ERROR", "cannot read %s", opt.input);
-        return 1;
+    ObjectImage objects[64] = {};
+    ObjectImage executable = {};
+    for (size_t i = 0; i < opt.count; ++i) {
+        const char *input = opt.inputs[i];
+        state.pp.input = input;
+        Source source = {};
+        if (!read_source(input, &source)) {
+            log_line(&opt, "ERROR", "cannot read %s", input);
+            return 1;
+        }
+        if (opt.debug)
+            log_line(&opt, "DEBUG", "target=x86_64-linux-gnu input_bytes=%zu", source.size);
+        size_t length = strlen(input);
+        if (opt.link && ((length >= 2 && !strcmp(input + length - 2, ".o")) ||
+                         (source.size >= 4 && !memcmp(source.data, "\177ELF", 4)))) {
+            objects[i].data = (unsigned char *)source.data;
+            objects[i].size = objects[i].capacity = source.size;
+            continue;
+        }
+        bool ok = pp_only ? preprocess(&state, source, &objects[i]) :
+                            tcpp_compile(&state, source, &objects[i]);
+        free((void *)source.data);
+        if (!ok) {
+            Diagnostic d = state.error;
+            log_line(&opt, "ERROR", "%s:%zu:%zu: %s", state.error_file[0] ? state.error_file : input,
+                     d.at.line, d.at.column, d.message);
+            return 1;
+        }
+#ifdef TCPP_WITH_PASSES
+        if (opt.stats)
+            log_line(&opt, "STATS", "functions=%zu text_bytes=%zu",
+                     state.stats.functions, state.stats.text_bytes);
+#endif
     }
-    if (opt.debug)
-        log_line(&opt, "DEBUG", "target=x86_64-linux-gnu input_bytes=%zu", source.size);
-    ObjectImage obj = {};
-    bool ok = pp_only ? preprocess(&state, source, &obj) : tcpp_compile(&state, source, &obj);
-    free((void *)source.data);
-    if (!ok) {
-        Diagnostic d = state.error;
-        log_line(&opt, "ERROR", "%s:%zu:%zu: %s", state.error_file[0] ? state.error_file : opt.input,
-                 d.at.line, d.at.column, d.message);
-        return 1;
+    if (opt.link) {
+        const char *message = nullptr;
+        if (!link_linux(objects, opt.count, opt.no_runtime, &executable, &message)) {
+            log_line(&opt, "ERROR", "link: %s", message);
+            return 1;
+        }
     }
+    const ObjectImage &obj = opt.link ? executable : objects[0];
     if (!opt.output) {
         if ((obj.size && fwrite(obj.data, 1, obj.size, stdout) != obj.size) || fflush(stdout)) {
             log_line(&opt, "ERROR", "cannot write preprocessed source");
@@ -229,11 +289,6 @@ int main(int argc, char **argv) {
         log_line(&opt, "ERROR", "cannot write %s: %s", opt.output, strerror(errno));
         return 1;
     }
-#ifdef TCPP_WITH_PASSES
-    if (opt.stats)
-        log_line(&opt, "STATS", "functions=%zu text_bytes=%zu",
-                 state.stats.functions, state.stats.text_bytes);
-#endif
     log_line(&opt, "INFO", "wrote %s (%zu bytes)", opt.output, obj.size);
     return 0;
 }
