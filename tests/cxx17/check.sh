@@ -1391,3 +1391,32 @@ for code in 'void f() = default;' \
     reject_source "$code"
 done
 echo 'Defaulted and deleted members, overload selection, closure copy and destruction OK'
+
+cp "$root"/tests/cxx17/value-abi* .
+for unit in value-abi-main value-abi-lib; do
+    if ! "$tcpp" -std=c++17 -c "$unit.cpp" -o "$unit.o"; then
+        nl -ba "$unit.cpp"
+        exit 1
+    fi
+    g++ -std=c++17 -pedantic-errors -fno-exceptions -c "$unit.cpp" -o "gcc-$unit.o"
+    clang++ -std=c++17 -pedantic-errors -fno-exceptions -c "$unit.cpp" -o "clang-$unit.o"
+done
+for main in value-abi-main.o gcc-value-abi-main.o clang-value-abi-main.o; do
+    for lib in value-abi-lib.o gcc-value-abi-lib.o clang-value-abi-lib.o; do
+        echo "Checking by-value C++ ABI $main $lib"
+        g++ "$main" "$lib" -o value-abi
+        timeout 5 ./value-abi || { status=$?; echo "by-value ABI returned $status"; exit "$status"; }
+    done
+done
+"$tcpp" value-abi-main.o value-abi-lib.o -o value-abi
+timeout 5 ./value-abi
+for code in 'struct A { A(const A &) = delete; }; void f(A); void g(A &a){f(a);}' \
+    'class A { A(const A &); }; void f(A); void g(A &a){f(a);}' \
+    'struct A { ~A() = delete; }; void f(A); void g(A &a){f(a);}' \
+    'struct A { A(int); ~A(); }; void f(A&); void g(){f(A(1));}' \
+    'struct A { A(int); ~A(); }; void f(const A a){a = A(1);}' \
+    'struct A { A(int); ~A(); }; void f(A); void (*p)(A&)=f;'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'C++ invisible references, caller-owned destruction, copy elision and ABI interoperability OK'

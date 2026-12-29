@@ -26,6 +26,7 @@ struct Field {
 
 struct Parameter {
     Type *type;
+    Type *abi_pointer; // invisible reference, independent of source-level T&
     Parameter *next;
     bool has_default, reference, rvalue;
     int64_t default_value;

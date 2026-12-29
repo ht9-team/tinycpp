@@ -492,6 +492,13 @@ void Generator::expr(Node *n) {
             pair(0x0f, representation(n->type)->kind == CHAR_TYPE || representation(n->type)->kind == SCHAR_TYPE ? 0xbe : 0xb6);
             emit(0xc0);
         }
+        if (n->third) {
+            emit(0x50);
+            ++depth;
+            statement(n->third);
+            --depth;
+            emit(0x58);
+        }
         return;
     case ASSIGN: case COMPOUND:
         expr(n->right);
@@ -940,7 +947,7 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
         }
         int offset = 0;
         for (Parameter *param = symbol->params; param; param = param->next) {
-            Type *type = param->type;
+            Type *type = param->abi_pointer ? param->abi_pointer : param->type;
             bool record = type->kind == RECORD;
             int words = (type->size + 7) / 8;
             if (record)

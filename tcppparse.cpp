@@ -15,7 +15,7 @@ struct Local {
     Type *type;
     int slot, scope;
     Local *next;
-    bool reference, barrier, structured, structured_reference, rvalue;
+    bool reference, barrier, structured, structured_reference, rvalue, indirect;
     Symbol *linkage; // block function declaration or local static storage
     int64_t *constant_value;
     ConstantObject *constant_object;
@@ -496,7 +496,7 @@ struct Parser {
         Local *l = (Local *)temporary.alloc(sizeof(Local));
         if (!l)
             return fail("out of memory");
-        *l = {name, type, existing ? existing : fn.frame, scope, locals, false, false, false, false, false, nullptr, nullptr, nullptr};
+        *l = {name, type, existing ? existing : fn.frame, scope, locals, false, false, false, false, false, false, nullptr, nullptr, nullptr};
         locals = l;
         return true;
     }
@@ -596,6 +596,9 @@ struct Parser {
                     bool returns_reference = false, bool exact_return = false, bool is_static = false,
                     bool direct_only = false, bool returns_rvalue = false, Node *deduced_init = nullptr);
     bool parameter_slots(Symbol *sym);
+    bool indirect_parameter(Type *type, int level);
+    Node *argument_object(Parameter *param, Node *source);
+    Node *object_expression(Node *object, Node *setup, Node *result);
     bool definition(Symbol *sym);
     bool finish_pending();
     bool accessible(Type *owner, bool restricted);
@@ -3098,7 +3101,7 @@ bool Parser::expand_parameters(Pattern *pattern, Parameter **tail, int *arity) {
         }
         bool ref = pattern->reference || item->reference;
         if (!pt || pt->kind == VOID_TYPE || (!ref && pt->kind == RECORD &&
-            (!pt->size || nontrivial(pt, 0)))) return fail("invalid expanded parameter type");
+            !pt->size)) return fail("invalid expanded parameter type");
         if (++*arity > 1024) return fail("too many parameters");
         *tail = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
         if (!*tail) return fail("out of memory");
@@ -3193,7 +3196,7 @@ Type *Parser::callback_signature(Type *result, bool bare, bool method) {
             Type *pt = declaration_type(&ref, &rv);
             if (pt == &void_type && !sym->arity && is(")")) break;
             if (!pt || pt->kind == VOID_TYPE || (!ref && pt->kind == RECORD &&
-                (!pt->size || nontrivial(pt, 0))) || sym->arity >= 1024) {
+                !pt->size) || sym->arity >= 1024) {
                 fail("invalid callback parameter");
                 return nullptr;
             }
@@ -4091,8 +4094,8 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, bool
                 if (f->grantor == t) refresh = true;
             if (!refresh) continue;
             for (Parameter *p = s->params; p; p = p->next) {
-                if (p->type->kind == RECORD && (!p->type->size || nontrivial(p->type, 0))) {
-                    fail("expected complete trivial parameter");
+                if (p->type->kind == RECORD && !p->type->size) {
+                    fail("expected complete parameter");
                     return nullptr;
                 }
             }
@@ -4714,6 +4717,13 @@ Node *Parser::operator_call(const char *code, Node *lhs, Node *rhs, bool assign)
         invoke->left = first->next;
         first->next = nullptr;
         invoke->left->next = first;
+        if (invoke->third && invoke->third->left->next) {
+            // A binary operator can own at most two argument cleanups.
+            Node *last = invoke->third->left;
+            invoke->third->left = last->next;
+            last->next = nullptr;
+            invoke->third->left->next = last;
+        }
     }
     return value;
 }
@@ -4809,6 +4819,34 @@ Node *Parser::construct(Symbol *ctor, Node *object, bool copy) {
     return invoke;
 }
 
+// Construct an invisible by-value argument in caller storage. A matching
+// prvalue already has that storage and must not invoke a copy constructor.
+Node *Parser::argument_object(Parameter *param, Node *source) {
+    Node *dest = nullptr, *init = nullptr;
+    if (source->kind == SEQUENCE && source->result_slot &&
+        same_unqualified_type(param->type, source->type)) {
+        dest = source->right;
+        init = source->left;
+    } else {
+        source = base_object(source, param->type);
+        dest = hidden(param->type);
+        if (!dest || !source) return nullptr;
+        init = copy_part(dest, source, false, false, 0);
+        if (!init) return nullptr;
+    }
+    Node *addr = node(ADDR, dest);
+    if (!addr) return nullptr;
+    addr->type = param->abi_pointer;
+    Node *arg = node(SEQUENCE, init, addr);
+    if (!arg) return nullptr;
+    arg->type = param->abi_pointer;
+    Node *before = cleanups;
+    if (!schedule(dest, 0)) return nullptr;
+    arg->after_call = cleanup(before);
+    cleanups = before;
+    return arg;
+}
+
 Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, bool converting, bool selected) {
     if ((sym->overload || sym->hidden_friend) && !selected) {
         Symbol *best = nullptr;
@@ -4842,6 +4880,7 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
         if (!args) return nullptr;
         args->type = param->type;
         args->abi_slot = param->abi_slot;
+        if (object->kind == SEQUENCE && object->result_slot) args->after_call = object->third;
         param = param->next;
         ++count;
     }
@@ -4857,7 +4896,9 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
             if (floating(arg->type)) arg->abi_slot = xmm < 8 ? -(++xmm) : 6 + stack++;
             else arg->abi_slot = gp < 6 ? gp++ : 6 + stack++;
         } else {
+            Node *temporary = nullptr;
             if (param && param->reference) {
+                if (arg->kind == SEQUENCE && arg->result_slot) temporary = arg->third;
                 arg = reference_address(param->type, arg, param->rvalue);
                 if (!arg) return nullptr;
             }
@@ -4866,8 +4907,9 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
                 return bad("argument type or count mismatch");
             if (braces && param->type->kind < SCOPED_ENUM && !list_integer(param->type, arg))
                 return bad("narrowing constructor argument");
-            arg = convert(param->type, arg);
+            arg = param->abi_pointer ? argument_object(param, arg) : convert(param->type, arg);
             if (!arg) return nullptr;
+            if (temporary) arg->after_call = temporary;
             arg->abi_slot = param->abi_slot;
             arg->abi_tail = param->abi_tail;
             param = param->next;
@@ -4915,6 +4957,14 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
     }
     Node *n = node(CALL, args);
     if (n) {
+        for (Node *arg = args; arg; arg = arg->next) {
+            if (!arg->after_call) continue;
+            if (!n->third) n->third = node(BLOCK);
+            Node *action = node(BLOCK, arg->after_call);
+            if (!action || !n->third) return nullptr;
+            action->next = n->third->left;
+            n->third->left = action;
+        }
         n->symbol = sym;
         n->value = count + indirect_result(sym->type);
         n->type = sym->type;
@@ -5144,8 +5194,8 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
         bool rvalue = p->rvalue && (p->type || p->read_only || !lvalue(raw));
         if (raw) raw = raw->next;
         if (!type || type->kind == VOID_TYPE ||
-            (!p->reference && type->kind == RECORD && (!type->size || nontrivial(type, 0)))) {
-            fail("expected scalar, reference or trivial lambda parameter");
+            (!p->reference && type->kind == RECORD && !type->size)) {
+            fail("expected scalar, reference or complete lambda parameter");
             return nullptr;
         }
         last->next = (Parameter *)arena->alloc(sizeof(Parameter));
@@ -5448,6 +5498,10 @@ Node *Parser::lambda() {
     }
     Node *result = is("(") ? lambda_call(c, object) : object;
     if (!result) return nullptr;
+    return object_expression(object, setup, result);
+}
+
+Node *Parser::object_expression(Node *object, Node *setup, Node *result) {
     Node *sequence = node(SEQUENCE, setup, result);
     if (!sequence) return nullptr;
     sequence->type = result->type;
@@ -6235,7 +6289,7 @@ Node *Parser::unary() {
             }
             n->declared_type = n->type;
             n->declared_rvalue = local && local->rvalue;
-            n->declared_reference = local && local->reference &&
+            n->declared_reference = local && local->reference && !local->indirect &&
                                     (!local->structured || local->structured_reference);
             if (local && owner && matches(name, "this")) {
                 // The hidden ABI slot is a variable, but 'this' is a pointer prvalue.
@@ -6368,8 +6422,32 @@ Node *Parser::postfix(Node *n) {
 }
 
 Node *Parser::temporary_record(Type *t) {
-    if (!t->size || t->size > 16777216 - fn.frame || nontrivial(t, 0))
-        return bad("invalid or nontrivial temporary");
+    if (!t->size || t->size > 16777216 - fn.frame)
+        return bad("invalid temporary size");
+    if (nontrivial(t, 0)) {
+        Node *object = hidden(t);
+        if (!object) return nullptr;
+        Node *init = nullptr;
+        Symbol *ctor = special(t, true);
+        if (ctor) {
+            Node *invoke = call(ctor, object);
+            if (!invoke) return nullptr;
+            init = node(EXPR, invoke);
+            if (init && invoke->value == 1 && invoke->symbol->defaulted && !invoke->symbol->defaulted_late) {
+                Node *zero = node(ZERO_FILL, object);
+                if (!zero) return nullptr;
+                zero->next = init;
+                init = node(BLOCK, zero);
+            }
+        } else if (take("(")) {
+            if (!close()) return nullptr;
+            init = fill_defaults(t, nullptr, node(BLOCK, node(ZERO_FILL, object)), object->value);
+        } else if (is("{")) {
+            init = initializer(t, object->value, nullptr, 0, 0);
+        }
+        if (!init) return bad("expected object initializer");
+        return object_expression(object, init, object);
+    }
     fn.frame = align_to(fn.frame + t->size, t->align);
     int slot = fn.frame;
     Node *init = nullptr;
@@ -6791,7 +6869,7 @@ Node *Parser::prototype(Type *type, Token name) {
         return nullptr;
     Local *entry = (Local *)temporary.alloc(sizeof(Local));
     if (!entry) return bad("out of memory");
-    *entry = {name, type, 0, scope, locals, false, false, false, false, false, lookup(name), nullptr, nullptr};
+    *entry = {name, type, 0, scope, locals, false, false, false, false, false, false, lookup(name), nullptr, nullptr};
     locals = entry;
     return node(BLOCK);
 }
@@ -7278,7 +7356,7 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required) {
     Symbol *storage = static_storage(type, false);
     Local *entry = (Local *)temporary.alloc(sizeof(Local));
     if (!storage || !entry) return bad("cannot allocate static local");
-    *entry = {name, type, 0, scope, locals, false, false, false, false, false, storage, nullptr, nullptr};
+    *entry = {name, type, 0, scope, locals, false, false, false, false, false, false, storage, nullptr, nullptr};
     locals = entry;
     if (initializer_list_type(type)) {
         if (required) {
@@ -7407,7 +7485,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
             bool braces = !equal && take("{");
             bool parens = !equal && !braces && take("(");
             if (!equal && !braces && !parens) return bad("expected initializer");
-            Local pending_name = {name, nullptr, 0, scope, locals, false, false, false, false, false, nullptr, nullptr, nullptr};
+            Local pending_name = {name, nullptr, 0, scope, locals, false, false, false, false, false, false, nullptr, nullptr, nullptr};
             locals = &pending_name;
             Node *value = equal && is("{") && inferred && !exact ? list_literal(nullptr, persistent) : expr();
             locals = pending_name.next;
@@ -8300,6 +8378,28 @@ bool Parser::top_level() {
     }
 }
 
+// The Itanium C++ ABI classifies non-trivial copies, moves and
+// destructors independently of a user-provided default constructor.
+bool Parser::indirect_parameter(Type *type, int level) {
+    if (level > 64) return true;
+    if (type->kind == ARRAY) return indirect_parameter(type->base, level + 1);
+    if (type->kind != RECORD) return false;
+    Symbol *dtor = special(type, false);
+    if (dtor && (!dtor->defaulted || dtor->defaulted_late)) return true;
+    bool declared = false, available = false;
+    for (Symbol *s = special(type, true); s; s = s->overload) {
+        if (!transfer_parameter(s)) continue;
+        declared = true;
+        if (s->deleted) continue;
+        if (!s->defaulted || s->defaulted_late) return true;
+        available = true;
+    }
+    if (declared && !available) return true;
+    for (Field *f = type->fields; f; f = f->next)
+        if (indirect_parameter(f->type, level + 1)) return true;
+    return false;
+}
+
 bool Parser::parameter_slots(Symbol *sym) {
     // The hidden return pointer takes RDI before this and all source parameters.
     sym->registers = sym->arity >= 0 && indirect_result(sym->type) ? 1 : 0;
@@ -8308,8 +8408,13 @@ bool Parser::parameter_slots(Symbol *sym) {
     // Make the register decision for the whole aggregate before
     // consuming any slots. A later scalar may still use the free bank.
     for (Parameter *p = sym->params; p; p = p->next) {
-        int words = (p->type->size + 7) / 8;
-        int mask = vector_mask(p->type);
+        if (indirect_parameter(p->type, 0)) {
+            p->abi_pointer = pointer(p->type);
+            if (!p->abi_pointer) return false;
+        }
+        Type *abi = p->abi_pointer ? p->abi_pointer : p->type;
+        int words = (abi->size + 7) / 8;
+        int mask = vector_mask(abi);
         int vectors = (mask & 1) + ((mask >> 1) & 1);
         if (words <= 2 && sym->registers + words - vectors <= 6 &&
             sym->vector_registers + vectors <= 8) {
@@ -8375,8 +8480,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         if (!reference && !take("*")) return fail("expected grouped parameter");
                     } else if (reference || (pt && pt->kind == FUNCTION_TYPE)) pt = pointer(pt);
                     if (!pt || (pt->kind == RECORD && !(grantor && pt->name == grantor->name) &&
-                                (!pt->size || nontrivial(pt, 0))))
-                        return fail("expected scalar or trivial record parameter");
+                                !pt->size))
+                        return fail("expected scalar or complete record parameter");
                     if (++arity > 1024)
                         return fail("too many parameters");
                     Token param_name = tok;
@@ -8889,9 +8994,10 @@ bool Parser::definition(Symbol *sym) {
     cleanups = nullptr;
     loop_base = nullptr;
     for (Parameter *p = sym->params; p; p = p->next) {
-        if (!add_local(p->name, p->type, true))
+        if (!add_local(p->name, p->abi_pointer ? p->abi_pointer : p->type, true))
             return false;
-        locals->reference = p->reference;
+        locals->indirect = p->abi_pointer != nullptr;
+        locals->reference = p->reference || locals->indirect;
         locals->rvalue = p->rvalue;
         p->local_slot = locals->slot;
     }

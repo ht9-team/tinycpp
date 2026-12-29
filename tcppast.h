@@ -20,6 +20,7 @@ struct Node {
     int64_t value; // immediate, local slot or increment
     Symbol *symbol;
     Node *left, *right, *third, *fourth, *next;
+    Node *after_call; // caller-owned parameter or receiver cleanup
     unsigned height;
     int abi_slot, abi_tail, result_slot;
     Label target;

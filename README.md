@@ -42,6 +42,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [浮点示例](tests/cxx17/float-main.cpp) 展示十进制与十六进制字面量、混合运算、转换、constexpr、负零和无序比较。Linux x86-64 按 SysV ABI 传递和返回 float 与 double 标量。整数复合赋值按运算类型计算后写回，支持不同宽度的操作数。局部函数指针可以直接声明为 `double (*fp)(double) = identity;`。自然对齐的平凡聚合体可混合浮点和整数字段，支持按值传参和返回。需要在 static_assert 中读取浮点变量时应声明为 constexpr。尚不支持 long double 或浮点环境控制。字面量有固定精度工作区，超出范围会诊断。
 
+[按值传递类对象](tests/cxx17/value-abi-main.cpp) 支持在调用者的栈上构造具有非平凡复制、移动或析构操作的参数。使用普通函数、函数指针和 Lambda 时保留源码中的值类型。用 `tcpp tests/cxx17/value-abi-main.cpp tests/cxx17/value-abi-lib.cpp -o demo` 构建示例。跨编译器验证限 Linux x86-64，非平凡类的按值返回仍待实现。
+
 [特殊成员函数](tests/cxx17/special-members.cpp) 支持显式默认的构造、析构、复制和移动操作。删除函数保留在重载集中，调用或取址时诊断。局部 Lambda 可以按值捕获有复制构造或析构函数的对象，也可复制闭包。用 `tcpp -run tests/cxx17/special-members.cpp` 查看运行结果，成功退出码为 0。暂未完整实现隐式删除、聚合资格、异常说明推导和复杂表达式中临时对象的生存期。
 
 [C++17 语法示例](tests/cxx17/deduction.cpp) 演示整数 const 与 constexpr、局部 auto、左值引用、标量 static_cast、if constexpr 和带初始化语句的 if/switch。支持 [if、while 和 switch 的标量条件声明](tests/cxx17/conditions.cpp)，检查跳入 if constexpr 分支的非法控制流。允许只含预处理指令或完全为空的翻译单元。[整数 constexpr 函数](tests/cxx17/constant.cpp) 支持递归、局部整数、分支和循环。常量求值上限为 64 层调用、10 万步，支持[含整数字段的平凡常量对象](tests/cxx17/constant-members.cpp)、临时聚合读取、整型 constexpr 成员函数和成员 auto 返回推导。常量求值支持整数指针及引用形参、调用方局部整数的读写和 constexpr void 函数。尚不支持通用指针算术、非平凡构造与字段写入。预处理支持反斜线续行。[范围循环与结构化绑定](tests/cxx17/range.cpp) 支持遍历内建定长数组，按值或按左值引用拆分数组和聚合对象。[成员范围](tests/cxx17/member-range.cpp) 支持 begin/end 返回同类型指针的左值对象和临时对象和绑定到左值的 auto&&，也支持[自定义迭代器和不同类型的哨兵](tests/cxx17/iterators.cpp)，可以运行 `tcpp -run tests/cxx17/iterators.cpp`。支持普通嵌套类、友元函数、成员或关联命名空间中的 begin/end。迭代器及哨兵目前限指针和可平凡复制的值，暂不支持完整 ADL 和 tuple 协议。
