@@ -27,4 +27,8 @@ echo "$?"
 
 本地仓库仅用于编辑和版本管理。构建、运行、内存检查和交叉编译统一由 GitHub Actions 执行。Windows x64 和 Android arm64 交付物为宿主静态内核库，当前输出目标与 Linux 版一致。图形应用尚在规划中。
 
+## 嵌入和设计
+
+各平台制品包含 `libtcpp.h` 和 `libtcpp.a`。使用 `tcpp_compile_buffer` 从内存编译，调用方负责输入与输出缓冲区。详见 [C 调用示例](tests/embed.c) 和 [架构与接口](docs/architecture.md)。自举、WebDAV、配置导入导出和 GUI 仍在规划中。
+
 详见 [功能进度](features.md) 和 [CI 工作流](.github/workflows/ci.yml)。
