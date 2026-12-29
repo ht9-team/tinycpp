@@ -25,7 +25,19 @@ static_assert(add(1, 2LL) == 3 && sizeof(add(1, 2LL)) == 8);
 static_assert(add<long>(1, 2) == 3);
 static_assert(choice<false>() == 17 && choice<true>() == 42);
 static_assert(scale<long, extent + 1>(14L) == 42);
+struct Item { int key, value; };
+template<int N> int sum_rows() {
+    Item data[2] = {{N, 1}, {N, 2}};
+    auto total = [](auto &rows) {
+        int result = 0;
+        for (auto &[a, b] : rows) result += a + b;
+        return result;
+    };
+    Item other[1] = {{N, 3}};
+    return total(data) + total(other);
+}
 int main() {
+    if (sum_rows<12>() != 42) return 3;
     if constexpr (false) {
         require_zero<sizeof(int *)>();
         checked(3LL);

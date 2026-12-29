@@ -1,14 +1,19 @@
 #include "tcppunit.h"
 #include <string.h>
 
-static char *write_name(char *p, const Token *name) {
+static char *write_decimal(char *p, size_t number) {
     size_t power = 1;
-    while (power <= name->length / 10)
+    while (power <= number / 10)
         power *= 10;
     while (power) {
-        *p++ = (char)('0' + name->length / power % 10);
+        *p++ = (char)('0' + number / power % 10);
         power /= 10;
     }
+    return p;
+}
+
+static char *write_name(char *p, const Token *name) {
+    p = write_decimal(p, name->length);
     memcpy(p, name->text, name->length);
     return p + name->length;
 }
@@ -23,7 +28,7 @@ struct Substitution {
 // Itanium substitutions are numbered after their component types. Ignore
 // top-level cv on value parameters, but encode it on a pointer's pointee.
 static bool same_unqualified(Type *a, Type *b) {
-    if (a->kind != b->kind || a->name != b->name)
+    if (a->kind != b->kind || a->name != b->name || a->size != b->size)
         return false;
     return !a->base || same_type(a->base, b->base);
 }
@@ -76,7 +81,14 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
     } else if (t->kind == POINTER) {
         *p++ = reference ? 'R' : 'P';
         p = write_type(a, p, t->base, list, t->base->read_only, false);
+    } else if (t->kind == ARRAY) {
+        if (!t->base || !t->base->size) return nullptr;
+        *p++ = 'A';
+        p = write_decimal(p, t->size / t->base->size);
+        *p++ = '_';
+        p = write_type(a, p, t->base, list, t->base->read_only, false);
     } else {
+        if (!t->name) return nullptr;
         p = write_name(p, t->name);
     }
     if (!p)
@@ -98,8 +110,8 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle) {
     if (mangle) {
         for (Parameter *p = explicit_params; p; p = p->next) {
             Type *t = p->type;
-            while (t->kind == POINTER) {
-                ++cap;
+            while (pointer_like(t)) {
+                cap += t->kind == ARRAY ? 16 : 2;
                 t = t->base;
             }
             cap += (t->name ? t->name->length : 0) + 24;
