@@ -16,8 +16,13 @@ struct Trace {
 };
 struct Pair { Trace &&first; const Trace &second; };
 int trace_lifetime() {
+#ifdef COPY_LIST_RESULT
     Pair p = Pair{{1}, Trace(2)};
-    if (order || p.first.n != 1 || p.second.n != 2) return 1;
+#else
+    Pair p{{1}, Trace(2)};
+#endif
+    if (order) return 10;
+    if (p.first.n != 1 || p.second.n != 2) return 11;
     p.first.n = 3;
     return order;
 }
@@ -71,6 +76,8 @@ int main() {
     ++c.value;
     Link temporary{42};
     if (x != 88 || temporary.value != 42) return 9;
-    if (trace_lifetime() || order != 23) return 10;
+    int status = trace_lifetime();
+    if (status) return status;
+    if (order != 23) return 12;
     return 0;
 }

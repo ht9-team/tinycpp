@@ -957,10 +957,23 @@ done
 echo 'Default member initialization, mutable fields and static reference relocation OK'
 
 cp "$root/tests/cxx17/reference-fields.cpp" .
+matching=0
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 reference-fields.cpp -o references
-    timeout 5 ./references
+    timeout 5 ./references || { status=$?; echo "$compiler reference-fields returned $status"; exit "$status"; }
+    "$compiler" -std=c++17 -DCOPY_LIST_RESULT reference-fields.cpp -o copy-list-result
+    status=0
+    timeout 5 ./copy-list-result || status=$?
+    echo "$compiler aggregate prvalue lifetime returned $status"
+    if test "$compiler" = "$tcpp"; then
+        test "$status" -eq 0
+    elif test "$status" -eq 0; then
+        matching=$((matching+1))
+    elif test "$status" -ne 10 && test "$status" -ne 12; then
+        exit "$status"
+    fi
 done
+test "$matching" -gt 0
 for code in 'struct V{int &x;}; int f(){V a;return 0;}' \
     'struct V{int &&x;}; void f(int &n){V v{n};}' \
     'struct V{int &&x;}; void f(V &v){V other=v;}' \
