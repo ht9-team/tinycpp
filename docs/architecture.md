@@ -816,6 +816,8 @@ class_placeholder 区分没有显式实参的类模板与已有的 template-id�
 
 init_class 将同一组表达式交给构造函数、复制或聚合初始化，保留列表顺序和全局对象生存期。tests/cxx17/class-deduction.cpp 检查全局和局部对象、constexpr、不同类型参数、显式构造、临时对象、复制切片及 std::pair。tests/external/cpp17.py 使用固定 GCC 版本的 20 份原例，将语法与运行证据分开。暂未支持构造函数模板、一般非类型推导指引、完整的列表候选选择及复杂偏序。
 
+对非空同型花括号列表，deduce_class 用一个仅带列表类型的节点匹配 std::initializer_list<T> 形参。列表候选可行时优先选择，构造时由 constructor_args 调用 list_values 为原始表达式分配一次后备存储，逐项检查缩窄并按源码顺序求值。圆括号仍按普通实参处理。无显式构造函数又没有实参时，从主模板的默认类型或空包生成候选。ClassInit 保留无初始化器和空花括号的区别。当前仅支持唯一可行的按值列表构造重载和平凡列表元素。GCC class-deduction17.C 只有构造声明，检查语法，自研 Series 另行验证全局与局部对象执行结果。
+
 ## 精简元组
 
 libcxx/include/tuple 用非空参数包偏特化保存首元素与递归尾部。显式推导指引把实参类型包传给 tuple，tuple_element 以索引 0 为终点，get 和 make_tuple 复用模板实例化。字段声明器处理类型别名中的引用及引用折叠。decompose 核对主模板身份与每一层的首尾字段，再累加实际偏移并复用原有结构化绑定路径。普通二字段类不参与这个布局约定。该约定仅覆盖自带元组，尚未实现用户类型的完整 tuple_size 与 ADL get 协议。

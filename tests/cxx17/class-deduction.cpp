@@ -1,4 +1,5 @@
 #include <utility>
+#include <initializer_list>
 #include <type_traits>
 
 template<class T> struct Box {
@@ -24,6 +25,23 @@ Record(short) -> Record<long>;
 template<class T> struct Cell { T n; };
 struct Prefix { long padding; };
 struct Derived : Prefix, Cell<int> {};
+
+template<class T> struct Series {
+    T sum;
+    Series(T a, T b) : sum(a - b) {}
+    Series(std::initializer_list<T> values) : sum(0) {
+        for (T value : values) sum += value;
+    }
+};
+template<class T = int> struct Defaulted { T n = 42; };
+template<class T = long> struct Constructed {
+    T n;
+    Constructed() : n(42) {}
+};
+Series global_series{1, 2, 39};
+Defaulted global_default;
+int order;
+int mark(int n) { return ++order == n ? n : -1; }
 
 Box global(42);
 constexpr Box fixed{42L};
@@ -64,5 +82,17 @@ int main() {
     std::pair p{20, 22L};
     static_assert(std::is_same_v<decltype(p), std::pair<int, long>>);
     if (Box check{p.first + p.second}; check.value != 42) return 8;
+    Series series{20, 22};
+    Series difference(43, 1);
+    Series<int> typed{20, 22};
+    static_assert(std::is_same_v<decltype(series), Series<int>>);
+    if (series.sum != 42 || difference.sum != 42 || typed.sum != 42) return 9;
+    Series ordered = {mark(1), mark(2), mark(3)};
+    if (ordered.sum != 6 || order != 3 || global_series.sum != 42) return 10;
+    Defaulted d1;
+    Defaulted d2{};
+    Constructed d3;
+    static_assert(std::is_same_v<decltype(d3), Constructed<long>>);
+    if (d1.n != 42 || d2.n != 42 || d3.n != 42 || global_default.n != 42) return 11;
     return 0;
 }

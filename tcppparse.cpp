@@ -247,7 +247,7 @@ struct Guide {
 
 struct ClassInit {
     Node *args;
-    bool copy, braces;
+    bool copy, braces, default_init;
 };
 
 struct Generic {
@@ -437,6 +437,7 @@ struct Parser {
     Type *instantiate(Generic *g, Generic *definition = nullptr,
                       bool *reference = nullptr, bool *rvalue = nullptr, Type *deduced = nullptr, FunctionBinding *binding = nullptr);
     Node *list_literal(Type *list = nullptr, bool deferred = false);
+    Node *list_values(Type *list, Node *values, bool deferred);
     Node *store_list(Node *literal, Symbol *storage, int offset);
 
     bool fail(const char *msg) {
@@ -1474,7 +1475,7 @@ bool Parser::nested_pattern(Generic *g, Pattern *p) {
     Generic *container = generic(tok);
     // A member parameter such as Cell<T>& names a particular class
     // template, even if it was made visible through a using-declaration.
-    if (g->owner && !g->value_parameter && !g->pack.length && container &&
+    if ((g->owner || matches(tok, "std$initializer_list")) && !g->value_parameter && !g->pack.length && container &&
         !container->alias_template && !container->value_parameter &&
         !container->pack.length && !container->second.length) {
         Lexer look = lexer;
@@ -2545,7 +2546,10 @@ bool Parser::candidate_signature(CallCandidate *choice) {
         if (p->nested_pack) return false;
         Type *type = p->fixed;
         bool ref = false, rv = false;
-        if (p->expansion) {
+        if (p->wrapper) {
+            if (!args->type || args->ref) return false;
+            type = instantiate(p->wrapper, nullptr, nullptr, nullptr, args->type);
+        } else if (p->expansion) {
             type = item->type;
             ref = item->reference;
             rv = item->rvalue;
@@ -2639,7 +2643,8 @@ bool Parser::written_guide(Generic *primary, Generic *model, bool direct) {
         if (is(">>")) depth -= 2;
         next();
     } while (depth > 0);
-    if (depth || !semi()) return false;
+    if (depth) return fail("unmatched deduction guide template end");
+    if (!semi()) return false;
     for (Guide *other = primary->guides; other; other = other->next)
         if (other->written && same_template_head(model, other->written) &&
             matching_pattern(model->parameters, other->written->parameters))
@@ -2730,13 +2735,26 @@ Type *Parser::deduce_class(Generic *g, ClassInit *init, Token *name) {
     if (implicit) {
         init->args = expr();
         if (!init->args) return nullptr;
-    } else if ((!init->braces && !expect("(", "expected class initializer")) ||
-               !arguments(&init->args, init->braces ? "}" : ")", nullptr, nullptr)) return nullptr;
+    } else if (name && !init->braces && is(";")) {
+        init->default_init = true;
+    } else {
+        if (!init->braces && !expect("(", "expected class initializer")) return nullptr;
+        if (name && is(")")) {
+            fail("deduced class cannot be a function return type");
+            return nullptr;
+        }
+        if (!arguments(&init->args, init->braces ? "}" : ")", nullptr, nullptr)) return nullptr;
+    }
     Node *raw = init->args;
     bool ambiguous = false;
     Type *copied = raw && !raw->next ? copy_candidate(g, raw->type, &ambiguous) : nullptr;
-    CallCandidate *candidates = nullptr;
+    // First consider list candidates with the whole braced list as one
+    // argument. Keep the actual nodes untouched until construction.
+    Node *list = nullptr;
+    CallCandidate *candidates = nullptr, *lists = nullptr;
+    bool has_constructor = false;
     for (Guide *guide = g->guides; guide; guide = guide->next) {
+        if (!guide->written) has_constructor = true;
         if (implicit && guide->direct_only) continue;
         Generic *model = guide->written;
         if (!model) {
@@ -2763,6 +2781,28 @@ Type *Parser::deduce_class(Generic *g, ClassInit *init, Token *name) {
                 continue;
             }
         }
+        Node *input = raw;
+        Pattern *first = model->parameters;
+        bool use_list = init->braces && raw && !copied && first && first->wrapper &&
+                        matches(first->wrapper->name, "std$initializer_list") &&
+                        (!first->next || first->next->has_default);
+        if (use_list) {
+            if (!list) {
+                Type *element = deduce(raw, false, false, false);
+                if (!element) return nullptr;
+                bool uniform = true;
+                for (Node *v = raw->next; v; v = v->next) {
+                    Type *other = deduce(v, false, false, false);
+                    if (!other) return nullptr;
+                    if (!same_type(element, other)) uniform = false;
+                }
+                if (!uniform) continue;
+                list = node(NUM);
+                if (!list || !(list->type = instantiate(first->wrapper, nullptr, nullptr, nullptr, element)))
+                    return nullptr;
+            }
+            input = list;
+        }
         CallCandidate *entry = (CallCandidate *)temporary.alloc(sizeof(CallCandidate));
         if (!entry) {
             fail("out of memory");
@@ -2770,7 +2810,7 @@ Type *Parser::deduce_class(Generic *g, ClassInit *init, Token *name) {
         }
         entry->source = model;
         entry->guide = guide;
-        if (model->parameter.length && !deduce_call(model, &entry->binding, raw, nullptr, false)) {
+        if (model->parameter.length && !deduce_call(model, &entry->binding, input, nullptr, false)) {
             if (state->error.message && !strcmp(state->error.message, "out of memory")) return nullptr;
             state->error = {};
             continue;
@@ -2779,9 +2819,24 @@ Type *Parser::deduce_class(Generic *g, ClassInit *init, Token *name) {
             if (state->error.message) return nullptr;
             continue;
         }
-        if (!viable(entry->signature, nullptr, raw)) continue;
-        entry->next = candidates;
-        candidates = entry;
+        if (!viable(entry->signature, nullptr, input)) continue;
+        if (use_list) {
+            entry->next = lists;
+            lists = entry;
+        } else {
+            entry->next = candidates;
+            candidates = entry;
+        }
+    }
+    if (lists) {
+        candidates = lists;
+        raw = list;
+    }
+    if (!candidates && !raw && !has_constructor && !g->value_parameter && !g->extent &&
+        (g->first_default || g->first_pack)) {
+        FunctionBinding defaults = {};
+        if (!deduce_call(g, &defaults, nullptr, nullptr, false)) return nullptr;
+        return instantiate(g, nullptr, nullptr, nullptr, nullptr, &defaults);
     }
     CallCandidate *best = candidates;
     for (CallCandidate *c = candidates; c; c = c->next)
@@ -5457,7 +5512,13 @@ Node *Parser::init_class(Node *object, ClassInit *init) {
     Type *type = object->type;
     Symbol *ctor = special(type, true);
     Node *args = init->args;
-    if (ctor) return constructor_args(ctor, object, init->copy, false, args, init->braces, !init->copy);
+    if (ctor) return constructor_args(ctor, object, init->copy, false, args, init->braces,
+                                      !init->copy && !init->default_init);
+    if (init->default_init) {
+        if ((type->read_only && !has_defaults(type)) || reference_fields(type))
+            return bad("object requires an initializer");
+        return fill_defaults(type, object, node(BLOCK));
+    }
     if (args && !args->next && same_unqualified_type(type, args->type))
         return copy_part(object, args, false, false, 0, init->copy && !init->braces);
     if (!init->braces) return bad("expected aggregate list initialization");
@@ -5476,6 +5537,29 @@ Node *Parser::constructor_args(Symbol *ctor, Node *object, bool copy, bool base,
         return node(BLOCK, zero);
     }
     bool empty = !raw && (parens || braces);
+    if (braces) {
+        Symbol *choice = nullptr;
+        bool defaultable = false;
+        for (Symbol *s = ctor; s; s = s->overload) {
+            Parameter *p = s->params->next;
+            if (!p || p->has_default) defaultable = true;
+            if (!p || !initializer_list_type(p->type) || (p->next && !p->next->has_default)) continue;
+            Field *data = p->type->fields;
+            if (!data || data->type->kind != POINTER || !data->type->base)
+                return bad("invalid initializer_list layout");
+            bool accepts_all = true;
+            for (Node *arg = raw; arg; arg = arg->next)
+                if (!accepts(data->type->base, arg)) accepts_all = false;
+            if (!accepts_all) continue;
+            if (choice) return bad("multiple initializer_list constructors are unsupported");
+            choice = s;
+        }
+        if (choice && (raw || !defaultable)) {
+            raw = list_values(choice->params->next->type, raw, false);
+            if (!raw) return nullptr;
+            ctor = choice;
+        }
+    }
     Node *invoke = finish_call(ctor, object, raw, braces, implicit);
     if (!invoke) return nullptr;
     if (copy && invoke->symbol->direct_only)
@@ -7939,6 +8023,10 @@ Node *Parser::list_literal(Type *list, bool deferred) {
     if (!take("{")) return bad("expected an initializer list");
     Node *values = nullptr;
     if (!arguments(&values, "}")) return nullptr;
+    return list_values(list, values, deferred);
+}
+
+Node *Parser::list_values(Type *list, Node *values, bool deferred) {
     if (!list) {
         Token name = {TK_WORD, tok.at, "std$initializer_list", 20};
         Generic *g = generic(name);

@@ -28,7 +28,7 @@ def compiler_flags(index, name):
     flags = ["-std=c++17"]
     if index >= 2 and (name.startswith("constexpr-initlist") or
                        name in {"fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
-                                "class-deduction16.C", "decomp12.C", "decomp17.C", "decomp23.C", "decomp29.C"}):
+                                "class-deduction16.C", "class-deduction17.C", "decomp12.C", "decomp17.C", "decomp23.C", "decomp29.C"}):
         flags += ["-I", root / "libcxx/include"]
     return flags
 
@@ -197,7 +197,7 @@ for name, body in [
 
 deduction = survey("cpp1z", [f"class-deduction{i}" for i in range(1, 21)], "deduction.json")
 for i, row in enumerate(deduction, 1):
-    if i in {1, 5, 6, 15, 16, 18, 19} and row["status"] != "accepted":
+    if i in {1, 5, 6, 15, 16, 17, 18, 19} and row["status"] != "accepted":
         raise SystemExit(f"lost class template deduction: {row}")
     if i in {7, 8, 10, 11} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid deduction guide accepted: {row}")

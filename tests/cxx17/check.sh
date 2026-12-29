@@ -10,7 +10,11 @@ reject_source() {
     for compiler in "$tcpp" g++ clang++; do
         status=0
         set -- -std=c++17 -fsyntax-only bad.cpp
-        if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
+        if test "$compiler" != "$tcpp"; then
+            set -- -pedantic-errors "$@"
+        else
+            set -- -I "$root/libcxx/include" "$@"
+        fi
         timeout 10 "$compiler" "$@" >out 2>log || status=$?
         if test "$compiler" = "$tcpp"; then grep -Fq '[ERROR]' log; fi
         if test "$status" -ne 1; then
@@ -86,6 +90,7 @@ for code in \
     'template<class T> struct A{explicit A(T);}; A a={1};' \
     'template<class T> struct A{A(T&);}; A a(1);' \
     'template<class T> struct A{A(T&&);}; int x; A a(x);' \
+    'template<class T=int> struct A{}; A a();' \
     'template<class T> struct A{A(T);}; A a;' \
     'template<class T> struct A{}; template<class U> A(U);' \
     'template<class T> struct A{}; template<class U> A(U)->A<U>{}' \
@@ -96,7 +101,16 @@ do
     echo "$code" >bad.cpp
     reject_source "$code"
 done
-echo 'C++17 class template deduction, copy candidates, written guides and single evaluation OK'
+for code in \
+    'A a{1,2L};' \
+    'A<int> a{1.5,2.5};' \
+    'A a{};'
+do
+    printf '%s\n' '#include <initializer_list>' \
+        'template<class T> struct A{A(std::initializer_list<T>);};' "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'C++17 class template deduction, list preference, defaults, copy candidates, written guides and single evaluation OK'
 
 cp "$root/tests/cxx17/deduction.cpp" .
 for compiler in "$tcpp" g++ clang++; do
