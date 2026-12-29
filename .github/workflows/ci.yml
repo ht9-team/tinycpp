@@ -144,3 +144,39 @@ jobs:
           name: tinycpp-settings-linux-x86_64
           path: build/config/
           if-no-files-found: error
+  windows-gui:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build static Win32 frontend and inspect imports
+        shell: bash
+        run: |
+          set -eu
+          export PATH=/c/msys64/mingw64/bin:$PATH
+          g++ --version
+          g++ -std=c++17 -Wall -Os -s -static -municode -mwindows -I. \
+            apps/win32/main.cpp libtcpp.cpp tcppmem.cpp tcpptype.cpp tcppmangle.cpp tcpplex.cpp \
+            tcpppp.cpp tcppparse.cpp x86_64-gen.cpp tcppelf.cpp -o TinyCPP.exe \
+            -lwinhttp -lcomdlg32 -lshell32 -lgdi32 -luser32
+          objdump -p TinyCPP.exe | grep 'DLL Name' | tee imports.txt
+          if grep -Ei 'libstdc|libgcc|winpthread' imports.txt; then exit 1; fi
+      - name: Compress if required and exercise native controls and compiler
+        shell: pwsh
+        run: |
+          if ((Get-Item TinyCPP.exe).Length -gt 20MB) {
+            choco install upx -y --no-progress
+            upx --best TinyCPP.exe
+            if ($LASTEXITCODE) { exit 1 }
+            upx -t TinyCPP.exe
+            if ($LASTEXITCODE) { exit 1 }
+          }
+          $p = Start-Process -FilePath .\TinyCPP.exe -ArgumentList '--self-test' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Win32 controls check failed with $($p.ExitCode)" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tinycpp-windows-x64
+          path: TinyCPP.exe
+          if-no-files-found: error

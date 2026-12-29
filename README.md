@@ -100,3 +100,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 ```
 
 使用 TCPP_DAV_USER、TCPP_DAV_PASSWORD 环境变量提供临时凭据，TCPP_DAV_CA 可指定受信任的 CA 文件。URL 必须是 HTTPS 文件地址，不能含账号、查询串或片段。弱 ETag 会重读一次，仍无强 ETag 则停止。推送发生冲突时退出 3 并保存 .remote。主动拉取会替换当前值并保留 .bak。只导出主题和两项诊断配置，配置上限 4096 字节。CLI 默认不读配置，着色仍需显式 -color、配置允许且终端支持。
+
+## Windows 原生应用
+
+下载 Actions 的 `tinycpp-windows-x64`，运行 TinyCPP.exe。编辑或打开单份 UTF-8 源码，选择 Compile 后用 Save .o 保存 Linux x86-64 ELF 目标文件。顶部可切换 16 套主题。Import、Export 和 Rollback 管理独立配置，数据保存在本机 LocalAppData 下的 TinyCPP 目录。下方依次输入 HTTPS 文件地址、用户名和密码，再手动 Pull 或 Push。认证信息仅在本次进程内使用。

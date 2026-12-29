@@ -139,6 +139,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **下一步**　完善多端应用、WebDAV 配置同步和精简标准库。
 
 ## 变更记录
+- 2026-12-29　接入 Win32 原生编辑器、目标文件保存、配置与 WebDAV，增加 Windows 实际控件测试。Apache 测试隔离至回环端口。
 - 2026-12-29　离线设置和配置版自举通过。首次真实 WebDAV 写后校验失败，增加弱 ETag 重读及脱敏响应诊断。
 - 2026-12-29　[M3 独立自举](https://github.com/ht9-team/tinycpp/actions/runs/52474549642) 全部通过，隔离重建三份产物均为 258048 字节且字节一致。新增共享配置、Linux 静态工具、真实 HTTPS WebDAV 回归和依赖评审。
 - 2026-12-29　[M2 三代自举](https://github.com/ht9-team/tinycpp/actions/runs/52473977196) 全部通过，stage2、stage3 的对象和整机一致。接入独立 Linux 单线程运行时与无工具链 chroot 验收。

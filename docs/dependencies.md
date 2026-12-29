@@ -8,3 +8,5 @@
 | [OpenSSL](https://github.com/openssl/openssl) | GitHub 31,814 星，查询当日活跃。Apache-2.0。核对 [3.0 系列公告](https://openssl-library.org/news/vulnerabilities-3.0/) 和 [Ubuntu 修复跟踪](https://ubuntu.com/security/notices?package=openssl) | 采用 Ubuntu 24.04 安全仓库维护的 libssl-dev 3.0 系列，CI 每次更新并记录包修订号。静态链接 ssl、crypto 与系统 C/C++ 运行时，证书信任来自系统 CA 文件或指定测试 CA。附发行包版权说明与 Apache 许可文本 |
 
 Apache httpd 和 openssl 命令仅在 Actions 中搭建本机临时测试服务。条件请求依据 [RFC 9110 第 13 节](https://www.rfc-editor.org/rfc/rfc9110.html#section-13) 和 [RFC 4918](https://www.rfc-editor.org/rfc/rfc4918.html)。第三方公告会变动，更新版本时应重新核对版本、校验值、依赖和公告。
+
+Windows 应用只调用系统提供的 Win32、GDI、文件选择器和 WinHTTP，不随程序分发系统 DLL。编译工具采用公开源码的 [MinGW-w64](https://www.mingw-w64.org/) 与 GCC，工作流检查导入表以排除额外的编译器运行库 DLL。
