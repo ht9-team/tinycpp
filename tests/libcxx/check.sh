@@ -32,3 +32,11 @@ done
 "$bin" -I "$root/libcxx/include" "$src" -o algorithms
 timeout 5 ./algorithms
 echo 'Minimal algorithm, numeric and utility headers match standard library cases OK'
+src="$root/tests/libcxx/ranges.cpp"
+for compiler in g++ clang++; do
+    "$compiler" -std=c++17 -pedantic-errors "$src" -o reference
+    timeout 5 ./reference
+done
+"$bin" -I "$root/include" -I "$root/libcxx/include" -DTCPP_FREESTANDING "$root/libc/linux.cpp" "$src" -o ranges
+timeout 5 ./ranges
+echo 'Array, vector<int>, string ranges, aliasing across growth and algorithm interop OK'

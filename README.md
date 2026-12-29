@@ -18,7 +18,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 当前内核从整数 C++ 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 int、unsigned int、short、unsigned short、long、unsigned long、long long、unsigned long long、char、signed char、unsigned char、bool、非限定枚举、[enum class 与 enum struct](tests/cxx17/enum.h)、typedef 和 using 别名、指针、一维定长数组、命名结构体、sizeof、alignof、多函数、递归、函数声明、逗号分隔的全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、逗号表达式、复合移位、块内函数原型、函数内 goto、分支、32/64 位整数 switch、while、do…while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。int 为 32 位，long 为 64 位，支持十进制、十六进制、八进制和二进制整数字面量、数字分隔符、U/L/LL 后缀，以及最多 64 位的整数常量计算。内置 Linux x86-64 静态链接器，可直接输出可执行文件。已通过独立自举，语言范围仍是受限 C++ 子集。
 
-[C++17 语法示例](tests/cxx17/deduction.cpp) 演示整数 const 与 constexpr、局部 auto、左值引用、标量 static_cast、if constexpr 和带初始化语句的 if/switch。支持 [if、while 和 switch 的标量条件声明](tests/cxx17/conditions.cpp)，检查跳入 if constexpr 分支的非法控制流。允许只含预处理指令或完全为空的翻译单元。[整数 constexpr 函数](tests/cxx17/constant.cpp) 支持递归、局部整数、分支和循环。常量求值上限为 64 层调用、10 万步，不支持指针和类对象的编译期解释。预处理支持反斜线续行。[范围循环与结构化绑定](tests/cxx17/range.cpp) 支持遍历内建定长数组，按值或按左值引用拆分数组和聚合对象。暂不支持迭代器范围及 tuple 协议。
+[C++17 语法示例](tests/cxx17/deduction.cpp) 演示整数 const 与 constexpr、局部 auto、左值引用、标量 static_cast、if constexpr 和带初始化语句的 if/switch。支持 [if、while 和 switch 的标量条件声明](tests/cxx17/conditions.cpp)，检查跳入 if constexpr 分支的非法控制流。允许只含预处理指令或完全为空的翻译单元。[整数 constexpr 函数](tests/cxx17/constant.cpp) 支持递归、局部整数、分支和循环。常量求值上限为 64 层调用、10 万步，不支持指针和类对象的编译期解释。预处理支持反斜线续行。[范围循环与结构化绑定](tests/cxx17/range.cpp) 支持遍历内建定长数组，按值或按左值引用拆分数组和聚合对象。[成员范围](tests/cxx17/member-range.cpp) 支持 begin/end 返回同类型指针的左值对象和绑定到左值的 auto&&，暂不支持自定义迭代器与哨兵、ADL 或 tuple 协议。
 
 [求值顺序与引用返回](tests/cxx17/order.cpp) 展示函数和成员返回左值引用、匿名形参、局部函数指针别名与间接调用。暂不支持全局引用对象和聚合按值返回。
 
@@ -150,7 +150,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 ## 精简 C++ 库
 
-`libcxx/include` 提供 new、string、vector、array、utility 中的 pair 和 swap 及六个 C 包装头子集。[算法示例](tests/libcxx/algorithm.cpp) 覆盖 algorithm 的 min、max、clamp、find、fill、copy、reverse、sort 和 numeric 的 accumulate、iota。当前以普通整数和指针区间为主。示例见 [vector 与 string](tests/libcxx/main.cpp)。支持引用参数、类内返回引用的下标运算符、默认构造的 new/new[] 与 delete/delete[]。分配失败返回空指针或 false。容器使用显式 copy_from、move_from，当前元素类型须有这两个方法和 clear。array 和 pair 只支持无需调用构造函数的子对象，嵌套 string 会报告编译错误。暂不兼容完整标准库的隐式拷贝、迭代器、异常及分配器。
+`libcxx/include` 提供 new、string、vector、array、utility 中的 pair 和 swap 及六个 C 包装头子集。[算法示例](tests/libcxx/algorithm.cpp) 覆盖 algorithm 的 min、max、clamp、find、fill、copy、reverse、sort 和 numeric 的 accumulate、iota。当前以普通整数和指针区间为主。示例见 [vector 与 string](tests/libcxx/main.cpp)。支持引用参数、类内返回引用的下标运算符、默认构造的 new/new[] 与 delete/delete[]。分配失败返回空指针或 false。[容器范围示例](tests/libcxx/ranges.cpp) 演示 array、vector 和 string 的指针区间与算法组合。vector 支持整数等平凡元素，非平凡元素须实现 copy_from、move_from 和 clear。array 和 pair 只支持无需调用构造函数的子对象，嵌套 string 会报告编译错误。暂不兼容完整标准库的隐式拷贝、迭代器、异常及分配器。
 
 ```sh
 ./tcpp-standalone -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/main.cpp

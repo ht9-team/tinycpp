@@ -2049,6 +2049,23 @@ bool Parser::exception_spec(bool *nonthrowing) {
 }
 
 Node *Parser::unary() {
+    if (is("__is_trivial") || is("__is_class")) {
+        bool record_test = is("__is_class");
+        next();
+        if (!expect("(", "expected '(' after type trait")) return nullptr;
+        bool ref = false;
+        Type *type = declaration_type(&ref);
+        if (!type || !close()) return nullptr;
+        if (!record_test && type->kind == RECORD && !type->size)
+            return bad("triviality requires a complete record");
+        Node *value = node(NUM);
+        if (value) {
+            value->type = &bool_type;
+            value->value = !ref && (record_test ? type->kind == RECORD :
+                                    type->kind != VOID_TYPE && !nontrivial(type, 0));
+        }
+        return value;
+    }
     if (take("noexcept")) {
         if (!expect("(", "expected '(' after noexcept")) return nullptr;
         Node *operand = expr(0);
@@ -2652,23 +2669,55 @@ Node *Parser::hidden(Type *type) {
     return var;
 }
 
-// Lower array iteration to a pair of pointers. Only the first initializer
-// evaluates the source, even when the array is a member of a call result.
+// Bind the range once, then materialize begin and end in that order.
 Node *Parser::range_element(Node *loop, Node *range, Node *group) {
-    if (!range || range->type->kind != ARRAY)
-        return bad("range requires a fixed-size array");
-    Type *element = range->type->base;
-    if (range->type->read_only) element = qualified_type(element, true);
-    if (!element) return nullptr;
-    Type *ptr = pointer(element);
+    if (!range) return nullptr;
+    Type *element = nullptr, *ptr = nullptr;
+    Node *start = range, *finish = nullptr;
+    Node **tail = &group->left;
+    if (range->type->kind == ARRAY) {
+        element = range->type->base;
+        if (range->type->read_only) element = qualified_type(element, true);
+        ptr = pointer(element);
+    } else if (range->type->kind == RECORD && lvalue(range)) {
+        Token first = {TK_WORD, tok.at, "begin", 5};
+        Token last = {TK_WORD, tok.at, "end", 3};
+        Symbol *open = lookup(first, range->type), *close_range = lookup(last, range->type);
+        if (!open || !close_range) return bad("range requires begin and end members");
+        Type *holder = pointer(range->type);
+        Node *slot = hidden(holder), *address = node(ADDR, range);
+        if (!slot || !address) return nullptr;
+        address->type = holder;
+        *tail = init_value(holder, slot->value, nullptr, 0, address);
+        if (!*tail) return nullptr;
+        tail = &(*tail)->next;
+        Node *object = node(DEREF, slot);
+        if (!object) return nullptr;
+        object->type = range->type;
+        start = finish_call(open, object, nullptr);
+        if (!start) return nullptr;
+        finish = finish_call(close_range, object, nullptr);
+        if (!finish) return nullptr;
+        ptr = start->type;
+        if (ptr->kind != POINTER || !ptr->base->size || !same_type(ptr, finish->type))
+            return bad("expected matching pointer iterators");
+        element = ptr->base;
+    } else {
+        return bad("range requires an array or record lvalue");
+    }
     Node *begin = hidden(ptr), *end = hidden(ptr);
-    Node *count = node(NUM);
-    if (!begin || !end || !count) return nullptr;
-    count->value = range->type->size / element->size;
-    group->left = init_value(ptr, begin->value, nullptr, 0, range);
-    if (!group->left) return nullptr;
-    group->left->next = init_value(ptr, end->value, nullptr, 0, binary(ADD, begin, count));
-    if (!group->left->next) return nullptr;
+    if (!begin || !end) return nullptr;
+    if (!finish) {
+        Node *count = node(NUM);
+        if (!count) return nullptr;
+        count->value = range->type->size / element->size;
+        finish = binary(ADD, begin, count);
+    }
+    *tail = init_value(ptr, begin->value, nullptr, 0, start);
+    if (!*tail) return nullptr;
+    tail = &(*tail)->next;
+    *tail = init_value(ptr, end->value, nullptr, 0, finish);
+    if (!*tail) return nullptr;
     loop->right = binary(NE, begin, end);
     loop->third = node(PREINC, begin);
     if (!loop->right || !loop->third) return nullptr;
@@ -2770,7 +2819,8 @@ Node *Parser::declaration(Node *loop, Node **decision) {
         if ((base_reference || exact) && is("*")) return bad("invalid pointer declarator");
         bool star = inferred && take("*");
         Type *type = inferred ? nullptr : stars(base);
-        bool reference = take("&") || base_reference;
+        bool forwarding = inferred && !exact && !star && !read_only && take("&&");
+        bool reference = forwarding || take("&") || base_reference;
         if (exact && (reference || is("["))) return bad("invalid decltype(auto) declarator");
         if (inferred && !star && !required && !group->left && take("["))
             return decompose(loop, reference, read_only);
@@ -2797,6 +2847,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
             if (!value || (braces && !expect("}", "expected '}'")) || (parens && !close()))
                 return nullptr;
             if (inferred) {
+                if (forwarding && !lvalue(value)) return bad("rvalue binding is unsupported");
                 if (exact && braces) return bad("decltype(auto) requires an expression");
                 type = exact ? expression_type(value, &reference) : deduce(value, read_only, reference, star);
                 if (!type || type->kind == VOID_TYPE || (!reference && type->kind == ARRAY))

@@ -438,3 +438,18 @@ for code in 'namespace n {int f();} int g(){return f();}' \
     reject_source "$code"
 done
 echo 'Namespace reopening, overloads, using declarations and cross-compiler linkage OK'
+
+cp "$root/tests/cxx17/member-range.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 member-range.cpp -o member-range
+    timeout 5 ./member-range
+done
+for code in 'struct X { int *begin(); }; int f(X &x){for(auto v:x){} return 0;}' \
+    'struct X { int begin(); int end(); }; int f(X &x){for(auto v:x){} return 0;}' \
+    'struct X { int *begin(); int *end(); }; void f(const X &x){for(auto v:x){}}' \
+    'struct X { const int *begin(); const int *end(); }; void f(X &x){for(auto &&v:x) ++v;}' \
+    'struct X; static_assert(__is_trivial(X));'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Range receiver order, const pointer iterators, structured references and type traits OK'

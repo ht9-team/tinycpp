@@ -2,8 +2,13 @@
 #define TCPP_VECTOR
 #include <new>
 namespace std {
-// Values implement copy_from, move_from and clear. Explicit operations
-// report failure without exceptions and avoid copying owning pointers.
+// Keep the two element protocols in separate bodies so the discarded
+// calls never instantiate operations that do not exist for the other type.
+template<class E> void __tiny_assign(E &dst, const E &src) { dst = src; }
+template<class E> void __tiny_clear(E &item) { item.clear(); }
+template<class E> bool __tiny_copy(E &dst, const E &src) { return dst.copy_from(src); }
+template<class E> void __tiny_move(E &dst, E &src) { dst.move_from(src); }
+
 template<class T> class vector {
     T *data_;
     size_t size_, capacity_;
@@ -13,18 +18,32 @@ public:
     size_t size() const { return size_; }
     size_t capacity() const { return capacity_; }
     bool empty() const { return !size_; }
+    T *begin() { return data_; }
+    T *end() { return size_ ? data_ + size_ : data_; }
+    const T *begin() const { return data_; }
+    const T *end() const { return size_ ? data_ + size_ : data_; }
+    const T &operator[](size_t i) const { return data_[i]; }
     T &operator[](size_t i) { return data_[i]; }
-    void clear() {
-        while (size_) data_[--size_].clear();
-    }
+    T *data() { return data_; }
+    const T *data() const { return data_; }
     void pop_back() {
-        if (size_) data_[--size_].clear();
+        if (size_) {
+            --size_;
+            if constexpr (!__is_trivial(T)) __tiny_clear(data_[size_]);
+        }
+    }
+    void clear() {
+        if constexpr (__is_trivial(T)) size_ = 0;
+        else while (size_) pop_back();
     }
     bool reserve(size_t count) {
         if (count <= capacity_) return true;
         T *next = new T[count];
         if (!next) return false;
-        for (size_t i = 0; i < size_; ++i) next[i].move_from(data_[i]);
+        for (size_t i = 0; i < size_; ++i) {
+            if constexpr (__is_trivial(T)) __tiny_assign(next[i], data_[i]);
+            else __tiny_move(next[i], data_[i]);
+        }
         delete[] data_;
         data_ = next;
         capacity_ = count;
@@ -32,10 +51,13 @@ public:
     }
     bool push_back(const T &value) {
         T copy;
-        if (!copy.copy_from(value)) return false;
+        if constexpr (__is_trivial(T)) __tiny_assign(copy, value);
+        else if (!__tiny_copy(copy, value)) return false;
         if (size_ == capacity_ && (capacity_ > SIZE_MAX / 2 ||
             !reserve(capacity_ ? capacity_ * 2 : 4))) return false;
-        data_[size_++].move_from(copy);
+        if constexpr (__is_trivial(T)) __tiny_assign(data_[size_], copy);
+        else __tiny_move(data_[size_], copy);
+        ++size_;
         return true;
     }
     void move_from(vector &other) {
