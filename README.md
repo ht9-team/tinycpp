@@ -127,7 +127,7 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 
 [生命周期示例](tests/cpp/lifetime.cpp) 覆盖局部对象的直接构造、标量成员初始化列表和逆序析构，包含提前返回、break、continue 与析构型成员数组。暂不支持带构造函数的数组、全局动态初始化、异常展开和自定义拷贝语义。
 
-[函数类型示例](tests/cxx17/function-types-main.cpp) 使用 `typedef int Unary(int)`、`using Safe = int(int) noexcept` 和模板中的 `R(const T &...)`。支持函数类型和函数指针作为模板实参、函数参数调整、引用及省略号回调、`std::is_function_v`。尚未覆盖成员函数指针和所有嵌套声明符。
+[函数类型示例](tests/cxx17/function-types-main.cpp) 使用 `typedef int Unary(int)`、`using Safe = int(int) noexcept` 和模板中的 `R(const T &...)`。支持全局回调表、显式取址、函数引用形参、函数类型和函数指针作为模板实参、函数参数调整、引用及省略号回调、`std::is_function_v`。尚未覆盖成员函数指针和所有嵌套声明符。
 
 [回调示例](tests/cpp/callback.cpp) 使用结构体内的函数指针字段，支持标量参数、赋值时的签名检查与间接调用。自举使用目标头文件和显式的 C++ 预处理宏。
 
@@ -191,6 +191,6 @@ GCC 14.2 的 19 份 C++17 折叠表达式样例独立记录在 `folds.json`。�
 
 GCC cpp0x 目录下的 30 份变参模板原始样例按 C++17 模式单独统计在 `variadic.json`，包括 variadic1 至 variadic20、五份 sizeof 样例及空包、值参数、常量表达式和显式实参案例。`variadic11.C` 通过数组长度检查递归计数。该组仅比较语法接受情况。
 
-[类型特征对照](tests/external/traits.py) 枚举 336 个类型组合。每个编译器分别核对 2,688 条静态断言，预期值和类型清单写入 `traits.json`。
+[类型特征对照](tests/external/traits.py) 枚举 336 个对象类型组合及 160 个函数、函数指针和函数引用组合。每个编译器分别核对 3,824 条静态断言，预期值和类型清单写入 `traits.json`。
 
 [浮点按位对照](tests/external/floating.py) 使用固定种子。对每种浮点宽度，G++、Clang++、普通 TinyCPP 和独立 TinyCPP 各核对 1,248 个字面量的原始位模式和 512 项运行时算术结果。舍入边界按相邻浮点数的精确十进制中点构造，汇总写入 `floating.json`。

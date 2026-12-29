@@ -101,7 +101,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 - **浮点**　支持 float、double 字面量、标量运算、数值转换、常量求值、局部函数指针直接声明及 x86-64 SysV 标量传参返回。增加自然对齐聚合体和混合可变参数 ABI。独立运行时支持十进制浮点格式化，待完善 long double、十六进制输出和浮点环境。
 - **参数包**　函数及类模板支持尾部类型和整数包、同一包转发、成员形参展开和四种折叠，精简 utility 提供 integer_sequence::size()、value_type、index_sequence 和序列生成器。多包展开与通用偏特化待补。
 - **验证**　tests/cxx17、各代自举、539 组差分以及 [125 份 GCC cpp1z 专项输入](https://github.com/ht9-team/tinycpp/actions/runs/52496917330/job/162408772973)。[修复跳转限制](https://github.com/ht9-team/tinycpp/actions/runs/52497858906/job/162411928187) 后消除四个误接受。逐例要求共同接受与指定错误诊断，其余兼容性差距单列。
-- **函数类型**　函数别名、回调指针、参数包、引用与 noexcept 进入模板类型匹配和 Itanium 参数编码。tests/cxx17/function-types-main.cpp 验证跨编译器调用。
+- **函数类型**　函数别名、全局回调表、函数引用、参数包、引用与 noexcept 进入模板类型匹配和 Itanium 参数编码。tests/cxx17/function-types-main.cpp 验证跨编译器调用。
 - **类内默认值**　标量常量默认值及绑定同一对象较早字段的引用支持局部、全局、动态分配、聚合与构造初始化。mutable 保留字段的可写性。
 - **继承**　公开非虚基类按声明顺序布局，支持多重继承、基类和初始化列表参数包展开、平凡对象切片、基类显式与默认构造、逆序析构和双入口符号。虚调用、非公开继承与一般成员生命周期待实现。
 - **待办**　持续补齐类型推导、引用、表达式、重载、模板、常量表达式、浮点、类与继承、异常和 RTTI、预处理、标准库及链接能力。分别检查语法、诊断、ABI、运行行为和项目构建。
@@ -157,6 +157,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-29　[默认成员初值及 GCC decomp11.C](https://github.com/ht9-team/tinycpp/actions/runs/52549013976) 通过。新增全局回调表、函数引用形参、静态指针初始化与 160 组函数类型变体。
 - 2026-12-29　[函数类型及 GCC variadic14 至 variadic17](https://github.com/ht9-team/tinycpp/actions/runs/52547136304) 通过。增加类内默认值、mutable、数据段地址重定位和 GCC decomp11.C 回归。
 - 2026-12-29　[基类参数包和模板初始化](https://github.com/ht9-team/tinycpp/actions/runs/52546035431) 通过。增加函数类型、回调 ABI、精简 is_function 与 GCC variadic14.C 至 variadic17.C 回归。
 - 2026-12-29　[基类生命周期和 GCC decomp49.C](https://github.com/ht9-team/tinycpp/actions/runs/52544367673) 通过。新增基类参数包展开、模板基类初始化与三编译器正反例。

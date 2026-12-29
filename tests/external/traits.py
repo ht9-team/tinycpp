@@ -29,6 +29,7 @@ def cases(base):
             for ref in ("", " &", " &&"):
                 original = unreferenced + ref
                 yield original, {
+                    "is_function": False,
                     "is_const": not ref and cv[-1],
                     "is_pointer": not ref and depth > 0,
                     "is_reference": bool(ref),
@@ -61,8 +62,25 @@ with tempfile.TemporaryDirectory() as directory:
             print(f"Checking {base} on {name}", flush=True)
             subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
+    # A fixed alias allows us to compare function types with their own
+    # pointers and references, including the adjacent ellipsis spelling.
+    for result, args, variadic, safe in product(
+            ("void", "int"), ("", "int", "const long &", "int &&, double"), (False, True), (False, True)):
+        parameters = args + ((", " if args else "") + "..." if variadic else "")
+        signature = f"{result}({parameters})" + (" noexcept" if safe else "")
+        lines = ["#include <type_traits>", f"using Fn = {signature};"]
+        for suffix in ("", " *", " *const", " &", " &&"):
+            expected = {"is_function": not suffix, "is_pointer": "*" in suffix,
+                        "is_reference": "&" in suffix, "is_const": suffix.endswith("const"),
+                        "remove_pointer": "Fn" if "*" in suffix else "Fn" + suffix}
+            records.append(dict(type="Fn" + suffix, signature=signature, expected=expected))
+            lines.extend(assertions("Fn" + suffix, expected))
+        src.write_text("\n".join(lines) + "\n")
+        for cmd in compilers.values():
+            subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
+
 count = sum(len(record["expected"]) for record in records)
-if len(records) != 336 or count != 2688:
+if len(records) != 496 or count != 3824:
     raise RuntimeError("incomplete trait matrix")
 out = root / "build/comparison/traits.json"
 out.parent.mkdir(parents=True, exist_ok=True)

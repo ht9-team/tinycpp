@@ -879,6 +879,8 @@ for file in function-types-main function-types-lib; do
     g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "gcc-$file.o"
     clang++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "clang-$file.o"
 done
+readelf -rW function-types-lib.o | grep -E 'R_X86_64_64 .*_Z8plus_onei'
+readelf -rW function-types-main.o | grep -E 'R_X86_64_64 .*global_data \+ 4'
 for app in function-types-main.o gcc-function-types-main.o clang-function-types-main.o; do
     for lib in function-types-lib.o gcc-function-types-lib.o clang-function-types-lib.o; do
         echo "Checking function type ABI $app $lib"
@@ -888,7 +890,12 @@ for app in function-types-main.o gcc-function-types-main.o clang-function-types-
 done
 "$tcpp" function-types-main.o function-types-lib.o -o callback-app
 timeout 5 ./callback-app
-for code in 'using F=int(void,int);' 'using F=int(int,void);' \
+for code in 'int f(int); int (*p)(double) = &f;' 'int f(int); void g(){auto p=&f; ++p;}' \
+    'int f(int); void g(){ int (&ref)(int) = &f; }' \
+    'int f(int); void g(int (&)(int)); void h(){g(&f);}' \
+    'int f(int); void g(){int (*p)(int)=f; p++;}' \
+    'int f(int); int (*const p)(int)=f; void g(){p=nullptr;}' \
+    'using F=int(void,int);' 'using F=int(int,void);' \
     'using F=int(); using G=F(int);' 'using F=int(int); F a[2];' \
     'using F=int(int) noexcept; int g(int); void f(){ F *p=g; }' \
     'using F=int(int &); int g(int); void f(){ F *p=g; }' \

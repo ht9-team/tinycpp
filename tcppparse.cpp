@@ -409,7 +409,7 @@ struct Parser {
     Type *declaration_type(bool *reference, bool *rvalue = nullptr);
     bool exact_placeholder();
     Type *qualified_type(Type *type, bool read_only);
-    Type *callback(Type *result, Token *name);
+    Type *callback(Type *result, Token *name, bool global = false);
     Type *callback_signature(Type *result, bool bare = false);
     Type *function_type(Symbol *signature);
     Type *type_id(bool *reference, bool *rvalue);
@@ -458,6 +458,7 @@ struct Parser {
     bool strings(ObjectImage *out);
     Node *temporary_record(Type *type);
     Node *initializer(Type *type, int slot, Symbol *global, int offset, int level);
+    bool data_address(Symbol *global, int offset, Symbol *target, int addend);
     Node *init_value(Type *type, int slot, Symbol *global, int offset, Node *n);
     bool top_level();
     bool declarator(Type *type, Token name, Type *owner, bool in_class,
@@ -1812,17 +1813,25 @@ Type *Parser::array(Type *base, int level) {
     return type;
 }
 
-// Function-pointer fields carry a signature, never an implicit receiver.
-Type *Parser::callback(Type *result, Token *name) {
-    if (!expect("*", "expected function pointer") || !identifier() ||
-        result->kind == RECORD) {
-        fail("invalid function pointer field");
+// Parenthesized pointer declarators can also enclose array bounds.
+// Build the dimensions first and attach the signature at the innermost pointer.
+Type *Parser::callback(Type *result, Token *name, bool global) {
+    if (!expect("*", "expected function pointer")) return nullptr;
+    bool read_only = take("const");
+    if (!identifier() || (global && !qualify())) {
+        fail("expected function pointer name");
         return nullptr;
     }
     *name = tok;
     next();
-    if (!close()) return nullptr;
-    return callback_signature(result);
+    Type *element = pointer(&void_type);
+    Type *type = array(element);
+    if (!type || !close()) return nullptr;
+    Type *fn = callback_signature(result);
+    if (!fn) return nullptr;
+    *element = *fn;
+    element->read_only = read_only;
+    return type;
 }
 
 // Each member or function type may name the same type pack differently.
@@ -1900,8 +1909,16 @@ Type *Parser::type_id(bool *reference, bool *rvalue) {
     Token first = tok;
     next();
     if (take("*")) {
+        bool read_only = take("const");
         if (!close()) return nullptr;
-        return callback_signature(result);
+        return qualified_type(callback_signature(result), read_only);
+    }
+    if (is("&") || is("&&")) {
+        *reference = true;
+        *rvalue = is("&&");
+        next();
+        if (!close()) return nullptr;
+        return callback_signature(result, true);
     }
     tok = first;
     lexer = save;
@@ -1995,6 +2012,11 @@ Type *Parser::qualified_type(Type *type, bool read_only) {
 
 static Type *expression_type(Node *value, bool *reference, bool *rvalue = nullptr) {
     if (!value) return nullptr;
+    if (value->function_designator) {
+        *reference = !value->declared_type || value->declared_reference;
+        if (rvalue) *rvalue = false;
+        return value->type->base;
+    }
     if (rvalue) *rvalue = value->declared_type ? value->declared_rvalue : value->xvalue;
     if (value->declared_type) {
         *reference = value->declared_reference;
@@ -2640,7 +2662,7 @@ static bool has_defaults(Type *t) {
 }
 
 static bool writable(Node *n) {
-    if (!lvalue(n) || n->type->read_only || n->type->kind == ARRAY)
+    if (!lvalue(n) || n->function_designator || n->type->read_only || n->type->kind == ARRAY)
         return false;
     while (n->kind == MEMBER) {
         if (n->mutable_member) return true;
@@ -2863,6 +2885,8 @@ Node *Parser::static_member(Symbol *sym, Node *object) {
         target->symbol = sym;
         result = node(ADDR, target);
         if (!result || !(result->type = pointer(function_type(sym)))) return nullptr;
+        result->function_designator = true;
+        result->declared_type = result->type->base;
     }
     if (!object || !result) return result;
     // Evaluate the object expression once, before the explicit arguments.
@@ -2959,6 +2983,8 @@ static int conversion_rank(Parameter *param, Node *arg) {
     if (!param) return 4;
     Type *src = arg->type;
     Type *dst = param->reference ? param->type->base : param->type;
+    if (param->reference && dst->kind == FUNCTION_TYPE)
+        return arg->function_designator && same_type(dst, src->base) ? 0 : -1;
     if (param->rvalue) {
         if (lvalue(arg) || (src->read_only && !dst->read_only && same_unqualified_type(dst, src)))
             return -1;
@@ -4067,6 +4093,23 @@ Node *Parser::unary() {
         Node *operand = expr(13);
         if (!operand)
             return nullptr;
+        if (address && operand->function_designator) {
+            if (operand->kind == VAR) {
+                Node *address_value = node(CONVERT, operand);
+                if (address_value) address_value->type = operand->type;
+                return address_value;
+            }
+            operand->function_designator = false;
+            operand->declared_type = nullptr;
+            return operand;
+        }
+        if (!address && operand->type->signature) {
+            Node *function = node(CONVERT, operand);
+            if (!function) return nullptr;
+            function->type = operand->type;
+            function->function_designator = true;
+            return function;
+        }
         if (address ? !lvalue(operand) : !pointer_like(operand->type))
             return bad("invalid address or dereference");
         Node *n = node(address ? ADDR : DEREF, operand);
@@ -4101,7 +4144,7 @@ Node *Parser::unary() {
         if (!operand) return nullptr;
         if (operand->type->kind == SCOPED_ENUM) return bad("invalid unary operator on scoped enum");
         if (kind == INV && floating(operand->type)) return bad("expected integer operand");
-        if (kind == PREINC && (!writable(operand) || operand->type == &bool_type))
+        if (kind == PREINC && (!writable(operand) || operand->type->signature || operand->type == &bool_type))
             return bad("increment requires a variable");
         if ((kind == INV || kind == NEG) && pointer_like(operand->type))
             return bad("invalid unary operator for pointer");
@@ -4213,6 +4256,8 @@ Node *Parser::unary() {
                 target->symbol = sym;
                 n = node(ADDR, target);
                 if (!n || !(n->type = pointer(function_type(sym)))) return nullptr;
+                n->function_designator = true;
+                n->declared_type = n->type->base;
             }
         } else if (implicit) {
             Symbol *found = member_symbol(owner, name);
@@ -4229,7 +4274,9 @@ Node *Parser::unary() {
                                  sym == initializing_record ? nullptr : sym->constant_object;
             if (local)
                 n->value = local->slot;
-            if (local && local->reference) {
+            if (local && local->reference && local->type->base->kind == FUNCTION_TYPE) {
+                n->function_designator = true;
+            } else if (local && local->reference) {
                 n = node(DEREF, n);
                 if (!n) return nullptr;
                 n->type = local->type->base;
@@ -4255,18 +4302,19 @@ Node *Parser::unary() {
 
 Node *Parser::postfix(Node *n) {
     if (!n) return nullptr;
-    if (is("(") && n->type->signature) {
-        Node *indirect = call(n->type->signature, nullptr);
-        if (!indirect) return nullptr;
-        indirect->right = n;
-        n = indirect;
-    }
-    if (is("(") && n->type->kind == RECORD) {
-        for (Closure *c = unit->closures; c; c = c->next)
-            if (c->type->name == n->type->name) return lambda_call(c, n);
-    }
-    while (is("[") || is(".") || is("->")) {
-        if (is("[") && n->type->kind == RECORD) {
+    while (is("[") || is(".") || is("->") || is("(")) {
+        if (is("(") && n->type->signature) {
+            Node *indirect = call(n->type->signature, nullptr);
+            if (!indirect) return nullptr;
+            indirect->right = n;
+            n = indirect;
+        } else if (is("(")) {
+            if (n->type->kind == RECORD) {
+                for (Closure *c = unit->closures; c; c = c->next)
+                    if (c->type->name == n->type->name) return lambda_call(c, n);
+            }
+            break;
+        } else if (is("[") && n->type->kind == RECORD) {
             Token subscript = {TK_WORD, tok.at, "__index", 7};
             n = member(n, subscript);
             if (!n) return nullptr;
@@ -4307,7 +4355,7 @@ Node *Parser::postfix(Node *n) {
         }
     }
     if (is("++") || is("--")) {
-        if (!writable(n) || n->type == &bool_type || n->type->kind == SCOPED_ENUM)
+        if (!writable(n) || n->type->signature || n->type == &bool_type || n->type->kind == SCOPED_ENUM)
             return bad("increment requires a variable");
         int delta = is("--") ? -1 : 1;
         next();
@@ -4544,10 +4592,7 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
         Node *init = nullptr;
         if (preset) {
             if (global && f->referent) {
-                DataRelocation *r = (DataRelocation *)unit->persistent.alloc(sizeof(DataRelocation));
-                if (!r) return bad("out of memory");
-                *r = {global->offset + offset + pos, global, offset + f->referent->offset, unit->data_relocs};
-                unit->data_relocs = r;
+                if (!data_address(global, offset + pos, global, offset + f->referent->offset)) return nullptr;
                 continue;
             }
             Node *value = nullptr;
@@ -4667,6 +4712,7 @@ bool Parser::placeholder(bool *read_only) {
 Type *Parser::deduce(Node *value, bool read_only, bool reference, bool star) {
     if (!value) return nullptr;
     Type *type = value->type;
+    if (reference && value->function_designator) return type->base;
     if (!reference && type->kind == ARRAY) type = pointer(type->base);
     if (!type || type->kind == VOID_TYPE || (star && type->kind != POINTER)) {
         fail("cannot deduce auto type");
@@ -4681,6 +4727,11 @@ Type *Parser::deduce(Node *value, bool read_only, bool reference, bool star) {
 
 Node *Parser::reference_address(Type *target, Node *value, bool rvalue) {
     Type *type = target->base;
+    if (type->kind == FUNCTION_TYPE) {
+        if (!value->function_designator || !same_type(type, value->type->base))
+            return bad("expected a matching function reference");
+        return value;
+    }
     if (rvalue && lvalue(value)) return bad("rvalue reference cannot bind to an lvalue");
     if (rvalue && !type->read_only && value->type->read_only && same_unqualified_type(type, value->type))
         return bad("reference discards const");
@@ -4947,8 +4998,8 @@ Node *Parser::declaration(Node *loop, Node **decision) {
         next();
         if (grouped) {
             if (!close()) return nullptr;
-            if (!reference && is("(")) {
-                type = callback_signature(type);
+            if (is("(")) {
+                type = callback_signature(type, reference);
             } else {
                 if (!is("[")) return bad("expected array declarator");
                 type = array(type, 1);
@@ -5736,7 +5787,10 @@ bool Parser::top_level() {
     Type *owner = nullptr;
     if (identifier() && !qualify()) return false;
     Token name = tok;
-    if (type->kind == RECORD && take("::")) {
+    if (!reference && take("(")) {
+        type = callback(type, &name, true);
+        if (!type) return false;
+    } else if (type->kind == RECORD && take("::")) {
         owner = type;
         type = &void_type;
         name = tok;
@@ -5866,8 +5920,6 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                     Type *pt = declaration_type(&reference, &rvalue);
                     if (pt == &void_type && !arity && is(")"))
                         break;
-                    if (pt == &void_type)
-                        return fail("invalid void parameter");
                     bool grouped = !reference && take("(");
                     if (grouped) {
                         reference = take("&");
@@ -5886,9 +5938,16 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         next();
                     }
                     if (grouped) {
-                        if (!close() || !is("[")) return fail("expected array parameter");
-                        pt = pointer(array(pt, 1));
+                        if (!close()) return false;
+                        if (is("(")) pt = callback_signature(pt);
+                        else if (is("[")) pt = pointer(array(pt, 1));
+                        else return fail("expected array or function parameter");
                         if (!pt) return false;
+                    } else if (!reference && named && is("(")) {
+                        pt = callback_signature(pt);
+                        if (!pt) return false;
+                    } else if (pt->kind == VOID_TYPE) {
+                        return fail("invalid void parameter");
                     } else if (take("[")) {
                         int32_t ignored;
                         if (reference || (!is("]") && (!constant(expr(), &ignored) || ignored <= 0)))
@@ -6920,6 +6979,14 @@ Node *Parser::quoted() {
     return n;
 }
 
+bool Parser::data_address(Symbol *global, int offset, Symbol *target, int addend) {
+    DataRelocation *r = (DataRelocation *)unit->persistent.alloc(sizeof(DataRelocation));
+    if (!r) return fail("out of memory");
+    *r = {global->offset + offset, target, addend, unit->data_relocs};
+    unit->data_relocs = r;
+    return true;
+}
+
 Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node *n) {
     n = scalar(n, type);
     if (!n || !accepts(type, n))
@@ -6943,6 +7010,22 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
         }
     }
     if (global) {
+        if (type->kind == POINTER && (n->kind == ADDR || n->type->kind == ARRAY)) {
+            Node *source = n->kind == ADDR ? n->left : n;
+            int addend = 0;
+            if (type->base->kind == RECORD && source->type->kind == RECORD) {
+                addend = base_offset(source->type, type->base);
+                if (addend < 0) return bad("invalid static base conversion");
+            }
+            while (source->kind == MEMBER) {
+                addend += source->value;
+                source = source->left;
+            }
+            if (source->kind != VAR || !source->symbol || global->constant_object)
+                return bad("expected static address");
+            if (!data_address(global, offset, source->symbol, addend)) return nullptr;
+            return node(BLOCK);
+        }
         int64_t value;
         if (!evaluate(n, &value) || (type->kind == POINTER && value))
             return bad("global initializer must be a constant integer or null");

@@ -27,6 +27,20 @@ int add(int &x, const int &y) { x += y; return x; }
 double product(int n, double x) { return n * x; }
 int first(int n, ...) { return n; }
 
+int last;
+void record(int n) { last = n; }
+struct Callbacks { int (*items[2])(int); };
+Callbacks handlers = {{plus_one, &plus_two}};
+int (*const fixed)(int) = &plus_one;
+struct Data { int x; int y; };
+Data global_data = {19, 23};
+int *delta = &global_data.y;
+const char *label = "ok";
+static_assert(std::is_same_v<decltype(plus_one), Unary>);
+static_assert(std::is_same_v<decltype(&plus_one), Unary *>);
+static_assert(std::is_same_v<decltype((plus_one)), Unary &>);
+static_assert(std::is_same_v<decltype(*fixed), int (&)(int)>);
+static_assert(std::is_same_v<decltype(fixed), int (*const)(int)>);
 int main() {
     Unary *p = plus_one;
     Safe *q = plus_two;
@@ -37,5 +51,15 @@ int main() {
     if (mix(product, 10.5) != 42.0 || vararg(first) != 42) return 4;
     Callback<int> step = q;
     if (step(40) != 42) return 5;
+    if (indirect(&plus_one, 41) != 42 || by_name(plus_one, 41) != 42) return 6;
+    if (by_ref(plus_one, 41) != 42 || by_ref(*p, 41) != 42) return 7;
+    if (operations[1](40) != 42 || select_step(0)(41) != 42) return 8;
+    if (handlers.items[0](41) != 42 || handlers.items[1](40) != 42) return 9;
+    if (indirect(fixed, 41) != 42 || (*fixed)(41) != 42) return 10;
+    int (&alias)(int) = plus_one;
+    auto &again = alias;
+    if (again(41) != 42 || &alias != p) return 11;
+    notify(record, 42);
+    if (last != 42 || global_data.x + *delta != 42 || label[1] != 'k') return 12;
     return 0;
 }

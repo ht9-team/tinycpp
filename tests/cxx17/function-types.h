@@ -17,3 +17,12 @@ int twice(Unary *a, Unary *b, int n);
 int adjust(Adjust *fn, int &n);
 double mix(Mix fn, double x);
 int vararg(Variadic *fn);
+
+int plus_one(int);
+int plus_two(int) noexcept;
+extern int (*operations[2])(int);
+int indirect(int (*)(int), int);
+int by_ref(int (&)(int), int);
+int by_name(int fn(int), int);
+void notify(void (*)(int), int);
+Unary *select_step(int index);

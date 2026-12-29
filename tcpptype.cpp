@@ -117,16 +117,18 @@ bool compatible(Type *dst, Type *src) {
     if (dst->kind == RECORD || src->kind == RECORD)
         return base_offset(src, dst) >= 0;
     if (dst->signature || src->signature) {
-        // The C++17 function pointer conversion can only drop noexcept.
+        // Ignore top-level pointer cv in a value conversion. C++17 permits
+        // dropping noexcept but never adding it.
+        Type view = *src;
+        view.read_only = dst->read_only;
         if (dst->signature && src->signature && !dst->signature->nonthrowing &&
             src->signature->nonthrowing) {
             Symbol relaxed = *src->signature;
             relaxed.nonthrowing = false;
-            Type view = *src;
             view.signature = &relaxed;
             return same_type(dst, &view);
         }
-        return same_type(dst, src);
+        return same_type(dst, &view);
     }
     if (dst->kind == POINTER) {
         if (!pointer_like(src))

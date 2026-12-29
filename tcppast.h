@@ -25,7 +25,7 @@ struct Node {
     Label target;
     int64_t *constant_value;
     ConstantObject *constant_object;
-    bool null_literal, declared_reference, declared_rvalue, xvalue, mutable_member;
+    bool null_literal, declared_reference, declared_rvalue, xvalue, mutable_member, function_designator;
     Type *calculation_type; // promoted operands for compound assignment
     Type *declared_type; // only unparenthesized names and member access
 };
