@@ -57,7 +57,33 @@ static_assert(std::is_same_v<Shape<int &&(int &) const &>::result, int &&>);
 static_assert(std::is_same_v<Shape<decltype(&current)>::result, int &>);
 static_assert(Shape<decltype(&current)>::id == 3 && Shape<decltype(current)>::id == -1);
 
+template<class> struct FunctionView;
+template<class R, class... A, bool B> struct FunctionView<R(A...) noexcept(B)> {
+    using signature = R(A...) noexcept(B);
+    static constexpr bool safe = B;
+    static constexpr int count = sizeof...(A);
+};
+template<class R, class... A, bool B> struct FunctionView<R (*)(A...) noexcept(B)> {
+    using signature = R(A...) noexcept(B);
+    static constexpr bool safe = B;
+    static R run(R (*p)(A...) noexcept(B), A... args) noexcept(B) { return p(args...); }
+};
+template<class R, class... A, bool B> struct FunctionView<R(A...) const & noexcept(B)> {
+    using signature = R(A...) const & noexcept(B);
+    static constexpr bool safe = B;
+};
+static_assert(FunctionView<decltype(empty)>::safe && FunctionView<decltype(empty)>::count == 0);
+static_assert(!FunctionView<decltype(sum)>::safe && FunctionView<decltype(sum)>::count == 2);
+static_assert(std::is_same_v<FunctionView<decltype(&current)>::signature, int &() noexcept>);
+static_assert(std::is_same_v<FunctionView<decltype(add)>::signature, int(int &, const int &)>);
+static_assert(std::is_same_v<FunctionView<void() const & noexcept>::signature, void() const & noexcept>);
+static_assert(!FunctionView<void() const &>::safe);
+static_assert(noexcept(FunctionView<decltype(&plus)>::run(plus, 1)));
+static_assert(!noexcept(FunctionView<decltype(&sum)>::run(sum, 1, 2L)));
+
 int main() {
+    if (FunctionView<decltype(&plus)>::run(plus, 40) != 42 ||
+        FunctionView<decltype(&sum)>::run(sum, 19, 23L) != 42) return 5;
     if (Shape<long(int, char) const && noexcept>::count() != 2) return 4;
     if (prefer(plus) != 2 || prefer(sum) != 1) return 1;
     if (arity(empty) != 0 || arity(plus) != 1 || both(sum, sum) != 2) return 2;

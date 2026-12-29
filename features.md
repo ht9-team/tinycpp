@@ -168,6 +168,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　支持从带参数包的函数类型偏特化推导 noexcept(B)，重建成员函数类型别名。tests/cxx17/callback-packs.cpp 及 GCC cpp1z/using8.C 检查异常说明和运行结果。
 - 2026-12-30　支持从 M<T>... 推导公共类型与模板序列，前置声明实例可用作模板实参和指针目标。tests/cxx17/class-packs.cpp 与 GCC variadic19.C 检验。
 - 2026-12-30　新增类模板和别名模板的一元模板模板参数包、包计数、转发及依赖类型展开。tests/cxx17/class-packs.cpp、GCC variadic18、variadic-sizeof1 验证。
 - 2026-12-30　[函数地址偏特化验收](https://github.com/ht9-team/tinycpp/actions/runs/52638362658) 七项通过。两代 TinyCPP 均通过 108 份 GCC 运行用例，105 份四方通过。

@@ -1335,6 +1335,10 @@ bool Parser::signature_pattern(Generic *g, bool named) {
             next();
         }
     }
+    if (g->exception_parameter.length) {
+        pattern->exception_bound = match_exception(g->exception_parameter);
+        return pattern->exception_bound || fail("undeduced exception specification parameter");
+    }
     return exception_spec(&pattern->callback_noexcept);
 }
 
@@ -1348,7 +1352,8 @@ bool Parser::signature_specialization(Generic *prior, Generic *g) {
         if (c->result.pointer == pattern->pointer && c->result.read_only == pattern->read_only &&
             c->result.reference == pattern->reference && c->result.forwarding == pattern->forwarding &&
             c->is_const == g->is_const && c->ref_qualifier == g->ref_qualifier &&
-            c->ellipsis == g->ellipsis && c->result.callback_noexcept == pattern->callback_noexcept)
+            c->ellipsis == g->ellipsis && c->result.exception_bound == pattern->exception_bound &&
+            c->result.callback_noexcept == pattern->callback_noexcept)
             return fail("duplicate function type specialization");
     }
     g->next_case = prior->signature_cases;
@@ -1522,8 +1527,8 @@ bool Parser::generic_definition(Type *owner, int access) {
         return fail("expected class or alias template for template pack");
     if (g->callback_parameter.length && !is("class") && !is("struct"))
         return fail("expected class partial specialization for callback");
-    if (g->exception_parameter.length && (is("class") || is("struct") || is("using")))
-        return fail("class and alias templates require a trailing pack");
+    if (g->exception_parameter.length && is("using"))
+        return fail("alias templates require a trailing pack");
     g->captured = aliases;
     g->captured_values = enumerators;
     g->first = tok;
@@ -1585,10 +1590,15 @@ bool Parser::generic_definition(Type *owner, int access) {
     if (prior && (prior->imported_type || prior->alias_template || prior->access != access))
         return fail("conflicting class template or access");
     next();
+    if (g->exception_parameter.length && (!is("<") || !prior || prior->value_parameter ||
+        prior->pack.length || prior->second.length || g->first_pack))
+        return fail("expected unary type partial specialization after template pack");
     if (g->callback_parameter.length && (!is("<") || !prior || !prior->value_parameter ||
         !prior->automatic_value || prior->auto_pointers > 1 || prior->pack.length || prior->second.length))
         return fail("expected unary auto primary for callback specialization");
     if (take("<")) {
+        if (g->exception_parameter.length && !same(tok, g->parameter))
+            return fail("expected function type for noexcept deduction");
         if (prior && prior->model_pack) return fail("unsupported template pack specialization");
         if (g->first_default || g->second_default) return fail("default on partial specialization");
         if (g->model_pack) {
@@ -3966,9 +3976,10 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             if (pattern->pointer != (signature_type->kind == POINTER) || pattern->read_only != signature_type->read_only ||
                 pattern->reference != ref || (ref && pattern->forwarding != rv) ||
                 c->is_const != sig->is_const || c->ref_qualifier != sig->ref_qualifier ||
-                c->ellipsis != sig->variadic || pattern->callback_noexcept != sig->nonthrowing) continue;
+                c->ellipsis != sig->variadic ||
+                (!pattern->exception_bound && pattern->callback_noexcept != sig->nonthrowing)) continue;
             signature_case = c;
-            break;
+            if (!pattern->exception_bound) break;
         }
     }
     Generic *nested = nullptr;
@@ -4062,6 +4073,10 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         g = signature_case;
         Symbol *sig = signature_type->signature;
         if (!signature_pack(sig, &items, &count, false)) return nullptr;
+        if (g->result.exception_bound) {
+            value_type = &bool_type;
+            bound = sig->nonthrowing;
+        }
         ref = sig->returns_reference;
         rv = sig->returns_rvalue;
         arg = ref ? sig->type->base : sig->type;
@@ -4161,7 +4176,9 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             fail("out of memory");
             return nullptr;
         }
-        Token name = g->callback_parameter.length ? g->callback_parameter : g->extent ? g->second : g->parameter;
+        Token name = g->callback_parameter.length ? g->callback_parameter :
+                     g->exception_parameter.length ? g->exception_parameter :
+                     g->extent ? g->second : g->parameter;
         *count = {name, bound, g->captured_values, value_type, address};
         child.enumerators = count;
     }

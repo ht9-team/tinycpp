@@ -208,7 +208,7 @@ namespace_cases = ([f"nested-namespace-def{i}" for i in range(1, 4)] +
                    [f"using-variadic{i}" for i in ("1", "1a", "1b", "1c", "2", "3")])
 namespace_rows = survey("cpp1z", namespace_cases, "namespaces.json")
 for row in namespace_rows:
-    if row["name"] in {"nested-namespace-def2.C", "nested-namespace-def3.C", "using2.C", "using4.C", "using7.C"} and row["status"] != "accepted":
+    if row["name"] in {"nested-namespace-def2.C", "nested-namespace-def3.C", "using2.C", "using4.C", "using7.C", "using8.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost namespace or pack using declaration: {row}")
     if row["name"] in {"nested-namespace-def1.C", "using3.C", "using6.C", "using9.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid namespace or using declaration: {row}")
@@ -233,6 +233,14 @@ driver.write_text('#include "using7.C"\nint total; void add(int n) noexcept {tot
 for i in range(len(compilers)):
     exercise(i, "using7.C", checkout / f"using-noexcept-{i}", driver)
 print("GCC cpp1z runtime OK using7.C", flush=True)
+driver = checkout / "exercise-using8.cpp"
+driver.write_text('#include "using8.C"\nint safe(int x) noexcept {return x+1;} int plain(int x){return x+2;} '
+                  'int main(){overload<decltype(safe)>::signature_t *a=safe; '
+                  'overload<decltype(plain)>::signature_t *b=plain; '
+                  'static_assert(noexcept(a(1)) && !noexcept(b(1))); return a(41)!=42 || b(40)!=42;}\n')
+for i in range(len(compilers)):
+    exercise(i, "using8.C", checkout / f"using-signature-{i}", driver)
+print("GCC cpp1z runtime OK using8.C", flush=True)
 
 # GCC has no #10 at this revision. #19 needs an auxiliary header.
 # Both #11 files are checked as C++17 inputs, without C++14 warning flags.
@@ -640,7 +648,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 111 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 112 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())
