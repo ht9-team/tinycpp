@@ -16,7 +16,7 @@ struct Local {
     int slot, scope;
     Local *next;
     bool reference, barrier, structured, structured_reference, rvalue;
-    Symbol *prototype;
+    Symbol *linkage; // block function declaration or local static storage
     int64_t *constant_value;
     ConstantObject *constant_object;
 };
@@ -236,6 +236,7 @@ struct Closure {
     Type *type, *result, *context;
     Field *object;
     Alias *aliases;
+    Local *statics;
     LambdaParameter *params;
     bool mutable_body, generic, nonthrowing;
     Symbol *method;
@@ -262,7 +263,7 @@ struct Parser {
     Local *locals;
     Alias *aliases;
     Enumerator *enumerators;
-    int scope, loops, depth;
+    int scope, loops, depth, static_index;
     PendingBody *pending;
     Type *class_scope;
     Closure *active_lambda;
@@ -526,6 +527,8 @@ struct Parser {
     Node *hidden(Type *type);
     Node *range_element(Node *loop, Node *range, Node *group);
     Node *decompose(Node *loop, bool reference, bool read_only, bool forwarding);
+    Symbol *static_storage(Type *type, bool guard);
+    Node *static_local(Token name, Type *type, Node *value, bool required);
     Node *declaration(Node *loop = nullptr, Node **decision = nullptr);
     Node *selection_head(Node **init);
     Node *quoted();
@@ -4045,7 +4048,9 @@ bool Parser::capture(Closure *closure, Token name, bool reference, bool automati
         if (reference && !lvalue(init)) return fail("reference capture requires an lvalue");
         type = deduce(init, false, reference, false);
         if (!type) return false;
-    } else if (l && !l->prototype && l->type) {
+    } else if (l && l->linkage && l->linkage->arity < 0) {
+        return automatic || fail("cannot capture a static local");
+    } else if (l && !l->linkage && l->type) {
         type = l->reference ? l->type->base : l->type;
     } else if (!l && fn.symbol && matches(fn.symbol->name, "$invoke")) {
         // The enclosing lambda's copy belongs to that closure. Its
@@ -4350,6 +4355,23 @@ Node *Parser::lambda() {
         next();
     }
     type->size = type->size ? align_to(type->size, type->align) : 1;
+    // A generic lambda may be instantiated after the enclosing frame's
+    // parser arena has gone away. Retain only unshadowed static bindings.
+    for (Local *l = locals; l; l = l->next) {
+        if (!l->linkage || l->linkage->arity >= 0) continue;
+        Local *visible = locals;
+        while (visible != l && !same(visible->name, l->name)) visible = visible->next;
+        if (visible != l) continue;
+        Field *field = type->fields;
+        while (field && !same(field->name, l->name)) field = field->next;
+        if (field) continue;
+        Local *copy = (Local *)arena->alloc(sizeof(Local));
+        if (!copy) return bad("out of memory");
+        *copy = *l;
+        copy->scope = -1;
+        copy->next = c->statics;
+        c->statics = copy;
+    }
     if (!c->generic && !lambda_method(c, nullptr)) return nullptr;
     Node *object = hidden(type);
     Node *setup = node(BLOCK);
@@ -5065,8 +5087,8 @@ Node *Parser::unary() {
         Symbol *sym = local || implicit || template_value ? nullptr : lookup(name);
         if (sym && sym->block_only)
             sym = nullptr;
-        if (local && local->prototype)
-            sym = local->prototype;
+        if (local && local->linkage)
+            sym = local->linkage;
         if (!local && !sym && !implicit) {
             Generic *g = template_value ? nullptr : generic(name, true);
             if (g) return postfix(template_call(g));
@@ -5575,7 +5597,7 @@ bool Parser::schedule(Node *object, int level, bool base) {
 
 Node *Parser::prototype(Type *type, Token name) {
     for (Local *l = locals; l && l->scope == scope; l = l->next)
-        if (same(l->name, name) && !l->prototype)
+        if (same(l->name, name) && (!l->linkage || l->linkage->arity < 0))
             return bad("local object conflicts with function declaration");
     if (!declarator(type, name, nullptr, false, false, false, true, false, true))
         return nullptr;
@@ -5928,9 +5950,100 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
     return group;
 }
 
+// Each declaration gets a stable key within its enclosing function.
+// Copies of an inline definition must share both storage and guard.
+Symbol *Parser::static_storage(Type *type, bool guard) {
+    Symbol *s = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+    if (!s) {
+        fail("out of memory");
+        return nullptr;
+    }
+    char digits[16];
+    integer_key(static_index, digits);
+    Token prefix = {TK_WORD, tok.at, guard ? "$guard" : "$local", 6};
+    Token owner = {TK_WORD, tok.at, fn.symbol->link_name, strlen(fn.symbol->link_name)};
+    Token suffix = {TK_WORD, tok.at, digits, 16};
+    if (!combine(&s->name, prefix, owner) || !combine(&s->name, s->name, suffix)) return nullptr;
+    s->link_name = s->name.text;
+    s->type = type;
+    s->arity = -1;
+    s->defined = true;
+    s->is_inline = !fn.symbol->internal && (fn.symbol->is_inline || instantiating);
+    s->internal = !s->is_inline;
+    s->offset = (unit->data.size + type->align - 1) & ~(size_t)(type->align - 1);
+    s->size = type->size;
+    if (!unit->data.resize(s->offset + s->size)) {
+        fail("data section too large");
+        return nullptr;
+    }
+    s->next = unit->symbols;
+    unit->symbols = s;
+    return s;
+}
+
+Node *Parser::static_local(Token name, Type *type, Node *value, bool required) {
+    if (!type || !type->size || type->kind == RECORD || type->kind == ARRAY || type->kind == FUNCTION_TYPE)
+        return bad("expected a static scalar or pointer");
+    for (Local *l = locals; l && l->scope == scope; l = l->next)
+        if (same(l->name, name)) return bad("duplicate local declaration");
+    ++static_index;
+    Symbol *storage = static_storage(type, false);
+    Local *entry = (Local *)temporary.alloc(sizeof(Local));
+    if (!storage || !entry) return bad("cannot allocate static local");
+    *entry = {name, type, 0, scope, locals, false, false, false, false, false, storage, nullptr, nullptr};
+    locals = entry;
+    if (!value) {
+        bool equal = take("=");
+        bool braces = take("{");
+        bool parens = !braces && !equal && take("(");
+        if (!equal && !braces && !parens) {
+            if (type->read_only) return bad("static constant requires an initializer");
+            if (type->kind == MEMBER_POINTER) return init_value(type, 0, storage, 0, null_member(type));
+            return node(BLOCK);
+        }
+        if (braces && take("}")) {
+            value = type->kind == MEMBER_POINTER ? null_member(type) : node(NUM);
+        } else {
+            value = expr();
+            if (!value || (parens && !close())) return nullptr;
+            if (braces) {
+                take(",");
+                if (!expect("}", "expected '}'")) return nullptr;
+                if (type->kind < VOID_TYPE && !list_integer(type, value))
+                    return bad("narrowing static initializer");
+            }
+        }
+    }
+    if (!value || !(value = scalar(value, type)) || !accepts(type, value))
+        return bad("invalid static initializer type");
+    int64_t constant;
+    Symbol *target = nullptr;
+    if (evaluate(value, &constant) || (type->kind == POINTER && static_address(value, &target))) {
+        Node *init = init_value(type, 0, storage, 0, value);
+        if (required || (!floating(type) && type->kind != MEMBER_POINTER))
+            entry->constant_value = storage->constant_value;
+        return init;
+    }
+    if (required) return bad("expected constant initializer");
+    Node *dest = node(VAR);
+    Node *guard = node(VAR);
+    if (!dest || !guard) return nullptr;
+    dest->symbol = storage;
+    dest->type = type;
+    guard->type = &int_type;
+    guard->symbol = static_storage(&int_type, true);
+    Node *assign = node(ASSIGN, dest, convert(type, value));
+    if (!guard->symbol || !assign || !assign->right) return nullptr;
+    assign->type = type;
+    return node(STATIC_INIT, guard, assign);
+}
+
 Node *Parser::declaration(Node *loop, Node **decision) {
     Local *before = locals;
+    bool persistent = take("static");
     bool required = take("constexpr"), read_only = false;
+    if (!persistent && required) persistent = take("static");
+    if (persistent && fn.symbol->is_constexpr) return bad("static local in constexpr function");
     bool exact = exact_placeholder(), base_reference = false;
     bool inferred = exact || placeholder(&read_only);
     bool tag = is("struct") || is("class");
@@ -5959,6 +6072,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
             if (!reference && !take("*")) return bad("expected grouped pointer or reference");
         }
         if (exact && (reference || is("["))) return bad("invalid decltype(auto) declarator");
+        if (persistent && (reference || is("["))) return bad("unsupported static local declarator");
         if (inferred && !star && !required && !group->left && take("["))
             return decompose(loop, reference, read_only, forwarding);
         if ((!inferred && !type) || !identifier())
@@ -6008,6 +6122,13 @@ Node *Parser::declaration(Node *loop, Node **decision) {
                 if (reference || (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER)) return bad("expected constexpr scalar");
                 type = qualified_type(type, true);
             }
+            if (persistent) {
+                if (reference) return bad("unsupported static local reference");
+                *tail = static_local(name, type, value, required);
+                if (!*tail) return nullptr;
+                tail = &(*tail)->next;
+                continue;
+            }
             *tail = binding(type, name, value, reference, rvalue);
             if (!*tail) return nullptr;
             if (!required && (floating(type) || type->kind == MEMBER_POINTER)) locals->constant_value = nullptr;
@@ -6020,6 +6141,12 @@ Node *Parser::declaration(Node *loop, Node **decision) {
                 return bad("expected constexpr integer or trivial integer record");
             type = qualified_type(type, true);
             if (!type) return nullptr;
+        }
+        if (persistent) {
+            *tail = static_local(name, type, nullptr, required);
+            if (!*tail) return nullptr;
+            tail = &(*tail)->next;
+            continue;
         }
         if (is("(") && !group->left && !special(type, true)) {
             Lexer look = lexer;
@@ -6084,7 +6211,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
     } while (take(","));
     if (decision && is(")")) {
         if (!locals || locals == before || locals->next != before || !locals->barrier ||
-            locals->prototype || locals->type->kind == ARRAY || locals->type->kind == RECORD)
+            locals->linkage || locals->type->kind == ARRAY || locals->type->kind == RECORD)
             return bad("expected one initialized condition variable");
         Node *test = node(VAR);
         if (!test) return nullptr;
@@ -6338,7 +6465,7 @@ Node *Parser::statement() {
         n = block();
         --scope;
         locals = saved;
-    } else if (starts_type() && !type_expression()) {
+    } else if (is("static") || (starts_type() && !type_expression())) {
         n = declaration();
     } else if (take("return")) {
         if (discarded && fn.symbol->infer_return) {
@@ -7362,7 +7489,8 @@ bool Parser::definition(Symbol *sym) {
     fn = {};
     labels = nullptr;
     branches = nullptr;
-    locals = nullptr;
+    static_index = 0;
+    locals = active_lambda ? active_lambda->statics : nullptr;
     cleanups = nullptr;
     loop_base = nullptr;
     for (Parameter *p = sym->params; p; p = p->next) {

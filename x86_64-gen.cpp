@@ -774,6 +774,36 @@ void Generator::statement(Node *n) {
     case EXPR:
         expr(n->left);
         break;
+    case STATIC_INIT: {
+        // x86 TSO gives the aligned ready load/store acquire/release
+        // ordering. Only the thread changing 0 to 2 runs the initializer.
+        Label done = {}, initialize = {}, wait = {};
+        address(n->left);
+        pair(0x48, 0x89);
+        emit(0xc1); // mov rcx, rax
+        pair(0x83, 0x39);
+        emit(1); // cmp dword [rcx], 1
+        jump(&done, 0x84);
+        pair(0x31, 0xc0); // xor eax, eax
+        emit(0xba);
+        word(2);
+        pair(0xf0, 0x0f);
+        pair(0xb1, 0x11); // lock cmpxchg [rcx], edx
+        jump(&initialize, 0x84);
+        bind(&wait);
+        pair(0xf3, 0x90); // pause
+        pair(0x83, 0x39);
+        emit(1);
+        jump(&wait, 0x85);
+        jump(&done);
+        bind(&initialize);
+        expr(n->right);
+        address(n->left);
+        pair(0xc7, 0x00);
+        word(1); // mov dword [rax], 1
+        bind(&done);
+        break;
+    }
     case IF: {
         Label no = {}, end = {};
         expr(n->left);

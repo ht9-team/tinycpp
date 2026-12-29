@@ -1,0 +1,35 @@
+// Host-only driver for two separately compiled TinyCPP objects.
+#include <atomic>
+#include <thread>
+#include <vector>
+#include <chrono>
+
+int *from_left();
+int *from_right();
+std::atomic<int> calls{0};
+int initialize_once() {
+    ++calls;
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    return 42;
+}
+
+int main() {
+    std::atomic<int> ready{0};
+    std::atomic<bool> go{false};
+    int *results[16]{};
+    std::vector<std::thread> threads;
+    for (int i = 0; i < 16; ++i) {
+        threads.emplace_back([&, i] {
+            ++ready;
+            while (!go.load()) std::this_thread::yield();
+            int *p = i % 2 ? from_left() : from_right();
+            if (*p == 42) results[i] = p;
+        });
+    }
+    while (ready != 16) std::this_thread::yield();
+    go = true;
+    for (auto &t : threads) t.join();
+    if (calls != 1 || !results[0]) return 1;
+    for (int *p : results) if (p != results[0]) return 2;
+    return from_left() != from_right() || calls != 1;
+}

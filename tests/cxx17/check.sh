@@ -380,6 +380,32 @@ for body in 'auto f=[](int, int){}; f(1);' 'auto f=[](void, int){};' \
 done
 echo 'Lambda capture, nested references, mutable copies, unnamed parameters, per-element folds and init-captures OK'
 
+cp "$root/tests/cxx17/static-local.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 static-local.cpp -o static-local
+    timeout 5 ./static-local
+done
+for code in 'void f(){static const int n;}' \
+    'void f(){static int n; int n;}' \
+    'void f(int n){static constexpr int x=n;}' \
+    'void f(){static unsigned char n{300};}' \
+    'constexpr int f(){static int n=1;return n;}' \
+    'int f(){ {static int n=1;} return n;}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+for side in left right; do
+    cat >"$side.cpp" <<EOF
+int initialize_once();
+inline int *shared_value() { static int value = initialize_once(); return &value; }
+int *from_$side() { return shared_value(); }
+EOF
+    "$tcpp" -std=c++17 -c "$side.cpp" -o "$side.o"
+done
+g++ -std=c++17 -pthread -no-pie "$root/tests/cxx17/static-thread.cpp" left.o right.o -o concurrent
+timeout 15 ./concurrent
+echo 'Local static storage, lexical lookup, specialization and 16-thread initialization OK'
+
 cp "$root/tests/cxx17/lambda-this.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 lambda-this.cpp -o lambda-this

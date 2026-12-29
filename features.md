@@ -165,6 +165,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　[局部初始化列表与花括号范围](https://github.com/ht9-team/tinycpp/actions/runs/52572294386) 通过。新增局部静态标量和指针、跨调用共享、Lambda 词法查找、16 线程初始化回归以及 GCC lambda-init1.C 原例运行。
 - 2026-12-30　[Windows 原生 C 接口和全平台构建](https://github.com/ht9-team/tinycpp/actions/runs/52571514324) 通过。新增局部 std::initializer_list、auto 列表、只读元素数组、花括号范围及 GCC lambda-init5.C 运行回归。
 - 2026-12-30　Windows 静态内核移至 Windows 运行器，消除 Ubuntu 下载 MinGW 超时的依赖。增加 C11 嵌入程序运行、二进制输出与目标文件类型检查。
 - 2026-12-30　[初始化捕获和 22 份 GCC 专项调查](https://github.com/ht9-team/tinycpp/actions/runs/52569681122) 通过。增加 this 和 *this 捕获、嵌套访问、私有成员权限、8 份 lambda-this 调查及 lambda-this7.C 执行驱动。

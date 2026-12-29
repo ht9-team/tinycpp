@@ -198,7 +198,7 @@ for name in runtime_cases + ["fold1.C", "fold-lambda.C", "constexpr-if25.C", "co
 # negative companion to the single-argument pack case in the same manifest.
 capture_cases = ["lambda-init"] + [f"lambda-init{i}" for i in range(1, 21)] + ["lambda-init15a"]
 capture_rows = survey("cpp1y", capture_cases, "captures.json")
-capture_runtime = ["lambda-init.C", "lambda-init5.C", "lambda-init11.C", "lambda-init14.C", "lambda-init15.C", "lambda-init18.C"]
+capture_runtime = ["lambda-init.C", "lambda-init1.C", "lambda-init5.C", "lambda-init11.C", "lambda-init14.C", "lambda-init15.C", "lambda-init18.C"]
 for row in capture_rows:
     name = row["name"]
     # The Ubuntu G++ and Clang releases can disagree on the declared
