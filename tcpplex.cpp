@@ -74,8 +74,15 @@ bool next_token(Lexer *l, Token *token, Diagnostic *error) {
             advance(l);
     } else if (digit(peek(l))) {
         token->kind = TK_DECIMAL;
-        while (digit(peek(l)))
+        if (peek(l) == '0' && (peek(l, 1) == 'x' || peek(l, 1) == 'X')) {
             advance(l);
+            advance(l);
+            while (digit(peek(l)) || letter(peek(l)))
+                advance(l);
+        } else {
+            while (digit(peek(l)))
+                advance(l);
+        }
     } else {
         token->kind = TK_PUNCT;
         char first = peek(l);
@@ -86,6 +93,7 @@ bool next_token(Lexer *l, Token *token, Diagnostic *error) {
                                  first == '|' || first == '<' || first == '>')) ||
             (second == '=' && (first == '<' || first == '>' || first == '!' ||
                                first == '=' || first == '+' || first == '-' ||
+                               first == '&' || first == '|' || first == '^' ||
                                first == '*' || first == '/' || first == '%')))
             advance(l);
     }

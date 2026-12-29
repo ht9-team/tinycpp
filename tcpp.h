@@ -1,55 +1,7 @@
 #ifndef TCPP_H
 #define TCPP_H
 
-#include "tcpplex.h"
-#include <stdint.h>
-
-#include "tcppmem.h"
-#include "tcpptype.h"
-
-struct Field {
-    Token name;
-    Type *type;
-    int offset;
-    Field *next;
-    bool restricted;
-};
-
-struct Parameter {
-    Type *type;
-    Parameter *next;
-    bool has_default;
-    int32_t default_value;
-    Token name;
-};
-
-struct Symbol {
-    Token name;
-    const char *link_name;
-    Type *type;
-    Parameter *params;
-    int arity; // -1 for objects
-    bool defined, literal, internal;
-    Type *owner;
-    bool restricted, is_const, constructor, destructor;
-    size_t offset, size, index;
-    Symbol *next;
-};
-
-struct Relocation {
-    size_t offset;
-    Symbol *symbol;
-    unsigned type;
-    Relocation *next;
-};
-
-struct Unit {
-    Arena persistent;
-    Symbol *symbols;
-    Type *records;
-    Relocation *relocs;
-    ObjectImage text, data, rodata;
-};
+#include "tcppunit.h"
 
 enum Kind {
     NUM, VAR, ADDR, DEREF, MEMBER, CALL, CONVERT, TEMPORARY, NEG, NOT, INV, PREINC, POSTINC,
@@ -108,10 +60,8 @@ struct TCPPState {
 
 bool preprocess(TCPPState *state, Source source, ObjectImage *out);
 bool condition_value(Source source, bool *value);
-char *linkage_name(Arena *a, Symbol *symbol, bool mangle);
 bool parse_unit(TCPPState *state, Source source, Unit *unit);
 bool x86_64_generate(Unit *unit, const Function *fn);
 bool tcpp_compile(TCPPState *state, Source source, ObjectImage *out);
-bool write_elf64(ObjectImage *out, Unit *unit);
 
 #endif

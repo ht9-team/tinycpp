@@ -29,6 +29,7 @@ struct Enumerator {
 };
 
 static bool constant(Node *n, int32_t *result);
+static bool decode(Token token, ObjectImage *bytes);
 
 struct Operator {
     const char *text;
@@ -38,6 +39,7 @@ struct Operator {
 
 static const Operator operators[] = {
     {"=", ASSIGN, 1}, {"+=", ADD, 1}, {"-=", SUB, 1}, {"*=", MUL, 1},
+    {"&=", BAND, 1}, {"|=", BOR, 1}, {"^=", BXOR, 1},
     {"/=", DIVIDE, 1}, {"%=", MOD, 1}, {"?", CHOOSE, 2},
     {"||", LOR, 3}, {"&&", LAND, 4}, {"|", BOR, 5}, {"^", BXOR, 6},
     {"&", BAND, 7}, {"==", EQ, 8}, {"!=", NE, 8},
@@ -154,14 +156,24 @@ struct Parser {
     bool number(int32_t *result) {
         if (tok.kind != TK_DECIMAL)
             return fail("expected decimal integer");
-        if (tok.length > 1 && tok.text[0] == '0')
-            return fail("only decimal literals without leading zeroes are supported");
+        bool hex = tok.length > 1 && tok.text[0] == '0' &&
+                   (tok.text[1] == 'x' || tok.text[1] == 'X');
+        if (!hex && tok.length > 1 && tok.text[0] == '0')
+            return fail("octal integer literals are unsupported");
+        if (hex && tok.length == 2)
+            return fail("expected hexadecimal digits");
+        int base = hex ? 16 : 10;
         int32_t value = 0;
-        for (size_t i = 0; i < tok.length; ++i) {
-            int digit = tok.text[i] - '0';
-            if (value > (INT32_MAX - digit) / 10)
+        for (size_t i = hex ? 2 : 0; i < tok.length; ++i) {
+            char c = tok.text[i];
+            int digit = c >= '0' && c <= '9' ? c - '0' :
+                        c >= 'a' && c <= 'f' ? c - 'a' + 10 :
+                        c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+            if (digit < 0 || digit >= base)
+                return fail("invalid integer literal");
+            if (value > (INT32_MAX - digit) / base)
                 return fail("integer literal exceeds INT32_MAX");
-            value = value * 10 + digit;
+            value = value * base + digit;
         }
         *result = value;
         next();
@@ -239,7 +251,19 @@ Type *Parser::array(Type *base) {
     if (!base || !take("["))
         return base;
     int32_t count;
-    if (!number(&count) || !expect("]", "expected ']'"))
+    if (base->kind == CHAR_TYPE && take("]")) {
+        Lexer saved = lexer;
+        Token mark = tok;
+        ObjectImage bytes = {};
+        if (!take("=") || tok.kind != TK_QUOTED || tok.text[0] != '"' ||
+            !decode(tok, &bytes) || bytes.size > 16777216) {
+            fail("unsized character array requires a string literal");
+            return nullptr;
+        }
+        count = (int)bytes.size;
+        lexer = saved;
+        tok = mark;
+    } else if (!number(&count) || !expect("]", "expected ']'"))
         return nullptr;
     if (!count || !base->size || count > 16777216 / base->size) {
         fail("invalid array length");
@@ -482,7 +506,7 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
             return bad("invalid pointer operation");
         }
     } else if (wide_integer(a->type) || wide_integer(b->type)) {
-        Type *common = (a->type == &ulong_type || b->type == &ulong_type) ?
+        Type *common = (a->type->kind == ULONG_TYPE || b->type->kind == ULONG_TYPE) ?
                        &ulong_type : &long_type;
         if (kind == SHL || kind == SHR)
             common = wide_integer(a->type) || a->type->kind == UINT_TYPE ? a->type : &int_type;
@@ -1451,7 +1475,17 @@ static bool decode(Token token, ObjectImage *bytes) {
             case 'n': ch = '\n'; break;
             case 't': ch = '\t'; break;
             case 'r': ch = '\r'; break;
-            case '0': ch = 0; break;
+            case '0': case '1': case '2': case '3':
+            case '4': case '5': case '6': case '7': {
+                int octet = token.text[i] - '0';
+                for (int j = 1; j < 3 && i + 2 < token.length &&
+                     token.text[i + 1] >= '0' && token.text[i + 1] <= '7'; ++j)
+                    octet = octet * 8 + token.text[++i] - '0';
+                if (octet > 255)
+                    return false;
+                ch = (unsigned char)octet;
+                break;
+            }
             case '"': ch = '"'; break;
             case '\'': ch = '\''; break;
             case '\\': ch = '\\'; break;

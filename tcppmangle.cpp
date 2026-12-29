@@ -1,16 +1,16 @@
-#include "tcpp.h"
+#include "tcppunit.h"
 #include <string.h>
 
-static char *write_name(char *p, Token name) {
+static char *write_name(char *p, const Token *name) {
     size_t power = 1;
-    while (power <= name.length / 10)
+    while (power <= name->length / 10)
         power *= 10;
     while (power) {
-        *p++ = (char)('0' + name.length / power % 10);
+        *p++ = (char)('0' + name->length / power % 10);
         power /= 10;
     }
-    memcpy(p, name.text, name.length);
-    return p + name.length;
+    memcpy(p, name->text, name->length);
+    return p + name->length;
 }
 
 struct Substitution {
@@ -68,7 +68,7 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list) {
         if (!p)
             return nullptr;
     } else {
-        p = write_name(p, *t->name);
+        p = write_name(p, t->name);
     }
     Substitution *s = (Substitution *)a->alloc(sizeof(Substitution));
     if (!s)
@@ -109,12 +109,12 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle) {
         *p++ = 'N';
         if (symbol->is_const)
             *p++ = 'K';
-        p = write_name(p, *symbol->owner->name);
+        p = write_name(p, symbol->owner->name);
         if (symbol->constructor || symbol->destructor) {
             *p++ = symbol->constructor ? 'C' : 'D';
             *p++ = '1';
         } else {
-            p = write_name(p, name);
+            p = write_name(p, &name);
         }
         *p++ = 'E';
         list = (Substitution *)a->alloc(sizeof(Substitution));
@@ -122,7 +122,7 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle) {
             return nullptr;
         list->type = symbol->owner;
     } else {
-        p = write_name(p, name);
+        p = write_name(p, &name);
     }
     if (!explicit_params)
         *p++ = 'v';

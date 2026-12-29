@@ -1,4 +1,4 @@
-#include "tcpp.h"
+#include "tcppunit.h"
 #include <string.h>
 
 // Emit target bytes explicitly. No host ELF SDK or host struct packing.
@@ -24,9 +24,10 @@ static size_t align8(size_t pos) {
     return (pos + 7) & ~(size_t)7;
 }
 
+// Section and symbol names share one string table.
+static const char names[] = "\0.text\0.symtab\0.strtab\0.note.GNU-stack\0.data\0.rela.text\0.rodata";
+
 bool write_elf64(ObjectImage *out, Unit *unit) {
-    // Section and symbol names share one string table.
-    static const char names[] = "\0.text\0.symtab\0.strtab\0.note.GNU-stack\0.data\0.rela.text\0.rodata";
     size_t strings = sizeof(names);
     size_t count = 1;
     for (Symbol *s = unit->symbols; s; s = s->next) {
