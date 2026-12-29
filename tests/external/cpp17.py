@@ -83,7 +83,8 @@ def survey(suite, cases, report):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = {"initlists.json": "cpp0x constexpr initializer lists", "folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture"}.get(report, suite)
+    label = {"initlists.json": "cpp0x constexpr initializer lists", "folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture",
+             "nontype-auto.json": "cpp1z nontype-auto"}.get(report, suite)
     print("GCC", label, len(rows), dict(counts))
     for status in sorted(counts):
         print(status, " ".join(r["name"] for r in rows if r["status"] == status))
@@ -284,3 +285,31 @@ for i, compiler in enumerate(compilers):
                    timeout=10, check=True)
     subprocess.run([program], timeout=5, check=True)
 print("GCC cpp0x runtime OK constexpr-initlist11.C")
+
+# P0127 and subsequent bug reports. Keep the upstream files unchanged
+# and instantiate the compile-only cases through separate drivers.
+value_rows = survey("cpp1z", [f"nontype-auto{i}" for i in range(1, 25)], "nontype-auto.json")
+value_drivers = {
+    1: "R n = 42; return sizeof(n) != sizeof(long) || n != 42;",
+    2: "V n = 42; return sizeof(n) != sizeof(sizeof 0) || n != 42;",
+    8: "meow<'a'> other; return sizeof(other) != sizeof(m);",
+    12: "type v; val<0> *a = &v; val<0u> *b = &v; return !a || !b;",
+    15: "f0_call();",
+    19: "int n = 42; type r = n; r = 7; return n != 7;",
+}
+checkout = sources / "cpp1z"
+for i, row in enumerate(value_rows, 1):
+    if i in (3, 17) and row["status"] != "all-rejected":
+        raise SystemExit(f"accepted invalid non-type argument: {row}")
+    if (i in value_drivers or i == 20) and row["status"] != "accepted":
+        raise SystemExit(f"lost non-type value coverage: {row}")
+    if i not in value_drivers:
+        continue
+    name = row["name"]
+    driver = checkout / f"exercise-value-{i}.cpp"
+    driver.write_text(f'#include "{name}"\nint main() {{ {value_drivers[i]} }}\n')
+    for j, compiler in enumerate(compilers):
+        program = checkout / f"value-{i}-{j}"
+        subprocess.run([compiler, "-std=c++17", driver, "-o", program], timeout=10, check=True)
+        subprocess.run([program], timeout=5, check=True)
+    print("GCC cpp1z runtime OK", name, flush=True)

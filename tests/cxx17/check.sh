@@ -623,6 +623,25 @@ do
 done
 echo 'Template addresses, pointer packs, function identity and invalid arguments OK'
 
+cp "$root/tests/cxx17/nontype-auto.cpp" .
+"$tcpp" -std=c++17 -I "$root/libcxx/include" nontype-auto.cpp -o nontype-auto
+timeout 5 ./nontype-auto
+for compiler in g++ clang++; do
+    "$compiler" -std=c++17 -pedantic-errors nontype-auto.cpp -o nontype-auto
+    timeout 5 ./nontype-auto
+done
+for code in \
+    'template<class> struct E; template<class T,T N> struct E<int[N]>{}; template<class U,U M> struct E<int[M]>{};' \
+    'template<int> struct A{}; template<int> struct B{}; template<class> struct E; template<class T,T N> struct E<A<N>>{}; E<B<1>> e;' \
+    'template<auto...> struct E; template<auto V> struct E<V>{}; E<> e;' \
+    'template<auto...> struct E; template<auto V> struct E<V>{}; E<1,2> e;' \
+    'using Row=int[0];' 'using Row=int[-1];' 'using Row=int&[2];'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Converted nested values, array bounds, singleton packs and non-type decltype OK'
+
 cp "$root/tests/cxx17/template-defaults.cpp" .
 "$tcpp" -std=c++17 -I "$root/libcxx/include" template-defaults.cpp -o template-defaults
 timeout 5 ./template-defaults

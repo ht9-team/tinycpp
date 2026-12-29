@@ -168,6 +168,11 @@ struct ClassArguments {
     bool reference, rvalue, values;
     PackItem *items;
     ClassArguments *next;
+    Token primary;
+    bool has_pack;
+    Type *value_type;
+    int64_t value;
+    Symbol *address;
 };
 
 struct Generic;
@@ -214,6 +219,9 @@ struct Generic {
     Generic *next;
     Generic *overload;
     Generic *value_cases, *next_case;
+    Generic *deduced_cases, *single_value;
+    Token wrapper;
+    Type *array_element;
     Token value_alias, alias_pattern;
     Lexer alias_cursor;
     int64_t case_value;
@@ -502,6 +510,7 @@ struct Parser {
     bool qualified_expression();
     Type *declaration_type(bool *reference, bool *rvalue = nullptr);
     bool exact_placeholder();
+    bool parameter_decltype(Token name);
     Type *qualified_type(Type *type, bool read_only);
     Type *callback(Type *result, Token *name, bool global = false);
     Type *callback_signature(Type *result, bool bare = false, bool method = false);
@@ -1055,7 +1064,44 @@ bool Parser::generic_definition(Type *owner, bool restricted) {
     next();
     if (take("<")) {
         if (g->first_default || g->second_default) return fail("default on partial specialization");
-        if (prior && prior->value_parameter && prior->second.length) {
+        if (prior && prior->first_pack && prior->value_parameter && g->value_parameter &&
+            !g->pack.length && !g->second.length && same(tok, param)) {
+            if (prior->single_value || g->automatic_value != prior->automatic_value ||
+                (!g->automatic_value && !same_type(g->value_type, prior->value_type)))
+                return fail("invalid single-value pack specialization");
+            prior->single_value = g;
+            next();
+        } else if (prior && !prior->alias_template && !prior->value_parameter && !prior->second.length &&
+                   !prior->pack.length && g->dependent_value && !g->dependent_pointer &&
+                   !g->dependent_member && !g->pack.length) {
+            // C++17 P0127: the nested template's converted value type or
+            // the type of the array bound determines the first parameter.
+            Generic *inner = generic(tok);
+            if (inner && inner->value_parameter && !inner->pack.length && !inner->second.length &&
+                !inner->alias_template) {
+                g->wrapper = tok;
+                next();
+                if (!take("<") || !same(tok, g->second)) return fail("expected nested value parameter");
+                next();
+                if (is(">>")) {
+                    ++tok.text;
+                    --tok.length;
+                    ++tok.at.column;
+                } else if (!expect(">", "expected nested template end")) return false;
+            } else {
+                g->array_element = stars(base_type());
+                if (!g->array_element || !g->array_element->size || !take("[") || !same(tok, g->second))
+                    return fail("expected dependent array bound");
+                next();
+                if (!expect("]", "expected array end")) return false;
+            }
+            for (Generic *c = prior->deduced_cases; c; c = c->next_case)
+                if ((g->wrapper.length && same(c->wrapper, g->wrapper)) ||
+                    (g->array_element && c->array_element && same_type(c->array_element, g->array_element)))
+                    return fail("duplicate dependent value specialization");
+            g->next_case = prior->deduced_cases;
+            prior->deduced_cases = g;
+        } else if (prior && prior->value_parameter && prior->second.length) {
             // A fixed integral value followed by the specialization's type
             // parameter, e.g. Gate<true, T>. Normalize to the primary type.
             if (prior->alias_template || prior->automatic_value || !prior->value_type ||
@@ -1108,6 +1154,8 @@ bool Parser::generic_definition(Type *owner, bool restricted) {
             if (!merge_template(g, prior)) return false;
             g->equal_types = prior->equal_types;
             g->value_cases = prior->value_cases;
+            g->deduced_cases = prior->deduced_cases;
+            g->single_value = prior->single_value;
             g->nonempty = prior->nonempty;
             g->pointer_case = prior->pointer_case;
             g->const_pointer_case = prior->const_pointer_case;
@@ -1335,7 +1383,10 @@ bool Parser::function_template(Generic *g) {
     result->dependent = result->second || (!g->value_parameter && same(tok, g->parameter));
     if (result->dependent) next();
     else if (take("auto") || exact_placeholder()) g->placeholder_result = true;
-    else {
+    else if ((g->value_parameter || g->extent) && parameter_decltype(g->extent ? g->second : g->parameter)) {
+        result->dependent = true;
+        result->second = g->extent;
+    } else {
         result->fixed = base_type();
         if (!result->fixed) return false;
     }
@@ -1644,7 +1695,7 @@ Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *v
         }
         return type;
     }
-    if (g->exact_value && arg->declared_type) type = arg->declared_type;
+    if (g->exact_value && arg->declared_type) type = qualified_type(arg->declared_type, false);
     if (g->automatic_value && !g->exact_value && type && type->kind == ARRAY) type = pointer(type->base);
     if (type && type->kind == POINTER && !(g->dependent_value && reference)) {
         if (!address || !static_address(arg, address) ||
@@ -2060,7 +2111,7 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
             if (actual->kind != RECORD) return fail("expected a class template argument");
             ClassArguments *list = unit->class_arguments;
             while (list && !same(list->key, *actual->name)) list = list->next;
-            if (!list || list->values != (g->value_parameter || g->extent))
+            if (!list || !list->has_pack || list->values != (g->value_parameter || g->extent))
                 return fail("incompatible class template pack");
             PackItem *source = list->items;
             if (p->skip_head && !source) return fail("missing leading class template argument");
@@ -2495,13 +2546,14 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         return nullptr;
     }
     Type *known = record(unique);
-    if (!known && g->pack.length && !g->alias_template) {
+    if (!known && (g->pack.length || (g->value_parameter && !g->second.length)) && !g->alias_template) {
         ClassArguments *list = (ClassArguments *)unit->persistent.alloc(sizeof(ClassArguments));
         if (!list) {
             fail("out of memory");
             return nullptr;
         }
-        *list = {unique, arg, ref, rv, g->value_parameter || g->extent, items, unit->class_arguments};
+        *list = {unique, arg, ref, rv, g->value_parameter || g->extent, items, unit->class_arguments,
+                 g->name, g->pack.length != 0, value_type, bound, address};
         unit->class_arguments = list;
     }
     // Keep the full argument in the key, but bind T to the type left
@@ -2517,6 +2569,28 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         else if (subject->read_only) unary_case = g->const_case;
         else if (subject->kind == POINTER) unary_case = g->pointer_case;
     }
+    Generic *matched = nullptr;
+    if (!known && !definition && arg && !ref && g->deduced_cases) {
+        ClassArguments *inner = unit->class_arguments;
+        if (arg->kind == RECORD)
+            while (inner && !same(*arg->name, inner->key)) inner = inner->next;
+        for (Generic *c = g->deduced_cases; c; c = c->next_case) {
+            if (c->wrapper.length && arg->kind == RECORD && !arg->read_only &&
+                inner && inner->value_type && same(inner->primary, c->wrapper)) {
+                value_type = inner->value_type;
+                bound = inner->value;
+                address = inner->address;
+                matched = c;
+                break;
+            }
+            if (c->array_element && arg->kind == ARRAY && same_type(c->array_element, arg->base)) {
+                value_type = &ulong_type;
+                bound = arg->size / arg->base->size;
+                matched = c;
+                break;
+            }
+        }
+    }
     if (definition) {
         if (known || (!is("{") && !is(":"))) {
             fail("duplicate, late or incomplete explicit specialization");
@@ -2527,7 +2601,15 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         second = nullptr;
         value_type = nullptr;
     } else if (known) return known;
-    else if (g->value_parameter && second) {
+    else if (matched) {
+        g = matched;
+        arg = value_type;
+    } else if (g->single_value && count == 1) {
+        g = g->single_value;
+        value_type = items->type;
+        bound = items->value;
+        address = items->address;
+    } else if (g->value_parameter && second) {
         Generic *choice = g->value_cases;
         while (choice && choice->case_value != bound) choice = choice->next_case;
         if (choice) {
@@ -2908,6 +2990,13 @@ Type *Parser::function_type(Symbol *signature) {
 // A type-id has no declarator name. Keep R(Args...) distinct from R(*)(Args...).
 Type *Parser::type_id(bool *reference, bool *rvalue) {
     Type *result = declaration_type(reference, rvalue);
+    if (result && is("[")) {
+        if (*reference) {
+            fail("array of references");
+            return nullptr;
+        }
+        return array(result, 1);
+    }
     if (!result || !is("(")) return result;
     if (*reference) {
         fail("unsupported reference return in function type");
@@ -2923,9 +3012,10 @@ Type *Parser::type_id(bool *reference, bool *rvalue) {
     }
     if (is("&") || is("&&")) {
         *reference = true;
-        *rvalue = is("&&");
+        if (rvalue) *rvalue = is("&&");
         next();
         if (!close()) return nullptr;
+        if (is("[")) return array(result, 1);
         return callback_signature(result, true);
     }
     tok = first;
@@ -3039,6 +3129,20 @@ static Type *expression_type(Node *value, bool *reference, bool *rvalue = nullpt
     }
     *reference = lvalue(value) || value->xvalue;
     return value->type;
+}
+
+bool Parser::parameter_decltype(Token name) {
+    if (!is("decltype")) return false;
+    Lexer saved = lexer;
+    Token start = tok;
+    next();
+    if (take("(") && same(tok, name)) {
+        next();
+        if (take(")")) return true;
+    }
+    lexer = saved;
+    tok = start;
+    return false;
 }
 
 bool Parser::exact_placeholder() {
