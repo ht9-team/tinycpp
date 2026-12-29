@@ -237,7 +237,17 @@ for code in 'auto [a] = v;' 'auto [a,b,c] = v;' 'auto [a,a] = v;' \
         fi
     done
 done
-echo 'Array range loops and structured bindings OK'
+for code in 'alignas(3) int n;' 'alignas(-8) char c;' 'int n=8; alignas(n) int x;' \
+    'alignas(void) int n;' 'alignas(16) int f();'; do
+    echo "int main(){ $code }" >bad.cpp
+    reject_source "$code"
+done
+for code in 'alignas(1) int n;' 'alignas(32) char c;' 'alignas(2) auto [a,b] = v;'; do
+    echo "int main(){int v[2]={}; $code }" >bad.cpp
+    if "$tcpp" -std=c++17 -fsyntax-only bad.cpp 2>log; then exit 1; fi
+    grep -Fq 'alignment' log
+done
+echo 'Array range loops, structured bindings and local object alignment OK'
 
 # Both generators must consume actual header dependencies. Change only the
 # library source's transitive include, then verify what was rebuilt and run it.

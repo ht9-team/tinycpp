@@ -82,6 +82,8 @@ chmod +x tcpp-standalone
 
 [浮点示例](tests/cxx17/float-main.cpp) 展示十进制与十六进制字面量、混合运算、转换、constexpr、负零和无序比较。Linux x86-64 按 SysV ABI 传递和返回 float 与 double 标量。整数复合赋值按运算类型计算后写回，支持不同宽度的操作数。局部函数指针可以直接声明为 `double (*fp)(double) = identity;`。自然对齐的平凡聚合体可混合浮点和整数字段，支持按值传参和返回。需要在 static_assert 中读取浮点变量时应声明为 constexpr。尚不支持 long double 或浮点环境控制。字面量有固定精度工作区，超出范围会诊断。
 
+[局部对齐示例](tests/cxx17/range.cpp) 支持 `alignas(16) char buffer[8];`、`alignas(long) auto x = 42;` 和按值结构化绑定。可指定完整对象类型或整数常量，重复指定取最大值，0 不改变对齐。当前限自动存储期对象及最高 16 字节对齐，显式减弱自然对齐会报错。局部声明前也接受 GNU `__attribute__((unused))`。
+
 [范围循环对象生存期](tests/cxx17/range-lifetime.cpp) 区分临时范围与每轮的值副本。按值结构化绑定会调用对象或数组元素的复制构造，按引用绑定直接访问原对象。Lambda 可按值捕获定长数组，非 mutable 闭包中的元素保持只读。可以运行 `tcpp -run tests/cxx17/range-lifetime.cpp` 验证。
 
 [按值传递类对象](tests/cxx17/value-abi-main.cpp) 支持在调用者的栈上构造具有非平凡复制、移动或析构操作的参数。使用普通函数、函数指针和 Lambda 时保留源码中的值类型。用 `tcpp tests/cxx17/value-abi-main.cpp tests/cxx17/value-abi-lib.cpp -o demo` 构建示例。跨编译器验证限 Linux x86-64。
@@ -278,7 +280,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 ## 外部测试
 
-下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 112 份，部分需要附加驱动。
+下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 113 份，部分需要附加驱动。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 

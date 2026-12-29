@@ -7,6 +7,14 @@ Group *next_group() {
     return &table;
 }
 struct Trace { ~Trace() { ++destroyed; } };
+struct Coords { int a, b; };
+struct Pinned {
+    Pinned *self;
+    Pinned() : self(this) {}
+    Pinned(const Pinned &) = delete;
+    ~Pinned() { ++destroyed; }
+};
+using Address = unsigned long;
 int main() {
     int data[] = {3, 5, 7};
     int total = 0;
@@ -45,5 +53,25 @@ int main() {
             ++count;
         }
     }
-    return count != 5;
+    if (count != 5) return 7;
+    constexpr int unit = 8;
+    alignas(unit * 2) char pad = 1, other = 2;
+    alignas(long) char bytes[3] = {};
+    alignas(0) alignas(8) alignas(16) auto value16 = 42;
+    if (reinterpret_cast<Address>(&pad) % 16 || reinterpret_cast<Address>(&other) % 16 ||
+        reinterpret_cast<Address>(&bytes[0]) % alignof(long) || reinterpret_cast<Address>(&value16) % 16)
+        return 8;
+    alignas(16) auto [left, right] = Coords{19, 23};
+    alignas(Pair) auto [first, second, third] = data;
+    if (reinterpret_cast<Address>(&left) % 16 || reinterpret_cast<Address>(&first) % alignof(Pair))
+        return 9;
+    if (left + right != value16 || second != 18 || third != 8 || pad + other != 3) return 10;
+    {
+        alignas(16) auto fixed = Pinned();
+        alignas(16) auto [here] = Pinned();
+        if (fixed.self != &fixed || reinterpret_cast<Address>(&fixed) % 16 ||
+            &here != &here->self || reinterpret_cast<Address>(&here) % 16) return 11;
+    }
+    if (destroyed != 5) return 12;
+    return 0;
 }

@@ -392,7 +392,7 @@ required = {"auto1.C", "decomp1.C", "decomp11.C", "decomp7.C", "cplusplus.C", "c
 runtime_cases = ["decomp57.C", "decomp12.C", "decomp27.C", "range-for1.C", "eval-order10.C", "eval-order11.C", "constexpr-if1.C", "constexpr-if22.C", "constexpr-if26.C", "constexpr-if37.C", "init-statement3.C", "init-statement7.C", "decomp1.C", "decomp5.C", "decomp7.C", "decomp8.C", "decomp19.C", "decomp47.C", "decomp48.C", "decomp49.C", "decomp56.C"] + [
     f"eval-order{i}.C" for i in range(4, 9)]
 required.update(runtime_cases)
-required.update({"decomp34.C", "decomp31.C", "decomp17.C", "decomp23.C", "decomp29.C"})
+required.update({"decomp15.C", "decomp34.C", "decomp31.C", "decomp17.C", "decomp23.C", "decomp29.C"})
 required.add("constexpr-if33.C")
 limited = {f"constexpr-if{i}.C" for i in (4, 5, 8, 9)}
 for row in rows:
@@ -435,6 +435,7 @@ for name in runtime_cases + ["auto1.C", "fold1.C", "fold-lambda.C", "constexpr-i
 
 # decomp17 binds a reference to a temporary and is syntax-only.
 for name, body in [
+        ("decomp15.C", "int main(){foo();return 0;}"),
         ("decomp34.C", "int main(){t=10; A::B::u=12; A::B::v=20; return t+A::B::u+A::B::v+A::B::ww!=42;}"),
         ("decomp31.C", "int main(){return !(a && b && foo<S>());}"),
         ("decomp23.C", "int main(){std::tuple<int> t{42};return foo(t)!=42;}"),
@@ -648,7 +649,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 112 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 113 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())
