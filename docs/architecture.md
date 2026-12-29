@@ -315,3 +315,9 @@ tests/cxx17/decltype.cpp 对照括号、成员 const 限定、数组长度、引
 if constexpr 未选中的调用仍然替换并检查签名。返回类型确定时，只有在实际使用该实例时才解析函数体。推导返回类型仍需检查函数体。tests/cxx17/template-values.cpp 验证常量递归、后续实际调用、错误形参和不同类型的等值实参。GCC constexpr-if10.C 检查未选中调用中的断言不被实例化。
 
 GCC decomp47.C 触发了泛型 Lambda 数组引用的名称编码缺口。Itanium 数组类型使用 A、十进制长度、下划线和元素类型递归编码，替换表比较数组尺寸，缓冲区预估计入每层长度。tests/cxx17/template-values.cpp 在同一闭包上调用两个不同长度的数组实例，纳入内存检测。新增 decomp5、decomp47 和 decomp48 三份原始运行回归。
+
+### 命名空间与精简算法
+
+普通单层命名空间可以重复打开。类型、全局对象和函数共用限定名表，单名 using 导入在块退出时恢复。函数模板记录定义时的命名空间和名字所在位置，仅将定义处改写为具体实例名。普通命名空间函数和变量按 Itanium 嵌套名编码，前缀占用替换索引。tests/cxx17/namespaces.cpp 与 namespaces-lib.cpp 在两套编译器间交叉链接，覆盖同名隔离、重载、重复指针参数和共享变量。暂不支持嵌套命名空间、using namespace、完整名字隐藏规则、ADL 及模板跨编译器 ABI。
+
+libcxx/include 的 algorithm、numeric 和 utility 复用函数模板，范围以首指针和尾后指针表示。sort 对平凡值采用原地堆排序，额外存储为常数。tests/libcxx/algorithm.cpp 检查空区间、重复值、排序后的每种元素计数、相等值的返回地址、反转及累加，并用 G++ 和 Clang++ 自带的标准库运行同一份源码。尚无自定义比较器、完整迭代器特征或通用移动语义。

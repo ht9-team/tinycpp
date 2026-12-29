@@ -59,7 +59,7 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
         return p;
     }
     for (Substitution *s = *list; s; s = s->next) {
-        if (s->qualified != qualified || s->reference != reference || !same_unqualified(s->type, t))
+        if (!s->type || s->qualified != qualified || s->reference != reference || !same_unqualified(s->type, t))
             continue;
         *p++ = 'S';
         if (s->index) {
@@ -121,6 +121,7 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle) {
     if (!text)
         return nullptr;
     if (!mangle) {
+        if (symbol->namespace_name.length) name = symbol->spelling;
         memcpy(text, name.text, name.length);
         return text;
     }
@@ -144,10 +145,18 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle) {
         if (!list)
             return nullptr;
         list->type = symbol->owner;
+    } else if (symbol->namespace_name.length) {
+        *p++ = 'N';
+        p = write_name(p, &symbol->namespace_name);
+        p = write_name(p, &symbol->spelling);
+        *p++ = 'E';
+        // A namespace prefix occupies the first substitution index.
+        list = (Substitution *)a->alloc(sizeof(Substitution));
+        if (!list) return nullptr;
     } else {
         p = write_name(p, &name);
     }
-    if (!explicit_params && !symbol->variadic)
+    if (symbol->arity >= 0 && !explicit_params && !symbol->variadic)
         *p++ = 'v';
     for (Parameter *param = explicit_params; param; param = param->next) {
         p = write_type(a, p, param->type, &list, false, param->reference);

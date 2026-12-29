@@ -1,0 +1,15 @@
+#ifndef TCPP_NUMERIC
+#define TCPP_NUMERIC
+namespace std {
+template<class It, class T> T accumulate(It first, It last, T value) {
+    while (first != last) value = value + *first++;
+    return value;
+}
+template<class It, class T> void iota(It first, It last, T value) {
+    while (first != last) {
+        *first++ = value;
+        ++value;
+    }
+}
+}
+#endif

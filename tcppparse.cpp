@@ -87,6 +87,11 @@ struct ScopeName {
     ScopeName *next;
 };
 
+struct Import {
+    ScopeName *target;
+    Import *next;
+};
+
 struct QualifiedRecord {
     Type *view;
     QualifiedRecord *next;
@@ -101,6 +106,7 @@ struct Generic {
     Token name, parameter, second, first, area;
     bool extent, function, value_parameter, automatic_value;
     Type *value_type;
+    size_t name_end;
     Pattern *parameters;
     Alias *captured;
     Lexer cursor;
@@ -143,6 +149,7 @@ struct Parser {
     JumpSite *branches, *labels;
     Token area, instance_name;
     ScopeName *names;
+    Import *imports;
     QualifiedRecord *incomplete;
     Generic *generics, *instantiating;
     int template_depth;
@@ -200,8 +207,13 @@ struct Parser {
                 break;
             }
         }
+        for (Import *u = imports; u; u = u->next) {
+            if (!same(u->target->spelling, tok)) continue;
+            tok = u->target->qualified;
+            break;
+        }
         if (instantiating && same(tok, instantiating->name) &&
-            (!instantiating->function || tok.text == instantiating->name.text))
+            (!instantiating->function || lexer.offset == instantiating->name_end))
             tok = instance_name;
     }
 
@@ -512,17 +524,19 @@ bool Parser::qualify() {
 bool Parser::namespace_body() {
     if (area.length || !identifier()) return fail("expected a non-nested namespace");
     area = tok;
+    Import *outer = imports;
     next();
     if (!expect("{", "expected namespace body")) return false;
     while (!is("}")) {
-        if (!is("class") && !is("struct") && !is("template"))
-            return fail("only record declarations supported in namespace");
+        if (tok.kind == TK_END) return fail("unterminated namespace");
+        if (is("enum")) return fail("namespace enums are unsupported");
         if (!top_level() || !finish_pending()) return false;
         fn = {};
         locals = nullptr;
         temporary.clear();
     }
     area = {};
+    imports = outer;
     next();
     return true;
 }
@@ -586,18 +600,20 @@ bool Parser::generic_definition() {
 
 // Save patterns for deduction. Parse each body on first use of its specialization.
 bool Parser::function_template(Generic *g) {
-    if (area.length) return fail("function templates in namespaces are unsupported");
     g->function = true;
     g->captured = aliases;
     take("inline");
     take("constexpr");
+    take("const");
     if ((!g->value_parameter && same(tok, g->parameter)) ||
         (g->second.length && !g->extent && same(tok, g->second)) || is("auto")) next();
     else if (!exact_placeholder() && !base_type()) return false;
     take("*");
     take("&");
-    if (!identifier() || generic(tok, true) || lookup(tok)) return fail("invalid function template name");
+    if (!identifier() || !qualify() || generic(tok, true) || lookup(tok))
+        return fail("invalid function template name");
     g->name = tok;
+    g->name_end = lexer.offset;
     next();
     if (!expect("(", "expected function template parameters")) return false;
     Pattern **tail = &g->parameters;
@@ -768,6 +784,7 @@ Node *Parser::template_call(Generic *g) {
             child.enumerators = param;
         }
         child.names = names;
+        child.area = g->area;
         child.generics = generics;
         child.instantiating = g;
         child.instance_name = unique;
@@ -2865,12 +2882,13 @@ Node *Parser::declaration(Node *loop, Node **decision) {
 
 Node *Parser::block() {
     Alias *outer_aliases = aliases;
+    Import *outer_imports = imports;
     Node *stop = cleanups;
     Node *list = node(BLOCK);
     if (!list)
         return nullptr;
     Node **tail = &list->left;
-    while (!take("}")) {
+    while (!is("}")) {
         if (tok.kind == TK_END)
             return bad("expected '}'");
         *tail = statement();
@@ -2881,6 +2899,8 @@ Node *Parser::block() {
     *tail = cleanup(stop);
     cleanups = stop;
     aliases = outer_aliases;
+    imports = outer_imports;
+    next();
     return list;
 }
 
@@ -2901,8 +2921,10 @@ Node *Parser::scoped_statement(bool for_body, bool fixed) {
     // Destruction of body objects still happens once per iteration.
     if (!for_body) ++scope;
     Alias *outer_aliases = aliases;
+    Import *outer_imports = imports;
     Node *n = for_body && take("{") ? block() : statement();
     aliases = outer_aliases;
+    imports = outer_imports;
     if (!for_body) --scope;
     locals = saved;
     return leave_scope(n, stop);
@@ -3410,7 +3432,7 @@ bool Parser::top_level() {
             t = callback(t, &name);
             return t && type_alias(name, t) && semi();
         }
-        if (!identifier() || !type_alias(tok, t, ref))
+        if (!identifier() || (!fn.symbol && !qualify()) || !type_alias(tok, t, ref))
             return fail("invalid typedef");
         next();
         return semi();
@@ -3418,6 +3440,19 @@ bool Parser::top_level() {
     if (take("using")) {
         if (!identifier())
             return fail("expected alias name");
+        for (ScopeName *s = names; s; s = s->next) {
+            if (!same(tok, s->qualified)) continue;
+            Import *entry = (Import *)unit->persistent.alloc(sizeof(Import));
+            if (!entry) return fail("out of memory");
+            for (Import *u = imports; u; u = u->next)
+                if (u->target != s && same(u->target->spelling, s->spelling))
+                    return fail("conflicting using declarations");
+            *entry = {s, imports};
+            imports = entry;
+            next();
+            return semi();
+        }
+        if (!fn.symbol && !qualify()) return false;
         Token name = tok;
         next();
         if (!expect("=", "expected '=' after alias"))
@@ -3438,7 +3473,7 @@ bool Parser::top_level() {
     }
     bool read_only = false, exact = exact_placeholder();
     if (exact || placeholder(&read_only)) {
-        if (!identifier()) return fail("expected variable name");
+        if (!identifier() || !qualify()) return fail("expected variable name");
         Token var = tok;
         next();
         if (is("(")) {
@@ -3480,6 +3515,7 @@ bool Parser::top_level() {
         if (!type) return false;
     }
     Type *owner = nullptr;
+    if (identifier() && !qualify()) return false;
     Token name = tok;
     if (type->kind == RECORD && take("::")) {
         owner = type;
@@ -3523,7 +3559,7 @@ bool Parser::top_level() {
             return false;
         if (!take(",")) return semi();
         type = stars(base);
-        if (!type || !identifier()) return fail("expected global variable name");
+        if (!type || !identifier() || !qualify()) return fail("expected global variable name");
         name = tok;
         next();
         type = array(type);
@@ -3746,7 +3782,16 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                     return fail("excessive argument size");
             }
         }
-        bool mangle = arity >= 0 && !c_linkage && (owner || !matches(name, "main"));
+        if (!owner && !local_decl) {
+            for (ScopeName *s = names; s; s = s->next) {
+                if (!same(name, s->qualified)) continue;
+                sym->namespace_name = s->area;
+                sym->spelling = s->spelling;
+                break;
+            }
+        }
+        bool mangle = !c_linkage && (sym->namespace_name.length ||
+                                      (arity >= 0 && (owner || !matches(name, "main"))));
         sym->link_name = linkage_name(&unit->persistent, sym, mangle);
         if (!sym->link_name)
             return fail("out of memory");

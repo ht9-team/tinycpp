@@ -417,3 +417,24 @@ for code in 'template<int N> int f(){return N;} int g(int i){return f<i>();}' \
     reject_source "$code"
 done
 echo 'Two-type deduction, integral and auto arguments, discarded calls and recursion OK'
+
+cp "$root/tests/cxx17/namespaces.cpp" "$root/tests/cxx17/namespaces-lib.cpp" .
+for file in namespaces namespaces-lib; do
+    "$tcpp" -c "$file.cpp" -o "$file.o"
+    g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "host-$file.o"
+done
+for lib in namespaces-lib.o host-namespaces-lib.o; do
+    for app in namespaces.o host-namespaces.o; do
+        g++ "$app" "$lib" -o qualified
+        timeout 5 ./qualified
+    done
+done
+"$tcpp" namespaces.o namespaces-lib.o -o qualified
+timeout 5 ./qualified
+for code in 'namespace n {int f();} int g(){return f();}' \
+    'namespace n {int f();} int g(){{using n::f;} return f();}' \
+    'namespace n {using T = int;} T x;' 'namespace n {int a;} int x=n::b;'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Namespace reopening, overloads, using declarations and cross-compiler linkage OK'

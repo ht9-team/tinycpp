@@ -29,7 +29,7 @@ struct Parameter {
 };
 
 struct Symbol {
-    Token name;
+    Token name, namespace_name, spelling;
     const char *link_name;
     Type *type;
     Parameter *params;

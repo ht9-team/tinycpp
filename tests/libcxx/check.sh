@@ -24,3 +24,11 @@ for type in 'std::pair<int, std::string>' 'std::array<std::string, 2>'; do
     grep -Fq 'unsupported nested constructor' err
     test ! -e bad.o
 done
+src="$root/tests/libcxx/algorithm.cpp"
+for compiler in g++ clang++; do
+    "$compiler" -std=c++17 -pedantic-errors "$src" -o reference
+    timeout 5 ./reference
+done
+"$bin" -I "$root/libcxx/include" "$src" -o algorithms
+timeout 5 ./algorithms
+echo 'Minimal algorithm, numeric and utility headers match standard library cases OK'

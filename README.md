@@ -146,11 +146,11 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 从 Actions 的 `tinycpp-android` 下载 TinyCPP.apk。支持 API 24 及以上 arm64-v8a、x86_64 设备。顶部显示版本，支持源码编辑、系统文件选择、保存 ELF、16 套主题、JSON 进出和 WebDAV 手动拉取与推送。此包使用每次运行独立生成的测试密钥签名，跨构建升级需先导出配置并卸载旧包。没有使用正式发布签名。
 
-[类型模板示例](tests/cpp/generic.cpp) 展示非嵌套命名空间、类模板和按需实例化。支持一个类型参数，另可带第二个类型或正整数参数，模板方法须在类内定义，不支持完整的模板重载与查找规则。
+[类型模板示例](tests/cpp/generic.cpp) 展示非嵌套命名空间、类模板和按需实例化。[命名空间示例](tests/cxx17/namespaces.cpp) 包含重复打开命名空间、函数重载、全局对象、类型别名和单名 using 声明。支持一个类型参数，另可带第二个类型或正整数参数，模板方法须在类内定义，不支持完整的模板重载与查找规则。
 
 ## 精简 C++ 库
 
-`libcxx/include` 提供 new、string、vector、array、utility 中的 pair 及六个 C 包装头子集。示例见 [vector 与 string](tests/libcxx/main.cpp)。支持引用参数、类内返回引用的下标运算符、默认构造的 new/new[] 与 delete/delete[]。分配失败返回空指针或 false。容器使用显式 copy_from、move_from，当前元素类型须有这两个方法和 clear。array 和 pair 只支持无需调用构造函数的子对象，嵌套 string 会报告编译错误。暂不兼容完整标准库的隐式拷贝、迭代器、异常及分配器。
+`libcxx/include` 提供 new、string、vector、array、utility 中的 pair 和 swap 及六个 C 包装头子集。[算法示例](tests/libcxx/algorithm.cpp) 覆盖 algorithm 的 min、max、clamp、find、fill、copy、reverse、sort 和 numeric 的 accumulate、iota。当前以普通整数和指针区间为主。示例见 [vector 与 string](tests/libcxx/main.cpp)。支持引用参数、类内返回引用的下标运算符、默认构造的 new/new[] 与 delete/delete[]。分配失败返回空指针或 false。容器使用显式 copy_from、move_from，当前元素类型须有这两个方法和 clear。array 和 pair 只支持无需调用构造函数的子对象，嵌套 string 会报告编译错误。暂不兼容完整标准库的隐式拷贝、迭代器、异常及分配器。
 
 ```sh
 ./tcpp-standalone -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/main.cpp
