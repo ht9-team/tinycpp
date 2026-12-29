@@ -184,13 +184,20 @@ for main in narrow-main.o host-narrow-main.o; do
         ./narrow-test
     done
 done
-"$tcpp" -I "$root/include" -c "$root/tests/abi/float-varargs.cpp" -o float-va.o
-c++ float-va.o -o float-va
-timeout 5 ./float-va >float-output
-for compiler in g++ clang++; do
-    "$compiler" -std=c++17 -pedantic-errors "$root/tests/abi/float-varargs.cpp" -o ref-va
-    timeout 5 ./ref-va >ref-output
-    cmp ref-output float-output
+export LC_ALL=C
+for name in float-format float-varargs; do
+    src="$root/tests/abi/$name.cpp"
+    "$tcpp" -I "$root/include" -c "$src" -o float-va.o
+    c++ float-va.o -o float-va
+    timeout 5 ./float-va >float-output
+    timeout 15 "$tcpp" -I "$root/include" -DTCPP_FREESTANDING "$root/libc/linux.cpp" -run "$src" >freestanding-output
+    for compiler in g++ clang++; do
+        "$compiler" -std=c++17 -pedantic-errors "$src" -o ref-va
+        timeout 5 ./ref-va >ref-output
+        cmp ref-output float-output
+        cmp ref-output freestanding-output
+    done
+    echo "Host and freestanding $name output and return values OK"
 done
 grep -Fx '42 0.50 1.50 2.50 3.50 4.50 5.50 6.50 7.50 8.50 17' float-output
 grep -Fx '1.5 42 2.5' float-output

@@ -32,7 +32,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **验证**　[类型与 ABI 检查](https://github.com/ht9-team/tinycpp/actions/runs/52465814118) 通过，覆盖整数与指针、参数跨栈传递、结构体布局和双向混合链接。后续加入整数类聚合参数、引用与可变参数。[平凡结构体的寄存器与隐藏指针返回](https://github.com/ht9-team/tinycpp/actions/runs/52511410292) 已覆盖三种编译器的九种组合。引用成员、局部聚合和结构化绑定别名见 tests/cxx17/reference-fields.cpp 与 GCC decomp19.C。GCC decomp52.C 暴露的局部类型名冲突已加入双向声明回归。类模板前置声明、同类型偏特化及整数形参见 tests/cxx17/class-patterns.cpp。GCC constexpr-if15.C 检查未实例化模板条件中的重载名。[整型 constexpr 变量模板与依赖整数形参](https://github.com/ht9-team/tinycpp/actions/runs/52514926468) 通过。[常量对象、临时聚合与 constexpr 成员求值](https://github.com/ht9-team/tinycpp/actions/runs/52515607899) 通过。[bool 和 int 转换函数](https://github.com/ht9-team/tinycpp/actions/runs/52516317169) 后，增加右值引用、引用折叠和显式移动构造，验收见 tests/cxx17/rvalue-main.cpp。
 - **结果**　可编译包含头文件、结构体、指针、数组、控制流、递归和外部函数调用的多文件程序，支持 `-E`、`-c`。
-- **实现**　预处理、类型、符号和生成分别由 tcpppp.cpp、tcpptype.cpp、tcppparse.cpp 和 x86_64-gen.cpp 负责。按 System V AMD64 ABI 处理整数和指针传参、栈对齐、返回值与寄存器保存。浮点暂缓。
+- **实现**　预处理、类型、符号和生成分别由 tcpppp.cpp、tcpptype.cpp、tcppparse.cpp 和 x86_64-gen.cpp 负责。按 System V AMD64 ABI 处理整数和指针传参、栈对齐、返回值与寄存器保存。浮点与混合调用进度见 F13。
 - **验收**　在 `tests/abi/` 中双向混合链接宿主编译器和 TinyCPP 生成的目标文件。覆盖超过六个整数参数、跨文件全局变量、外部重定位和错误诊断。优先维护小型自带头文件，避免早期依赖复杂系统头文件。
 
 ### F03 自举所需的 C++ 子集 · implemented
@@ -98,7 +98,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 - **目标**　共享内核完成 C++17 标准语法、语义和可运行的代码生成，持续验证自举与常见构建系统。宿主 GCC 和 Clang 仅作开发和对照工具。
 - **构建**　[多文件 Make](https://github.com/ht9-team/tinycpp/actions/runs/52492512503)、[CMake/Ninja 与 CTest](https://github.com/ht9-team/tinycpp/actions/runs/52494746891/job/162401507814)、普通 ar、-L/-l、-std=c++17、-fsyntax-only、@FILE 响应文件、顺序 -D/-U、[传递依赖和增量构建](https://github.com/ht9-team/tinycpp/actions/runs/52495730389/job/162404775979)。
 - **语言**　LP64 整数、static_assert、基础 auto 与左值引用、static_cast、条件声明、if constexpr、64 位 switch、[范围循环与结构化绑定](https://github.com/ht9-team/tinycpp/actions/runs/52495251479/job/162403183472)、基础重载、[整数 constexpr 函数](https://github.com/ht9-team/tinycpp/actions/runs/52498760446/job/162414979560)、[inline、弱符号与属性](https://github.com/ht9-team/tinycpp/actions/runs/52499282703/job/162416733781)。[限定枚举与跨编译器 ABI](https://github.com/ht9-team/tinycpp/actions/runs/52499976786/job/162419091838) 后增加[单类型参数函数模板和 auto 返回推导](https://github.com/ht9-team/tinycpp/actions/runs/52500611560/job/162421265020)。[局部 Lambda、泛型参数和最小 abort 运行时](https://github.com/ht9-team/tinycpp/actions/runs/52501773980) 已通过自举和两份 GCC 原始运行样例。新增宏字符串化、拼接、可变参数、跨行调用与宏头名，见 [宏回归](https://github.com/ht9-team/tinycpp/actions/runs/52502697378)。增加引用返回、局部函数指针 typedef、匿名形参、左值和求值顺序测试，[7 份 GCC 运行样例通过](https://github.com/ht9-team/tinycpp/actions/runs/52503459427)。新增 [noexcept 声明、查询及单向函数指针转换](https://github.com/ht9-team/tinycpp/actions/runs/52503993150)。[decltype、decltype(auto)、左值引用别名与尾置返回](https://github.com/ht9-team/tinycpp/actions/runs/52504578417) 后，增加双类型推导、整数及 auto 非类型实参和未选中调用的延迟实例化。[修复 GCC decomp47 暴露的数组引用编码问题](https://github.com/ht9-team/tinycpp/actions/runs/52505875692)，将原始运行回归增至 10 份。[命名空间函数、变量、单名 using 与精简算法对照](https://github.com/ht9-team/tinycpp/actions/runs/52506470906) 后，接入[成员范围、auto&& 左值折叠和类型特征](https://github.com/ht9-team/tinycpp/actions/runs/52507191194)。[多维数组、行指针、行引用与省略花括号的数组初始化](https://github.com/ht9-team/tinycpp/actions/runs/52508503239) 后，扩展[函数式转换与平凡临时对象，并隔离类模板与函数模板定义环境](https://github.com/ht9-team/tinycpp/actions/runs/52509360818)。[静态成员、跨文件共享存储及常量求值](https://github.com/ht9-team/tinycpp/actions/runs/52510475928) 通过，GCC 原始运行回归扩至 11 份。
-- **浮点**　支持 float、double 字面量、标量运算、数值转换、常量求值、局部函数指针直接声明及 x86-64 SysV 标量传参返回。增加自然对齐聚合体和混合可变参数 ABI。待完善 long double 和精简运行时格式化。
+- **浮点**　支持 float、double 字面量、标量运算、数值转换、常量求值、局部函数指针直接声明及 x86-64 SysV 标量传参返回。增加自然对齐聚合体和混合可变参数 ABI。独立运行时支持十进制浮点格式化，待完善 long double、十六进制输出和浮点环境。
 - **参数包**　函数及类模板支持尾部类型和整数包、同一包转发、成员形参展开和四种折叠，精简 utility 提供 integer_sequence::size()、value_type、index_sequence 和序列生成器。多包展开与通用偏特化待补。
 - **验证**　tests/cxx17、各代自举、539 组差分以及 [125 份 GCC cpp1z 专项输入](https://github.com/ht9-team/tinycpp/actions/runs/52496917330/job/162408772973)。[修复跳转限制](https://github.com/ht9-team/tinycpp/actions/runs/52497858906/job/162411928187) 后消除四个误接受。逐例要求共同接受与指定错误诊断，其余兼容性差距单列。
 - **待办**　持续补齐类型推导、引用、表达式、重载、模板、常量表达式、浮点、类与继承、异常和 RTTI、预处理、标准库及链接能力。分别检查语法、诊断、ABI、运行行为和项目构建。
@@ -154,6 +154,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-29　[浮点位模式与 15 份 GCC 原始运行样例](https://github.com/ht9-team/tinycpp/actions/runs/52534127378) 通过。F13 增加独立运行时浮点输出，并与宿主 libc 逐字节比较。
 - 2026-12-29　F13 增加两种浮点宽度的字面量与运行时按位对照、精确中点和次正规数测试，GCC 原始运行验收增加 decomp1.C、decomp7.C。
 - 2026-12-29　[浮点标量、局部函数指针和混合调用](https://github.com/ht9-team/tinycpp/actions/runs/52532554414) 已通过。固定 GCC 新增的 6 个语法正例，加入 SSE 聚合体分块、整对象回退和可变参数集成回归。
 - 2026-12-29　[索引序列与嵌套推导](https://github.com/ht9-team/tinycpp/actions/runs/52529897282) 通过。F13 扩展二进制浮点标量和 SSE2 生成，新增三编译器混合调用与浮点诊断回归。

@@ -127,11 +127,11 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 
 ### 三代自举
 
-Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、stage2 和 stage3，宿主 cc 仅负责链接启动对象和静态 libc。`make bootstrap-check` 比较后两代的每个目标文件与编译器本身，再分别运行七组回归。独立版还在没有宿主工具链和系统库的 chroot 中重建两次，与种子逐字节比较。制品中的 `tcpp-stage3` 是自举版本，`include/` 包含目标头文件。可变参数调用支持整数、指针和按默认规则提升到 double 的 float。精简运行时的格式化输出仍限于已有整数和字符串格式。
+Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、stage2 和 stage3，宿主 cc 仅负责链接启动对象和静态 libc。`make bootstrap-check` 比较后两代的每个目标文件与编译器本身，再分别运行七组回归。独立版还在没有宿主工具链和系统库的 chroot 中重建两次，与种子逐字节比较。制品中的 `tcpp-stage3` 是自举版本，`include/` 包含目标头文件。可变参数调用支持整数、指针和按默认规则提升到 double 的 float。独立运行时的 printf、fprintf、vfprintf 支持 [浮点格式](tests/abi/float-format.cpp) `%f`、`%e`、`%g` 及其大写形式，支持动态宽度和精度。宽度上限 4096，精度上限 1024，超限返回 -1。暂不支持十六进制浮点输出和 long double。
 
 ### 独立运行时
 
-`libc/linux.cpp` 提供 Linux x86-64 单线程、无外部依赖的编译器运行时。独立版使用 UTC 日志，只实现编译器实际使用的文件模式、格式化和时间格式。示例可显式链接该源码。
+`libc/linux.cpp` 提供 Linux x86-64 单线程、无外部依赖的编译器运行时。独立版使用 UTC 日志，只实现有限的文件模式、格式化和时间格式。示例可显式链接该源码。
 
 ```sh
 ./tcpp-standalone -I include -DTCPP_FREESTANDING libc/linux.cpp -run tests/abi/storage.cpp

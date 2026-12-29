@@ -230,6 +230,126 @@ static unsigned long argument(va_list *ap) {
     return *(unsigned long *)p;
 }
 
+// SysV reserves 16 bytes per XMM register but spills doubles in 8-byte
+// stack slots shared with the overflowing integer arguments.
+static uint64_t real_argument(va_list *ap) {
+    unsigned char *p;
+    if (ap->fp_offset < 176) {
+        p = (unsigned char *)ap->reg_save_area + ap->fp_offset;
+        ap->fp_offset += 16;
+    } else {
+        p = (unsigned char *)ap->overflow_arg_area;
+        ap->overflow_arg_area = p + 8;
+    }
+    uint64_t bits;
+    memcpy(&bits, p, 8);
+    return bits;
+}
+
+// Exact decimal digits of a nonnegative finite binary64, least significant
+// first. Even the smallest subnormal requires fewer than 800 digits.
+static int decimal_text(char *out, uint64_t bits, char spec, int precision, bool alternate) {
+    bool upper = spec >= 'A' && spec <= 'Z';
+    char form = upper ? (char)(spec + 32) : spec;
+    int field = (int)((bits >> 52) & 2047);
+    uint64_t mantissa = bits & 0xfffffffffffffULL;
+    if (field == 2047) {
+        const char *text = mantissa ? (upper ? "NAN" : "nan") : (upper ? "INF" : "inf");
+        memcpy(out, text, 3);
+        return 3;
+    }
+    int power = field ? field - 1075 : -1074;
+    if (field) mantissa |= 1ULL << 52;
+    if (!mantissa) power = 0;
+    while (power < 0 && !(mantissa & 1)) {
+        mantissa >>= 1;
+        ++power;
+    }
+    unsigned char digits[800];
+    int used = 0;
+    do {
+        digits[used++] = (unsigned char)(mantissa % 10);
+        mantissa /= 10;
+    } while (mantissa);
+    int scale = power < 0 ? -power : 0;
+    int steps = power < 0 ? scale : power;
+    while (steps--) {
+        int carry = 0;
+        for (int i = 0; i < used; ++i) {
+            int v = digits[i] * (power < 0 ? 5 : 2) + carry;
+            digits[i] = (unsigned char)(v % 10);
+            carry = v / 10;
+        }
+        if (carry) digits[used++] = (unsigned char)carry;
+    }
+    if (precision < 0) precision = 6;
+    if (form == 'g' && !precision) precision = 1;
+    int cut = form == 'f' ? scale - precision : used - precision - (form == 'e');
+    if (cut > 0) {
+        bool round_up = false;
+        if (cut <= used) {
+            int last = digits[cut - 1];
+            round_up = last > 5;
+            if (last == 5) {
+                round_up = cut < used && (digits[cut] & 1);
+                for (int i = 0; i < cut - 1; ++i)
+                    if (digits[i]) round_up = true;
+            }
+        }
+        for (int i = 0; i < cut && i < used; ++i) digits[i] = 0;
+        if (round_up) {
+            int i = cut;
+            while (i < used && digits[i] == 9) digits[i++] = 0;
+            if (i == used) digits[used++] = 1;
+            else ++digits[i];
+        } else if (cut >= used) {
+            digits[0] = 0;
+            used = 1;
+            scale = 0;
+        }
+    }
+    int exponent = used - scale - 1;
+    bool scientific = form == 'e' || (form == 'g' && (exponent < -4 || exponent >= precision));
+    int point = scientific ? used - 1 : scale;
+    if (form == 'g') {
+        precision -= scientific ? 1 : exponent + 1;
+        if (!alternate) {
+            while (precision > 0 && (point < precision || !digits[point - precision]))
+                --precision;
+        }
+    }
+    int pos = 0;
+    if (used <= point) out[pos++] = '0';
+    for (int i = used - 1; i >= point; --i) out[pos++] = (char)('0' + digits[i]);
+    if (precision || alternate) out[pos++] = '.';
+    for (int i = 1; i <= precision; ++i)
+        out[pos++] = i > point ? '0' : (char)('0' + digits[point - i]);
+    if (scientific) {
+        out[pos++] = upper ? 'E' : 'e';
+        out[pos++] = exponent < 0 ? '-' : '+';
+        if (exponent < 0) exponent = -exponent;
+        if (exponent >= 100) out[pos++] = (char)('0' + exponent / 100);
+        out[pos++] = (char)('0' + exponent / 10 % 10);
+        out[pos++] = (char)('0' + exponent % 10);
+    }
+    return pos;
+}
+
+static int format_number(const char **cursor, va_list *ap) {
+    const char *p = *cursor;
+    int value = 0;
+    while (*p >= '0' && *p <= '9') {
+        if (value > 4096) return 4097;
+        value = 10 * value + *p++ - '0';
+    }
+    if (p == *cursor && *p == '*') {
+        ++p;
+        value = (int)argument(ap);
+    }
+    *cursor = p;
+    return value;
+}
+
 int vfprintf(FILE *f, const char *fmt, va_list *ap) {
     int written = 0;
     while (*fmt) {
@@ -240,9 +360,51 @@ int vfprintf(FILE *f, const char *fmt, va_list *ap) {
         written += (int)literal;
         if (!*fmt) break;
         ++fmt;
+        bool alternate = false, zero = false, left = false;
+        char sign = 0;
+        while (*fmt == '#' || *fmt == '0' || *fmt == '+' || *fmt == '-' || *fmt == ' ') {
+            if (*fmt == '#') alternate = true;
+            if (*fmt == '0') zero = true;
+            if (*fmt == '-') left = true;
+            if (*fmt == '+' || (*fmt == ' ' && !sign)) sign = *fmt;
+            ++fmt;
+        }
+        int width = format_number(&fmt, ap);
+        if (width < -4096 || width > 4096) return -1;
+        if (width < 0) {
+            left = true;
+            width = -width;
+        }
+        int precision = -1;
+        if (*fmt == '.') {
+            ++fmt;
+            precision = format_number(&fmt, ap);
+            if (precision > 1024) return -1;
+        }
         bool wide = *fmt == 'z' || *fmt == 'l';
         if (wide) ++fmt;
+        if (!*fmt) return -1;
         char spec = *fmt++;
+        if (spec == 'f' || spec == 'F' || spec == 'e' || spec == 'E' || spec == 'g' || spec == 'G') {
+            uint64_t bits = real_argument(ap);
+            if (bits >> 63) sign = '-';
+            if (((bits >> 52) & 2047) == 2047) zero = false;
+            char buffer[1400];
+            int length = decimal_text(buffer, bits, spec, precision, alternate);
+            int pad = width - length - (sign != 0);
+            if (pad < 0) pad = 0;
+            if (!left && !zero)
+                for (int i = 0; i < pad; ++i) if (fputc(' ', f) < 0) return -1;
+            if (sign && fputc(sign, f) < 0) return -1;
+            if (!left && zero)
+                for (int i = 0; i < pad; ++i) if (fputc('0', f) < 0) return -1;
+            if (fwrite(buffer, 1, length, f) != (size_t)length) return -1;
+            if (left)
+                for (int i = 0; i < pad; ++i) if (fputc(' ', f) < 0) return -1;
+            written += length + pad + (sign != 0);
+            continue;
+        }
+        if (width || precision >= 0 || alternate || sign || left || zero) return -1;
         if (spec == '%') {
             if (fputc('%', f) < 0) return -1;
             ++written;
