@@ -91,3 +91,69 @@ for code in 'auto [a] = v;' 'auto [a,b,c] = v;' 'auto [a,a] = v;' \
     done
 done
 echo 'Array range loops and structured bindings OK'
+
+# Both generators must consume actual header dependencies. Change only the
+# library source's transitive include, then verify what was rebuilt and run it.
+grep -Fx 'main.o: main.cpp wide.h' main.d
+grep -Fx 'wide.h:' wide.d
+printf '#define EXTRA 0\n' >extra.h
+printf '#include "extra.h"\n' >wrapper.h
+sed -i '1i#include "wrapper.h"' wide.cpp
+sed -i 's/return (prefix/return EXTRA + (prefix/' wide.cpp
+make CXX="$tcpp"
+cmake --build ninja --verbose
+./demo >reference
+cmp actual reference
+./ninja/demo >reference
+cmp actual reference
+ninja -C ninja -t deps >deps
+grep -F 'extra.h' deps
+make -q CXX="$tcpp"
+ninja -C ninja -n | grep -F 'no work to do'
+printf '#define EXTRA 1\n' >extra.h
+make CXX="$tcpp" >make-log
+cmake --build ninja --verbose >ninja-log
+for log in make-log ninja-log; do
+    grep -F 'wide.cpp' "$log"
+    if grep -F ' -c ' "$log" | grep -F main.cpp; then exit 1; fi
+done
+for executable in ./demo ./ninja/demo; do
+    status=0
+    "$executable" || status=$?
+    test "$status" -eq 1
+done
+printf '#define EXTRA 0\n' >extra.h
+make CXX="$tcpp"
+cmake --build ninja
+./demo >reference
+cmp actual reference
+./ninja/demo >reference
+cmp actual reference
+echo 'Make and Ninja transitive header updates OK'
+
+mkdir 'with space'
+printf '#define N 42\n' >'with space/price$#.h'
+printf '#include "with space/price$#.h"\nint main(){return N-42;}\n' >'my file.cpp'
+"$tcpp" -c 'my file.cpp' -MMD -MP -o 'my file.o' -d 2>log
+grep -F 'wrote dependencies' log
+make -q -f 'my file.d' 'my file.o'
+"$tcpp" -c main.cpp -MD -MFcustom.dep -MTtarget -o app.o
+grep -Fx 'target: main.cpp wide.h' custom.dep
+cp wide.h safe
+cp app.o original
+cp custom.dep original.dep
+ln wide.h alias.h
+for bad in 'wide.h' 'alias.h' 'main.cpp' './app.o' 'missing/nofile'; do
+    if "$tcpp" -c main.cpp -o app.o -MD -MF "$bad" 2>log; then exit 1; fi
+    grep -Fq '[ERROR]' log
+    cmp app.o original
+    cmp safe wide.h
+    cmp safe alias.h
+done
+if "$tcpp" -c main.cpp -o wide.h 2>log; then exit 1; fi
+if "$tcpp" -c main.cpp -MF custom.dep 2>log; then exit 1; fi
+if "$tcpp" -c bad.cpp -o app.o -MD -MF custom.dep 2>log; then exit 1; fi
+cmp original.dep custom.dep
+cmp app.o original
+cmp safe wide.h
+echo 'Dependency escaping and input protection OK'

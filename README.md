@@ -44,6 +44,7 @@ echo "$?"
 - [CMake 示例](examples/cxx17/CMakeLists.txt) 用 `cmake -S examples/cxx17 -B out -G Ninja -DCMAKE_CXX_COMPILER="$PWD/plain/tcpp"` 配置，执行 `cmake --build out && ctest --test-dir out` 构建并运行。需要 CMake、Ninja、ar 和 ranlib。CMake 将编译器标为 unknown，可探测目标指针宽度。TinyCPP 负责源码编译和可执行文件链接。
 - `-static` 显式选择静态链接，最多接受 64 个输入文件。内置启动代码、简化的 write 和 puts，支持 GNU/LLVM 普通静态归档。用 `tcpp main.o -Llib -lwide -o demo` 按顺序链接，库只在显式 `-L` 目录中查找。指定 `-nostdlib` 时需要输入提供 `_start`。
 - `-E` 只预处理，默认输出到标准输出。`-I DIR` 增加头文件目录，`-D NAME[=VALUE]` 预定义宏。支持单行对象宏、基础函数宏、条件编译、文件包含、#pragma once 和 push_macro/pop_macro。不支持字符串化、拼接和可变参数宏。
+- 用 tcpp -c main.cpp -MMD -MP -o main.o 同时写入 main.d。-MF 指定依赖文件，-MT 指定原样输出的 Make 目标。-MP 为头文件补空规则。当前没有隐式系统搜索路径，-MD 与 -MMD 均追踪所有实际读取的头文件。
 - `-c` 编译一个文件，`-o` 指定目标文件，默认 `a.o`。首次运行示例预期退出码为 42。直接传入源文件或目标文件时，默认静态链接到 `a.out`。
 - `-h` 或 `--help` 查看参数，`--version` 和兼容拼写 `--verison` 输出相同版本。
 - `-d` 开启详细日志，`-color` 独立控制颜色。两者默认关闭。日志写入标准错误，重定向、设置 `NO_COLOR` 或终端不支持时使用纯文本。

@@ -12,7 +12,16 @@
 #include <time.h>
 #include <unistd.h>
 
+struct Dependency {
+    const char *path;
+    Dependency *next;
+};
+
 struct Options {
+    Arena *paths;
+    Dependency *headers, *last_header;
+    bool dependencies, phony;
+    const char *depfile, *target;
     const char *inputs[64];
     bool library[64];
     const char *library_dirs[64];
@@ -43,6 +52,10 @@ static void help() {
          "  -l NAME              resolve libNAME.a in -L paths at this input position\n"
          "  -nostdlib            omit built-in runtime, require _start\n"
          "  -c FILE              compile one file, no linking\n"
+         "  -MD, -MMD            write dependencies with -c (off, no system paths)\n"
+         "  -MF FILE             dependency file (default: replace object suffix with .d)\n"
+         "  -MT TARGET           literal Make target (default: escaped object path)\n"
+         "  -MP                  add empty rules for headers (default: off)\n"
          "  -E FILE              preprocess only (default: stdout)\n"
          "  -I DIR               header search path (default: no added directories)\n"
          "  -D NAME[=VALUE]      define a macro (default value: 1)\n"
@@ -60,6 +73,7 @@ static void help() {
          "  tcpp -std=c++17 -fsyntax-only main.cpp library.cpp\n"
          "  tcpp -run main.cpp first second\n"
          "  tcpp -c main.cpp\n"
+         "  tcpp -c main.cpp -MMD -MP -MF main.d -MT main.o -o main.o\n"
          "  tcpp main.o -Llib -lwide -o demo\n"
          "  tcpp -c library.cpp -fpass=layout -fseed=1 -o layout.o\n"
          "  tcpp -E main.cpp -I include -DDEBUG=1 -o main.ii\n"
@@ -121,6 +135,19 @@ static const char *find_library(Options *opt, Arena *arena, const char *name) {
     return nullptr;
 }
 
+static bool remember_header(Options *opt, const char *path) {
+    for (Dependency *d = opt->headers; d; d = d->next)
+        if (!strcmp(d->path, path)) return true;
+    Dependency *d = (Dependency *)opt->paths->alloc(sizeof(Dependency));
+    char *name = (char *)opt->paths->alloc(strlen(path) + 1);
+    if (!d || !name) return false;
+    d->path = strcpy(name, path);
+    if (opt->last_header) opt->last_header->next = d;
+    else opt->headers = d;
+    opt->last_header = d;
+    return true;
+}
+
 static bool read_header(void *context, Arena *arena, const char *parent,
                         const char *name, bool system, IncludeFile *file) {
     Options *opt = (Options *)context;
@@ -151,15 +178,16 @@ static bool read_header(void *context, Arena *arena, const char *parent,
         free((void *)source.data);
         if (!copy)
             return false;
+        if (!remember_header(opt, path)) return false;
         *file = {path, {copy, source.size}};
         return true;
     }
     return false;
 }
 
-static bool save_object(const Options *opt, const ObjectImage *obj) {
+static bool valid_destination(const Options *opt, const char *path) {
     struct stat dest;
-    if (lstat(opt->output, &dest) == 0) {
+    if (lstat(path, &dest) == 0) {
         if (!S_ISREG(dest.st_mode)) {
             errno = EINVAL;
             return false;
@@ -173,10 +201,22 @@ static bool save_object(const Options *opt, const ObjectImage *obj) {
                 return false;
             }
         }
+        for (Dependency *d = opt->headers; d; d = d->next) {
+            struct stat src;
+            if (stat(d->path, &src) != 0) return false;
+            if (src.st_dev == dest.st_dev && src.st_ino == dest.st_ino) {
+                errno = EINVAL;
+                return false;
+            }
+        }
     } else if (errno != ENOENT) {
         return false;
     }
+    return true;
+}
 
+static bool save_object(const Options *opt, const ObjectImage *obj) {
+    if (!valid_destination(opt, opt->output)) return false;
     char *tmp = (char *)malloc(strlen(opt->output) + sizeof(".XXXXXX"));
     if (!tmp)
         return false;
@@ -206,6 +246,68 @@ static bool save_object(const Options *opt, const ObjectImage *obj) {
         }
     }
     free(tmp);
+    return ok;
+}
+
+static bool dep_text(ObjectImage *out, const char *s, bool escape) {
+    size_t pos = out->size;
+    size_t len = strlen(s);
+    if (len > (INT32_MAX - pos) / 2 || !out->resize(pos + 2 * len)) return false;
+    for (size_t i = 0; i < len; ++i) {
+        char c = s[i];
+        if (escape && (c == '\r' || c == '\n')) return false;
+        if (escape && (c == ' ' || c == '\t' || c == '#' || c == ':' || c == 92))
+            out->data[pos++] = 92;
+        if (escape && c == '$') out->data[pos++] = '$';
+        out->data[pos++] = c;
+    }
+    out->size = pos;
+    return true;
+}
+
+static bool parent_info(Arena *arena, const char *path, struct stat *info) {
+    const char *slash = strrchr(path, '/');
+    if (!slash) return stat(".", info) == 0;
+    size_t len = slash - path + 1;
+    char *dir = (char *)arena->alloc(len + 1);
+    if (!dir) return false;
+    memcpy(dir, path, len);
+    return stat(dir, info) == 0;
+}
+
+static bool save_dependencies(Options *opt) {
+    const char *object = opt->output;
+    const char *slash = strrchr(object, '/');
+    const char *name = slash ? slash + 1 : object;
+    if (!opt->depfile) {
+        const char *dot = strrchr(name, '.');
+        size_t len = dot && dot != name ? (size_t)(dot - object) : strlen(object);
+        char *path = (char *)opt->paths->alloc(len + 3);
+        if (!path) return false;
+        memcpy(path, object, len);
+        strcpy(path + len, ".d");
+        opt->depfile = path;
+    }
+    // Compare parent directories even if neither output exists yet.
+    const char *sep = strrchr(opt->depfile, '/');
+    struct stat a, b;
+    if (!parent_info(opt->paths, object, &a) || !parent_info(opt->paths, opt->depfile, &b) ||
+        (a.st_dev == b.st_dev && a.st_ino == b.st_ino && !strcmp(name, sep ? sep + 1 : opt->depfile)) ||
+        !valid_destination(opt, object)) return false;
+    ObjectImage rule = {};
+    if (!dep_text(&rule, opt->target ? opt->target : object, !opt->target) ||
+        !dep_text(&rule, ": ", false) || !dep_text(&rule, opt->inputs[0], true))
+        return false;
+    for (Dependency *d = opt->headers; d; d = d->next)
+        if (!dep_text(&rule, " ", false) || !dep_text(&rule, d->path, true)) return false;
+    if (!dep_text(&rule, "\n", false)) return false;
+    if (opt->phony) {
+        for (Dependency *d = opt->headers; d; d = d->next)
+            if (!dep_text(&rule, d->path, true) || !dep_text(&rule, ":\n", false)) return false;
+    }
+    opt->output = opt->depfile;
+    bool ok = save_object(opt, &rule);
+    opt->output = object;
     return ok;
 }
 
@@ -335,6 +437,19 @@ int main(int argc, char **argv) {
                 opt.directories[opt.directory_count++] = value;
             else
                 opt.defines[opt.define_count++] = value;
+        } else if (!strcmp(arg, "-MD") || !strcmp(arg, "-MMD")) {
+            opt.dependencies = true;
+        } else if (!strcmp(arg, "-MP")) {
+            opt.phony = true;
+        } else if (!strncmp(arg, "-MF", 3) || !strncmp(arg, "-MT", 3)) {
+            const char *value = arg[3] ? arg + 3 : i + 1 < argc ? argv[++i] : nullptr;
+            if (!value || !*value || memchr(value, '\n', strlen(value)) ||
+                memchr(value, '\r', strlen(value))) {
+                log_line(&opt, "ERROR", "expected a dependency path or target");
+                return 2;
+            }
+            if (arg[2] == 'F') opt.depfile = value;
+            else opt.target = value;
         } else if (!strcmp(arg, "-c")) {
             compile = true;
         } else if (!strcmp(arg, "-o") && i + 1 < argc) {
@@ -376,6 +491,11 @@ int main(int argc, char **argv) {
         log_line(&opt, "ERROR", "expected FILE... or one -c / -E input (see -h)");
         return 2;
     }
+    if ((opt.dependencies && (!compile || syntax_only || run_args)) ||
+        (!opt.dependencies && (opt.phony || opt.target || opt.depfile))) {
+        log_line(&opt, "ERROR", "dependency options require -c and -MD or -MMD");
+        return 2;
+    }
     TCPPState state = {};
     state.pp = {nullptr, opt.defines, opt.define_count, &opt, read_header};
     if (opt.stats || opt.layout) {
@@ -388,6 +508,7 @@ int main(int argc, char **argv) {
 #endif
     }
     Arena paths = {};
+    opt.paths = &paths;
     ObjectImage objects[64] = {};
     ObjectImage executable = {};
     for (size_t i = 0; i < opt.count; ++i) {
@@ -457,6 +578,13 @@ int main(int argc, char **argv) {
             return 1;
         }
         return 0;
+    }
+    if (opt.dependencies) {
+        if (!save_dependencies(&opt)) {
+            log_line(&opt, "ERROR", "cannot write dependencies for %s", opt.output);
+            return 1;
+        }
+        if (opt.debug) log_line(&opt, "DEBUG", "wrote dependencies %s", opt.depfile);
     }
     if (!save_object(&opt, obj)) {
         log_line(&opt, "ERROR", "cannot write %s: %s", opt.output, strerror(errno));
