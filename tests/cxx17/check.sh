@@ -636,11 +636,25 @@ for code in \
     'template<auto...> struct E; template<auto V> struct E<V>{}; E<> e;' \
     'template<auto...> struct E; template<auto V> struct E<V>{}; E<1,2> e;' \
     'struct X { auto a=1; };' 'struct X { static constexpr auto a; };' \
-    'struct X { inline static auto a=1,b=2L; };' \
     'using Row=int[0];' 'using Row=int[-1];' 'using Row=int&[2];'
 do
     echo "$code" >bad.cpp
     reject_source "$code"
+done
+# GCC accepts this multi-declarator class member in C++17 mode. Record
+# both reference outcomes and check our consistency diagnostic separately.
+echo 'struct X { inline static auto a=1,b=2L; };' >bad.cpp
+for compiler in "$tcpp" g++ clang++; do
+    status=0
+    set -- -std=c++17 -fsyntax-only bad.cpp
+    if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
+    timeout 10 "$compiler" "$@" >out 2>log || status=$?
+    echo "Static member auto consistency: $compiler exit $status"
+    test "$status" -le 1
+    if test "$compiler" = "$tcpp"; then
+        test "$status" -eq 1
+        grep -Fq 'inconsistent static auto initializer' log
+    fi
 done
 echo 'Converted nested values, array bounds, singleton packs and non-type decltype OK'
 
