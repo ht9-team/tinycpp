@@ -1439,3 +1439,36 @@ for code in 'void f(){int a[2]{}; auto bad=[a]{++a[0];};}' \
     reject_source "$code"
 done
 echo 'Per-iteration copy lifetime, temporary ranges, array captures and structured object copies OK'
+
+cp "$root"/tests/cxx17/result-abi* .
+for unit in result-abi-main result-abi-lib; do
+    if ! "$tcpp" -std=c++17 -c "$unit.cpp" -o "$unit.o"; then
+        nl -ba result-abi.h
+        nl -ba "$unit.cpp"
+        exit 1
+    fi
+    g++ -std=c++17 -pedantic-errors -fno-exceptions -fno-elide-constructors -c "$unit.cpp" -o "gcc-$unit.o"
+    clang++ -std=c++17 -pedantic-errors -fno-exceptions -fno-elide-constructors -c "$unit.cpp" -o "clang-$unit.o"
+done
+for main in result-abi-main.o gcc-result-abi-main.o clang-result-abi-main.o; do
+    for lib in result-abi-lib.o gcc-result-abi-lib.o clang-result-abi-lib.o; do
+        echo "Checking class return ABI $main $lib"
+        g++ "$main" "$lib" -o result-abi
+        timeout 5 ./result-abi || { status=$?; echo "class result returned $status"; exit "$status"; }
+    done
+done
+"$tcpp" result-abi-main.o result-abi-lib.o -o result-abi
+timeout 5 ./result-abi
+for code in 'struct A { A(int); A(const A&)=delete; }; A f(const A &x){return x;}' \
+    'struct A { A(int); A(A&&)=delete; }; A f(A x){return x;}' \
+    'struct A { explicit A(int); }; A f(){return 1;}' \
+    'struct A { explicit A(int); }; A f(){return {1};}' \
+    'struct A { A(int); ~A()=delete; }; A f(){return A(1);}' \
+    'class A { ~A(); public: A(int); }; A f(){return A(1);}' \
+    'struct A { A(int); ~A(); }; A f(); void g(){A &x=f();}' \
+    'struct A { A(int); ~A(); }; A f(); void g(){int (*p)()=f;}' \
+    'struct A { A(int); ~A(); }; auto f(bool test){if(test)return A(1); return 2;}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Class return ABI, destination identity, deleted transfers and implicit move OK'

@@ -10,12 +10,21 @@ struct Loop {
     bool selection;
 };
 
+// Only the initialization subtree sees the destination substitution. Nested
+// initializers may target a field of an enclosing result under construction.
+struct Placement {
+    Node *destination;
+    int slot;
+    Placement *previous;
+};
+
 struct Generator {
     Unit *unit;
     ObjectImage *text;
     Loop *loop;
     int depth, result_pointer;
     bool failed;
+    Placement *placement;
 
     void emit(unsigned byte) {
         if (failed || !text->resize(text->size + 1)) {
@@ -72,8 +81,41 @@ struct Generator {
         word(0);
     }
 
+    void cleanup_result(Node *cleanup) {
+        if (!cleanup) return;
+        emit(0x50); // preserve the scalar bits or address across destructors
+        ++depth;
+        statement(cleanup);
+        --depth;
+        emit(0x58);
+    }
+
+    void local_address(int slot) {
+        for (Placement *p = placement; p; p = p->previous) {
+            int offset = p->slot - slot;
+            if (offset < 0 || offset >= p->destination->type->size) continue;
+            Placement *saved = placement;
+            placement = p->previous;
+            address(p->destination);
+            placement = saved;
+            if (offset) {
+                pair(0x48, 0x05);
+                word(offset);
+            }
+            return;
+        }
+        pair(0x48, 0x8d);
+        emit(0x85);
+        word(-slot);
+    }
+
     void address(Node *n) {
-        if (n->kind == TEMPORARY || (n->kind == CALL && n->type->kind == RECORD)) {
+        if (n->kind == RESULT_OBJECT) {
+            if (!result_pointer) failed = true;
+            pair(0x48, 0x8b);
+            emit(0x85);
+            word(-result_pointer);
+        } else if (n->kind == TEMPORARY || (n->kind == CALL && n->type->kind == RECORD)) {
             expr(n);
         } else if (n->kind == DEREF) {
             expr(n->left);
@@ -101,14 +143,11 @@ struct Generator {
                 emit(0xc8); // the scalar store left the destination in rcx
             }
         } else if (n->kind == VAR) {
-            pair(0x48, 0x8d);
             if (n->symbol) {
+                pair(0x48, 0x8d);
                 emit(0x05);
                 relocate(n->symbol, 2); // R_X86_64_PC32
-            } else {
-                emit(0x85);
-                word(-n->value);
-            }
+            } else local_address(n->value);
         } else {
             failed = true;
         }
@@ -320,10 +359,8 @@ void Generator::call(Node *n) {
             word(8 * pos);
         }
     }
-    if (indirect_result(n->type)) {
-        pair(0x48, 0x8d);
-        emit(0x85);
-        word(-n->result_slot);
+    if (n->symbol->indirect_return) {
+        local_address(n->result_slot);
         pair(0x48, 0x89);
         pair(0x04, 0x24); // first staged argument is the result buffer
     }
@@ -383,13 +420,7 @@ void Generator::expr(Node *n) {
     case SEQUENCE:
         statement(n->left);
         expr(n->right);
-        if (n->third) {
-            emit(0x50); // preserve result bits while destroying the closure
-            ++depth;
-            statement(n->third);
-            --depth;
-            emit(0x58);
-        }
+        cleanup_result(n->third);
         return;
     case VA_START:
         expr(n->left);
@@ -461,12 +492,17 @@ void Generator::expr(Node *n) {
         }
         address(n);
         load(n->type);
+        if (n->kind == MEMBER && n->type->kind != RECORD && n->type->kind != ARRAY) {
+            Node *base = n->left;
+            while (base->kind == MEMBER) base = base->left;
+            if (base->kind == SEQUENCE && base->result_slot) cleanup_result(base->third);
+        }
         return;
     case CALL:
         call(n);
         if (floating(n->type)) xmm(n->type, true);
         if (n->type->kind == RECORD) {
-            if (!indirect_result(n->type)) {
+            if (!n->symbol->indirect_return) {
                 // Return banks advance independently (RAX/RDX, XMM0/XMM1).
                 int mask = vector_mask(n->type);
                 int gp = 0, fp = 0;
@@ -482,9 +518,7 @@ void Generator::expr(Node *n) {
                     mask >>= 1;
                 }
             }
-            pair(0x48, 0x8d);
-            emit(0x85);
-            word(-n->result_slot);
+            local_address(n->result_slot);
         } else if (n->type->size == 2) {
             pair(0x0f, representation(n->type)->kind == SHORT_TYPE ? 0xbf : 0xb7);
             emit(0xc0);
@@ -492,13 +526,7 @@ void Generator::expr(Node *n) {
             pair(0x0f, representation(n->type)->kind == CHAR_TYPE || representation(n->type)->kind == SCHAR_TYPE ? 0xbe : 0xb6);
             emit(0xc0);
         }
-        if (n->third) {
-            emit(0x50);
-            ++depth;
-            statement(n->third);
-            --depth;
-            emit(0x58);
-        }
+        cleanup_result(n->third);
         return;
     case ASSIGN: case COMPOUND:
         expr(n->right);
@@ -720,6 +748,13 @@ void Generator::statement(Node *n) {
     if (!n || failed)
         return;
     switch (n->kind) {
+    case INITIALIZE_INTO: {
+        Placement target = {n->right, n->result_slot, placement};
+        placement = &target;
+        statement(n->left);
+        placement = target.previous;
+        break;
+    }
     case BLOCK:
         for (Node *s = n->left; s && s != n->right; s = s->next)
             statement(s);
@@ -750,13 +785,7 @@ void Generator::statement(Node *n) {
             word(result->size);
             pair(0xf3, 0xa4);
         }
-        if (n->right) {
-            emit(0x50);
-            ++depth;
-            statement(n->right);
-            --depth;
-            emit(0x58);
-        }
+        cleanup_result(n->right);
         if (small) {
             emit(0x58); // pop rax
             emit(0x5a); // pop rdx
@@ -906,7 +935,7 @@ void Generator::statement(Node *n) {
 }
 
 bool x86_64_generate(Unit *unit, const Function *fn) {
-    Generator g = {unit, &unit->text, nullptr, 0, 0, false};
+    Generator g = {unit, &unit->text, nullptr, 0, 0, false, nullptr};
     Symbol *symbol = fn->symbol;
     symbol->offset = unit->text.size;
     Node *first = fn->body->left;
@@ -919,7 +948,7 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
         g.pair(0x48, 0x89);
         g.emit(0xe5); // mov rbp, rsp
         int frame = fn->frame;
-        if (indirect_result(symbol->type)) {
+        if (symbol->indirect_return) {
             frame = align_to(frame, 8) + 8;
             g.result_pointer = frame;
         }

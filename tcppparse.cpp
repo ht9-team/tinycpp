@@ -358,7 +358,7 @@ struct Parser {
     Symbol *lambda_method(Closure *closure, Node *raw);
     Node *lambda_call(Closure *closure, Node *object);
     Node *finish_call(Symbol *sym, Node *object, Node *raw, bool braces = false, bool converting = false, bool selected = false);
-    Node *construct(Symbol *ctor, Node *object, bool copy);
+    Node *construct(Symbol *ctor, Node *object, bool copy, bool base = false);
     bool operator_name(Token *name);
     bool free_operator_name(Token *name);
     bool operator_parameters(Token name, Type *owner, Parameter *params, int arity,
@@ -582,7 +582,7 @@ struct Parser {
     Node *selection_head(Node **init);
     Node *quoted();
     bool strings(ObjectImage *out);
-    Node *temporary_record(Type *type);
+    Node *temporary_record(Type *type, bool copy_list = false);
     Node *initializer(Type *type, int slot, Symbol *global, int offset, int level);
     bool data_address(Symbol *global, int offset, Symbol *target, int addend);
     Node *init_value(Type *type, int slot, Symbol *global, int offset, Node *n);
@@ -625,7 +625,8 @@ struct Parser {
     Node *direct_base(Node *object, Field *field);
     int base_bytes(Type *type);
     bool nontrivial(Type *type, int level, bool trait = false);
-    Node *copy_part(Node *dest, Node *source, bool assign, bool base, int level);
+    Node *copy_part(Node *dest, Node *source, bool assign, bool base, int level, bool converting = false);
+    Node *return_object(Node *value);
     Node *copy_fields(Node *dest, Node *source, bool assign, int level);
     bool needs_constructor(Type *type, int level);
     Node *stored_part(Type *type, int slot, Symbol *global, int offset);
@@ -3164,7 +3165,7 @@ Type *Parser::type_id(bool *reference, bool *rvalue) {
 
 Type *Parser::callback_signature(Type *result, bool bare, bool method) {
     if (!expect("(", "expected callback parameters")) return nullptr;
-    if (result->kind == RECORD || result->kind == FUNCTION_TYPE || result->kind == ARRAY) {
+    if ((result->kind == RECORD && !result->size) || result->kind == FUNCTION_TYPE || result->kind == ARRAY) {
         fail("unsupported callback return type");
         return nullptr;
     }
@@ -4473,6 +4474,18 @@ Symbol *Parser::member_symbol(Type *type, Token name) {
     return owner ? lookup(name, owner) : nullptr;
 }
 
+// A materialized class result wraps the ABI call in its initialization.
+static Node *call_target(Node *value) {
+    if (value->kind == SEQUENCE && value->result_slot)
+        return value->left->left;
+    return value->kind == DEREF ? value->left : value;
+}
+
+static Node *temporary_owner(Node *value) {
+    while (value->kind == MEMBER) value = value->left;
+    return value->kind == SEQUENCE && value->result_slot ? value : nullptr;
+}
+
 Node *Parser::member(Node *object, Token name, bool invoke) {
     if (!object || object->type->kind != RECORD)
         return bad("expected record");
@@ -4515,7 +4528,7 @@ Node *Parser::member(Node *object, Token name, bool invoke) {
     if (invoke && n->type->signature && is("(")) {
         Node *indirect = call(n->type->signature, nullptr);
         if (indirect)
-            indirect->right = n;
+            call_target(indirect)->right = n;
         return indirect;
     }
     return n;
@@ -4716,7 +4729,7 @@ Node *Parser::operator_call(const char *code, Node *lhs, Node *rhs, bool assign)
     // evaluates the right side first, shifts and comma the left side first.
     // Explicit operator-function calls retain ordinary call sequencing.
     if ((best->owner != nullptr) == assign) {
-        Node *invoke = best->returns_reference ? value->left : value;
+        Node *invoke = call_target(value);
         Node *first = invoke->left;
         invoke->left = first->next;
         first->next = nullptr;
@@ -4812,15 +4825,32 @@ Node *Parser::call(Symbol *sym, Node *object, bool implicit) {
 
 // Copy-initialization from an expression excludes explicit candidates.
 // Copy-list-initialization selects first and then rejects an explicit winner.
-Node *Parser::construct(Symbol *ctor, Node *object, bool copy) {
-    if (copy && !is("{")) {
-        Node *arg = expr();
-        return arg ? finish_call(ctor, object, arg, false, true) : nullptr;
+Node *Parser::construct(Symbol *ctor, Node *object, bool copy, bool base) {
+    bool braces = take("{");
+    bool implicit = copy && !braces;
+    bool parens = !braces && !implicit && take("(");
+    Node *raw = nullptr;
+    if (implicit) {
+        raw = expr();
+        if (!raw) return nullptr;
+    } else if (braces || parens) {
+        if (!arguments(&raw, braces ? "}" : ")", ctor, ctor->params->next)) return nullptr;
     }
-    Node *invoke = call(ctor, object, !is("(") && !is("{"));
-    if (copy && invoke && invoke->symbol->direct_only)
+    if (raw && !raw->next && same_unqualified_type(object->type, raw->type))
+        return copy_part(object, raw, false, base, 0, implicit);
+    bool empty = !raw && (parens || braces);
+    Node *invoke = finish_call(ctor, object, raw, braces, implicit);
+    if (!invoke) return nullptr;
+    if (copy && invoke->symbol->direct_only)
         return bad("copy-list-initialization selected an explicit constructor");
-    return invoke;
+    Node *action = base ? base_action(invoke) : node(EXPR, invoke);
+    if (empty && invoke->symbol->defaulted && !invoke->symbol->defaulted_late) {
+        Node *zero = node(ZERO_FILL, object);
+        if (!zero || !action) return nullptr;
+        zero->next = action;
+        return node(BLOCK, zero);
+    }
+    return action;
 }
 
 // Construct an invisible by-value argument in caller storage. A matching
@@ -4884,7 +4914,8 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
         if (!args) return nullptr;
         args->type = param->type;
         args->abi_slot = param->abi_slot;
-        if (object->kind == SEQUENCE && object->result_slot) args->after_call = object->third;
+        Node *owner = temporary_owner(object);
+        if (owner) args->after_call = owner->third;
         param = param->next;
         ++count;
     }
@@ -4902,7 +4933,8 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
         } else {
             Node *temporary = nullptr;
             if (param && param->reference) {
-                if (arg->kind == SEQUENCE && arg->result_slot) temporary = arg->third;
+                Node *owner = temporary_owner(arg);
+                if (owner) temporary = owner->third;
                 arg = reference_address(param->type, arg, param->rvalue);
                 if (!arg) return nullptr;
             }
@@ -4970,14 +5002,19 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
             n->third->left = action;
         }
         n->symbol = sym;
-        n->value = count + indirect_result(sym->type);
+        n->value = count + sym->indirect_return;
         n->type = sym->type;
         if (n->type->kind == RECORD) {
             int size = align_to(n->type->size, 8);
-            if (!size || size > 16777216 - fn.frame || nontrivial(n->type, 0))
+            if (!size || size > 16777216 - fn.frame)
                 return bad("invalid record result");
             fn.frame = align_to(fn.frame, 8) + size;
             n->result_slot = fn.frame;
+            if (sym->indirect_return && nontrivial(n->type, 0)) {
+                Node *object = stored_part(n->type, n->result_slot, nullptr, 0);
+                if (!object) return nullptr;
+                return object_expression(object, node(EXPR, n), object);
+            }
         }
         if (sym->returns_reference) {
             n = node(DEREF, n);
@@ -5399,7 +5436,7 @@ Node *Parser::lambda() {
         if (!exception_spec(&c->nonthrowing)) return nullptr;
         if (take("->")) {
             c->result = stars(base_type());
-            if (!c->result || c->result->kind == RECORD) return bad("unsupported lambda result");
+            if (!c->result || (c->result->kind == RECORD && !c->result->size)) return bad("unsupported lambda result");
         }
     }
     c->body = tok;
@@ -5503,6 +5540,15 @@ Node *Parser::lambda() {
     }
     Node *result = is("(") ? lambda_call(c, object) : object;
     if (!result) return nullptr;
+    if (result->kind == SEQUENCE && result->result_slot) {
+        // Keep the returned object's destination independent of the closure.
+        Node *evaluate = object_expression(object, setup, result->right);
+        if (!evaluate) return nullptr;
+        setup->next = result->left;
+        result->left->next = evaluate->third;
+        result->left = node(BLOCK, setup);
+        return result->left ? result : nullptr;
+    }
     return object_expression(object, setup, result);
 }
 
@@ -6335,7 +6381,7 @@ Node *Parser::postfix(Node *n) {
         if (is("(") && n->type->signature) {
             Node *indirect = call(n->type->signature, nullptr);
             if (!indirect) return nullptr;
-            indirect->right = n;
+            call_target(indirect)->right = n;
             n = indirect;
         } else if (is("(")) {
             if (n->type->kind == RECORD) {
@@ -6426,7 +6472,7 @@ Node *Parser::postfix(Node *n) {
     return n;
 }
 
-Node *Parser::temporary_record(Type *t) {
+Node *Parser::temporary_record(Type *t, bool copy_list) {
     if (!t->size || t->size > 16777216 - fn.frame)
         return bad("invalid temporary size");
     if (nontrivial(t, 0)) {
@@ -6435,15 +6481,8 @@ Node *Parser::temporary_record(Type *t) {
         Node *init = nullptr;
         Symbol *ctor = special(t, true);
         if (ctor) {
-            Node *invoke = call(ctor, object);
-            if (!invoke) return nullptr;
-            init = node(EXPR, invoke);
-            if (init && invoke->value == 1 && invoke->symbol->defaulted && !invoke->symbol->defaulted_late) {
-                Node *zero = node(ZERO_FILL, object);
-                if (!zero) return nullptr;
-                zero->next = init;
-                init = node(BLOCK, zero);
-            }
+            if (!is("(") && !is("{")) return bad("expected object initializer");
+            init = construct(ctor, object, copy_list);
         } else if (take("(")) {
             if (!close()) return nullptr;
             init = fill_defaults(t, nullptr, node(BLOCK, node(ZERO_FILL, object)), object->value);
@@ -6508,6 +6547,16 @@ Node *Parser::expr(int minimum) {
                     lhs->xvalue = yes->xvalue;
                     lhs->type = a;
                     lhs->third = no;
+                    continue;
+                }
+                if (a->kind == RECORD && same_unqualified_type(a, b) && nontrivial(a, 0)) {
+                    Node *dest = hidden(a);
+                    if (!dest) return nullptr;
+                    Node *test = node(IF, lhs->left, copy_part(dest, yes, false, false, 0, true));
+                    if (!test || !test->right) return nullptr;
+                    test->third = copy_part(dest, no, false, false, 0, true);
+                    if (!test->third) return nullptr;
+                    lhs = object_expression(dest, test, dest);
                     continue;
                 }
                 if (a->kind == ARRAY)
@@ -6684,15 +6733,29 @@ Node *Parser::copy_fields(Node *dest, Node *source, bool assign, int level) {
     return group;
 }
 
-Node *Parser::copy_part(Node *dest, Node *source, bool assign, bool base, int level) {
+Node *Parser::copy_part(Node *dest, Node *source, bool assign, bool base, int level, bool converting) {
     if (!dest || !source) return nullptr;
     Type *type = dest->type;
     if (type->kind == RECORD) {
+        if (!assign && !base && same_unqualified_type(type, source->type)) {
+            if (source->kind == SEQUENCE && source->result_slot) {
+                Node *init = node(INITIALIZE_INTO, source->left, dest);
+                if (init) init->result_slot = source->result_slot;
+                return init;
+            }
+            if (source->kind == CALL && !source->symbol->indirect_return) {
+                // The ABI transports a trivially copyable result in registers.
+                Node *store = node(ASSIGN, dest, source);
+                if (!store) return nullptr;
+                store->type = type;
+                return node(EXPR, store);
+            }
+        }
         Token key = {TK_WORD, tok.at, "@aS", 3};
         Symbol *head = assign ? lookup(key, type) : special(type, true);
         for (Symbol *s = head; s; s = s->overload) {
             if (!transfer_parameter(s)) continue;
-            Node *invoke = finish_call(head, dest, source);
+            Node *invoke = finish_call(head, dest, source, false, converting);
             if (!invoke) return nullptr;
             return base && !assign ? base_action(invoke) : node(EXPR, invoke);
         }
@@ -6719,6 +6782,50 @@ Node *Parser::copy_part(Node *dest, Node *source, bool assign, bool base, int le
     if (!store) return nullptr;
     store->type = type;
     return node(EXPR, store);
+}
+
+// Copy-initialize the function result before destroying any local objects.
+// The incoming buffer is a real object location, including for small classes
+// that cannot be transported in registers under the C++ ABI.
+Node *Parser::return_object(Node *value) {
+    Type *type = fn.symbol->type;
+    Node *dest = fn.symbol->indirect_return ? node(RESULT_OBJECT) : hidden(type);
+    if (!dest) return nullptr;
+    dest->type = type;
+    Symbol *ctor = special(type, true);
+    Symbol *dtor = special(type, false);
+    if (dtor && (dtor->deleted || !accessible(type, dtor->restricted)))
+        return bad("unavailable destructor for function result");
+    Node *init = nullptr;
+    if (value->type->kind == RECORD && base_offset(value->type, type) >= 0) {
+        bool local = value->kind == VAR && !value->symbol;
+        if (value->kind == DEREF && value->left->kind == VAR && !value->left->symbol) {
+            for (Parameter *p = fn.symbol->params; p; p = p->next)
+                if (p->abi_pointer && p->local_slot == value->left->value) local = true;
+        }
+        if (local && !value->type->read_only) {
+            bool copy_only = false, move = false;
+            for (Symbol *s = ctor; s; s = s->overload) {
+                if (!transfer_parameter(s)) continue;
+                if (s->params->next->rvalue) move = true;
+                else copy_only = true;
+            }
+            if (move || (!copy_only && !dtor)) value->xvalue = true;
+        }
+        value = base_object(value, type);
+        init = copy_part(dest, value, false, false, 0, true);
+    } else if (ctor) {
+        Node *invoke = finish_call(ctor, dest, value, false, true);
+        if (invoke) init = node(EXPR, invoke);
+    } else return bad("incompatible return type");
+    if (!init) return nullptr;
+    Node *result = dest;
+    if (fn.symbol->indirect_return) {
+        result = node(ADDR, dest);
+        if (!result || !(result->type = pointer(type))) return nullptr;
+    }
+    init->next = node(RETURN, result, cleanup(nullptr));
+    return init->next ? node(BLOCK, init) : nullptr;
 }
 
 // Merge constructor initializers by declaration number, or append the
@@ -6948,11 +7055,12 @@ Node *Parser::reference_address(Type *target, Node *value, bool rvalue) {
 
 Node *Parser::binding(Type *type, Token name, Node *value, bool reference, bool rvalue) {
     if (!type || !value) return nullptr;
-    // A closure prvalue already occupies its final storage. A local binding
+    // A class prvalue already occupies its final storage. A local binding
     // (including a lifetime-extending reference) owns its cleanup instead.
-    if (value->kind == SEQUENCE && value->result_slot) {
-        if (!schedule(value->right, 0)) return nullptr;
-        value->third = nullptr;
+    Node *owner = temporary_owner(value);
+    if (owner && (reference || owner == value)) {
+        if (!schedule(owner->right, 0)) return nullptr;
+        owner->third = nullptr;
         if (!reference) {
             if (!add_local(name, type, false, value->result_slot)) return nullptr;
             locals->barrier = true;
@@ -7580,9 +7688,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
         Symbol *ctor = special(type, true);
         Node **initial = tail;
         if (ctor) {
-            Node *invoke = construct(ctor, object, take("="));
-            if (!invoke) return nullptr;
-            *tail = node(EXPR, invoke);
+            *tail = construct(ctor, object, take("="));
             if (!*tail)
                 return nullptr;
             tail = &(*tail)->next;
@@ -7891,7 +7997,7 @@ Node *Parser::statement() {
             return node(RETURN, node(NUM), cleanup(nullptr));
         }
         Node *value = !fn.symbol->infer_return && fn.symbol->type->kind == RECORD && is("{") ?
-                      temporary_record(fn.symbol->type) : expr(0);
+                      temporary_record(fn.symbol->type, true) : expr(0);
         if (value && dependent_receiver(value)) {
             if (!semi()) return nullptr;
             --depth;
@@ -7903,14 +8009,14 @@ Node *Parser::statement() {
                            value->type->kind == VOID_TYPE ? &void_type : deduce(value, false, false, false);
             if (ref) result = pointer(result);
             if (!result || result->kind == ARRAY ||
-                (result->kind == RECORD && (!result->size || nontrivial(result, 0))))
+                (result->kind == RECORD && !result->size))
                 return bad("unsupported deduced return type");
             if (fn.symbol->return_known && (ref != fn.symbol->returns_reference ||
                                             rv != fn.symbol->returns_rvalue ||
                                             !same_type(fn.symbol->type, result)))
                 return bad("inconsistent auto return type");
             fn.symbol->type = result;
-            if (indirect_result(result) && !parameter_slots(fn.symbol)) return nullptr;
+            if (result->kind == RECORD && !parameter_slots(fn.symbol)) return nullptr;
             fn.symbol->returns_reference = ref;
             fn.symbol->returns_rvalue = rv;
             fn.symbol->return_known = true;
@@ -7934,6 +8040,11 @@ Node *Parser::statement() {
             return bad("scoped enum is not a boolean");
         if (value && fn.symbol->type == &bool_type && value->type != &bool_type)
             value = node(NOT, node(NOT, value));
+        if (value && fn.symbol->type->kind == RECORD && nontrivial(fn.symbol->type, 0)) {
+            if (!semi()) return nullptr;
+            --depth;
+            return return_object(value);
+        }
         if (value && !accepts(fn.symbol->type, value))
             return bad("incompatible return type");
         if (value && semi())
@@ -8427,7 +8538,9 @@ bool Parser::indirect_parameter(Type *type, int level) {
 
 bool Parser::parameter_slots(Symbol *sym) {
     // The hidden return pointer takes RDI before this and all source parameters.
-    sym->registers = sym->arity >= 0 && indirect_result(sym->type) ? 1 : 0;
+    sym->indirect_return = sym->arity >= 0 && sym->type->kind == RECORD &&
+                           (indirect_result(sym->type) || indirect_parameter(sym->type, 0));
+    sym->registers = sym->indirect_return ? 1 : 0;
     sym->stack_words = 0;
     sym->vector_registers = 0;
     // Make the register decision for the whole aggregate before
@@ -8603,9 +8716,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         pack_argument = saved_pack;
         locals = saved;
     }
-    if (arity >= 0 && type->kind == RECORD && type != owner && type != grantor &&
-        (!type->size || nontrivial(type, 0)))
-        return fail("expected complete trivial record result");
+    if (arity >= 0 && type->kind == RECORD && type != owner && type != grantor && !type->size)
+        return fail("expected complete record result");
     if (conversion && (arity || variadic)) return fail("conversion function cannot take arguments");
     if (!operator_parameters(name, owner, params, arity, variadic, saw_default, c_linkage, is_static))
         return false;
@@ -8813,9 +8925,9 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         Symbol *ctor = lifetime ? special(type, true) : nullptr;
         if (ctor) {
             global_expression = true;
-            Node *invoke = construct(ctor, object, take("="));
+            Node *init = construct(ctor, object, take("="));
             global_expression = false;
-            if (!invoke || !lifetime_function(sym, node(EXPR, invoke), false)) return false;
+            if (!init || !lifetime_function(sym, init, false)) return false;
         } else if (sym->constant_value) {
             if (is("=") || is("{")) return fail("repeated static member initializer");
             for (int i = 0; i < type->size; ++i)
@@ -8947,9 +9059,7 @@ Node *Parser::member_initializer(Node *group) {
     } else if (special(field->type, true)) {
         Node *part = direct_base(receiver(), field);
         if (!part) return nullptr;
-        Node *invoke = call(special(field->type, true), part);
-        if (!invoke) return nullptr;
-        init = node(EXPR, invoke);
+        init = construct(special(field->type, true), part, false);
     } else {
         Node *dest = member(receiver(), name);
         bool ref_member = dest && dest->kind == DEREF && dest->declared_reference;
@@ -9009,8 +9119,8 @@ Node *Parser::member_initializers() {
 }
 
 bool Parser::definition(Symbol *sym) {
-    if (sym->type->kind == RECORD && (!sym->type->size || nontrivial(sym->type, 0)))
-        return fail("expected complete trivial record result");
+    if (sym->type->kind == RECORD && !sym->type->size)
+        return fail("expected complete record result");
     fn = {};
     labels = nullptr;
     branches = nullptr;
@@ -9925,9 +10035,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         if (ctor) {
             Node *part = stored_part(element, slot, global, pos);
             if (!part) return nullptr;
-            Node *invoke = construct(ctor, part, true);
-            if (!invoke) return nullptr;
-            *tail = base ? base_action(invoke) : node(EXPR, invoke);
+            *tail = construct(ctor, part, true, base);
         } else if (bind_reference) {
             if (global) return bad("static reference member storage is unsupported");
             bool braces = take("{");

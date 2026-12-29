@@ -51,6 +51,7 @@ struct Symbol {
     Type *owner;
     bool restricted, is_const, is_static, constructor, destructor, returns_reference;
     bool conversion, direct_only, returns_rvalue;
+    bool indirect_return; // caller supplies storage before this and explicit arguments
     bool deleted, defaulted, defaulted_late;
     char ref_qualifier; // Itanium R (&), O (&&), or zero
     size_t offset, size, index;

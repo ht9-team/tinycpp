@@ -36,7 +36,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 | `tinycpp-android` | 双 ABI 测试签名 APK 和模拟器截图，JNI 由系统加载 |
 | `tinycpp-core-windows-x86_64`、`tinycpp-core-android-arm64` | 可嵌入的静态内核和 C 接口头文件 |
 
-Linux 制品附带可直接运行的 C++17 示例。解压后在制品根目录执行以下命令，四个示例成功时都返回 0。GitHub 制品解压后可能需要恢复可执行位。
+Linux 制品附带可直接运行的 C++17 示例。解压后在制品根目录执行以下命令，五个示例成功时都返回 0。GitHub 制品解压后可能需要恢复可执行位。
 
 ```sh
 chmod +x tcpp-standalone
@@ -44,6 +44,7 @@ chmod +x tcpp-standalone
 ./tcpp-standalone -std=c++17 -run tests/cxx17/range-lifetime.cpp
 ./tcpp-standalone -std=c++17 -run tests/cxx17/iterators.cpp
 ./tcpp-standalone -std=c++17 tests/cxx17/value-abi-lib.cpp -run tests/cxx17/value-abi-main.cpp
+./tcpp-standalone -std=c++17 tests/cxx17/result-abi-lib.cpp -run tests/cxx17/result-abi-main.cpp
 ```
 
 ## 语言范围
@@ -54,7 +55,9 @@ chmod +x tcpp-standalone
 
 [范围循环对象生存期](tests/cxx17/range-lifetime.cpp) 区分临时范围与每轮的值副本。按值结构化绑定会调用对象或数组元素的复制构造，按引用绑定直接访问原对象。Lambda 可按值捕获定长数组，非 mutable 闭包中的元素保持只读。可以运行 `tcpp -run tests/cxx17/range-lifetime.cpp` 验证。
 
-[按值传递类对象](tests/cxx17/value-abi-main.cpp) 支持在调用者的栈上构造具有非平凡复制、移动或析构操作的参数。使用普通函数、函数指针和 Lambda 时保留源码中的值类型。用 `tcpp tests/cxx17/value-abi-main.cpp tests/cxx17/value-abi-lib.cpp -o demo` 构建示例。跨编译器验证限 Linux x86-64，非平凡类的按值返回仍待实现。
+[按值传递类对象](tests/cxx17/value-abi-main.cpp) 支持在调用者的栈上构造具有非平凡复制、移动或析构操作的参数。使用普通函数、函数指针和 Lambda 时保留源码中的值类型。用 `tcpp tests/cxx17/value-abi-main.cpp tests/cxx17/value-abi-lib.cpp -o demo` 构建示例。跨编译器验证限 Linux x86-64。
+
+[非平凡类返回值](tests/cxx17/result-abi-main.cpp) 支持由被调函数在调用方提供的存储中直接构造对象，适用于普通函数、成员函数、函数指针和 Lambda。即使复制与移动构造都被删除，仍可使用 `Anchor a = build(42);`。支持返回同类型纯右值、按值参数隐式移动和从常量引用复制。尚未实现可选的具名返回值优化、异常展开和任意嵌套表达式中所有临时对象的精确生存期。
 
 [特殊成员函数](tests/cxx17/special-members.cpp) 支持显式默认的构造、析构、复制和移动操作。删除函数保留在重载集中，调用或取址时诊断。局部 Lambda 可以按值捕获有复制构造或析构函数的对象，也可复制闭包。用 `tcpp -run tests/cxx17/special-members.cpp` 查看运行结果，成功退出码为 0。暂未完整实现隐式删除、聚合资格、异常说明推导和复杂表达式中临时对象的生存期。
 
@@ -92,7 +95,7 @@ chmod +x tcpp-standalone
 
 [函数内 Lambda 示例](tests/cxx17/lambda.cpp) 支持普通与泛型参数、无名形参和尾部无名参数包、局部值和引用捕获、嵌套 Lambda 再捕获、mutable、显式返回类型与立即调用。可在折叠中逐项创建 Lambda，例如 `([i]{ return T(i); }() + ...)`。支持 `[x = expression, &alias = object]`、单项圆括号与花括号初始化捕获。[成员函数中的 Lambda](tests/cxx17/lambda-this.cpp) 可用 `[this]` 访问原对象，或用 `[*this]` 通过复制构造保存对象副本。前者要求对象在调用时仍然存活。后者默认只读，可以在非 const 成员中用 `[*this]() mutable` 修改副本。暂不支持默认成员初值中的 Lambda。
 
-示例见 [控制流](tests/abi/flow.cpp) 和 [多文件调用](tests/abi/caller.cpp)。[结构体与指针](tests/abi/record-main.cpp) 展示自引用类型、数组参数和字段访问。支持含整数、浮点数和指针的平凡结构体按值传参和[按值返回](tests/cxx17/return-main.cpp)，包括返回值推导、结构化绑定与成员调用。暂不支持非平凡对象按值返回。可以传入多个源文件或先用 `-c` 分别生成目标文件。
+示例见 [控制流](tests/abi/flow.cpp) 和 [多文件调用](tests/abi/caller.cpp)。[结构体与指针](tests/abi/record-main.cpp) 展示自引用类型、数组参数和字段访问。支持含整数、浮点数和指针的平凡结构体按值传参和[按值返回](tests/cxx17/return-main.cpp)，包括返回值推导、结构化绑定与成员调用。非平凡类对象返回遵循上文所列限制。可以传入多个源文件或先用 `-c` 分别生成目标文件。
 
 ## 使用 Linux CLI
 
