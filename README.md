@@ -66,3 +66,5 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 详见 [功能进度](features.md) 和 [CI 工作流](.github/workflows/ci.yml)。
 
 自举探针还检查生成的 ELF 未定义符号，并用静态宿主单独运行内存模块的分配、扩容与析构用例。
+
+[生命周期示例](tests/cpp/lifetime.cpp) 覆盖局部对象的直接构造、标量成员初始化列表和逆序析构，包含提前返回、break、continue 与析构型成员数组。暂不支持带构造函数的数组、全局动态初始化、异常展开和自定义拷贝语义。

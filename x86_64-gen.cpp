@@ -378,11 +378,18 @@ void Generator::statement(Node *n) {
         return;
     switch (n->kind) {
     case BLOCK:
-        for (Node *s = n->left; s; s = s->next)
+        for (Node *s = n->left; s && s != n->right; s = s->next)
             statement(s);
         break;
     case RETURN:
         expr(n->left);
+        if (n->right) {
+            emit(0x50);
+            ++depth;
+            statement(n->right);
+            --depth;
+            emit(0x58);
+        }
         pair(0xc9, 0xc3); // leave, ret
         break;
     case ZERO_FILL:
@@ -430,8 +437,8 @@ void Generator::statement(Node *n) {
         loop = inner.outer;
         break;
     }
-    case BREAK: jump(&loop->stop); break;
-    case CONTINUE: jump(&loop->step); break;
+    case BREAK: statement(n->left); jump(&loop->stop); break;
+    case CONTINUE: statement(n->left); jump(&loop->step); break;
     default: failed = true;
     }
 }
@@ -441,7 +448,7 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
     Symbol *symbol = fn->symbol;
     symbol->offset = unit->text.size;
     Node *first = fn->body->left;
-    if (first && !first->next && first->kind == RETURN && first->left->kind == NUM) {
+    if (first && !first->next && first->kind == RETURN && !first->right && first->left->kind == NUM) {
         g.expr(first->left);
         g.emit(0xc3);
     } else {

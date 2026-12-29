@@ -29,3 +29,18 @@ for body in 'Counter x; x.value = 3;' 'Counter x; x.adjust(1);' \
     test ! -e bad.o
 done
 echo 'C++ members, access checks, const and mixed host ABI OK'
+"$tcpp" -run "$root/tests/cpp/lifetime.cpp"
+c++ -std=c++17 "$root/tests/cpp/lifetime.cpp" -o reference
+./reference
+for source in 'class X { X() {} }; int main() { X x; }' \
+    'class X { ~X() {} }; int main() { X x; }' \
+    'struct X { X(int n) {} }; int main() { X x; }' \
+    'struct X { int i; X() : i(1), i(2) {} };' \
+    'struct X { int i; void f() const { this->i = 2; } };' \
+    'struct X { ~X() {} }; X x;'; do
+    echo "$source" >bad.cpp
+    if "$tcpp" -c bad.cpp -o bad.o 2>log; then exit 1; fi
+    grep -qF '[ERROR]' log
+    test ! -e bad.o
+done
+echo 'C++ initialization, nested destruction and loop exits OK'

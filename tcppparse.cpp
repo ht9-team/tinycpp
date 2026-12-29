@@ -67,6 +67,7 @@ struct Parser {
     Enumerator *enumerators;
     int scope, loops, depth;
     PendingBody *pending;
+    Node *cleanups, *loop_base;
 
     bool fail(const char *msg) {
         if (!state->error.message)
@@ -209,7 +210,13 @@ struct Parser {
     bool accessible(Type *owner, bool restricted);
     Node *receiver();
     Node *member(Node *object, Token name);
-    Node *call(Symbol *sym, Node *object);
+    Node *call(Symbol *sym, Node *object, bool implicit = false);
+    Symbol *special(Type *owner, bool constructor);
+    Node *cleanup(Node *stop);
+    Node *leave_scope(Node *body, Node *stop);
+    bool schedule(Node *object, int level);
+    bool nontrivial(Type *type, int level);
+    Node *member_initializers();
 };
 
 Type *Parser::record(Token name) {
@@ -571,8 +578,10 @@ Node *Parser::member(Node *object, Token name) {
     return n;
 }
 
-Node *Parser::call(Symbol *sym, Node *object) {
-    if (!expect("(", "expected '(' after function name"))
+Node *Parser::call(Symbol *sym, Node *object, bool implicit) {
+    bool braces = !implicit && sym->constructor && take("{");
+    const char *end = braces ? "}" : ")";
+    if (!implicit && !braces && !expect("(", "expected '(' after function name"))
         return nullptr;
     Node *args = nullptr;
     int count = 0;
@@ -580,7 +589,7 @@ Node *Parser::call(Symbol *sym, Node *object) {
     if (object) {
         if (!param || !lvalue(object))
             return bad("invalid member object");
-        if (object->type->read_only && !sym->is_const)
+        if (object->type->read_only && !sym->is_const && !sym->constructor && !sym->destructor)
             return bad("non-const method on const object");
         args = node(ADDR, object);
         if (!args)
@@ -589,7 +598,7 @@ Node *Parser::call(Symbol *sym, Node *object) {
         param = param->next;
         ++count;
     }
-    if (!take(")")) {
+    if (!implicit && !take(end)) {
         do {
             Node *arg = expr();
             if (!arg)
@@ -609,7 +618,7 @@ Node *Parser::call(Symbol *sym, Node *object) {
             args = arg;
             ++count;
         } while (take(","));
-        if (!close())
+        if (!expect(end, "unterminated argument list"))
             return nullptr;
     }
     while (param && param->has_default) {
@@ -765,6 +774,11 @@ Node *Parser::unary() {
             n->type = local ? local->type : sym->type;
             if (local)
                 n->value = local->slot;
+            if (local && owner && matches(name, "this") && fn.symbol->is_const) {
+                Node *self = receiver();
+                if (!self || !(n->type = pointer(self->type)))
+                    return nullptr;
+            }
         }
         if (!n)
             return nullptr;
@@ -887,6 +901,90 @@ Node *Parser::expr(int minimum) {
     return lhs;
 }
 
+Symbol *Parser::special(Type *owner, bool constructor) {
+    if (owner->kind != RECORD)
+        return nullptr;
+    for (Symbol *s = unit->symbols; s; s = s->next)
+        if (s->owner && s->owner->name == owner->name &&
+            (constructor ? s->constructor : s->destructor))
+            return s;
+    return nullptr;
+}
+
+// Cleanup lists are persistent during one function. Each exit captures the
+// current head and the first entry belonging to the enclosing scope.
+Node *Parser::cleanup(Node *stop) {
+    return cleanups == stop ? nullptr : node(BLOCK, cleanups, stop);
+}
+
+Node *Parser::leave_scope(Node *body, Node *stop) {
+    if (!body || cleanups == stop)
+        return body;
+    body->next = cleanup(stop);
+    cleanups = stop;
+    return node(BLOCK, body);
+}
+
+bool Parser::nontrivial(Type *type, int level) {
+    if (level > 64)
+        return true;
+    if (type->kind == ARRAY)
+        return nontrivial(type->base, level + 1);
+    if (type->kind != RECORD)
+        return false;
+    if (special(type, true) || special(type, false))
+        return true;
+    for (Field *f = type->fields; f; f = f->next)
+        if (nontrivial(f->type, level + 1))
+            return true;
+    return false;
+}
+
+bool Parser::schedule(Node *object, int level) {
+    if (level > 64)
+        return fail("object nesting limit exceeded");
+    Type *type = object->type;
+    if (type->kind == ARRAY && nontrivial(type->base, level + 1)) {
+        if (type->size / type->base->size > 1024 || special(type->base, true))
+            return fail("unsupported nontrivial array construction");
+        for (int i = 0; i < type->size; i += type->base->size) {
+            Node *element = node(MEMBER, object);
+            if (!element)
+                return false;
+            element->type = type->base;
+            element->value = i;
+            if (!schedule(element, level + 1))
+                return false;
+        }
+    }
+    if (type->kind != RECORD)
+        return true;
+    Symbol *dtor = special(type, false);
+    // A user-defined destructor handles its own member cleanups.
+    if (dtor) {
+        if (!accessible(type, dtor->restricted))
+            return false;
+        Node *action = node(EXPR, call(dtor, object, true));
+        if (!action)
+            return false;
+        action->next = cleanups;
+        cleanups = action;
+    } else {
+        for (Field *f = type->fields; f; f = f->next) {
+            if (!nontrivial(f->type, level + 1))
+                continue;
+            Node *field = node(MEMBER, object);
+            if (!field)
+                return false;
+            field->type = f->type;
+            field->value = f->offset;
+            if (!schedule(field, level + 1))
+                return false;
+        }
+    }
+    return true;
+}
+
 Node *Parser::declaration(Type *base) {
     Node *group = node(BLOCK);
     if (!group)
@@ -901,7 +999,22 @@ Node *Parser::declaration(Type *base) {
         type = array(type);
         if (!type || !add_local(name, type))
             return nullptr;
-        if (take("=") || is("{")) {
+        Node *object = node(VAR);
+        if (!object)
+            return nullptr;
+        object->type = type;
+        object->value = locals->slot;
+        Symbol *ctor = special(type, true);
+        if (ctor) {
+            if (!accessible(type, ctor->restricted))
+                return nullptr;
+            if (take("=") && !is("{"))
+                return bad("unsupported constructor initializer");
+            *tail = node(EXPR, call(ctor, object, !is("(") && !is("{")));
+            if (!*tail)
+                return nullptr;
+            tail = &(*tail)->next;
+        } else if (take("=") || is("{")) {
             *tail = initializer(type, locals->slot, nullptr, 0, 0);
             if (!*tail)
                 return nullptr;
@@ -909,11 +1022,14 @@ Node *Parser::declaration(Type *base) {
         } else if (type->read_only) {
             return bad("const variable requires an initializer");
         }
+        if (!schedule(object, 0))
+            return nullptr;
     } while (take(","));
     return semi() ? group : nullptr;
 }
 
 Node *Parser::block() {
+    Node *stop = cleanups;
     Node *list = node(BLOCK);
     if (!list)
         return nullptr;
@@ -926,16 +1042,19 @@ Node *Parser::block() {
             return nullptr;
         tail = &(*tail)->next;
     }
+    *tail = cleanup(stop);
+    cleanups = stop;
     return list;
 }
 
 Node *Parser::scoped_statement() {
+    Node *stop = cleanups;
     Local *saved = locals;
     ++scope;
     Node *n = statement();
     --scope;
     locals = saved;
-    return n;
+    return leave_scope(n, stop);
 }
 
 Node *Parser::statement() {
@@ -955,7 +1074,7 @@ Node *Parser::statement() {
             --depth;
             if (!semi())
                 return nullptr;
-            return node(RETURN, node(NUM));
+            return node(RETURN, node(NUM), cleanup(nullptr));
         }
         Node *value = expr();
         if (value && fn.symbol->type == &bool_type && value->type != &bool_type)
@@ -963,7 +1082,7 @@ Node *Parser::statement() {
         if (value && !accepts(fn.symbol->type, value))
             return bad("incompatible return type");
         if (value && semi())
-            n = node(RETURN, convert(fn.symbol->type, value));
+            n = node(RETURN, convert(fn.symbol->type, value), cleanup(nullptr));
     } else if (take("if")) {
         if (!expect("(", "expected '('"))
             return nullptr;
@@ -983,6 +1102,7 @@ Node *Parser::statement() {
             return nullptr;
         Local *saved = locals;
         ++scope;
+        Node *stop = cleanups;
         n = node(LOOP);
         if (!n)
             return nullptr;
@@ -1007,14 +1127,18 @@ Node *Parser::statement() {
         if (!close())
             return nullptr;
         ++loops;
+        Node *outer = loop_base;
+        loop_base = cleanups;
         n->fourth = scoped_statement();
+        loop_base = outer;
+        n = leave_scope(n, stop);
         --loops;
         --scope;
         locals = saved;
     } else if (is("break") || is("continue")) {
         if (!loops)
             return bad("loop control outside loop");
-        n = node(is("break") ? BREAK : CONTINUE);
+        n = node(is("break") ? BREAK : CONTINUE, cleanup(loop_base));
         next();
         if (!semi())
             return nullptr;
@@ -1288,6 +1412,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         return fail("duplicate definition");
     sym->defined = true;
     if (arity < 0) {
+        if (nontrivial(type, 0))
+            return fail("global object lifetime is unsupported");
         if (!type->size)
             return fail("incomplete global type");
         sym->offset = (unit->data.size + type->align - 1) & ~(size_t)(type->align - 1);
@@ -1313,6 +1439,25 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     *body = {lexer, tok, sym, pending};
     pending = body;
     sym->internal = true;
+    if (constructor && take(":")) {
+        do {
+            if (!identifier())
+                return fail("expected field initializer");
+            next();
+            if (!is("(") && !is("{"))
+                return fail("expected field initializer");
+            int nesting = 0;
+            do {
+                if (is("(") || is("{"))
+                    ++nesting;
+                if (is(")") || is("}"))
+                    --nesting;
+                if (tok.kind == TK_END || state->error.message)
+                    return fail("unterminated field initializer");
+                next();
+            } while (nesting);
+        } while (take(","));
+    }
     if (!expect("{", "expected member body"))
         return false;
     int braces = 1;
@@ -1344,18 +1489,74 @@ bool Parser::finish_pending() {
     return true;
 }
 
+Node *Parser::member_initializers() {
+    Node *group = node(BLOCK);
+    if (!group || !take(":"))
+        return group;
+    do {
+        Token name = tok;
+        next();
+        Node *dest = member(receiver(), name);
+        if (!dest || dest->kind != MEMBER || dest->type->kind == RECORD ||
+            dest->type->kind == ARRAY)
+            return bad("expected scalar field initializer");
+        bool braces = take("{");
+        if (!braces && !expect("(", "expected '('"))
+            return nullptr;
+        const char *end = braces ? "}" : ")";
+        Node *value = is(end) ? node(NUM) : expr();
+        if (!value || !accepts(dest->type, value) || !expect(end, "invalid field initializer"))
+            return bad("invalid field initializer");
+        Node *assign = node(ASSIGN, dest, convert(dest->type, value));
+        if (!assign)
+            return nullptr;
+        assign->type = dest->type;
+        Node *init = node(EXPR, assign);
+        if (!init)
+            return nullptr;
+        Node **link = &group->left;
+        while (*link && (*link)->value < dest->value)
+            link = &(*link)->next;
+        if (*link && (*link)->value == dest->value)
+            return bad("duplicate field initializer");
+        init->value = dest->value;
+        init->next = *link;
+        *link = init;
+    } while (take(","));
+    return group;
+}
+
 bool Parser::definition(Symbol *sym) {
     fn = {};
     locals = nullptr;
-    if (!expect("{", "expected '{' or ';'"))
-        return false;
+    cleanups = nullptr;
+    loop_base = nullptr;
     for (Parameter *p = sym->params; p; p = p->next) {
         if (!add_local(p->name, p->type))
             return false;
     }
     fn.symbol = sym;
+    Node *initial = sym->constructor ? member_initializers() : nullptr;
+    if (!expect("{", "expected '{' or ';'"))
+        return false;
+    if (sym->destructor) {
+        for (Field *f = sym->owner->fields; f; f = f->next) {
+            if (!nontrivial(f->type, 0))
+                continue;
+            Node *field = member(receiver(), f->name);
+            if (!field || !schedule(field, 0))
+                return false;
+        }
+    }
     fn.body = block();
     if (!fn.body || state->error.message)
+        return false;
+    if (initial) {
+        initial->next = fn.body->left;
+        fn.body->left = initial;
+    }
+    fn.body = leave_scope(fn.body, nullptr);
+    if (!fn.body)
         return false;
 #ifdef TCPP_WITH_PASSES
     const Pass *pass = state->pass;
