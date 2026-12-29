@@ -1,28 +1,28 @@
 #include "tcppunit.h"
 
-Type int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr};
-Type uint_type = {UINT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr};
-Type schar_type = {SCHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr};
-Type short_type = {SHORT_TYPE, 2, 2, nullptr, nullptr, nullptr, nullptr, false, nullptr};
-Type uchar_type = {UCHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr};
-Type ushort_type = {USHORT_TYPE, 2, 2, nullptr, nullptr, nullptr, nullptr, false, nullptr};
-Type bool_type = {BOOL_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr};
-Type long_type = {LONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr};
-Type ulong_type = {ULONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr};
-Type llong_type = {LLONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr};
-Type ullong_type = {ULLONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr};
-Type float_type = {FLOAT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr};
-Type double_type = {DOUBLE_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr};
+Type int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
+Type uint_type = {UINT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
+Type schar_type = {SCHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
+Type short_type = {SHORT_TYPE, 2, 2, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
+Type uchar_type = {UCHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
+Type ushort_type = {USHORT_TYPE, 2, 2, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
+Type bool_type = {BOOL_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
+Type long_type = {LONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
+Type ulong_type = {ULONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
+Type llong_type = {LLONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
+Type ullong_type = {ULLONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
+Type float_type = {FLOAT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
+Type double_type = {DOUBLE_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
 
 bool floating(Type *type) {
     return type->kind == FLOAT_TYPE || type->kind == DOUBLE_TYPE;
 }
 
-Type void_type = {VOID_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr};
-Type char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr};
+Type void_type = {VOID_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
+Type char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
 
-Type const_int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, true, nullptr};
-Type const_char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, true, nullptr};
+Type const_int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, true, nullptr, nullptr};
+Type const_char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, true, nullptr, nullptr};
 
 Type *representation(Type *t) {
     return t->kind == SCOPED_ENUM ? t->base : t;
@@ -37,6 +37,7 @@ bool same_type(Type *a, Type *b) {
     while (a != b) {
         if (a->kind != b->kind || a->size != b->size || a->read_only != b->read_only)
             return false;
+        if (a->kind == MEMBER_POINTER && a->name != b->name) return false;
         if (a->signature || b->signature) {
             Symbol *x = a->signature, *y = b->signature;
             if (!x || !y || x->arity != y->arity || x->variadic != y->variadic ||
@@ -112,6 +113,8 @@ int base_offset(Type *derived, Type *base) {
 bool compatible(Type *dst, Type *src) {
     if (dst->kind == VOID_TYPE || src->kind == VOID_TYPE || dst->kind == ARRAY)
         return false;
+    if (dst->kind == MEMBER_POINTER || src->kind == MEMBER_POINTER)
+        return dst->kind == src->kind && dst->name == src->name && same_type(dst->base, src->base);
     if (dst->kind == SCOPED_ENUM || src->kind == SCOPED_ENUM)
         return dst->kind == src->kind && dst->name == src->name;
     if (dst->kind == RECORD || src->kind == RECORD)

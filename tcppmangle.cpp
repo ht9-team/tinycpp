@@ -84,6 +84,11 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
     if (qualified) {
         *p++ = 'K';
         p = write_type(a, p, t, list, false, false);
+    } else if (t->kind == MEMBER_POINTER) {
+        *p++ = 'M';
+        p = write_type(a, p, t->member_of, list, false, false);
+        if (!p) return nullptr;
+        p = write_type(a, p, t->base, list, t->base->read_only, false);
     } else if (t->kind == POINTER) {
         *p++ = rvalue ? 'O' : reference ? 'R' : 'P';
         p = write_type(a, p, t->base, list, t->base->read_only, false);
@@ -128,6 +133,8 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
 static bool type_capacity(Type *t, size_t *cap, int depth) {
     if (depth > 128 || *cap > 16777216) return false;
     *cap += (t->name ? t->name->length : 0) + 24;
+    if (t->kind == MEMBER_POINTER)
+        return type_capacity(t->member_of, cap, depth + 1) && type_capacity(t->base, cap, depth + 1);
     if (pointer_like(t)) return type_capacity(t->base, cap, depth + 1);
     if (t->kind == FUNCTION_TYPE) {
         if (!type_capacity(t->signature->type, cap, depth + 1)) return false;

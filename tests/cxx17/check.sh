@@ -1010,6 +1010,37 @@ for code in 'int h(int); void f(){double (*p)(double)=h;}' \
 done
 echo 'Floating literals, constexpr, arithmetic, unordered comparisons and mixed SysV ABI OK'
 
+cp "$root"/tests/cxx17/data-members* .
+for file in data-members-main data-members-lib; do
+    "$tcpp" -I "$root/libcxx/include" -std=c++17 -c "$file.cpp" -o "$file.o"
+    g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "gcc-$file.o"
+    clang++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "clang-$file.o"
+done
+for app in data-members-main.o gcc-data-members-main.o clang-data-members-main.o; do
+    for lib in data-members-lib.o gcc-data-members-lib.o clang-data-members-lib.o; do
+        echo "Checking data member pointer ABI $app $lib"
+        g++ "$app" "$lib" -o data-app
+        timeout 5 ./data-app
+    done
+done
+"$tcpp" data-members-main.o data-members-lib.o -o data-app
+timeout 5 ./data-app
+for code in \
+    'struct A{int n;}; struct B{int n;}; int A::*p=&B::n;' \
+    'struct A{int n;}; void f(){const A a{}; a.*&A::n=1;}' \
+    'struct A{int n;}; void f(){A a; a->*&A::n=1;}' \
+    'struct A{int n;}; int A::*p=1;' \
+    'struct A{int n;}; void f(int A::*p){++p;}' \
+    'struct A{int &n;}; auto p=&A::n;' \
+    'class A{int n;}; auto p=&A::n;' \
+    'struct A{int n;}; struct B{}; int f(B b){return b.*&A::n;}' \
+    'struct A{int n;}; int f(A a,int *p){return a.*p;}'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Data member pointers, null values, projection folds and nine ABI combinations OK'
+
 cp "$root"/tests/cxx17/function-types* .
 for file in function-types-main function-types-lib; do
     "$tcpp" -I "$root/libcxx/include" -std=c++17 -c "$file.cpp" -o "$file.o"

@@ -117,7 +117,10 @@ bool next_pp_token(Lexer *l, Token *token, Diagnostic *error) {
                    (first == ':' && second == '>') || (first == '<' && second == '%') ||
                    (first == '%' && (second == '>' || second == ':'))) {
             advance(l);
-        } else if (first == '.' && second == '.' && peek(l, 1) == '.') {
+        } else if (first == '.' && second == '*') {
+            advance(l);
+        } else if ((first == '-' && second == '>' && peek(l, 1) == '*') ||
+                   (first == '.' && second == '.' && peek(l, 1) == '.')) {
             advance(l);
             advance(l);
         } else if ((first == '#' && second == '#') || (first == ':' && second == ':') || (first == '-' && second == '>') ||
