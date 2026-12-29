@@ -332,6 +332,63 @@ if "$tcpp" -c bad.cpp -o app.o -MD -MF custom.dep 2>log; then exit 1; fi
 cmp original.dep custom.dep
 cmp app.o original
 cmp safe wide.h
+# Scan before semantic analysis. Both reference compilers must report the
+# same transitive prerequisites without reading their system header trees.
+mkdir scan
+printf '#define VALUE 42\n' >scan/leaf.h
+printf '#if ENABLE\n#include "leaf.h"\n#endif\n' >scan/top.h
+printf '#include "top.h"\nthis is deliberately invalid C++\n' >scan/unit.cpp
+"$tcpp" -M -DENABLE scan/unit.cpp >scan.d
+grep -Fx 'unit.o: scan/unit.cpp scan/top.h scan/leaf.h' scan.d
+test ! -e unit.o
+test ! -e scan/unit.o
+for compiler in g++ clang++; do
+    "$compiler" -std=c++17 -MM -nostdinc -DENABLE scan/unit.cpp >reference.d
+    cmp scan.d reference.d
+done
+"$tcpp" -E -MM -DENABLE -o named.d scan/unit.cpp
+cmp scan.d named.d
+"$tcpp" -MM -DENABLE -MF - scan/unit.cpp >stream.d
+cmp scan.d stream.d
+"$tcpp" -MM -DENABLE -UENABLE scan/unit.cpp | grep -Fx 'unit.o: scan/unit.cpp scan/top.h'
+"$tcpp" -c -MD -MF - -MTtarget main.cpp -o stream.o >stream.d
+cmp stream.d original.dep
+cmp stream.o original
+printf '%s\n' '-MM -MP -MQ "@named file.o" -MTplain -MQ"cost$#.o" -MF multi.d' >scan.rsp
+"$tcpp" @scan.rsp 'my file.cpp'
+grep -Fx '@named\ file.o plain cost$$\#.o: my\ file.cpp with\ space/price$$\#.h' multi.d
+touch '@named file.o' plain 'cost$#.o'
+make -q -f multi.d '@named file.o' plain 'cost$#.o'
+# GNU Make must actually run the rule after a dependency changes.
+printf '#include "top.h"\nint main(){return VALUE-42;}\n' >scan/unit.cpp
+printf '%s\n' 'include scan.d' 'unit.o:' >scan.mk
+printf '\t"$(CXX)" -DENABLE -c scan/unit.cpp -o unit.o\n' >>scan.mk
+make -f scan.mk CXX="$tcpp" unit.o
+"$tcpp" unit.o -o scanned
+./scanned
+make -q -f scan.mk unit.o
+sleep 1
+printf '#define VALUE 59\n' >scan/leaf.h
+make -f scan.mk CXX="$tcpp" unit.o
+"$tcpp" unit.o -o scanned
+status=0
+./scanned || status=$?
+test "$status" -eq 17
+cp scan.rsp saved.rsp
+for bad in wide.h alias.h main.cpp scan.rsp; do
+    if "$tcpp" @scan.rsp main.cpp -MF "$bad" 2>log; then exit 1; fi
+    grep -Fq '[ERROR]' log
+done
+cmp scan.rsp saved.rsp
+cmp safe wide.h
+printf '#include "absent.h"\n' >scan/broken.cpp
+if "$tcpp" -MM -MF named.d scan/broken.cpp 2>log; then exit 1; fi
+cmp scan.d named.d
+for args in '-M -c' '-MM -MD' '-M -fsyntax-only' '-MM -o out -MF dep' '-M main.cpp' '-MQ target'; do
+    if "$tcpp" $args main.cpp 2>log; then exit 1; fi
+    grep -Fq '[ERROR]' log
+done
+echo 'Preprocessing-only dependency scans, ordered quoted targets and Make rebuild OK'
 echo 'Dependency escaping and input protection OK'
 
 cp "$root"/tests/cxx17/overload* .

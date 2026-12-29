@@ -168,6 +168,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　新增 Linux CLI 的 -M、-MM、-MQ、重复目标及 -MF -，通过 tests/cxx17/check.sh 对照两套参考工具链并检查真实 Make 增量重建。
 - 2026-12-30　泛型 Lambda 支持依赖异常说明和尾置结果。支持 throw()、限定函数类型与函数别名声明。扩展 GCC noexcept-type 调查和 tests/cxx17/lambda-signatures.cpp。
 - 2026-12-30　[函数原型与成员查询验收](https://github.com/ht9-team/tinycpp/actions/runs/52629108930) 通过七项检查。两代 TinyCPP 均运行通过 94 份 GCC 用例，91 份四方通过。
 - 2026-12-30　扩展未求值的成员查询、形参作用域、类内函数指针 typedef及引用返回。tests/cxx17/type-queries.cpp 与 GCC using7.C 对照类型和运行结果。

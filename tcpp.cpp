@@ -20,8 +20,11 @@ struct Dependency {
 struct Options {
     Arena *paths;
     Dependency *headers, *last_header, *responses;
-    bool dependencies, phony;
-    const char *depfile, *target;
+    bool dependencies, scan_only, phony;
+    const char *depfile;
+    const char *targets[64];
+    bool quote_target[64];
+    size_t target_count;
     const char *inputs[64];
     bool library[64];
     const char *library_dirs[64];
@@ -54,9 +57,11 @@ static void help() {
          "  -l NAME              resolve libNAME.a in -L paths at this input position\n"
          "  -nostdlib            omit built-in runtime, require _start\n"
          "  -c FILE              compile one file, no linking\n"
+         "  -M, -MM              only list dependencies for one source (default: stdout)\n"
          "  -MD, -MMD            write dependencies with -c (off, no system paths)\n"
-         "  -MF FILE             dependency file (default: replace object suffix with .d)\n"
-         "  -MT TARGET           literal Make target (default: escaped object path)\n"
+         "  -MF FILE             dependency file (- for stdout, default with -c: .d)\n"
+         "  -MT TARGET           literal Make target (repeatable, max 64 with -MQ)\n"
+         "  -MQ TARGET           Make-escaped target (default: object name)\n"
          "  -MP                  add empty rules for headers (default: off)\n"
          "  -E FILE              preprocess only (default: stdout)\n"
          "  -I DIR               header search path (default: no added directories)\n"
@@ -77,6 +82,7 @@ static void help() {
          "  tcpp @compile.rsp -UDEBUG -c main.cpp -o main.o\n"
          "  tcpp -run main.cpp first second\n"
          "  tcpp -c main.cpp\n"
+         "  tcpp -MM main.cpp -MQ 'build dir/main.o' -MF main.d\n"
          "  tcpp -c main.cpp -MMD -MP -MF main.d -MT main.o -o main.o\n"
          "  tcpp main.o -Llib -lwide -o demo\n"
          "  tcpp -c library.cpp -fpass=layout -fseed=1 -o layout.o\n"
@@ -137,7 +143,7 @@ struct Arguments {
             else option_value = !strcmp(arg, "-o") || !strcmp(arg, "--config") ||
                                 !strcmp(arg, "-D") || !strcmp(arg, "-U") || !strcmp(arg, "-I") ||
                                 !strcmp(arg, "-L") || !strcmp(arg, "-l") ||
-                                !strcmp(arg, "-MF") || !strcmp(arg, "-MT");
+                                !strcmp(arg, "-MF") || !strcmp(arg, "-MT") || !strcmp(arg, "-MQ");
             return true;
         }
         if (depth >= 16 || ++files > 256) return false;
@@ -361,29 +367,51 @@ static bool parent_info(Arena *arena, const char *path, struct stat *info) {
     return stat(dir, info) == 0;
 }
 
+static const char *replace_extension(Arena *arena, const char *path, const char *suffix) {
+    const char *slash = strrchr(path, '/');
+    const char *name = slash ? slash + 1 : path;
+    const char *dot = strrchr(name, '.');
+    size_t len = dot && dot != name ? (size_t)(dot - path) : strlen(path);
+    char *out = (char *)arena->alloc(len + strlen(suffix) + 1);
+    if (!out) return nullptr;
+    memcpy(out, path, len);
+    strcpy(out + len, suffix);
+    return out;
+}
+
 static bool save_dependencies(Options *opt) {
     const char *object = opt->output;
-    const char *slash = strrchr(object, '/');
-    const char *name = slash ? slash + 1 : object;
-    if (!opt->depfile) {
-        const char *dot = strrchr(name, '.');
-        size_t len = dot && dot != name ? (size_t)(dot - object) : strlen(object);
-        char *path = (char *)opt->paths->alloc(len + 3);
-        if (!path) return false;
-        memcpy(path, object, len);
-        strcpy(path + len, ".d");
-        opt->depfile = path;
+    if (opt->scan_only) {
+        if (!opt->depfile) opt->depfile = object ? object : "-";
+        const char *input = opt->inputs[0];
+        const char *slash = strrchr(input, '/');
+        object = replace_extension(opt->paths, slash ? slash + 1 : input, ".o");
+        if (!object) return false;
+    } else if (!opt->depfile) {
+        opt->depfile = replace_extension(opt->paths, object, ".d");
+        if (!opt->depfile) return false;
     }
-    // Compare parent directories even if neither output exists yet.
-    const char *sep = strrchr(opt->depfile, '/');
-    struct stat a, b;
-    if (!parent_info(opt->paths, object, &a) || !parent_info(opt->paths, opt->depfile, &b) ||
-        (a.st_dev == b.st_dev && a.st_ino == b.st_ino && !strcmp(name, sep ? sep + 1 : opt->depfile)) ||
-        !valid_destination(opt, object)) return false;
+    bool stream = !strcmp(opt->depfile, "-");
+    if (!opt->scan_only) {
+        if (!valid_destination(opt, object)) return false;
+        if (!stream) {
+            // Compare parent directories even if neither output exists yet.
+            const char *slash = strrchr(object, '/');
+            const char *name = slash ? slash + 1 : object;
+            const char *sep = strrchr(opt->depfile, '/');
+            struct stat a, b;
+            if (!parent_info(opt->paths, object, &a) || !parent_info(opt->paths, opt->depfile, &b) ||
+                (a.st_dev == b.st_dev && a.st_ino == b.st_ino && !strcmp(name, sep ? sep + 1 : opt->depfile)))
+                return false;
+        }
+    }
     ObjectImage rule = {};
-    if (!dep_text(&rule, opt->target ? opt->target : object, !opt->target) ||
-        !dep_text(&rule, ": ", false) || !dep_text(&rule, opt->inputs[0], true))
-        return false;
+    if (!opt->target_count && !dep_text(&rule, object, true)) return false;
+    for (size_t i = 0; i < opt->target_count; ++i) {
+        if (i && !dep_text(&rule, " ", false)) return false;
+        if (!dep_text(&rule, opt->targets[i], opt->quote_target[i])) return false;
+    }
+    if (!dep_text(&rule, ": ", false) || !dep_text(&rule, opt->inputs[0], true)) return false;
     for (Dependency *d = opt->headers; d; d = d->next)
         if (!dep_text(&rule, " ", false) || !dep_text(&rule, d->path, true)) return false;
     if (!dep_text(&rule, "\n", false)) return false;
@@ -391,9 +419,11 @@ static bool save_dependencies(Options *opt) {
         for (Dependency *d = opt->headers; d; d = d->next)
             if (!dep_text(&rule, d->path, true) || !dep_text(&rule, ":\n", false)) return false;
     }
+    if (stream) return fwrite(rule.data, 1, rule.size, stdout) == rule.size && !fflush(stdout);
+    const char *saved = opt->output;
     opt->output = opt->depfile;
     bool ok = save_object(opt, &rule);
-    opt->output = object;
+    opt->output = saved;
     return ok;
 }
 
@@ -536,11 +566,13 @@ int main(int argc, char **argv) {
                 opt.undefines[opt.define_count] = arg[1] == 'U';
                 opt.defines[opt.define_count++] = value;
             }
+        } else if (!strcmp(arg, "-M") || !strcmp(arg, "-MM")) {
+            opt.scan_only = true;
         } else if (!strcmp(arg, "-MD") || !strcmp(arg, "-MMD")) {
             opt.dependencies = true;
         } else if (!strcmp(arg, "-MP")) {
             opt.phony = true;
-        } else if (!strncmp(arg, "-MF", 3) || !strncmp(arg, "-MT", 3)) {
+        } else if (!strncmp(arg, "-MF", 3) || !strncmp(arg, "-MT", 3) || !strncmp(arg, "-MQ", 3)) {
             const char *value = arg[3] ? arg + 3 : i + 1 < argc ? argv[++i] : nullptr;
             if (!value || !*value || memchr(value, '\n', strlen(value)) ||
                 memchr(value, '\r', strlen(value))) {
@@ -548,7 +580,14 @@ int main(int argc, char **argv) {
                 return 2;
             }
             if (arg[2] == 'F') opt.depfile = value;
-            else opt.target = value;
+            else {
+                if (opt.target_count == 64) {
+                    log_line(&opt, "ERROR", "too many dependency targets (limit 64)");
+                    return 2;
+                }
+                opt.quote_target[opt.target_count] = arg[2] == 'Q';
+                opt.targets[opt.target_count++] = value;
+            }
         } else if (!strcmp(arg, "-c")) {
             compile = true;
         } else if (!strcmp(arg, "-o") && i + 1 < argc) {
@@ -578,6 +617,13 @@ int main(int argc, char **argv) {
         return 2;
     }
     if (configured && !settings.color) opt.color = false;
+    if (opt.scan_only) {
+        if (run_args || syntax_only || compile || opt.dependencies || (opt.depfile && opt.output)) {
+            log_line(&opt, "ERROR", "-M/-MM expects one source and at most one of -MF and -o");
+            return 2;
+        }
+        pp_only = true;
+    }
     if (syntax_only && (run_args || opt.output || pp_only || explicit_link || opt.no_runtime)) {
         log_line(&opt, "ERROR", "-fsyntax-only expects sources without linking or output");
         return 2;
@@ -591,8 +637,8 @@ int main(int argc, char **argv) {
         return 2;
     }
     if ((opt.dependencies && (!compile || syntax_only || run_args)) ||
-        (!opt.dependencies && (opt.phony || opt.target || opt.depfile))) {
-        log_line(&opt, "ERROR", "dependency options require -c and -MD or -MMD");
+        (!opt.dependencies && !opt.scan_only && (opt.phony || opt.target_count || opt.depfile))) {
+        log_line(&opt, "ERROR", "use -M/-MM or compile with -MD/-MMD");
         return 2;
     }
     TCPPState state = {};
@@ -669,19 +715,20 @@ int main(int argc, char **argv) {
     if (run_args)
         return run_program(&opt, &executable, run_args);
     const ObjectImage *obj = opt.link ? &executable : &objects[0];
+    if (opt.dependencies || opt.scan_only) {
+        if (!save_dependencies(&opt)) {
+            log_line(&opt, "ERROR", "cannot write dependencies for %s", opt.inputs[0]);
+            return 1;
+        }
+        if (opt.debug) log_line(&opt, "DEBUG", "wrote dependencies %s", opt.depfile);
+        if (opt.scan_only) return 0;
+    }
     if (!opt.output) {
         if ((obj->size && fwrite(obj->data, 1, obj->size, stdout) != obj->size) || fflush(stdout)) {
             log_line(&opt, "ERROR", "cannot write preprocessed source");
             return 1;
         }
         return 0;
-    }
-    if (opt.dependencies) {
-        if (!save_dependencies(&opt)) {
-            log_line(&opt, "ERROR", "cannot write dependencies for %s", opt.output);
-            return 1;
-        }
-        if (opt.debug) log_line(&opt, "DEBUG", "wrote dependencies %s", opt.depfile);
     }
     if (!save_object(&opt, obj)) {
         log_line(&opt, "ERROR", "cannot write %s: %s", opt.output, strerror(errno));
