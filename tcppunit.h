@@ -51,6 +51,7 @@ struct Symbol {
     int64_t *constant_value;
     ConstantObject *constant_object;
     Symbol *overload, *base_variant;
+    unsigned init_order; // one-based position in the translation unit init array
     bool is_constexpr, is_inline, infer_return, return_known, nonthrowing, exact_return;
     bool extern_template, explicit_definition;
     Node *constant_body;
@@ -78,7 +79,7 @@ struct Unit {
     Generic *member_templates, *member_type_templates;
     ClassArguments *class_arguments;
     Closure *closures;
-    unsigned closure_count, unnamed_count;
+    unsigned closure_count, unnamed_count, initializer_count;
     Relocation *relocs;
     DataRelocation *data_relocs;
     ObjectImage text, data, rodata;

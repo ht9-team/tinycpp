@@ -49,6 +49,7 @@ struct Elf64_Rela {
 #define SHT_NOTE 7
 #define SHT_NOBITS 8
 #define SHT_REL 9
+#define SHT_INIT_ARRAY 14
 #define SHF_WRITE 1
 #define SHF_ALLOC 2
 #define SHF_EXECINSTR 4

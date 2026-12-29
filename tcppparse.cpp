@@ -309,7 +309,7 @@ struct Parser {
     PackItem *pack, *expanding;
     int pack_size;
     int template_depth;
-    bool discarded, declaration_only, preprocessor;
+    bool discarded, declaration_only, preprocessor, global_expression;
 
     bool combine(Token *out, Token prefix, Token suffix);
     bool qualify();
@@ -576,12 +576,13 @@ struct Parser {
     Node *initializer(Type *type, int slot, Symbol *global, int offset, int level);
     bool data_address(Symbol *global, int offset, Symbol *target, int addend);
     Node *init_value(Type *type, int slot, Symbol *global, int offset, Node *n);
+    Node *dynamic_initializer(Symbol *global, Node *value);
     bool top_level();
     bool declarator(Type *type, Token name, Type *owner, bool in_class,
                     bool restricted, bool internal, bool external, bool c_linkage, bool local_decl = false,
                     bool compile_time = false, bool shared = false, bool infer = false,
                     bool returns_reference = false, bool exact_return = false, bool is_static = false,
-                    bool direct_only = false, bool returns_rvalue = false);
+                    bool direct_only = false, bool returns_rvalue = false, Node *deduced_init = nullptr);
     bool parameter_slots(Symbol *sym);
     bool definition(Symbol *sym);
     bool finish_pending();
@@ -4921,7 +4922,7 @@ Node *Parser::lambda_call(Closure *closure, Node *object) {
 }
 
 Node *Parser::lambda() {
-    if (!fn.symbol) return bad("expected lambda in a function");
+    if (!fn.symbol && !global_expression) return bad("expected lambda in a function or initializer");
     Arena *arena = &unit->persistent;
     Closure *c = (Closure *)arena->alloc(sizeof(Closure));
     Type *type = (Type *)arena->alloc(sizeof(Type));
@@ -4938,7 +4939,7 @@ Node *Parser::lambda() {
     *type = {RECORD, 0, 1, nullptr, &c->name, nullptr, nullptr, false, nullptr, nullptr};
     c->type = type;
     c->aliases = aliases;
-    c->context = active_lambda ? active_lambda->context : fn.symbol->owner;
+    c->context = active_lambda ? active_lambda->context : fn.symbol ? fn.symbol->owner : nullptr;
     c->pack_type = pack_type;
     c->pack_argument = pack_argument;
     c->pack = pack;
@@ -4960,6 +4961,7 @@ Node *Parser::lambda() {
             next();
         }
     }
+    if (!fn.symbol && defaults) return bad("non-local lambda cannot have a capture default");
     if (!take("]")) {
         if (defaults && !expect(",", "expected ',' after capture default")) return nullptr;
         do {
@@ -7654,16 +7656,23 @@ bool Parser::top_level() {
         next();
         bool ref = false;
         bool list = !exact && is("{");
+        global_expression = true;
         Node *value = list ? list_literal(nullptr, true) : expr();
+        global_expression = false;
         Type *type = exact ? expression_type(value, &ref) : deduce(value, read_only || required, false, false);
         if (ref) return fail("global references are unsupported");
         if (required) type = qualified_type(type, true);
-        if (!type || (!list && type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER))
-            return fail("expected global scalar or list initializer");
-        lexer = saved;
-        tok = mark;
+        if (!type || (!list && type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER &&
+                      type->kind != POINTER && type->kind != RECORD))
+            return fail("expected global object initializer");
+        // Do not parse a lambda twice: each expression owns a distinct type.
+        if (list) {
+            lexer = saved;
+            tok = mark;
+        }
         return declarator(type, var, nullptr, false, false, internal || (type->read_only && !shared),
-                          external, c_linkage, false, required && (list || floating(type) || type->kind == MEMBER_POINTER), shared) && semi();
+                          external, c_linkage, false, required, shared, false, false, false,
+                          false, false, false, list ? nullptr : value) && semi();
     }
     bool base_reference = false, base_rvalue = false;
     Type *base = base_type(&base_reference, &base_rvalue);
@@ -7741,7 +7750,7 @@ bool Parser::top_level() {
         }
         bool local_linkage = internal || (type->read_only && !shared && !external && !lookup(name));
         if (!declarator(type, name, nullptr, false, false, local_linkage, external, c_linkage,
-                        false, required && (type->kind == RECORD || type->kind == MEMBER_POINTER || floating(type)), shared))
+                        false, required, shared))
             return false;
         if (!take(",")) return semi();
         type = stars(base);
@@ -7781,7 +7790,7 @@ bool Parser::parameter_slots(Symbol *sym) {
 
 bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         bool restricted, bool internal, bool external, bool c_linkage, bool local_decl,
-                        bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static, bool direct_only, bool returns_rvalue) {
+                        bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static, bool direct_only, bool returns_rvalue, Node *deduced_init) {
     bool conversion = owner && (matches(name, "$cvb") || matches(name, "$cvi"));
     bool constructor = owner && same(*owner->name, name);
     bool destructor = owner && matches(name, "~");
@@ -8063,7 +8072,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     // Discarded calls still require a valid substituted signature. Only
     // placeholder returns require a body to determine the call's type.
     if (declaration_only && !infer && instantiating && same(name, instance_name)) return true;
-    if (arity < 0 && external && (is(";") || is(","))) return true;
+    if (arity < 0 && external && !deduced_init && (is(";") || is(","))) return true;
     if (arity < 0 && external && in_class) {
         // The initializer supplies a constant, but taking its address still
         // requires a separate namespace-scope definition for storage.
@@ -8096,15 +8105,18 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             if (is("=") || is("{")) return fail("repeated static member initializer");
             for (int i = 0; i < type->size; ++i)
                 unit->data.data[sym->offset + i] = (unsigned char)((uint64_t)*sym->constant_value >> (8 * i));
-        } else if (take("=") || is("{")) {
+        } else if (deduced_init || take("=") || is("{")) {
             if (compile_time && type->kind == RECORD) {
                 if (!is("{")) return fail("expected braced constant record");
                 sym->constant_object = (ConstantObject *)unit->persistent.alloc(sizeof(ConstantObject));
                 if (!sym->constant_object) return fail("out of memory");
                 initializing_record = sym;
             }
-            if (!initializer(type, 0, sym, 0, 0))
-                return false;
+            global_expression = !in_class && !fn.symbol;
+            Node *init = deduced_init ? init_value(type, 0, sym, 0, deduced_init) :
+                                       initializer(type, 0, sym, 0, 0);
+            global_expression = false;
+            if (!init) return false;
             initializing_record = nullptr;
             if (!compile_time && (floating(type) || type->kind == MEMBER_POINTER)) sym->constant_value = nullptr;
         } else if (has_defaults(type)) {
@@ -8950,6 +8962,45 @@ bool Parser::data_address(Symbol *global, int offset, Symbol *target, int addend
     return true;
 }
 
+// A failed constant evaluation can also mean invalid constant arithmetic.
+// Only defer an expression that actually depends on runtime state.
+static bool needs_execution(Node *n) {
+    if (!n) return false;
+    if (n->kind == CALL || n->kind == SEQUENCE || n->kind == DEREF ||
+        n->kind == PREINC || n->kind == POSTINC || n->kind == ASSIGN || n->kind == COMPOUND ||
+        (n->kind == VAR && n->symbol && !n->constant_value)) return true;
+    return needs_execution(n->left) || needs_execution(n->right) ||
+           needs_execution(n->third) || needs_execution(n->fourth);
+}
+
+Node *Parser::dynamic_initializer(Symbol *global, Node *value) {
+    Symbol *entry = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+    if (!entry) return bad("out of memory");
+    Token prefix = {TK_WORD, global->name.at, "$init", 5};
+    if (!combine(&entry->name, prefix, global->name)) return nullptr;
+    entry->link_name = linkage_name(&unit->persistent, entry, false);
+    if (!entry->link_name) return bad("cannot name global initializer");
+    entry->internal = entry->defined = true;
+    entry->type = &void_type;
+    entry->init_order = ++unit->initializer_count;
+    entry->next = unit->symbols;
+    unit->symbols = entry;
+    Node *dest = node(VAR);
+    if (!dest) return nullptr;
+    dest->type = global->type;
+    dest->symbol = global;
+    Node *store = node(ASSIGN, dest, convert(global->type, value));
+    if (!store || !store->right) return nullptr;
+    store->type = global->type;
+    Function init = {};
+    init.symbol = entry;
+    init.frame = fn.frame;
+    init.body = node(BLOCK, node(EXPR, store));
+    if (!init.body || !init.body->left || !x86_64_generate(unit, &init))
+        return bad("cannot emit global initializer");
+    return node(BLOCK);
+}
+
 Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node *n) {
     n = scalar(n, type);
     if (!n || !accepts(type, n))
@@ -8990,8 +9041,12 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
             return node(BLOCK);
         }
         int64_t value;
-        if (!evaluate(n, &value) || (type->kind == POINTER && value))
+        if (!evaluate(n, &value) || (type->kind == POINTER && value)) {
+            if (global_expression && !global->is_constexpr && !global->is_inline && !global->owner &&
+                !offset && type == global->type && needs_execution(n))
+                return dynamic_initializer(global, n);
             return bad("global initializer must be a constant integer or null");
+        }
         if (type->kind == BOOL_TYPE)
             value = value != 0;
         if (global->constant_object &&

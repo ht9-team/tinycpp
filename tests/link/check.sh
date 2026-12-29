@@ -85,6 +85,42 @@ reject -c main.o totals.o
 reject -static -E "$src/main.cpp"
 echo 'Standalone static ELF, argv, BSS, runtime, linkage errors and output preservation OK'
 
+# Both object writers and both linkers must agree on section order. Keep
+# the library first for a deterministic link-order regression.
+for srcfile in init-lib init-main; do
+    "$tcpp" -std=c++17 -c "$root/tests/link/$srcfile.cpp" -o "$srcfile.o"
+    g++ -std=c++17 -pedantic-errors -O0 -fno-pie -fno-stack-protector -c "$root/tests/link/$srcfile.cpp" -o "host-$srcfile.o"
+    readelf -SW "$srcfile.o" | grep -E '\.init_array +INIT_ARRAY'
+    readelf -rW "$srcfile.o" | grep -F '.rela.init_array'
+done
+for lib in init-lib.o host-init-lib.o; do
+    for app in init-main.o host-init-main.o; do
+        echo "Global startup order with $lib $app"
+        "$tcpp" "$lib" "$app" -o startup
+        check_image startup
+        timeout 5 ./startup Alpha Beta
+        g++ -no-pie "$lib" "$app" -o startup-host
+        timeout 5 ./startup-host Alpha Beta
+    done
+done
+"$tcpp" "$root/tests/link/init-lib.cpp" -run "$root/tests/link/init-main.cpp" Alpha Beta
+reject -nostdlib start.o init-lib.o init-main.o -o bare
+grep -Fq 'initializers require' err
+timeout 5 ./bare
+for code in 'int f(); constexpr int n=f();' 'int f(); constexpr auto n=f();' \
+    'int x = [=]{return 3;}();' 'int x = [&]{return 3;}();' \
+    'int x = [this]{return 3;}();' 'int x; auto y=[&n=x+2]{return n;};'
+do
+    echo "$code" >invalid-init.cpp
+    for compiler in "$tcpp" g++ clang++; do
+        status=0
+        timeout 10 "$compiler" -std=c++17 -fsyntax-only invalid-init.cpp >out 2>err || status=$?
+        if test "$status" -ne 1; then echo "unexpected $compiler result $status for $code"; exit 1; fi
+        if test "$compiler" = "$tcpp"; then grep -Fq '[ERROR]' err; fi
+    done
+done
+echo 'ELF init arrays, dynamic globals, nonlocal lambdas and mixed startup order OK'
+
 cat >argv.cpp <<'EOF_CPP'
 extern "C" int puts(const char *);
 int main(int argc, char *argv[]) {

@@ -1,6 +1,15 @@
 #ifndef TCPP_LINUX_START_H
 #define TCPP_LINUX_START_H
 
+// Linux provides a 16-byte-aligned stack. Restore argc/argv/envp for
+// each System V initializer without consuming any of the entry stack.
+static const unsigned char init_call[] = {
+    0x48, 0x8b, 0x3c, 0x24,             // mov rdi,[rsp]
+    0x48, 0x8d, 0x74, 0x24, 0x08,       // lea rsi,[rsp+8]
+    0x48, 0x8d, 0x54, 0xfe, 0x08,       // lea rdx,[rsi+rdi*8+8]
+    0xff, 0x15, 0, 0, 0, 0              // call [rip+disp32]
+};
+
 // Linux AMD64 process entry. The linker fills the call displacement.
 static const unsigned char start_code[] = {
     0x31, 0xed,                   // xor ebp,ebp

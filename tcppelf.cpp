@@ -7,7 +7,7 @@ static void put(unsigned char *p, uint64_t value, unsigned width) {
         p[i] = (unsigned char)(value >> (8 * i));
 }
 
-enum SectionIndex { ZERO, TEXT, SYMTAB, STRTAB, GNU_STACK, DATA, RELA_TEXT, RODATA, RELA_DATA, SECTION_COUNT };
+enum SectionIndex { ZERO, TEXT, SYMTAB, STRTAB, GNU_STACK, DATA, RELA_TEXT, RODATA, RELA_DATA, INIT_ARRAY, RELA_INIT_ARRAY, SECTION_COUNT };
 enum { EH_SIZE = 64, SH_SIZE = 64, SYM_SIZE = 24 };
 
 static void section(unsigned char *p, unsigned name, unsigned type,
@@ -27,6 +27,8 @@ static size_t align8(size_t pos) {
 // Section and symbol names share one string table.
 static const char names[] = "\0.text\0.symtab\0.strtab\0.note.GNU-stack\0.data\0.rela.text\0.rodata\0.rela.data";
 
+static const char init_names[] = ".init_array\0.rela.init_array";
+
 bool write_elf64(ObjectImage *out, Unit *unit) {
     // Resolve base constructor/destructor aliases only after code placement.
     for (Symbol *s = unit->symbols; s; s = s->next) {
@@ -40,7 +42,10 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
         alias->next = unit->symbols;
         unit->symbols = alias;
     }
-    size_t strings = sizeof(names);
+    const size_t initializers = unit->initializer_count;
+    const unsigned sections = initializers ? SECTION_COUNT : INIT_ARRAY;
+    const size_t name_size = sizeof(names) + (initializers ? sizeof(init_names) : 0);
+    size_t strings = name_size;
     size_t count = 1;
     for (Symbol *s = unit->symbols; s; s = s->next) {
         if (s->literal || s->internal)
@@ -62,10 +67,12 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
     size_t data_relsize = 0;
     for (DataRelocation *r = unit->data_relocs; r; r = r->next)
         data_relsize += 24;
-    const size_t sym = data_rela + data_relsize;
+    const size_t init = data_rela + data_relsize;
+    const size_t init_rela = init + 8 * initializers;
+    const size_t sym = init_rela + 24 * initializers;
     const size_t str = sym + count * SYM_SIZE;
     const size_t sh = align8(str + strings);
-    const size_t total = sh + SECTION_COUNT * SH_SIZE;
+    const size_t total = sh + sections * SH_SIZE;
     if (!out->resize(total))
         return false;
 
@@ -77,7 +84,7 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
     put(h + 40, sh, 8);
     put(h + 52, EH_SIZE, 2);
     put(h + 58, SH_SIZE, 2);
-    put(h + 60, SECTION_COUNT, 2);
+    put(h + 60, sections, 2);
     put(h + 62, STRTAB, 2);
 
     if (unit->text.size)
@@ -87,7 +94,8 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
     if (unit->rodata.size)
         memcpy(h + rodata, unit->rodata.data, unit->rodata.size);
     memcpy(h + str, names, sizeof(names));
-    size_t pos = sizeof(names);
+    if (initializers) memcpy(h + str + sizeof(names), init_names, sizeof(init_names));
+    size_t pos = name_size;
     for (Symbol *s = unit->symbols; s; s = s->next) {
         size_t length = strlen(s->link_name) + 1;
         memcpy(h + str + pos, s->link_name, length);
@@ -103,6 +111,14 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
             put(entry + 6, s->literal ? RODATA : s->arity >= 0 ? TEXT : DATA, 2);
         put(entry + 8, s->offset, 8);
         put(entry + 16, s->size, 8);
+        if (s->init_order) {
+            // Symbols are prepended, but constructors run in source order.
+            size_t index = s->init_order - 1;
+            if (index >= initializers) return false;
+            unsigned char *r = h + init_rela + 24 * index;
+            put(r, 8 * index, 8);
+            put(r + 8, ((uint64_t)s->index << 32) | 1, 8);
+        }
     }
     pos = rela;
     for (Relocation *r = unit->relocs; r; r = r->next) {
@@ -140,5 +156,15 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
     put(rel + 40, SYMTAB, 4);
     put(rel + 44, DATA, 4);
     put(rel + 56, 24, 8);
+    if (initializers) {
+        unsigned char *entries = table + INIT_ARRAY * SH_SIZE;
+        section(entries, sizeof(names), 14, 3, init, initializers * 8, 8);
+        put(entries + 56, 8, 8);
+        rel = table + RELA_INIT_ARRAY * SH_SIZE;
+        section(rel, sizeof(names) + sizeof(".init_array"), 4, 0, init_rela, initializers * 24, 8);
+        put(rel + 40, SYMTAB, 4);
+        put(rel + 44, INIT_ARRAY, 4);
+        put(rel + 56, 24, 8);
+    }
     return true;
 }

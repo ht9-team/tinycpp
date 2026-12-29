@@ -66,7 +66,9 @@ struct InputObject {
                 // GCC may add an allocated read-only .note.gnu.property.
                 bool note = s->sh_type == SHT_NOTE &&
                             !(s->sh_flags & (SHF_EXECINSTR | SHF_WRITE));
-                if ((!note && s->sh_type != SHT_NOBITS && s->sh_type != SHT_PROGBITS) ||
+                bool init = s->sh_type == SHT_INIT_ARRAY && !(s->sh_flags & SHF_EXECINSTR) &&
+                            s->sh_size % 8 == 0 && (!s->sh_entsize || s->sh_entsize == 8);
+                if ((!note && !init && s->sh_type != SHT_NOBITS && s->sh_type != SHT_PROGBITS) ||
                     (s->sh_flags & (SHF_TLS | SHF_COMPRESSED)) ||
                     ((s->sh_flags & SHF_WRITE) && (s->sh_flags & SHF_EXECINSTR)) ||
                     alignment > page || (alignment && (alignment & (alignment - 1))) ||
@@ -134,6 +136,7 @@ struct Linker {
     Definition *definitions;
     bool wants_puts, wants_write, wants_syscall;
     ObjectImage *out;
+    size_t objects_start, objects_end;
     const char **error;
 
     bool fail(const char *message) {
@@ -340,6 +343,38 @@ struct Linker {
         return true;
     }
 
+    // First reserve one entry stub per pointer. Once all sections have
+    // final addresses, fill each RIP-relative displacement in link order.
+    bool initializers(size_t start, bool emit, bool no_runtime) {
+        for (InputObject *o = objects; o; o = o->next) {
+            for (size_t i = 1; i < o->section_count; ++i) {
+                InputSection *s = &o->sections[i];
+                if (s->header.sh_type != SHT_INIT_ARRAY || !(s->header.sh_flags & SHF_ALLOC)) continue;
+                size_t count = s->header.sh_size / 8;
+                if (!count) continue;
+                if (no_runtime) return fail("initializers require the built-in startup code");
+                if (!emit) {
+                    if (count > (max_image - out->size) / sizeof(init_call) ||
+                        !out->resize(out->size + count * sizeof(init_call)))
+                        return fail("initializer table too large");
+                    continue;
+                }
+                for (size_t j = 0; j < count; ++j) {
+                    size_t slot = s->offset + 8 * j;
+                    uint64_t target;
+                    memcpy(&target, out->data + slot, 8);
+                    if (target < base + objects_start || target >= base + objects_end)
+                        return fail("invalid initializer target");
+                    memcpy(out->data + start, init_call, sizeof(init_call));
+                    start += sizeof(init_call);
+                    uint32_t displacement = (uint32_t)(slot - start);
+                    memcpy(out->data + start - 4, &displacement, 4);
+                }
+            }
+        }
+        return true;
+    }
+
     bool relocate(InputObject *o) {
         for (size_t i = 1; i < o->section_count; ++i) {
             const Elf64_Shdr *r = &o->sections[i].header;
@@ -424,10 +459,13 @@ bool link_linux(ObjectImage *objects, size_t count, bool no_runtime,
     Elf64_Ehdr h = {};
     Elf64_Phdr ph[4] = {};
     const size_t start = round_up(sizeof(h) + sizeof(ph), 16);
-    if (!output->resize(start + (no_runtime ? 0 : sizeof(start_code))))
+    if (!output->resize(start)) return l.fail("out of memory");
+    if (!l.initializers(start, false, no_runtime)) return false;
+    const size_t main_start = output->size;
+    if (!output->resize(main_start + (no_runtime ? 0 : sizeof(start_code))))
         return l.fail("out of memory");
     if (!no_runtime) {
-        memcpy(output->data + start, start_code, sizeof(start_code));
+        memcpy(output->data + main_start, start_code, sizeof(start_code));
         if (l.wants_syscall && !l.find("__tcpp_syscall")) {
             size_t offset = output->size;
             if (!l.define("__tcpp_syscall", nullptr, base + offset) ||
@@ -443,8 +481,10 @@ bool link_linux(ObjectImage *objects, size_t count, bool no_runtime,
             memcpy(output->data + offset, write_code, sizeof(write_code));
         }
     }
-    if (!l.segment(&ph[0], PF_R | PF_X, 0) ||
-        !l.segment(&ph[1], PF_R, output->size) ||
+    l.objects_start = output->size;
+    if (!l.segment(&ph[0], PF_R | PF_X, 0)) return false;
+    l.objects_end = output->size;
+    if (!l.segment(&ph[1], PF_R, output->size) ||
         !l.segment(&ph[2], PF_R | PF_W, output->size))
         return false;
     ph[3].p_type = PT_GNU_STACK;
@@ -457,8 +497,9 @@ bool link_linux(ObjectImage *objects, size_t count, bool no_runtime,
         if (!l.relocate(o))
             return false;
     if (!no_runtime) {
-        uint32_t displacement = (uint32_t)(entry->value - (base + start + 20));
-        memcpy(output->data + start + 16, &displacement, 4);
+        if (!l.initializers(start, true, false)) return false;
+        uint32_t displacement = (uint32_t)(entry->value - (base + main_start + 20));
+        memcpy(output->data + main_start + 16, &displacement, 4);
     }
     memcpy(h.e_ident, ELFMAG, SELFMAG);
     h.e_ident[EI_CLASS] = ELFCLASS64;
