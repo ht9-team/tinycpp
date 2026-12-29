@@ -74,3 +74,11 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 ### 三代自举
 
 Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、stage2 和 stage3，宿主 cc 仅负责链接启动对象和静态 libc。`make bootstrap-check` 比较后两代的每个目标文件与编译器本身，再分别运行五组回归。制品中的 `tcpp-stage3` 是自举版本，`include/` 包含目标头文件。可变参数支持整数和指针，暂不支持浮点。
+
+### 独立运行时
+
+`libc/linux.cpp` 提供 Linux x86-64 单线程、无外部依赖的编译器运行时。独立版使用 UTC 日志，只实现编译器实际使用的文件模式、格式化和时间格式。示例可显式链接该源码。
+
+```sh
+./tcpp-standalone -I include -DTCPP_FREESTANDING libc/linux.cpp -run tests/abi/storage.cpp
+```

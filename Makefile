@@ -92,3 +92,7 @@ bootstrap: build/plain/tcpp
 
 bootstrap-check: bootstrap build/passes/tcpp build/embed
 	CC="$(CC)" sh tests/bootstrap/compare.sh build/stage2 build/stage3
+
+.PHONY: standalone-check
+standalone-check:
+	CC="$(CC)" sh tests/bootstrap/standalone.sh $(CORE) tcpplink.cpp tcpp.cpp

@@ -1,0 +1,341 @@
+// Single-threaded Linux x86-64 runtime for the self-hosted driver.
+// Only the functions used by TinyCPP and its freestanding examples are here.
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <unistd.h>
+#include <errno.h>
+#include <time.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#undef vfprintf
+
+extern "C" long __tcpp_syscall(long, long, long, long, long, long, long);
+static int last_error;
+static char **environment;
+void tcpp_runtime_init(char **env) { environment = env; }
+int *__errno_location() { return &last_error; }
+
+static long os(long number, long a = 0, long b = 0, long c = 0,
+               long d = 0, long e = 0, long f = 0) {
+    long result = __tcpp_syscall(number, a, b, c, d, e, f);
+    if (result < 0 && result >= -4095) {
+        last_error = (int)-result;
+        return -1;
+    }
+    return result;
+}
+
+void *memcpy(void *dst, const void *src, size_t n) {
+    unsigned char *to = (unsigned char *)dst;
+    const unsigned char *from = (const unsigned char *)src;
+    for (size_t i = 0; i < n; ++i)
+        to[i] = from[i];
+    return dst;
+}
+void *memmove(void *dst, const void *src, size_t n) {
+    if ((uintptr_t)dst <= (uintptr_t)src)
+        return memcpy(dst, src, n);
+    unsigned char *to = (unsigned char *)dst;
+    const unsigned char *from = (const unsigned char *)src;
+    while (n) {
+        --n;
+        to[n] = from[n];
+    }
+    return dst;
+}
+void *memset(void *dst, int value, size_t n) {
+    unsigned char *to = (unsigned char *)dst;
+    for (size_t i = 0; i < n; ++i)
+        to[i] = (unsigned char)value;
+    return dst;
+}
+int memcmp(const void *a, const void *b, size_t n) {
+    const unsigned char *x = (const unsigned char *)a;
+    const unsigned char *y = (const unsigned char *)b;
+    for (size_t i = 0; i < n; ++i)
+        if (x[i] != y[i]) return x[i] - y[i];
+    return 0;
+}
+const void *memchr(const void *p, int c, size_t n) {
+    const unsigned char *s = (const unsigned char *)p;
+    for (size_t i = 0; i < n; ++i)
+        if (s[i] == (unsigned char)c) return s + i;
+    return nullptr;
+}
+size_t strlen(const char *s) {
+    size_t n = 0;
+    while (s[n]) ++n;
+    return n;
+}
+int strncmp(const char *a, const char *b, size_t n) {
+    for (size_t i = 0; i < n; ++i) {
+        int diff = (unsigned char)a[i] - (unsigned char)b[i];
+        if (diff || !a[i]) return diff;
+    }
+    return 0;
+}
+int strcmp(const char *a, const char *b) { return strncmp(a, b, SIZE_MAX); }
+char *strcpy(char *dst, const char *src) {
+    memcpy(dst, src, strlen(src) + 1);
+    return dst;
+}
+char *strcat(char *dst, const char *src) {
+    strcpy(dst + strlen(dst), src);
+    return dst;
+}
+const char *strrchr(const char *s, int c) {
+    const char *last = nullptr;
+    do {
+        if (*s == (char)c) last = s;
+    } while (*s++);
+    return last;
+}
+char *strerror(int code) {
+    if (code == 2) return (char *)"No such file or directory";
+    if (code == 13) return (char *)"Permission denied";
+    if (code == 17) return (char *)"File exists";
+    if (code == 22) return (char *)"Invalid argument";
+    if (code == 28) return (char *)"No space left on device";
+    return (char *)"System call failed";
+}
+
+struct Mapping { size_t length, capacity; };
+void *malloc(size_t bytes) {
+    if (bytes > SIZE_MAX - sizeof(Mapping) - 4095) return nullptr;
+    size_t length = (bytes + sizeof(Mapping) + 4095) & ~(size_t)4095;
+    long address = os(9, 0, length, 3, 0x22, -1, 0);
+    if (address == -1) return nullptr;
+    Mapping *m = (Mapping *)address;
+    m->length = length;
+    m->capacity = length - sizeof(Mapping);
+    return m + 1;
+}
+void *calloc(size_t count, size_t width) {
+    if (count && width > SIZE_MAX / count) return nullptr;
+    return malloc(count * width); // anonymous mappings start zero-filled
+}
+void free(void *p) {
+    if (!p) return;
+    Mapping *m = (Mapping *)p - 1;
+    os(11, (long)m, m->length);
+}
+void *realloc(void *p, size_t bytes) {
+    if (!p) return malloc(bytes);
+    if (!bytes) { free(p); return nullptr; }
+    Mapping *m = (Mapping *)p - 1;
+    if (bytes <= m->capacity) return p;
+    void *out = malloc(bytes);
+    if (!out) return nullptr;
+    memcpy(out, p, m->capacity);
+    free(p);
+    return out;
+}
+
+char *getenv(const char *name) {
+    size_t n = strlen(name);
+    for (char **p = environment; p && *p; ++p)
+        if (!strncmp(*p, name, n) && (*p)[n] == '=')
+            return *p + n + 1;
+    return nullptr;
+}
+int stat(const char *path, struct stat *s) { return os(4, (long)path, (long)s); }
+int lstat(const char *path, struct stat *s) { return os(6, (long)path, (long)s); }
+int fchmod(int fd, unsigned mode) { return os(91, fd, mode); }
+int rename(const char *from, const char *to) { return os(82, (long)from, (long)to); }
+int unlink(const char *path) { return os(87, (long)path); }
+int rmdir(const char *path) { return os(84, (long)path); }
+ssize_t write(int fd, const void *p, size_t n) { return os(1, fd, (long)p, n); }
+int close(int fd) { return os(3, fd); }
+int isatty(int fd) {
+    char settings[64];
+    return os(16, fd, 0x5401, (long)settings) == 0;
+}
+pid_t fork() { return os(57); }
+int execv(const char *path, char **argv) {
+    return os(59, (long)path, (long)argv, (long)environment);
+}
+void _exit(int code) { os(60, code); }
+pid_t waitpid(pid_t child, int *status, int options) {
+    return os(61, child, (long)status, options, 0);
+}
+
+static int temporary(char *path, bool directory) {
+    size_t n = strlen(path);
+    if (n < 6 || strcmp(path + n - 6, "XXXXXX")) { errno = EINVAL; return -1; }
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        unsigned char rnd[6];
+        if (os(318, (long)rnd, 6, 0) != 6) return -1;
+        for (int i = 0; i < 6; ++i)
+            path[n - 6 + i] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"[rnd[i] & 63];
+        int result = directory ? os(83, (long)path, S_IRWXU) :
+                     os(2, (long)path, 0xc2, 384); // O_CREAT | O_EXCL | O_RDWR
+        if (result >= 0 || errno != 17) return result;
+    }
+    return -1;
+}
+int mkstemp(char *path) { return temporary(path, false); }
+char *mkdtemp(char *path) { return temporary(path, true) == 0 ? path : nullptr; }
+
+// FILE is an opaque handle. Offset descriptors by one so fd 0 remains valid.
+static int descriptor(FILE *f) { return (int)(long)f - 1; }
+FILE *fopen(const char *path, const char *mode) {
+    if (strcmp(mode, "rb") && strcmp(mode, "r")) return nullptr;
+    return (FILE *)(os(2, (long)path, 0) + 1);
+}
+int fclose(FILE *f) { return close(descriptor(f)); }
+int fseek(FILE *f, long offset, int origin) {
+    return os(8, descriptor(f), offset, origin) < 0 ? -1 : 0;
+}
+long ftell(FILE *f) { return os(8, descriptor(f), 0, 1); }
+int fflush(FILE *f) { return 0; }
+static size_t transfer(int operation, long data, size_t size, size_t count, FILE *f) {
+    if (!size || count > SIZE_MAX / size) return 0;
+    size_t total = size * count;
+    size_t pos = 0;
+    while (pos < total) {
+        long n = os(operation, descriptor(f), data + pos, total - pos);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        pos += (size_t)n;
+    }
+    return pos / size;
+}
+size_t fread(void *p, size_t width, size_t n, FILE *f) {
+    return transfer(0, (long)p, width, n, f);
+}
+size_t fwrite(const void *p, size_t width, size_t n, FILE *f) {
+    return transfer(1, (long)p, width, n, f);
+}
+int fputc(int c, FILE *f) {
+    char byte = (char)c;
+    return fwrite(&byte, 1, 1, f) == 1 ? (unsigned char)c : -1;
+}
+int puts(const char *s) {
+    size_t n = strlen(s);
+    if (fwrite(s, 1, n, stdout) != n) return -1;
+    return fputc(10, stdout);
+}
+
+static unsigned long argument(va_list *ap) {
+    unsigned char *p;
+    if (ap->gp_offset < 48) {
+        p = (unsigned char *)ap->reg_save_area + ap->gp_offset;
+        ap->gp_offset += 8;
+    } else {
+        p = (unsigned char *)ap->overflow_arg_area;
+        ap->overflow_arg_area = p + 8;
+    }
+    return *(unsigned long *)p;
+}
+
+int vfprintf(FILE *f, const char *fmt, va_list *ap) {
+    int written = 0;
+    while (*fmt) {
+        const char *start = fmt;
+        while (*fmt && *fmt != '%') ++fmt;
+        size_t literal = (size_t)(fmt - start);
+        if (literal && fwrite(start, 1, literal, f) != literal) return -1;
+        written += (int)literal;
+        if (!*fmt) break;
+        ++fmt;
+        bool wide = *fmt == 'z' || *fmt == 'l';
+        if (wide) ++fmt;
+        char spec = *fmt++;
+        if (spec == '%') {
+            if (fputc('%', f) < 0) return -1;
+            ++written;
+            continue;
+        }
+        unsigned long x = argument(ap);
+        if (spec == 's') {
+            const char *s = (const char *)x;
+            if (!s) s = "(null)";
+            size_t length = strlen(s);
+            if (fwrite(s, 1, length, f) != length) return -1;
+            written += (int)length;
+        } else if (spec == 'c') {
+            if (fputc((int)x, f) < 0) return -1;
+            ++written;
+        } else if (spec == 'u' || spec == 'd' || spec == 'i') {
+            bool sign = spec != 'u';
+            if (!wide) {
+                if (sign) x = (unsigned long)(long)(int)x;
+                else x = (unsigned)x;
+            }
+            bool negative = sign && (long)x < 0;
+            if (negative) x = (unsigned long)0 - x;
+            char buffer[24];
+            int pos = 24;
+            do {
+                buffer[--pos] = (char)('0' + x % 10);
+                x /= 10;
+            } while (x);
+            if (negative) buffer[--pos] = '-';
+            size_t length = 24 - pos;
+            if (fwrite(buffer + pos, 1, length, f) != length) return -1;
+            written += (int)length;
+        } else return -1;
+    }
+    return written;
+}
+int fprintf(FILE *f, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int result = vfprintf(f, fmt, &ap);
+    va_end(ap);
+    return result;
+}
+int printf(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int result = vfprintf(stdout, fmt, &ap);
+    va_end(ap);
+    return result;
+}
+
+// The standalone driver writes UTC timestamps, independent of zoneinfo.
+time_t time(time_t *p) { return os(201, (long)p); }
+static bool leap(int year) {
+    return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+}
+tm *localtime_r(const time_t *p, tm *out) {
+    if (*p < 0 || *p / 86400 > 2932896) return nullptr;
+    long days = *p / 86400;
+    int year = 1970;
+    while (days >= 365 + leap(year)) {
+        days -= 365 + leap(year);
+        ++year;
+    }
+    int lengths[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (leap(year)) ++lengths[1];
+    int month = 0;
+    while (days >= lengths[month]) {
+        days -= lengths[month];
+        ++month;
+    }
+    out->tm_year = year - 1900;
+    out->tm_mon = month;
+    out->tm_mday = days + 1;
+    out->tm_hour = *p / 3600 % 24;
+    out->tm_min = *p / 60 % 60;
+    out->tm_sec = *p % 60;
+    return out;
+}
+static void two(char *p, int x) {
+    p[0] = (char)('0' + x / 10);
+    p[1] = (char)('0' + x % 10);
+}
+size_t strftime(char *dst, size_t cap, const char *fmt, const tm *t) {
+    if (cap < 20 || strcmp(fmt, "%Y-%m-%d %H:%M:%S")) return 0;
+    strcpy(dst, "0000-00-00 00:00:00");
+    two(dst, (1900 + t->tm_year) / 100);
+    two(dst + 2, (1900 + t->tm_year) % 100);
+    two(dst + 5, t->tm_mon + 1);
+    two(dst + 8, t->tm_mday);
+    two(dst + 11, t->tm_hour);
+    two(dst + 14, t->tm_min);
+    two(dst + 17, t->tm_sec);
+    return 19;
+}

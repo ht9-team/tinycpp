@@ -221,7 +221,14 @@ static int run_program(Options *opt, const ObjectImage *image, char **args) {
     return result;
 }
 
+#ifdef TCPP_FREESTANDING
+void tcpp_runtime_init(char **env);
+#endif
+
 int main(int argc, char **argv) {
+#ifdef TCPP_FREESTANDING
+    tcpp_runtime_init(argv + argc + 1);
+#endif
     Options opt = {};
     char **run_args = nullptr;
     bool compile = false, pp_only = false, explicit_link = false;

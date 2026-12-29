@@ -35,13 +35,13 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 - **实现**　逐步加入 `tcpppp.cpp`、`tcpptype.cpp`、`tcppsym.cpp`、`tcppgen.cpp`。按 System V AMD64 ABI 处理整数和指针传参、栈对齐、返回值与寄存器保存。按实际需求补充聚合类型、可变参数和浮点。
 - **验收**　在 `tests/abi/` 中双向混合链接宿主编译器和 TinyCPP 生成的目标文件。覆盖超过六个整数参数、跨文件全局变量、外部重定位和错误诊断。优先维护小型自带头文件，避免早期依赖复杂系统头文件。
 
-### F03 自举所需的 C++ 子集 · in progress
+### F03 自举所需的 C++ 子集 · implemented
 
 - **结果**　编译器自身的各源文件均可由 TinyCPP 编译。每引入一种自身使用的新语法，先提交独立的正例和反例。
 - **实现**　按需加入引用、命名空间、类、成员函数、构造与析构、简单重载、`extern "C"`。在 `tcppclass.cpp` 和 `tcppmangle.cpp` 中逐步实现 Itanium C++ ABI 子集。类内函数体允许延迟到类定义结束后解析。
 - **风险与验收**　重点检查同名符号、对象布局、提前返回时的析构和跨文件调用。编译器自身先不用 STL、模板、异常和 RTTI。若缺少某项语义，明确报错，避免静默生成错误代码。
 
-### F04 自举与可复现构建 · in progress
+### F04 自举与可复现构建 · implemented
 
 - **结果**　提供 `make bootstrap` 和 `make bootstrap-check`。先允许宿主链接器与 libc，再逐步替换。
 - **实现**　宿主 C++ 编译器构建 stage0，stage0 编译同一份源码得到 stage1，依次生成 stage2 和 stage3。可先使用单翻译单元构建，保留多文件回归测试。
@@ -139,6 +139,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **下一步**　进入 F02。完善初始化、字面量和自举所需的类型声明，按实际用例扩展 ABI。
 
 ## 变更记录
+- 2026-12-29　[M2 三代自举](https://github.com/ht9-team/tinycpp/actions/runs/52473977196) 全部通过，stage2、stage3 的对象和整机一致。接入独立 Linux 单线程运行时与无工具链 chroot 验收。
 - 2026-12-29　[自产链接器](https://github.com/ht9-team/tinycpp/actions/runs/52473544738) 的 Linux 检查通过。接入 Linux 驱动、可变参数、三代重建与 stage2/3 比较。
 - 2026-12-29　[全部九个共享内核源文件](https://github.com/ht9-team/tinycpp/actions/runs/52473213615) 通过重编比较。加入 unsigned short、相邻字符串拼接及 ELF 链接器重编。
 - 2026-12-29　[八模块自举](https://github.com/ht9-team/tinycpp/actions/runs/52472984075) 的 Linux 检查通过。加入 do 循环、初始化列表长度推导与解析器重编。

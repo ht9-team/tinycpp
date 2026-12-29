@@ -19,11 +19,16 @@ jobs:
         run: make bootstrap-probe CXXFLAGS="-Os -g -Werror" LDFLAGS="-static"
       - name: Rebuild all compiler sources through stage3 and compare and test both generations
         run: make bootstrap-check
+      - name: Rebuild without host libraries or tools in an unprivileged chroot
+        run: make standalone-check
       - name: Diagnose failed bootstrap probes
         if: failure()
         run: |
           command -v gdb || (sudo apt-get update && sudo apt-get install -y --no-install-recommends gdb)
-          for bin in build/stage{3,2,1}/tcpp build/probe/tcpp; do
+          if test -x build/stage3/tcpp; then
+            build/stage3/tcpp -I include -DTCPP_FREESTANDING -E libc/linux.cpp | nl -ba
+          fi
+          for bin in build/standalone/seed build/stage{3,2,1}/tcpp build/probe/tcpp; do
             if test -x "$bin"; then
               gdb -q -batch -ex run -ex 'bt 16' -ex 'x/8i $pc' --args "$bin" -D__cplusplus=201703 -I include -c tcpp.cpp -o build/diagnose.o || true
               break
@@ -63,6 +68,8 @@ jobs:
           cp libtcpp.h dist/
           cp -R include dist/
           cp build/stage3/tcpp dist/tcpp-stage3
+          cp build/standalone/tcpp2 dist/tcpp-standalone
+          cp -R libc dist/
         env:
           CC: cc
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

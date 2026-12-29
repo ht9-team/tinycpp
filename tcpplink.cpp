@@ -125,7 +125,7 @@ struct Linker {
     InputObject *objects;
     size_t count;
     Definition *definitions;
-    bool wants_puts, wants_write;
+    bool wants_puts, wants_write, wants_syscall;
     ObjectImage *out;
     const char **error;
 
@@ -168,6 +168,8 @@ struct Linker {
                     wants_puts = true;
                 if (!strcmp(name, "write"))
                     wants_write = true;
+                if (!strcmp(name, "__tcpp_syscall"))
+                    wants_syscall = true;
             } else if (s->st_shndx == SHN_ABS ||
                        !(o->sections[s->st_shndx].header.sh_flags & SHF_ALLOC)) {
                 return fail("unsupported symbol section");
@@ -289,6 +291,13 @@ bool link_linux(ObjectImage *objects, size_t count, bool no_runtime,
         return l.fail("out of memory");
     if (!no_runtime) {
         memcpy(output->data + start, start_code, sizeof(start_code));
+        if (l.wants_syscall && !l.find("__tcpp_syscall")) {
+            size_t offset = output->size;
+            if (!l.define("__tcpp_syscall", nullptr, base + offset) ||
+                !output->resize(offset + sizeof(syscall_code)))
+                return l.fail("cannot add Linux system call entry");
+            memcpy(output->data + offset, syscall_code, sizeof(syscall_code));
+        }
         if (l.wants_write && !l.find("write")) {
             size_t offset = output->size;
             if (!l.define("write", nullptr, base + offset) ||

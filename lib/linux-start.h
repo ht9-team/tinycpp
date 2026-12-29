@@ -16,6 +16,18 @@ static const unsigned char write_code[] = {
     0xb8, 1, 0, 0, 0, 0x0f, 0x05, 0xc3 // SYS_write
 };
 
+// Adapt the SysV function ABI to Linux's six-argument syscall ABI.
+static const unsigned char syscall_code[] = {
+    0x48, 0x89, 0xf8,       // rax = rdi
+    0x48, 0x89, 0xf7,       // rdi = rsi
+    0x48, 0x89, 0xd6,       // rsi = rdx
+    0x48, 0x89, 0xca,       // rdx = rcx
+    0x4d, 0x89, 0xc2,       // r10 = r8
+    0x4d, 0x89, 0xc8,       // r8 = r9
+    0x4c, 0x8b, 0x4c, 0x24, 0x08, // r9 = [rsp+8]
+    0x0f, 0x05, 0xc3
+};
+
 // Compile this source with TinyCPP only when puts is referenced.
 static const char puts_source[] =
     "extern \"C\" int write(int, const char *, int);\n"

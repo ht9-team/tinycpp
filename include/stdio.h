@@ -3,8 +3,13 @@
 #include <stddef.h>
 #include <stdarg.h>
 struct FILE;
+#ifdef TCPP_FREESTANDING
+#define stdout ((FILE *)2)
+#define stderr ((FILE *)3)
+#else
 extern "C" FILE *stdout;
 extern "C" FILE *stderr;
+#endif
 #define SEEK_SET 0
 #define SEEK_END 2
 extern "C" FILE *fopen(const char *, const char *);
