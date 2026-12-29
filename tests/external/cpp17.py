@@ -197,7 +197,7 @@ for name, body in [
 
 deduction = survey("cpp1z", [f"class-deduction{i}" for i in range(1, 21)], "deduction.json")
 for i, row in enumerate(deduction, 1):
-    if i in {1, 5, 6, 15, 16, 17, 18, 19, 20} and row["status"] != "accepted":
+    if i in {1, 2, 5, 6, 13, 15, 16, 17, 18, 19, 20} and row["status"] != "accepted":
         raise SystemExit(f"lost class template deduction: {row}")
     if i in {7, 8, 10, 11} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid deduction guide accepted: {row}")

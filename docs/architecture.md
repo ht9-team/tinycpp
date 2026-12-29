@@ -814,7 +814,7 @@ using_item 和 base_list 共用 base_pattern 定位最外层省略号，逐项�
 
 class_placeholder 区分没有显式实参的类模板与已有的 template-id。主模板保留构造函数头的词法位置，用户编写的推导指引另外记录参数模式和结果类型位置。deduce_class 将初始化表达式解析到 ClassInit，复用函数模板参数推导、候选签名和转换排序。类模板自身的 T&& 不作转发引用。guide_result 将胜出的绑定交给 instantiate，用户指引则在声明环境内重放目标类型。复制候选查找原始模板身份以及唯一的基类实例，复制前检查访问并调整地址。
 
-init_class 将同一组表达式交给构造函数、复制或聚合初始化，保留列表顺序和全局对象生存期。tests/cxx17/class-deduction.cpp 检查全局和局部对象、constexpr、不同类型参数、显式构造、临时对象、复制切片及 std::pair。tests/external/cpp17.py 使用固定 GCC 版本的 20 份原例，将语法与运行证据分开。暂未支持构造函数模板、一般非类型推导指引、完整的列表候选选择及复杂偏序。
+init_class 将同一组表达式交给构造函数、复制或聚合初始化，保留列表顺序和全局对象生存期。tests/cxx17/class-deduction.cpp 检查全局和局部对象、constexpr、不同类型参数、显式构造、临时对象、复制切片及 std::pair。tests/external/cpp17.py 使用固定 GCC 版本的 20 份原例，将语法与运行证据分开。暂未支持一般非类型推导指引、完整的列表候选选择及复杂偏序。
 
 对非空同型花括号列表，deduce_class 用一个仅带列表类型的节点匹配 std::initializer_list<T> 形参。列表候选可行时优先选择，构造时由 constructor_args 调用 list_values 为原始表达式分配一次后备存储，逐项检查缩窄并按源码顺序求值。圆括号仍按普通实参处理。无显式构造函数又没有实参时，从主模板的默认类型或空包生成候选。ClassInit 保留无初始化器和空花括号的区别。当前仅支持唯一可行的按值列表构造重载和平凡列表元素。GCC class-deduction17.C 只有构造声明，检查语法，自研 Series 另行验证全局与局部对象执行结果。
 
@@ -835,3 +835,11 @@ tests/cxx17/local-classes.cpp 验证同名类型的模板实例隔离、成员�
 cmake/TinyCPP.cmake 通过 CMAKE_CURRENT_LIST_DIR 定位安装包并选用 tcpp-standalone，源树内默认寻找 build/standalone/tcpp2。可用绝对路径指定 CMAKE_CXX_COMPILER。TinyCPPRules.cmake 设置 C++17 模式和 GCC 格式的头文件依赖选项。保留 CMake 自己的编译、链接与目标指针宽度探测，未设置强制成功标志。工具链只针对原生 Linux x86-64 的 CXX 项目，静态归档由宿主 ar 和 ranlib 生成。它不提供 GNU 扩展、标准库自动链接或完整的 C++17 兼容保证。
 
 examples/records 使用 target_compile_features 传递 cxx_std_17，库中实例化列表构造函数，客户端解构 tuple 并调用局部类。tests/cxx17/toolchain.sh 将工具链和示例放到含空格的独立目录，分别使用 Ninja 与 Unix Makefiles 构建。CTest 检查结果，readelf 排除动态解释器和依赖项，随后触碰 utility，核对只重新编译使用它的客户端并再次执行。CI 对宿主构建版和最终独立包分别验证。
+
+## 构造函数模板
+
+类模板第一次扫描时为模板构造函数保留独立的形参名和参数包标记。deduce_class 把它们加入隐式指引，只有类自己的类型参数进入实例键。类参数的 T&& 维持右值引用语义，构造函数自己的 U&& 可按左值折叠。对 Outer<int>::Inner 等限定名，先辨识末端声明形态，再实例化外层并查找可访问的成员类模板。
+
+类布局确定后，select_constructor 用具体类环境中的参数模式重新推导构造函数。普通构造函数签名在比较时略过隐式对象参数。选择胜者后再生成函数体，复用成员初始化、访问、删除、constexpr 和对象生存期检查。构造函数模板实例独立命名，不进入普通构造函数链，也不充当复制构造函数。名称编码暂用于内部链接，尚未支持完整跨编译器 ABI、类外定义和多层模板参数的任意组合。
+
+tests/cxx17/constructor-templates.cpp 覆盖全局与局部构造、重载、内层类、参数包、引用写回和隐式复制。GCC class-deduction2.C 和 class-deduction13.C 只要求通过语法检查，运行另用自研的完整定义。

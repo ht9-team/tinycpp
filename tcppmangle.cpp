@@ -194,6 +194,9 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle, bool subobject) {
         } else if (symbol->constructor || symbol->destructor) {
             *p++ = symbol->constructor ? 'C' : 'D';
             *p++ = subobject ? '2' : '1';
+            // Distinguish internal template instances from non-template
+            // constructors with the same concrete parameter types.
+            if (symbol->template_constructor) p = write_name(p, &name);
         } else {
             p = write_function_name(p, &name, symbol->arity);
         }

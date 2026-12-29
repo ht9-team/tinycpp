@@ -71,6 +71,7 @@ cmake --build ninja --verbose
 ctest --test-dir ninja --output-on-failure
 ./ninja/demo >reference
 cmp actual reference
+cp "$root/tests/cxx17/constructor-templates.cpp" .
 cp "$root/tests/cxx17/local-classes.cpp" "$root/tests/cxx17/class-deduction.cpp" "$root/tests/cxx17/tuple.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     set -- -pedantic-errors
@@ -81,7 +82,25 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./tuple
     "$compiler" -std=c++17 "$@" local-classes.cpp -o local-classes
     timeout 5 ./local-classes
+    "$compiler" -std=c++17 "$@" constructor-templates.cpp -o constructor-templates
+    timeout 5 ./constructor-templates
 done
+for code in \
+    'struct S{template<class T> explicit S(T){}}; S s=1;' \
+    'struct S{template<class T> explicit S(T){}}; S s={1};' \
+    'struct S{template<class T> S(T)=delete;}; S s(1);' \
+    'class S{template<class T> S(T){}}; S s(1);' \
+    'struct S{template<class T> S(T,T){}}; S s(1,2L);' \
+    'struct S{template<class T> S(T){}}; S s;' \
+    'struct S{template<class T> S(T){} template<class U> S(U){}};' \
+    'struct S{template<class T> S(T){} template<class U> S(U&){} }; int x; S s(x);' \
+    'template<class T>struct S{template<class U> S(T&&,U){}}; int x; S s(x,2);' \
+    'template<class T>struct S{template<class U> S(U){}}; S s(42);'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Constructor template deduction, overload selection, access and lifecycle OK'
 for code in \
     'int n; void f(int n){struct X{int get(){return n;}};}' \
     'void f(){struct X{static int value;};}' \
