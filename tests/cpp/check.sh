@@ -44,3 +44,10 @@ for source in 'class X { X() {} }; int main() { X x; }' \
     test ! -e bad.o
 done
 echo 'C++ initialization, nested destruction and loop exits OK'
+"$tcpp" -run "$root/tests/cpp/selection.cpp"
+for body in 'case 1: case 1: break;' 'default: default: break;' 'case 1: continue;' 'case x: break;'; do
+    echo "int foo(int x){switch(x){ $body } return 0;}" >bad.cpp
+    if "$tcpp" -c bad.cpp -o bad.o 2>log; then exit 1; fi
+    grep -qF '[ERROR]' log
+done
+echo 'Switch dispatch, fallthrough, nested break and continue OK'

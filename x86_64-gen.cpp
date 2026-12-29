@@ -1,14 +1,13 @@
-#include "tcpp.h"
+#include "tcppast.h"
 
-// A forward branch stores the previous unresolved displacement in its own
-// four-byte field. Section-relative offsets survive buffer growth.
-struct Label {
-    size_t head;
-};
+static const unsigned char regs[6] = {7, 6, 2, 1, 0, 1};
+static const unsigned cc[6] = {0x9c, 0x9e, 0x9f, 0x9d, 0x94, 0x95};
+static const unsigned ptr_cc[6] = {0x92, 0x96, 0x97, 0x93, 0x94, 0x95};
 
 struct Loop {
     Label stop, step;
     Loop *outer;
+    bool selection;
 };
 
 struct Generator {
@@ -33,6 +32,7 @@ struct Generator {
             emit(value >> (8 * i));
     }
 
+    // Each forward displacement holds the previous unresolved offset.
     void jump(Label *label, int condition = 0) {
         if (condition)
             pair(0x0f, condition);
@@ -150,7 +150,6 @@ void Generator::call(Node *n) {
         emit(0x50);
         ++depth;
     }
-    static const unsigned char regs[] = {7, 6, 2, 1, 0, 1};
     for (int i = 0; i < argc && i < 6; ++i) {
         if (i >= 4)
             emit(0x41);
@@ -363,10 +362,8 @@ void Generator::calculate(Kind kind, Type *left, Type *right) {
     case SHL: pair(0xd3, 0xe0); break;
     case SHR: pair(0xd3, unsign ? 0xe8 : 0xf8); break;
     case LT: case LE: case GT: case GE: case EQ: case NE: {
-        static const unsigned cc[] = {0x9c, 0x9e, 0x9f, 0x9d, 0x94, 0x95};
-        static const unsigned ptr_cc[] = {0x92, 0x96, 0x97, 0x93, 0x94, 0x95};
         pair(0x39, 0xc8);
-        boolean((unsign ? ptr_cc : cc)[kind - LT]);
+        boolean(unsign ? ptr_cc[kind - LT] : cc[kind - LT]);
         break;
     }
     default: failed = true;
@@ -417,8 +414,31 @@ void Generator::statement(Node *n) {
         bind(&end);
         break;
     }
+    case SWITCH: {
+        Loop inner = {{}, {}, loop, true};
+        loop = &inner;
+        expr(n->left);
+        Label *fallback = &inner.stop;
+        for (Node *entry = n->right; entry; entry = entry->next) {
+            if (entry->kind == DEFAULT_LABEL) {
+                fallback = &entry->target;
+            } else {
+                emit(0x3d); // cmp eax, imm32
+                word(entry->value);
+                jump(&entry->target, 0x84);
+            }
+        }
+        jump(fallback);
+        for (Node *entry = n->right; entry; entry = entry->next) {
+            bind(&entry->target);
+            statement(entry->left);
+        }
+        bind(&inner.stop);
+        loop = inner.outer;
+        break;
+    }
     case LOOP: {
-        Loop inner = {{}, {}, loop};
+        Loop inner = {{}, {}, loop, false};
         loop = &inner;
         statement(n->left);
         size_t start = text->size;
@@ -438,7 +458,14 @@ void Generator::statement(Node *n) {
         break;
     }
     case BREAK: statement(n->left); jump(&loop->stop); break;
-    case CONTINUE: statement(n->left); jump(&loop->step); break;
+    case CONTINUE: {
+        Loop *dest = loop;
+        while (dest->selection)
+            dest = dest->outer;
+        statement(n->left);
+        jump(&dest->step);
+        break;
+    }
     default: failed = true;
     }
 }
@@ -460,7 +487,6 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
             g.emit(0xec);
             g.word((fn->frame + 15) & ~15);
         }
-        static const unsigned char regs[] = {7, 6, 2, 1, 0, 1};
         int offset = 0;
         Parameter *param = symbol->params;
         for (int i = 0; i < symbol->arity; ++i) {

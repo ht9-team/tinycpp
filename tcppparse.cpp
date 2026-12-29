@@ -67,7 +67,8 @@ struct Parser {
     Enumerator *enumerators;
     int scope, loops, depth;
     PendingBody *pending;
-    Node *cleanups, *loop_base;
+    Node *cleanups, *loop_base, *break_base;
+    int switches;
 
     bool fail(const char *msg) {
         if (!state->error.message)
@@ -196,6 +197,7 @@ struct Parser {
     Node *expr(int minimum = 1);
     Node *unary();
     Node *statement();
+    Node *selection();
     Node *block();
     Node *scoped_statement();
     Node *declaration(Type *base);
@@ -1057,6 +1059,56 @@ Node *Parser::scoped_statement() {
     return leave_scope(n, stop);
 }
 
+Node *Parser::selection() {
+    if (!expect("(", "expected '(' after switch"))
+        return nullptr;
+    Node *value = expr();
+    if (!value || value->type->size > 4 || value->type->kind == VOID_TYPE ||
+        value->type->kind == RECORD || pointer_like(value->type))
+        return bad("expected switch value of at most 32 bits");
+    if (!close() || !expect("{", "expected switch block"))
+        return nullptr;
+    Node *n = node(SWITCH, value);
+    if (!n)
+        return nullptr;
+    Node **tail = &n->right;
+    Node *outer = break_base;
+    break_base = cleanups;
+    ++switches;
+    while (!take("}")) {
+        bool fallback = take("default");
+        if (!fallback && !take("case"))
+            return bad("expected case or default");
+        Node *label = node(fallback ? DEFAULT_LABEL : CASE_LABEL);
+        if (!label)
+            return nullptr;
+        if (!fallback && !constant(expr(), &label->value))
+            return bad("expected constant case value");
+        if (!expect(":", "expected ':' after case"))
+            return nullptr;
+        for (Node *prev = n->right; prev; prev = prev->next)
+            if (prev->kind == label->kind && prev->value == label->value)
+                return bad("duplicate switch label");
+        *tail = label;
+        tail = &label->next;
+        label->left = node(BLOCK);
+        if (!label->left)
+            return nullptr;
+        Node **body = &label->left->left;
+        while (!is("case") && !is("default") && !is("}")) {
+            if (starts_type())
+                return bad("use a nested block for case declarations");
+            *body = statement();
+            if (!*body)
+                return nullptr;
+            body = &(*body)->next;
+        }
+    }
+    --switches;
+    break_base = outer;
+    return n;
+}
+
 Node *Parser::statement() {
     if (++depth > 192)
         return bad("statement nesting limit exceeded");
@@ -1095,6 +1147,8 @@ Node *Parser::statement() {
         n = node(IF, cond, yes);
         if (n && take("else"))
             n->third = scoped_statement();
+    } else if (take("switch")) {
+        n = selection();
     } else if (is("for") || is("while")) {
         bool is_for = is("for");
         next();
@@ -1128,17 +1182,21 @@ Node *Parser::statement() {
             return nullptr;
         ++loops;
         Node *outer = loop_base;
+        Node *saved_break = break_base;
+        break_base = cleanups;
         loop_base = cleanups;
         n->fourth = scoped_statement();
         loop_base = outer;
+        break_base = saved_break;
         n = leave_scope(n, stop);
         --loops;
         --scope;
         locals = saved;
     } else if (is("break") || is("continue")) {
-        if (!loops)
-            return bad("loop control outside loop");
-        n = node(is("break") ? BREAK : CONTINUE, cleanup(loop_base));
+        bool stop = is("break");
+        if (!loops && !(stop && switches))
+            return bad("invalid break or continue");
+        n = node(stop ? BREAK : CONTINUE, cleanup(stop ? break_base : loop_base));
         next();
         if (!semi())
             return nullptr;

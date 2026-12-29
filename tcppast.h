@@ -1,0 +1,35 @@
+#ifndef TCPP_AST_H
+#define TCPP_AST_H
+
+#include "tcppunit.h"
+
+enum Kind {
+    NUM, VAR, ADDR, DEREF, MEMBER, CALL, CONVERT, TEMPORARY, NEG, NOT, INV, PREINC, POSTINC,
+    MUL, DIVIDE, MOD, ADD, SUB, SHL, SHR, LT, LE, GT, GE, EQ, NE,
+    BAND, BXOR, BOR, LAND, LOR, CHOOSE, ASSIGN, COMPOUND,
+    BLOCK, RETURN, IF, LOOP, BREAK, CONTINUE, EXPR, ZERO_FILL, SWITCH, CASE_LABEL, DEFAULT_LABEL
+};
+
+struct Label {
+    size_t head;
+};
+
+struct Node {
+    Kind kind;
+    Type *type;
+    int32_t value; // immediate, local slot or increment
+    Symbol *symbol;
+    Node *left, *right, *third, *fourth, *next;
+    unsigned height;
+    Label target;
+};
+
+struct Function {
+    Symbol *symbol;
+    Node *body;
+    int frame;
+};
+
+bool x86_64_generate(Unit *unit, const Function *fn);
+
+#endif

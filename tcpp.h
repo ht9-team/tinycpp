@@ -1,29 +1,7 @@
 #ifndef TCPP_H
 #define TCPP_H
 
-#include "tcppunit.h"
-
-enum Kind {
-    NUM, VAR, ADDR, DEREF, MEMBER, CALL, CONVERT, TEMPORARY, NEG, NOT, INV, PREINC, POSTINC,
-    MUL, DIVIDE, MOD, ADD, SUB, SHL, SHR, LT, LE, GT, GE, EQ, NE,
-    BAND, BXOR, BOR, LAND, LOR, CHOOSE, ASSIGN, COMPOUND,
-    BLOCK, RETURN, IF, LOOP, BREAK, CONTINUE, EXPR, ZERO_FILL
-};
-
-struct Node {
-    Kind kind;
-    Type *type;
-    int32_t value; // immediate, local slot or increment
-    Symbol *symbol;
-    Node *left, *right, *third, *fourth, *next;
-    unsigned height;
-};
-
-struct Function {
-    Symbol *symbol;
-    Node *body;
-    int frame;
-};
+#include "tcppast.h"
 
 struct FunctionCode {
     const char *symbol;
@@ -61,7 +39,6 @@ struct TCPPState {
 bool preprocess(TCPPState *state, Source source, ObjectImage *out);
 bool condition_value(Source source, bool *value);
 bool parse_unit(TCPPState *state, Source source, Unit *unit);
-bool x86_64_generate(Unit *unit, const Function *fn);
 bool tcpp_compile(TCPPState *state, Source source, ObjectImage *out);
 
 #endif
