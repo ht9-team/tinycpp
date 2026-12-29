@@ -92,6 +92,24 @@ jobs:
           name: tinycpp-linux-x86_64
           path: dist/
           if-no-files-found: error
+      - name: Fetch pinned Writing a C Compiler fixtures
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: nlsandler/writing-a-c-compiler-tests
+          ref: ae12014d2dec14488f3f80d14df4b6d8e4634d7d
+          path: build/writing-tests
+          persist-credentials: false
+      - name: Compare original fixtures with GCC and Clang in C++17 mode
+        run: |
+          g++ --version
+          clang++ --version
+          python3 tests/external/run.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: tinycpp-comparison
+          path: build/comparison/results.json
+          if-no-files-found: warn
   memory:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
