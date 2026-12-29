@@ -568,6 +568,9 @@ for code in 'struct V{int &x;}; int f(){V a;return 0;}' \
     'struct V{int &x; V(){} };' \
     'struct V{int &x; V():x(2){} };' \
     'void f(){struct S{int x;};} S outside;' \
+    'void f(){int a[1]={};struct A{};auto [A]=a;}' \
+    'void f(){int a[1]={};auto [A]=a;struct A{};}' \
+    'struct V{int &x;}; void f(V v){auto [A]=v;struct A{};}' \
     'struct V{const int &x;}; void f(V &a){++a.x;}'; do
     echo "$code" >bad.cpp
     reject_source "$code"

@@ -14,7 +14,7 @@ struct Local {
     Type *type;
     int slot, scope;
     Local *next;
-    bool reference, barrier, structured;
+    bool reference, barrier, structured, structured_reference;
     Symbol *prototype;
     int64_t *constant_value;
 };
@@ -32,6 +32,8 @@ struct Alias {
     Type *type;
     Alias *next;
     bool reference;
+    Symbol *function;
+    int scope;
 };
 
 struct Enumerator {
@@ -280,7 +282,7 @@ struct Parser {
         Local *l = (Local *)temporary.alloc(sizeof(Local));
         if (!l)
             return fail("out of memory");
-        *l = {name, type, fn.frame, scope, locals, false, false, false, nullptr, nullptr};
+        *l = {name, type, fn.frame, scope, locals, false, false, false, false, nullptr, nullptr};
         locals = l;
         return true;
     }
@@ -1248,6 +1250,14 @@ Type *Parser::base_type(bool *reference) {
     bool restricted = is("class");
     bool tag = take("struct") || take("class");
     bool local_tag = tag && fn.symbol;
+    if (local_tag) {
+        for (Local *l = locals; l && l->scope == scope; l = l->next) {
+            if (l->structured && same(l->name, tok)) {
+                fail("type conflicts with structured binding");
+                return nullptr;
+            }
+        }
+    }
     if (tag && !local_tag && !qualify()) return nullptr;
     Type *t = record(tok);
     if (local_tag && !t && alias(tok) && alias(tok)->kind == RECORD) t = alias(tok);
@@ -2542,7 +2552,8 @@ Node *Parser::unary() {
                 n->type = local->type->base;
             }
             n->declared_type = n->type;
-            n->declared_reference = local && local->reference && !local->structured;
+            n->declared_reference = local && local->reference &&
+                                    (!local->structured || local->structured_reference);
             if (local && owner && matches(name, "this") && fn.symbol->is_const) {
                 Node *self = receiver();
                 if (!self || !(n->type = pointer(self->type)))
@@ -2838,7 +2849,7 @@ Node *Parser::prototype(Type *type, Token name) {
         return nullptr;
     Local *entry = (Local *)temporary.alloc(sizeof(Local));
     if (!entry) return bad("out of memory");
-    *entry = {name, type, 0, scope, locals, false, false, false, lookup(name), nullptr};
+    *entry = {name, type, 0, scope, locals, false, false, false, false, lookup(name), nullptr};
     locals = entry;
     return node(BLOCK);
 }
@@ -2984,6 +2995,9 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
     Local **last = &names_list;
     do {
         if (!identifier()) return bad("expected structured binding name");
+        for (Alias *a = aliases; a; a = a->next)
+            if (a->function == fn.symbol && a->scope == scope && same(a->name, tok))
+                return bad("structured binding conflicts with type");
         Local *entry = (Local *)temporary.alloc(sizeof(Local));
         if (!entry) return bad("out of memory");
         entry->name = tok;
@@ -3057,7 +3071,8 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
         if (!part->type) return nullptr;
         *tail = binding(part->type, l->name, part, true);
         if (!*tail) return nullptr;
-        locals->structured = !ref_member;
+        locals->structured = true;
+        locals->structured_reference = ref_member;
         tail = &(*tail)->next;
         if (array) offset += part->type->size;
         else field = field->next;
@@ -3120,7 +3135,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
             bool braces = !equal && take("{");
             bool parens = !equal && !braces && take("(");
             if (!equal && !braces && !parens) return bad("expected initializer");
-            Local pending_name = {name, nullptr, 0, scope, locals, false, false, false, nullptr, nullptr};
+            Local pending_name = {name, nullptr, 0, scope, locals, false, false, false, false, nullptr, nullptr};
             locals = &pending_name;
             Node *value = expr();
             locals = pending_name.next;
@@ -3674,7 +3689,7 @@ bool Parser::type_alias(Token name, Type *type, bool reference) {
     Alias *a = (Alias *)unit->persistent.alloc(sizeof(Alias));
     if (!a)
         return fail("out of memory");
-    *a = {name, type, aliases, reference};
+    *a = {name, type, aliases, reference, fn.symbol, scope};
     aliases = a;
     return true;
 }

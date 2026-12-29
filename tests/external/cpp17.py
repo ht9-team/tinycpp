@@ -86,6 +86,8 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for key, value in sorted(counts.items()):
         print(f"| {key} | {value} |", file=summary)
     print(f"| Total | {len(rows)} |", file=summary)
+if counts["unexpected-accept"]:
+    raise SystemExit("Both references reject a source accepted by TinyCPP, see cpp17.json")
 if counts["error"] or counts["self-host-disagreement"]:
     raise SystemExit("Incomplete or inconsistent C++17 survey, see cpp17.json")
 
@@ -103,6 +105,9 @@ for row in rows:
     name = row["name"]
     if name in required and row["status"] != "accepted":
         raise SystemExit(f"lost syntax coverage for {name}")
+    if name == "decomp52.C" and (row["status"] != "all-rejected" or
+                                  not all("structured binding conflicts with type" in d for d in row["diagnostics"][2:])):
+        raise SystemExit("missing structured binding conflict diagnostic")
     if name in limited and (row["status"] != "all-rejected" or
                             not all("jump enters constexpr if" in d for d in row["diagnostics"][2:])):
         raise SystemExit(f"missing control-flow diagnostic for {name}")
