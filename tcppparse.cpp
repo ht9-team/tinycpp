@@ -109,6 +109,7 @@ struct Generic {
     size_t name_end;
     Pattern *parameters;
     Alias *captured;
+    Enumerator *captured_values;
     Lexer cursor;
     Generic *next;
 };
@@ -575,6 +576,8 @@ bool Parser::generic_definition() {
     }
     if (!expect(">", "expected '>' after template parameters")) return false;
     g->parameter = param;
+    g->captured = aliases;
+    g->captured_values = enumerators;
     g->first = tok;
     g->area = area;
     g->cursor = lexer;
@@ -603,7 +606,6 @@ bool Parser::generic_definition() {
 // Save patterns for deduction. Parse each body on first use of its specialization.
 bool Parser::function_template(Generic *g) {
     g->function = true;
-    g->captured = aliases;
     take("inline");
     take("constexpr");
     take("const");
@@ -785,7 +787,7 @@ Node *Parser::template_call(Generic *g) {
         child.declaration_only = discarded;
         if (type && !child.type_alias(g->parameter, type)) return nullptr;
         if (second && !child.type_alias(g->second, second)) return nullptr;
-        child.enumerators = enumerators;
+        child.enumerators = g->captured_values;
         if (value_type) {
             Enumerator *param = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
             if (!param) return bad("out of memory");
@@ -881,8 +883,8 @@ Type *Parser::instantiate(Generic *g) {
     Parser child = {};
     child.state = state;
     child.unit = unit;
-    child.aliases = aliases;
-    child.enumerators = enumerators;
+    child.aliases = g->captured;
+    child.enumerators = g->captured_values;
     child.names = names;
     child.area = g->area;
     child.generics = generics;
@@ -891,7 +893,7 @@ Type *Parser::instantiate(Generic *g) {
     child.template_depth = template_depth + 1;
     child.lexer = g->cursor;
     child.tok = g->first;
-    Enumerator count = {g->second, bound, enumerators, &int_type};
+    Enumerator count = {g->second, bound, g->captured_values, &int_type};
     if (g->extent) child.enumerators = &count;
     if (second && !child.type_alias(g->second, second)) return nullptr;
     if (!child.type_alias(g->parameter, arg) || !child.top_level() || !child.finish_pending())

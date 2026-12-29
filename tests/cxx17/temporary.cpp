@@ -3,6 +3,8 @@ struct Pair {
     int sum() const { return first + second; }
 };
 template<class T> struct Box { T value; };
+template<class T> int inner() { return sizeof(T); }
+template<class T> int outer() { return inner<char>() + sizeof(T); }
 template<class T> T zero() { return T(); }
 template<class T> int extract() {
     auto [x] = Box<T>{42};
@@ -27,7 +29,7 @@ int main() {
     const auto &[x,y] = Pair();
     if (x || y) return 6;
     if (auto [u, w] = Pair{n,2}; u + w != 42) return 7;
-    if (extract<int>() != 42 || zero<long>()) return 8;
+    if (extract<int>() != 42 || zero<long>() || outer<long>() != 9) return 8;
     const Pair &ref = Pair{20,22};
     if (ref.sum() != 42) return 9;
     return 0;
