@@ -153,6 +153,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-29　[类模板包和成员展开](https://github.com/ht9-team/tinycpp/actions/runs/52526867971) 通过各代自举。加入类模板全特化、非空类型列表偏特化、静态 const 整数和 30 份 GCC 变参模板调查。
 - 2026-12-29　[共享模板头增量构建和断言](https://github.com/ht9-team/tinycpp/actions/runs/52525133408) 验证通过。新增类模板包、依赖类型整数包、成员函数展开及 tests/cxx17/class-packs.cpp 对照回归。
 - 2026-12-29　[Lambda 包与 constexpr 地址](https://github.com/ht9-team/tinycpp/actions/runs/52524507369) 通过。扩展 examples/cxx17 为跨文件变参模板实例化示例，核对 Make 与 Ninja 对共享头的增量重建，并验证断言开关、求值次数与 SIGABRT。
 - 2026-12-29　[函数参数包和四种折叠](https://github.com/ht9-team/tinycpp/actions/runs/52523248702) 通过自举与 GCC fold1.C 的原始运行测试。扩展泛型 Lambda 参数包、捕获展开及 constexpr 整数指针、引用和 void 返回，新增 fold4.C 验收。

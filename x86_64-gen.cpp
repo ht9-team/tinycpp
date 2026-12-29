@@ -169,6 +169,7 @@ struct Generator {
     }
 
     void call(Node *n);
+    void immediate(Type *type, int64_t value);
     void expr(Node *n);
     void statement(Node *n);
 };
@@ -253,6 +254,17 @@ void Generator::call(Node *n) {
     }
 }
 
+void Generator::immediate(Type *type, int64_t value) {
+    if (type->size == 8 && (uint64_t)value > UINT32_MAX) {
+        pair(0x48, 0xb8);
+        word((uint32_t)value);
+        word((uint32_t)((uint64_t)value >> 32));
+    } else {
+        emit(0xb8);
+        word((uint32_t)value);
+    }
+}
+
 void Generator::expr(Node *n) {
     if (failed)
         return;
@@ -280,14 +292,7 @@ void Generator::expr(Node *n) {
         pair(0x48, 16);
         return;
     case NUM:
-        if (n->type->size == 8 && (uint64_t)n->value > UINT32_MAX) {
-            pair(0x48, 0xb8);
-            word((uint32_t)n->value);
-            word((uint32_t)((uint64_t)n->value >> 32));
-        } else {
-            emit(0xb8);
-            word((uint32_t)n->value);
-        }
+        immediate(n->type, n->value);
         return;
     case REINTERPRET: case CONVERT:
         expr(n->left);
@@ -320,6 +325,10 @@ void Generator::expr(Node *n) {
         address(n->left);
         return;
     case VAR: case DEREF: case MEMBER:
+        if (n->kind == VAR && n->symbol && n->symbol->is_static && n->constant_value) {
+            immediate(n->type, *n->constant_value);
+            return;
+        }
         address(n);
         load(n->type);
         return;

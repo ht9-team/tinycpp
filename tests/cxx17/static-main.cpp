@@ -13,6 +13,8 @@ static_assert(Size<long>::bytes == 8);
 int visits;
 Meter &visit(Meter &m) { ++visits; return m; }
 int main() {
+    static_assert(Meter::bias == -4294967297L);
+    if (&Meter::bias != other_bias() || *other_bias() != Meter::bias) return 6;
     Meter a{2};
     const Meter b{1};
     if (&Meter::count != other_count() || &Meter::limit != other_limit()) return 1;

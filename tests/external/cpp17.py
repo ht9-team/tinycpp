@@ -82,7 +82,7 @@ def survey(suite, cases, report):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = "cpp1z folds" if report == "folds.json" else suite
+    label = {"folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic"}.get(report, suite)
     print("GCC", label, len(rows), dict(counts))
     for status in sorted(counts):
         print(status, " ".join(r["name"] for r in rows if r["status"] == status))
@@ -101,6 +101,18 @@ def survey(suite, cases, report):
     if counts["error"] or counts["self-host-disagreement"]:
         raise SystemExit(f"Incomplete or inconsistent C++17 survey, see {report}")
     return rows
+
+
+variadic_cases = [f"variadic{i}" for i in range(1, 21)] + [
+    f"variadic-sizeof{i}" for i in (1, 2, 3, 4, "4a")] + [
+    "variadic-empty1", "variadic-value1", "constexpr-variadic", "variadic-explicit1", "variadic-explicit2"]
+variadic_rows = survey("cpp0x", variadic_cases, "variadic.json")
+for row in variadic_rows:
+    name = row["name"]
+    if name in {"variadic1.C", "variadic11.C", "variadic-sizeof2.C"} and row["status"] != "accepted":
+        raise SystemExit(f"lost variadic coverage for {name}: {row['diagnostics']}")
+    if name == "variadic2.C" and row["status"] != "all-rejected":
+        raise SystemExit(f"expected rejection of invalid pack declarations in {name}")
 
 
 ref_cases = [f"ref-qual{i}" for i in range(1, 22)] + [

@@ -46,7 +46,22 @@ static_assert(!std::is_same_v<Constants<1>, Constants<true>>);
 static_assert(!std::is_same_v<Tags<int, long>, Tags<long, int>>);
 static_assert(!std::is_same_v<Tags<int &>, Tags<int &&>>);
 static_assert(!std::is_same_v<Tags<>, Tags<Tags<>>>);
+template<class...> struct Width;
+template<> struct Width<> { static const int value = 0; };
+template<class Head, class... Tail> struct Width<Head, Tail...> {
+    static const int value = sizeof(Head) + Width<Tail...>::value;
+};
+template<class... Args> struct Match { static const int id = 0; };
+template<class T> struct Match<T, T> { static const int id = 1; };
+template<> struct Match<long, long> { static const int id = 2; };
+template<int N> struct Special { static const int value = N; };
+template<> struct Special<6 * 7> { static const int value = 7; };
+static_assert(Width<>::value == 0 && Width<int, long, char>::value == 13);
+static_assert(Match<int, long>::id == 0 && Match<int, int>::id == 1);
+static_assert(Match<int &, int &&>::id == 0 && Match<long, long>::id == 2);
+static_assert(Special<42>::value == 7 && Special<21>::value == 21);
 int main() {
+    if (Width<long, short, int>::value != 14 || Match<char, char>::id != 1) return 5;
     Layout<> empty;
     empty.bump();
     if (empty.product() != 1) return 1;

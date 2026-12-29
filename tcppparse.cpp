@@ -150,7 +150,7 @@ struct Generic {
     bool extent, function, value_parameter, automatic_value, forward;
     bool variable, dependent_value;
     Type *value_type;
-    Generic *equal_types;
+    Generic *equal_types, *nonempty;
     Lexer after_pattern;
     size_t name_end;
     Pattern *parameters;
@@ -232,7 +232,7 @@ struct Parser {
     Node *lambda_call(Closure *closure, Node *object);
     Node *finish_call(Symbol *sym, Node *object, Node *raw);
     bool type_key(Type *type, Token *key);
-    Type *instantiate(Generic *g);
+    Type *instantiate(Generic *g, Generic *definition = nullptr);
 
     bool fail(const char *msg) {
         if (!state->error.message)
@@ -288,8 +288,12 @@ struct Parser {
         }
         if (instantiating && same(tok, instantiating->name) &&
             (!instantiating->function || lexer.offset == instantiating->name_end)) {
-            if (instantiating->after_pattern.offset && lexer.offset == instantiating->name_end)
-                lexer = instantiating->after_pattern;
+            if (lexer.offset != instantiating->name_end) {
+                // A template-id names a possibly different specialization.
+                Lexer look = lexer;
+                Token marker;
+                if (next_token(&look, &marker, &state->error) && matches(marker, "<")) return;
+            } else if (instantiating->after_pattern.offset) lexer = instantiating->after_pattern;
             tok = instance_name;
         }
     }
@@ -636,6 +640,21 @@ bool Parser::generic_definition() {
     if (!take("<")) return fail("expected template parameter list");
     Generic *g = (Generic *)unit->persistent.alloc(sizeof(Generic));
     if (!g) return fail("out of memory");
+    if (take(">")) {
+        // A full specialization is a concrete class. Parse its body now,
+        // even when the program never refers to this particular type.
+        g->first = tok;
+        g->cursor = lexer;
+        g->area = area;
+        g->captured = aliases;
+        g->captured_values = enumerators;
+        if (!take("class") && !take("struct")) return fail("expected class specialization");
+        Generic *primary = generic(tok);
+        if (!primary) return fail("unknown primary class template");
+        g->name = tok;
+        g->name_end = lexer.offset;
+        return instantiate(primary, g) != nullptr;
+    }
     if (!take("class") && !take("typename")) {
         g->value_parameter = true;
         g->automatic_value = take("auto");
@@ -687,17 +706,27 @@ bool Parser::generic_definition() {
     Generic *prior = generic(tok);
     next();
     if (take("<")) {
-        // A repeated parameter is a single deduction constraint, e.g. X<T,T>.
-        if (!prior || !prior->second.length || prior->extent || prior->equal_types ||
-            g->value_parameter || g->pack.length || g->second.length || !same(tok, param))
+        if (!prior || g->value_parameter || g->second.length || g->first_pack || !same(tok, param))
             return fail("unsupported class template specialization");
         next();
-        if (!take(",") || !same(tok, param)) return fail("expected repeated template parameter");
-        next();
+        if (!expect(",", "expected another specialization argument")) return false;
+        if (g->pack.length) {
+            // X<Head, Tail...> matches every nonempty type list.
+            if (!prior->first_pack || prior->value_parameter || prior->nonempty ||
+                g->extent || !same(tok, g->pack)) return fail("invalid pack specialization");
+            next();
+            if (!expect("...", "expected pack expansion")) return false;
+            prior->nonempty = g;
+        } else {
+            if ((!prior->second.length && !prior->first_pack) || prior->value_parameter ||
+                prior->extent || prior->equal_types || !same(tok, param))
+                return fail("expected repeated template parameter");
+            next();
+            prior->equal_types = g;
+        }
         if (!is(">")) return fail("expected end of specialization");
         g->after_pattern = lexer;
         next();
-        prior->equal_types = g;
     } else {
         if (prior) {
             if (!prior->forward || prior->value_parameter != g->value_parameter ||
@@ -707,6 +736,7 @@ bool Parser::generic_definition() {
                 !prior->second.length != !g->second.length)
                 return fail("conflicting class template declaration");
             g->equal_types = prior->equal_types;
+            g->nonempty = prior->nonempty;
         }
         g->next = generics;
         generics = g;
@@ -1187,7 +1217,7 @@ Node *Parser::template_call(Generic *g) {
 
 // Reparse one saved class definition in a fresh function arena. Only the
 // unit-level symbols and types survive the temporary parser.
-Type *Parser::instantiate(Generic *g) {
+Type *Parser::instantiate(Generic *g, Generic *definition) {
     next();
     if (!expect("<", "expected template argument") || template_depth >= 16) {
         fail("template nesting limit exceeded");
@@ -1232,7 +1262,8 @@ Type *Parser::instantiate(Generic *g) {
         if (!second || (second_ref && !combine(&unique, unique, reference_tag)) ||
             !type_key(second, &unique)) return nullptr;
     }
-    if (is(">>")) {
+    if (definition) definition->after_pattern = lexer;
+    if (is(">>") && !definition) {
         ++tok.text;
         --tok.length;
         ++tok.at.column;
@@ -1240,8 +1271,31 @@ Type *Parser::instantiate(Generic *g) {
         return nullptr;
     }
     Type *known = record(unique);
-    if (known) return known;
-    if (g->equal_types && second && ref == second_ref && rv == second_rv && same_type(arg, second)) {
+    if (definition) {
+        if (known || !is("{")) {
+            fail("duplicate, late or incomplete explicit specialization");
+            return nullptr;
+        }
+        g = definition;
+        arg = nullptr;
+        second = nullptr;
+        value_type = nullptr;
+    } else if (known) return known;
+    else if (g->first_pack && count == 2 && g->equal_types &&
+             items->reference == items->next->reference && items->rvalue == items->next->rvalue &&
+             same_type(items->type, items->next->type)) {
+        g = g->equal_types;
+        arg = items->type;
+        ref = items->reference;
+        rv = items->rvalue;
+    } else if (g->nonempty && count) {
+        g = g->nonempty;
+        arg = items->type;
+        ref = items->reference;
+        rv = items->rvalue;
+        items = items->next;
+        --count;
+    } else if (g->equal_types && second && ref == second_ref && rv == second_rv && same_type(arg, second)) {
         g = g->equal_types;
         second = nullptr;
     }
@@ -1275,6 +1329,10 @@ Type *Parser::instantiate(Generic *g) {
     if (arg && !child.type_alias(g->parameter, arg, ref, rv)) return nullptr;
     if (g->pack.length && !child.bind_pack(g, items, count)) return nullptr;
     if (!child.top_level() || !child.finish_pending()) return nullptr;
+    if (definition) {
+        lexer = child.lexer;
+        tok = child.tok;
+    }
     known = record(unique);
     if (!known) fail("missing template specialization");
     return known;
@@ -1804,8 +1862,9 @@ Type *Parser::base_type(bool *reference, bool *rvalue) {
                     }
                     if (required) field = qualified_type(field, true);
                     bool defined_here = required || shared;
-                    if (!defined_here && (is("=") || is("{"))) {
-                        fail("in-class initializer requires inline or constexpr");
+                    if (!defined_here && (is("=") || is("{")) &&
+                        (!field->read_only || field->kind >= VOID_TYPE)) {
+                        fail("in-class initializer requires inline, constexpr or const integral type");
                         return nullptr;
                     }
                     if (!field || !declarator(field, name, t, true, restricted, false, !defined_here,
@@ -5050,6 +5109,22 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     // placeholder returns require a body to determine the call's type.
     if (declaration_only && !infer && instantiating && same(name, instance_name)) return true;
     if (arity < 0 && external && (is(";") || is(","))) return true;
+    if (arity < 0 && external && in_class) {
+        // The initializer supplies a constant, but taking its address still
+        // requires a separate namespace-scope definition for storage.
+        if (!take("=") && !is("{")) return fail("expected static member initializer");
+        bool braces = take("{");
+        Node *value = scalar(expr(), type);
+        int64_t number;
+        if (!value || !accepts(type, value) || !evaluate(value, &number))
+            return fail("expected constant integral member initializer");
+        if (braces && (!expect("}", "expected '}'") || narrowed(type, number) != number))
+            return fail("invalid braced member initializer");
+        sym->constant_value = (int64_t *)unit->persistent.alloc(sizeof(int64_t));
+        if (!sym->constant_value) return fail("out of memory");
+        *sym->constant_value = narrowed(type, number);
+        return true;
+    }
     if (sym->defined)
         return fail("duplicate definition");
     sym->defined = true;
@@ -5062,7 +5137,11 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->size = type->size;
         if (!unit->data.resize(sym->offset + sym->size))
             return fail("data section too large");
-        if (take("=") || is("{")) {
+        if (sym->constant_value) {
+            if (is("=") || is("{")) return fail("repeated static member initializer");
+            for (int i = 0; i < type->size; ++i)
+                unit->data.data[sym->offset + i] = (unsigned char)((uint64_t)*sym->constant_value >> (8 * i));
+        } else if (take("=") || is("{")) {
             if (compile_time && type->kind == RECORD) {
                 if (!is("{")) return fail("expected braced constant record");
                 sym->constant_object = (ConstantObject *)unit->persistent.alloc(sizeof(ConstantObject));

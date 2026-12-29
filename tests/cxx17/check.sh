@@ -744,7 +744,13 @@ for compiler in g++ clang++; do
     "$compiler" -pedantic-errors -std=c++17 class-packs.cpp -o reference-class-packs
     timeout 5 ./reference-class-packs
 done
-for code in 'template<class... T> struct X; template<class T> struct X{};' \
+for code in 'struct A{static const int x=2;}; const int A::x=3;' \
+    'int f(); struct A{static const int x=f();};' \
+    'template<class> struct X{}; X<int> n; template<> struct X<int>{};' \
+    'template<int> struct X; template<> struct X<42>{}; template<> struct X<6*7>{};' \
+    'template<> struct Unknown<int>{};' \
+    'template<class> struct X; template<> struct X<int>{static_assert(false);};' \
+    'template<class... T> struct X; template<class T> struct X{};' \
     'template<class... T> struct X; template<int... N> struct X{};' \
     'template<class T, int... N> struct X{}; X<> x;' \
     'template<class... T> struct X{}; X<int, 2> x;' \
