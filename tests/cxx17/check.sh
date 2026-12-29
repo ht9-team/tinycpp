@@ -448,6 +448,7 @@ for compiler in g++ clang++; do
 done
 for code in \
     'template<class T> T f(T t){return t;} template int f<int>(long);' \
+    'template<class T> T &f(T &t){return t;} template int *f(int &);' \
     'template<class T> T f(T t){return t;} template long f(int);' \
     'template<class T> T f(T t){return t;} template int f(int); template int f<int>(int);' \
     'template<class T> void f(T &t){} template void f<int>(int &&);' \

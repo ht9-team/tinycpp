@@ -1461,6 +1461,8 @@ bool Parser::explicit_instantiation(bool external) {
     Instantiation request = {};
     request.external = external;
     request.result = declaration_type(&request.reference, &request.rvalue);
+    // Declarators store reference returns as pointers plus category flags.
+    if (request.result && request.reference) request.result = pointer(request.result);
     if (!request.result) return false;
     Generic *g = generic(tok, true);
     if (!g || g->variable) return fail("expected function template");
