@@ -802,7 +802,9 @@ for app in float-main.o gcc-float-main.o clang-float-main.o; do
 done
 "$tcpp" float-main.o float-lib.o -o real
 timeout 5 ./real
-for code in 'double x = 0x1.2;' 'double x = 1e+;' 'double x = 1.0u;' \
+for code in 'int h(int); void f(){double (*p)(double)=h;}' \
+    'double h(double); void f(){double (*p)(double)=h; p();}' \
+    'double x = 0x1.2;' 'double x = 1e+;' 'double x = 1.0u;' \
     'double x=1.2.3;' 'double x=1e2fL;' 'int f(){return 1.5 % 2;}' \
     'int f(){return ~.5f;}' 'int f(){return 1 << 1.f;}' 'int x[1.5];' \
     'void f(){switch(1.5){}}' 'int *p=0.0;' 'int i{1.25};' \

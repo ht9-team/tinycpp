@@ -408,6 +408,7 @@ struct Parser {
     bool exact_placeholder();
     Type *qualified_type(Type *type, bool read_only);
     Type *callback(Type *result, Token *name);
+    Type *callback_signature(Type *result);
     Type *record(Token name);
     Type *pointer(Type *base);
     Type *stars(Type *base);
@@ -1730,8 +1731,16 @@ Type *Parser::callback(Type *result, Token *name) {
     }
     *name = tok;
     next();
-    if (!close() || !expect("(", "expected callback parameters"))
+    if (!close()) return nullptr;
+    return callback_signature(result);
+}
+
+Type *Parser::callback_signature(Type *result) {
+    if (!expect("(", "expected callback parameters")) return nullptr;
+    if (result->kind == RECORD) {
+        fail("unsupported callback return type");
         return nullptr;
+    }
     Type *type = pointer(&void_type);
     Symbol *sym = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
     if (!type || !sym) {
@@ -4285,9 +4294,14 @@ Node *Parser::declaration(Node *loop, Node **decision) {
         Token name = tok;
         next();
         if (grouped) {
-            if (!close() || !is("[")) return bad("expected array declarator");
-            type = array(type, 1);
-            if (!reference) type = pointer(type);
+            if (!close()) return nullptr;
+            if (!reference && is("(")) {
+                type = callback_signature(type);
+            } else {
+                if (!is("[")) return bad("expected array declarator");
+                type = array(type, 1);
+                if (!reference) type = pointer(type);
+            }
             if (!type) return nullptr;
         }
         if (loop && !group->left && !required && take(":")) {
