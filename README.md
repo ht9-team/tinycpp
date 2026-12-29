@@ -30,7 +30,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [临时对象示例](tests/cxx17/temporary.cpp) 演示标量函数式转换、局部直接初始化、平凡聚合的 T{} 与 T()、成员访问、常引用和结构化绑定。
 
-[decltype 示例](tests/cxx17/decltype.cpp) 展示未加括号的名字、成员访问、结构化绑定、引用别名、decltype(auto) 和尾置返回类型。当前支持左值和纯右值，尚无完整的将亡值模型。
+[decltype 示例](tests/cxx17/decltype.cpp) 展示未加括号的名字、成员访问、结构化绑定、引用别名、decltype(auto) 和尾置返回类型。[右值引用和转发](tests/cxx17/rvalue-main.cpp) 演示引用折叠、具名右值引用作为左值、static_cast<T&&>、重载、转发引用、移动构造函数的直接初始化。尚未覆盖全部值类别传播和隐式移动规则。
 
 [noexcept 示例](tests/cxx17/noexcept.cpp) 覆盖函数、成员、Lambda 和函数指针的异常说明，支持常量条件和不执行操作数的 noexcept 查询。目前没有 throw、try/catch 或异常展开运行时。
 
@@ -159,7 +159,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 ## 精简 C++ 库
 
-`libcxx/include` 提供 new、string、vector、array、utility 中的 pair、make_pair、swap 及六个 C 包装头子集。[类型特征示例](tests/libcxx/traits.cpp) 覆盖 type_traits 的 is_same、is_class、is_trivial 与对应的 _v 变量模板，以及 integral_constant 的 value 成员，make_pair 只支持平凡值。[算法示例](tests/libcxx/algorithm.cpp) 覆盖 algorithm 的 min、max、clamp、find、fill、copy、reverse、sort 和 numeric 的 accumulate、iota。当前以普通整数和指针区间为主。示例见 [vector 与 string](tests/libcxx/main.cpp)。支持引用参数、类内返回引用的下标运算符、默认构造的 new/new[] 与 delete/delete[]。分配失败返回空指针或 false。[容器范围示例](tests/libcxx/ranges.cpp) 演示 array、vector 和 string 的指针区间与算法组合。vector 支持整数等平凡元素，非平凡元素须实现 copy_from、move_from 和 clear。array 和 pair 只支持无需调用构造函数的子对象，嵌套 string 会报告编译错误。暂不兼容完整标准库的隐式拷贝、迭代器、异常及分配器。
+`libcxx/include` 提供 new、string、vector、array、utility 中的 pair、make_pair、swap、接收具名对象的 move 和 forward 及六个 C 包装头子集。[类型特征示例](tests/libcxx/traits.cpp) 覆盖 type_traits 的 is_same、is_class、is_trivial 与对应的 _v 变量模板，以及 integral_constant 的 value 成员，make_pair 只支持平凡值。[算法示例](tests/libcxx/algorithm.cpp) 覆盖 algorithm 的 min、max、clamp、find、fill、copy、reverse、sort 和 numeric 的 accumulate、iota。当前以普通整数和指针区间为主。示例见 [vector 与 string](tests/libcxx/main.cpp)。支持引用参数、类内返回引用的下标运算符、默认构造的 new/new[] 与 delete/delete[]。分配失败返回空指针或 false。[容器范围示例](tests/libcxx/ranges.cpp) 演示 array、vector 和 string 的指针区间与算法组合。vector 支持整数等平凡元素，非平凡元素须实现 copy_from、move_from 和 clear。array 和 pair 只支持无需调用构造函数的子对象，嵌套 string 会报告编译错误。暂不兼容完整标准库的隐式拷贝、迭代器、异常及分配器。
 
 ```sh
 ./tcpp-standalone -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/main.cpp

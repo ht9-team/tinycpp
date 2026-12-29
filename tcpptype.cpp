@@ -33,12 +33,13 @@ bool same_type(Type *a, Type *b) {
         if (a->signature || b->signature) {
             Symbol *x = a->signature, *y = b->signature;
             if (!x || !y || x->arity != y->arity || x->variadic != y->variadic ||
-                x->returns_reference != y->returns_reference || x->nonthrowing != y->nonthrowing ||
+                x->returns_reference != y->returns_reference || x->returns_rvalue != y->returns_rvalue ||
+                x->nonthrowing != y->nonthrowing ||
                 !same_type(x->type, y->type))
                 return false;
             Parameter *q = y->params;
             for (Parameter *p = x->params; p; p = p->next) {
-                if (p->reference != q->reference || !same_type(p->type, q->type))
+                if (p->reference != q->reference || p->rvalue != q->rvalue || !same_type(p->type, q->type))
                     return false;
                 q = q->next;
             }

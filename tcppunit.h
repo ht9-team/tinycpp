@@ -22,7 +22,7 @@ struct Field {
 struct Parameter {
     Type *type;
     Parameter *next;
-    bool has_default, reference;
+    bool has_default, reference, rvalue;
     int64_t default_value;
     int local_slot;
     int abi_slot; // 0..5 register, 6+ stack word
@@ -39,7 +39,7 @@ struct Symbol {
     bool defined, literal, internal, variadic, block_only;
     Type *owner;
     bool restricted, is_const, is_static, constructor, destructor, returns_reference;
-    bool conversion, direct_only;
+    bool conversion, direct_only, returns_rvalue;
     size_t offset, size, index;
     Symbol *next;
     int64_t *constant_value;

@@ -14,7 +14,7 @@ struct Local {
     Type *type;
     int slot, scope;
     Local *next;
-    bool reference, barrier, structured, structured_reference;
+    bool reference, barrier, structured, structured_reference, rvalue;
     Symbol *prototype;
     int64_t *constant_value;
     ConstantObject *constant_object;
@@ -32,7 +32,7 @@ struct Alias {
     Token name;
     Type *type;
     Alias *next;
-    bool reference;
+    bool reference, rvalue;
     Symbol *function;
     int scope;
 };
@@ -127,7 +127,7 @@ struct QualifiedRecord {
 };
 
 struct Pattern {
-    bool dependent, reference, pointer, read_only, second;
+    bool dependent, reference, pointer, read_only, second, forwarding;
     Pattern *next;
 };
 
@@ -149,7 +149,7 @@ struct Generic {
 struct LambdaParameter {
     Token name;
     Type *type;
-    bool reference, read_only;
+    bool reference, read_only, rvalue;
     LambdaParameter *next;
 };
 
@@ -318,7 +318,7 @@ struct Parser {
         Local *l = (Local *)temporary.alloc(sizeof(Local));
         if (!l)
             return fail("out of memory");
-        *l = {name, type, fn.frame, scope, locals, false, false, false, false, nullptr, nullptr, nullptr};
+        *l = {name, type, fn.frame, scope, locals, false, false, false, false, false, nullptr, nullptr, nullptr};
         locals = l;
         return true;
     }
@@ -337,8 +337,8 @@ struct Parser {
     bool exception_spec(bool *nonthrowing);
     bool attributes(bool *fall = nullptr);
 
-    Type *base_type(bool *reference = nullptr);
-    Type *declaration_type(bool *reference);
+    Type *base_type(bool *reference = nullptr, bool *rvalue = nullptr);
+    Type *declaration_type(bool *reference, bool *rvalue = nullptr);
     bool exact_placeholder();
     Type *qualified_type(Type *type, bool read_only);
     Type *callback(Type *result, Token *name);
@@ -349,7 +349,7 @@ struct Parser {
     bool starts_type();
     bool type_expression();
     Node *functional(Type *type);
-    bool type_alias(Token name, Type *type, bool reference = false);
+    bool type_alias(Token name, Type *type, bool reference = false, bool rvalue = false);
     bool enumeration();
     bool scoped_enum();
     Type *alias(Token name);
@@ -373,8 +373,8 @@ struct Parser {
     Node *scoped_statement(bool for_body = false, bool fixed = false);
     bool placeholder(bool *read_only);
     Type *deduce(Node *value, bool read_only, bool reference, bool star);
-    Node *reference_address(Type *target, Node *value);
-    Node *binding(Type *type, Token name, Node *value, bool reference);
+    Node *reference_address(Type *target, Node *value, bool rvalue = false);
+    Node *binding(Type *type, Token name, Node *value, bool reference, bool rvalue = false);
     Node *hidden(Type *type);
     Node *range_element(Node *loop, Node *range, Node *group);
     Node *decompose(Node *loop, bool reference, bool read_only, bool forwarding);
@@ -390,7 +390,7 @@ struct Parser {
                     bool restricted, bool internal, bool external, bool c_linkage, bool local_decl = false,
                     bool compile_time = false, bool shared = false, bool infer = false,
                     bool returns_reference = false, bool exact_return = false, bool is_static = false,
-                    bool direct_only = false);
+                    bool direct_only = false, bool returns_rvalue = false);
     bool parameter_slots(Symbol *sym);
     bool definition(Symbol *sym);
     bool finish_pending();
@@ -717,7 +717,7 @@ bool Parser::function_template(Generic *g) {
         (g->second.length && !g->extent && same(tok, g->second)) || is("auto")) next();
     else if (!exact_placeholder() && !base_type()) return false;
     take("*");
-    take("&");
+    if (!take("&&")) take("&");
     if (!identifier() || !qualify() || generic(tok, true) || lookup(tok))
         return fail("invalid function template name");
     g->name = tok;
@@ -747,7 +747,8 @@ bool Parser::function_template(Generic *g) {
             if (p->dependent) next();
             else if (!base_type()) return false;
             p->pointer = take("*");
-            p->reference = take("&");
+            p->forwarding = take("&&");
+            p->reference = p->forwarding || take("&");
             if (identifier()) next();
             *tail = p;
             tail = &p->next;
@@ -857,10 +858,10 @@ Node *Parser::template_call(Generic *g) {
     Type *type = nullptr, *second = nullptr;
     Type *value_type = nullptr;
     int64_t value = 0;
-    bool ref = false, second_ref = false;
+    bool ref = false, second_ref = false, rv = false, second_rv = false;
     if (take("<")) {
         if (!is(">") && !g->value_parameter) {
-            type = declaration_type(&ref);
+            type = declaration_type(&ref, &rv);
             if (!type) return nullptr;
         }
         if (g->value_parameter || (g->second.length && take(","))) {
@@ -868,7 +869,7 @@ Node *Parser::template_call(Generic *g) {
                 value_type = template_value(g, type, ref, &value);
                 if (!value_type) return nullptr;
             } else {
-                second = declaration_type(&second_ref);
+                second = declaration_type(&second_ref, &second_rv);
                 if (!second) return nullptr;
             }
         }
@@ -898,6 +899,10 @@ Node *Parser::template_call(Generic *g) {
                 if (p->read_only || (!p->reference && !p->pointer))
                     part = qualified_type(part, false);
                 Type **binding = p->second ? &second : &type;
+                bool *by_ref = p->second ? &second_ref : &ref;
+                bool folded = p->forwarding && !p->read_only && !p->pointer && lvalue(arg);
+                if (*binding && *by_ref != folded) return bad("inconsistent reference deduction");
+                *by_ref = folded;
                 if (!part || (*binding && !same_type(*binding, part)))
                     return bad("inconsistent function template deduction");
                 *binding = part;
@@ -912,9 +917,10 @@ Node *Parser::template_call(Generic *g) {
         (g->second.length && !g->extent && !second)) return bad("cannot deduce function template argument");
     Token unique = g->name;
     Token tag = {TK_WORD, tok.at, "fn", 2};
-    Token reference_tag = {TK_WORD, tok.at, "R", 1};
+    Token reference_tag = {TK_WORD, tok.at, rv ? "O" : "R", 1};
+    Token second_tag = {TK_WORD, tok.at, second_rv ? "O" : "R", 1};
     if (!combine(&unique, unique, tag) || (ref && !combine(&unique, unique, reference_tag)) ||
-        (type && !type_key(type, &unique)) || (second_ref && !combine(&unique, unique, reference_tag)) ||
+        (type && !type_key(type, &unique)) || (second_ref && !combine(&unique, unique, second_tag)) ||
         (second && !type_key(second, &unique))) return nullptr;
     if (value_type) {
         char digits[16];
@@ -930,8 +936,8 @@ Node *Parser::template_call(Generic *g) {
         child.unit = unit;
         child.aliases = g->captured;
         child.declaration_only = discarded && !g->variable;
-        if (type && !child.type_alias(g->parameter, type, ref)) return nullptr;
-        if (second && !child.type_alias(g->second, second, second_ref)) return nullptr;
+        if (type && !child.type_alias(g->parameter, type, ref, rv)) return nullptr;
+        if (second && !child.type_alias(g->second, second, second_ref, second_rv)) return nullptr;
         child.enumerators = g->captured_values;
         if (value_type) {
             Enumerator *param = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
@@ -978,12 +984,13 @@ Type *Parser::instantiate(Generic *g) {
     }
     Token unique = g->name;
     Type *arg = nullptr, *second = nullptr, *value_type = nullptr;
-    bool ref = false, second_ref = false;
+    bool ref = false, second_ref = false, rv = false, second_rv = false;
     int64_t bound = 0;
     Token reference_tag = {TK_WORD, tok.at, "R", 1};
     if (!g->value_parameter) {
         ++template_depth;
-        arg = declaration_type(&ref);
+        arg = declaration_type(&ref, &rv);
+        reference_tag.text = rv ? "O" : "R";
         --template_depth;
         if (!arg || (ref && !combine(&unique, unique, reference_tag)) || !type_key(arg, &unique))
             return nullptr;
@@ -998,7 +1005,8 @@ Type *Parser::instantiate(Generic *g) {
         if (!type_key(value_type, &unique) || !combine(&unique, unique, suffix)) return nullptr;
     } else if (g->second.length) {
         ++template_depth;
-        second = declaration_type(&second_ref);
+        second = declaration_type(&second_ref, &second_rv);
+        reference_tag.text = second_rv ? "O" : "R";
         --template_depth;
         if (!second || (second_ref && !combine(&unique, unique, reference_tag)) ||
             !type_key(second, &unique)) return nullptr;
@@ -1012,7 +1020,7 @@ Type *Parser::instantiate(Generic *g) {
     }
     Type *known = record(unique);
     if (known) return known;
-    if (g->equal_types && second && ref == second_ref && same_type(arg, second)) {
+    if (g->equal_types && second && ref == second_ref && rv == second_rv && same_type(arg, second)) {
         g = g->equal_types;
         second = nullptr;
     }
@@ -1042,8 +1050,8 @@ Type *Parser::instantiate(Generic *g) {
         *count = {g->extent ? g->second : g->parameter, bound, g->captured_values, value_type};
         child.enumerators = count;
     }
-    if (second && !child.type_alias(g->second, second, second_ref)) return nullptr;
-    if (arg && !child.type_alias(g->parameter, arg, ref)) return nullptr;
+    if (second && !child.type_alias(g->second, second, second_ref, second_rv)) return nullptr;
+    if (arg && !child.type_alias(g->parameter, arg, ref, rv)) return nullptr;
     if (!child.top_level() || !child.finish_pending()) return nullptr;
     known = record(unique);
     if (!known) fail("missing template specialization");
@@ -1275,13 +1283,14 @@ Type *Parser::qualified_type(Type *type, bool read_only) {
 
 static bool lvalue(Node *n);
 
-static Type *expression_type(Node *value, bool *reference) {
+static Type *expression_type(Node *value, bool *reference, bool *rvalue = nullptr) {
     if (!value) return nullptr;
+    if (rvalue) *rvalue = value->declared_type ? value->declared_rvalue : value->xvalue;
     if (value->declared_type) {
         *reference = value->declared_reference;
         return value->declared_type;
     }
-    *reference = lvalue(value);
+    *reference = lvalue(value) || value->xvalue;
     return value->type;
 }
 
@@ -1296,8 +1305,8 @@ bool Parser::exact_placeholder() {
     return false;
 }
 
-Type *Parser::declaration_type(bool *reference) {
-    Type *type = base_type(reference);
+Type *Parser::declaration_type(bool *reference, bool *rvalue) {
+    Type *type = base_type(reference, rvalue);
     if (!type) return nullptr;
     if (*reference && is("*")) {
         fail("cannot form pointer to reference");
@@ -1305,7 +1314,13 @@ Type *Parser::declaration_type(bool *reference) {
     }
     if (take("const") && !*reference) type = qualified_type(type, true);
     type = stars(type);
-    if (take("&")) *reference = true;
+    if (take("&&")) {
+        if (rvalue && !*reference) *rvalue = true;
+        *reference = true;
+    } else if (take("&")) {
+        if (rvalue) *rvalue = false;
+        *reference = true;
+    }
     if (type && *reference && type->kind == VOID_TYPE) {
         fail("cannot form void reference");
         return nullptr;
@@ -1313,13 +1328,13 @@ Type *Parser::declaration_type(bool *reference) {
     return type;
 }
 
-Type *Parser::base_type(bool *reference) {
+Type *Parser::base_type(bool *reference, bool *rvalue) {
     if (take("decltype")) {
         if (!expect("(", "expected '(' after decltype")) return nullptr;
         Node *operand = expr(0);
         if (!operand || !close()) return nullptr;
         bool ref = false;
-        Type *type = expression_type(operand, &ref);
+        Type *type = expression_type(operand, &ref, rvalue);
         if (ref && !reference) {
             fail("reference type unsupported here");
             return nullptr;
@@ -1332,7 +1347,7 @@ Type *Parser::base_type(bool *reference) {
             fail("duplicate type qualifier");
             return nullptr;
         }
-        Type *type = base_type(reference);
+        Type *type = base_type(reference, rvalue);
         return reference && *reference ? type : qualified_type(type, true);
     }
     if (take("void"))
@@ -1386,6 +1401,7 @@ Type *Parser::base_type(bool *reference) {
             return nullptr;
         }
         if (reference) *reference = a->reference;
+        if (rvalue) *rvalue = a->rvalue;
         next();
         return a->type;
     }
@@ -1508,7 +1524,8 @@ Type *Parser::base_type(bool *reference) {
             bool method = false;
             do {
                 Type *field = stars(base);
-                bool reference = take("&");
+                bool rvalue = take("&&");
+                bool reference = rvalue || take("&");
                 if (reference)
                     field = pointer(field);
                 Token name = tok;
@@ -1546,7 +1563,7 @@ Type *Parser::base_type(bool *reference) {
                 }
                 if (is("(")) {
                     if (!declarator(field, name, t, true, restricted, false, false, false,
-                                    false, required, shared || required, infer, reference, false, is_static))
+                                    false, required, shared || required, infer, reference, false, is_static, false, rvalue))
                         return nullptr;
                     method = true;
                     break;
@@ -1555,7 +1572,7 @@ Type *Parser::base_type(bool *reference) {
                     fail("auto data member is unsupported");
                     return nullptr;
                 }
-                if (reference && (is_static || is("[") || !field->base || field->base->kind == VOID_TYPE)) {
+                if (reference && (rvalue || is_static || is("[") || !field->base || field->base->kind == VOID_TYPE)) {
                     fail("invalid or unsupported reference member");
                     return nullptr;
                 }
@@ -1629,7 +1646,7 @@ Type *Parser::base_type(bool *reference) {
 }
 
 static bool lvalue(Node *n) {
-    if (!n) return false;
+    if (!n || n->xvalue) return false;
     if (n->kind == SEQUENCE) return lvalue(n->right);
     if (n->kind == MEMBER) return lvalue(n->left);
     if (n->kind == CHOOSE)
@@ -1861,6 +1878,7 @@ Node *Parser::member(Node *object, Token name) {
     if (!n->type) return nullptr;
     n->value = f->offset;
     n->declared_type = f->type;
+    n->xvalue = !lvalue(object);
     if (f->reference) {
         n = node(DEREF, n);
         if (n) {
@@ -1891,8 +1909,11 @@ static int conversion_rank(Parameter *param, Node *arg) {
     if (!param) return 4;
     Type *src = arg->type;
     Type *dst = param->reference ? param->type->base : param->type;
-    if (param->reference && !dst->read_only &&
-        (!lvalue(arg) || src->read_only || !same_unqualified_type(dst, src))) return -1;
+    if (param->rvalue) {
+        if (lvalue(arg) || (src->read_only && !dst->read_only && same_unqualified_type(dst, src)))
+            return -1;
+    } else if (param->reference && !dst->read_only &&
+               (!lvalue(arg) || src->read_only || !same_unqualified_type(dst, src))) return -1;
     if (arg->null_literal) return dst->kind == POINTER ? 3 : -1;
     if (same_unqualified_type(dst, src)) return 0;
     if (!accepts(dst, arg)) return -1;
@@ -1933,8 +1954,13 @@ static bool better(Symbol *a, Symbol *b, Node *object, Node *raw) {
         int x = conversion_rank(p, arg), y = conversion_rank(q, arg);
         if (x == y && p && q && p->reference && q->reference &&
             same_unqualified_type(p->type->base, q->type->base)) {
-            x = p->type->base->read_only;
-            y = q->type->base->read_only;
+            if (p->rvalue != q->rvalue && !lvalue(arg)) {
+                x = !p->rvalue;
+                y = !q->rvalue;
+            } else {
+                x = p->type->base->read_only;
+                y = q->type->base->read_only;
+            }
         }
         if (x > y) return false;
         if (x < y) wins = true;
@@ -2007,7 +2033,7 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw) {
             arg->abi_slot = count + indirect_result(sym->type);
         } else {
             if (param && param->reference) {
-                arg = reference_address(param->type, arg);
+                arg = reference_address(param->type, arg, param->rvalue);
                 if (!arg) return nullptr;
             }
             if (param && !param->reference) arg = scalar(arg, param->type);
@@ -2062,7 +2088,10 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw) {
         }
         if (sym->returns_reference) {
             n = node(DEREF, n);
-            if (n) n->type = sym->type->base;
+            if (n) {
+                n->type = sym->type->base;
+                n->xvalue = sym->returns_rvalue;
+            }
         }
     }
     return n;
@@ -2223,6 +2252,7 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
             }
             type = deduce(raw, p->read_only, p->reference, false);
         }
+        bool rvalue = p->rvalue && (p->type || p->read_only || !lvalue(raw));
         if (raw) raw = raw->next;
         if (!type || type->kind == VOID_TYPE ||
             (!p->reference && type->kind == RECORD && (!type->size || nontrivial(type, 0)))) {
@@ -2238,6 +2268,7 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
         last->type = p->reference ? pointer(type) : type;
         if (!last->type) return nullptr;
         last->reference = p->reference;
+        last->rvalue = rvalue;
         last->name = p->name;
         last->abi_slot = method->arity++;
     }
@@ -2338,7 +2369,8 @@ Node *Parser::lambda() {
                     p->type = stars(base_type());
                     if (!p->type) return nullptr;
                 }
-                p->reference = take("&");
+                p->rvalue = take("&&");
+                p->reference = p->rvalue || take("&");
                 if (!identifier()) return bad("expected lambda parameter name");
                 for (Field *f = type->fields; f; f = f->next)
                     if (same(f->name, tok)) return bad("lambda parameter shadows capture");
@@ -2520,9 +2552,29 @@ Node *Parser::unary() {
     }
     if (take("static_cast")) {
         if (!expect("<", "expected '<' after static_cast")) return nullptr;
-        Type *target = stars(base_type());
+        bool ref = false, rv = false;
+        Type *target = declaration_type(&ref, &rv);
         if (!target || !expect(">", "expected '>'") || !expect("(", "expected '('"))
             return nullptr;
+        if (ref) {
+            Node *value = expr(0);
+            if (!value || !close()) return nullptr;
+            Type *ptr = pointer(target), *source = pointer(value->type);
+            if (!ptr || !source) return nullptr;
+            Node *address = nullptr;
+            if ((lvalue(value) || (rv && value->xvalue)) && compatible(ptr, source)) {
+                address = node(ADDR, value);
+                if (address) address->type = ptr;
+            } else {
+                address = reference_address(ptr, value, rv);
+            }
+            if (!address) return nullptr;
+            Node *result = node(DEREF, address);
+            if (!result) return nullptr;
+            result->type = target;
+            result->xvalue = rv;
+            return postfix(result);
+        }
         Node *operand = scalar(expr(0), target, true);
         if (!operand || !close()) return nullptr;
         if (target->kind != VOID_TYPE && (target->kind == RECORD ||
@@ -2750,6 +2802,7 @@ Node *Parser::unary() {
                 n->type = local->type->base;
             }
             n->declared_type = n->type;
+            n->declared_rvalue = local && local->rvalue;
             n->declared_reference = local && local->reference &&
                                     (!local->structured || local->structured_reference);
             if (local && owner && matches(name, "this") && fn.symbol->is_const) {
@@ -2885,7 +2938,8 @@ Node *Parser::expr(int minimum) {
             lhs = node(CHOOSE, lhs, yes);
             if (lhs) {
                 Type *a = yes->type, *b = no->type;
-                if (lvalue(yes) && lvalue(no) && same_type(a, b)) {
+                if (((lvalue(yes) && lvalue(no)) || (yes->xvalue && no->xvalue)) && same_type(a, b)) {
+                    lhs->xvalue = yes->xvalue;
                     lhs->type = a;
                     lhs->third = no;
                     continue;
@@ -2925,7 +2979,10 @@ Node *Parser::expr(int minimum) {
                 return nullptr;
             if (op->kind == SEQUENCE) {
                 lhs = node(SEQUENCE, node(EXPR, lhs), rhs);
-                if (lhs) lhs->type = rhs->type;
+                if (lhs) {
+                    lhs->type = rhs->type;
+                    lhs->xvalue = rhs->xvalue;
+                }
             } else if (assignment && op->kind != ASSIGN) {
                 Node *opnode = binary(op->kind, lhs, rhs);
                 if (!opnode || !accepts(lhs->type, opnode) || opnode->left != lhs)
@@ -3054,7 +3111,7 @@ Node *Parser::prototype(Type *type, Token name) {
         return nullptr;
     Local *entry = (Local *)temporary.alloc(sizeof(Local));
     if (!entry) return bad("out of memory");
-    *entry = {name, type, 0, scope, locals, false, false, false, false, lookup(name), nullptr, nullptr};
+    *entry = {name, type, 0, scope, locals, false, false, false, false, false, lookup(name), nullptr, nullptr};
     locals = entry;
     return node(BLOCK);
 }
@@ -3087,16 +3144,21 @@ Type *Parser::deduce(Node *value, bool read_only, bool reference, bool star) {
     return qualified_type(type, read_only || (reference && type->read_only));
 }
 
-Node *Parser::reference_address(Type *target, Node *value) {
+Node *Parser::reference_address(Type *target, Node *value, bool rvalue) {
     Type *type = target->base;
+    if (rvalue && lvalue(value)) return bad("rvalue reference cannot bind to an lvalue");
+    if (rvalue && !type->read_only && value->type->read_only && same_unqualified_type(type, value->type))
+        return bad("reference discards const");
     Type *source = pointer(value->type);
     if (!source) return nullptr;
     Node *address = nullptr;
-    if (lvalue(value) && compatible(target, source)) {
+    if ((lvalue(value) || ((rvalue || type->read_only) && value->xvalue)) && compatible(target, source)) {
         address = node(ADDR, value);
-    } else if (type->read_only && value->type->kind == RECORD && compatible(target, source)) {
+    } else if ((rvalue || type->read_only) && value->type->kind == RECORD && compatible(target, source)) {
         address = node(ADDR, value);
-    } else if (type->read_only && type->kind < VOID_TYPE && value->type->kind < VOID_TYPE) {
+    } else if ((rvalue || type->read_only) &&
+               ((type->kind < VOID_TYPE && value->type->kind < VOID_TYPE) ||
+                (type->kind == POINTER && accepts(type, value)))) {
         if (fn.frame > 16777216 - type->size) return bad("excessive stack frame");
         fn.frame = align_to(fn.frame + type->size, type->align);
         Node *init = init_value(type, fn.frame, nullptr, 0, value);
@@ -3110,16 +3172,17 @@ Node *Parser::reference_address(Type *target, Node *value) {
     return address;
 }
 
-Node *Parser::binding(Type *type, Token name, Node *value, bool reference) {
+Node *Parser::binding(Type *type, Token name, Node *value, bool reference, bool rvalue) {
     if (!type || !value) return nullptr;
     if (reference) {
         type = pointer(type);
         if (!type) return nullptr;
-        value = reference_address(type, value);
+        value = reference_address(type, value, rvalue);
         if (!value) return nullptr;
     }
     if (!add_local(name, type)) return nullptr;
     locals->reference = reference;
+    locals->rvalue = rvalue;
     locals->barrier = true;
     return init_value(type, locals->slot, nullptr, 0, value);
 }
@@ -3295,7 +3358,8 @@ Node *Parser::declaration(Node *loop, Node **decision) {
     bool exact = exact_placeholder(), base_reference = false;
     bool inferred = exact || placeholder(&read_only);
     bool tag = is("struct") || is("class");
-    Type *base = inferred ? nullptr : base_type(&base_reference);
+    bool base_rvalue = false;
+    Type *base = inferred ? nullptr : base_type(&base_reference, &base_rvalue);
     Type *deduced = nullptr;
     if (!inferred && !base) return nullptr;
     if (tag && base && !required && !decision && take(";")) return node(BLOCK);
@@ -3308,8 +3372,11 @@ Node *Parser::declaration(Node *loop, Node **decision) {
         if ((base_reference || exact) && is("*")) return bad("invalid pointer declarator");
         bool star = inferred && take("*");
         Type *type = inferred ? nullptr : stars(base);
-        bool forwarding = inferred && !exact && !star && !read_only && take("&&");
-        bool reference = forwarding || take("&") || base_reference;
+        bool two = take("&&");
+        bool one = !two && take("&");
+        bool forwarding = inferred && !exact && !star && !read_only && two;
+        bool reference = two || one || base_reference;
+        bool rvalue = !one && (base_reference ? base_rvalue : two);
         bool grouped = !inferred && !reference && take("(");
         if (grouped) {
             reference = take("&");
@@ -3332,7 +3399,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
             Node *item = range_element(loop, expr(), group);
             if (!item) return nullptr;
             if (inferred) type = deduce(item, read_only, reference, star);
-            loop->fourth = binding(type, name, item, reference);
+            loop->fourth = binding(type, name, item, reference, rvalue && !forwarding);
             return loop->fourth ? group : nullptr;
         }
         if (inferred || reference) {
@@ -3340,16 +3407,16 @@ Node *Parser::declaration(Node *loop, Node **decision) {
             bool braces = !equal && take("{");
             bool parens = !equal && !braces && take("(");
             if (!equal && !braces && !parens) return bad("expected initializer");
-            Local pending_name = {name, nullptr, 0, scope, locals, false, false, false, false, nullptr, nullptr, nullptr};
+            Local pending_name = {name, nullptr, 0, scope, locals, false, false, false, false, false, nullptr, nullptr, nullptr};
             locals = &pending_name;
             Node *value = expr();
             locals = pending_name.next;
             if (!value || (braces && !expect("}", "expected '}'")) || (parens && !close()))
                 return nullptr;
             if (inferred) {
-                if (forwarding && !lvalue(value)) return bad("rvalue binding is unsupported");
+                if (forwarding && lvalue(value)) rvalue = false;
                 if (exact && braces) return bad("decltype(auto) requires an expression");
-                type = exact ? expression_type(value, &reference) : deduce(value, read_only, reference, star);
+                type = exact ? expression_type(value, &reference, &rvalue) : deduce(value, read_only, reference, star);
                 if (!type || type->kind == VOID_TYPE || (!reference && type->kind == ARRAY))
                     return bad("invalid deduced variable type");
                 Type *part = star ? type->base : type;
@@ -3360,7 +3427,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
                 if (reference || type->kind >= VOID_TYPE) return bad("expected constexpr integer");
                 type = qualified_type(type, true);
             }
-            *tail = binding(type, name, value, reference);
+            *tail = binding(type, name, value, reference, rvalue);
             if (!*tail) return nullptr;
             if (required && !locals->constant_value) return bad("expected constant initializer");
             tail = &(*tail)->next;
@@ -3705,19 +3772,21 @@ Node *Parser::statement() {
         Node *value = !fn.symbol->infer_return && fn.symbol->type->kind == RECORD && is("{") ?
                       temporary_record(fn.symbol->type) : expr(0);
         if (value && fn.symbol->infer_return) {
-            bool ref = false;
-            Type *result = fn.symbol->exact_return ? expression_type(value, &ref) :
+            bool ref = false, rv = false;
+            Type *result = fn.symbol->exact_return ? expression_type(value, &ref, &rv) :
                            value->type->kind == VOID_TYPE ? &void_type : deduce(value, false, false, false);
             if (ref) result = pointer(result);
             if (!result || result->kind == ARRAY ||
                 (result->kind == RECORD && (!result->size || nontrivial(result, 0))))
                 return bad("unsupported deduced return type");
             if (fn.symbol->return_known && (ref != fn.symbol->returns_reference ||
+                                            rv != fn.symbol->returns_rvalue ||
                                             !same_type(fn.symbol->type, result)))
                 return bad("inconsistent auto return type");
             fn.symbol->type = result;
             if (indirect_result(result) && !parameter_slots(fn.symbol)) return nullptr;
             fn.symbol->returns_reference = ref;
+            fn.symbol->returns_rvalue = rv;
             fn.symbol->return_known = true;
             if (result == &void_type) {
                 if (!semi()) return nullptr;
@@ -3726,7 +3795,8 @@ Node *Parser::statement() {
             }
         }
         if (value && fn.symbol->returns_reference) {
-            if (!lvalue(value) || (value->kind == VAR && !value->symbol))
+            if ((fn.symbol->returns_rvalue ? !value->xvalue : !lvalue(value)) ||
+                (value->kind == VAR && !value->symbol))
                 return bad("cannot return a reference to a local or temporary");
             Node *address = node(ADDR, value);
             if (!address || !(address->type = pointer(value->type))) return nullptr;
@@ -3891,7 +3961,7 @@ Enumerator *Parser::enumerator(Token name) {
     return nullptr;
 }
 
-bool Parser::type_alias(Token name, Type *type, bool reference) {
+bool Parser::type_alias(Token name, Type *type, bool reference, bool rvalue) {
     if (!type)
         return false;
     if (type->kind == RECORD && record(name) == type)
@@ -3901,7 +3971,7 @@ bool Parser::type_alias(Token name, Type *type, bool reference) {
     Alias *a = (Alias *)unit->persistent.alloc(sizeof(Alias));
     if (!a)
         return fail("out of memory");
-    *a = {name, type, aliases, reference, fn.symbol, scope};
+    *a = {name, type, aliases, reference, rvalue, fn.symbol, scope};
     aliases = a;
     return true;
 }
@@ -3997,15 +4067,15 @@ bool Parser::top_level() {
     if (take("enum"))
         return enumeration();
     if (take("typedef")) {
-        bool ref = false;
-        Type *t = declaration_type(&ref);
+        bool ref = false, rv = false;
+        Type *t = declaration_type(&ref, &rv);
         if (!t) return false;
         if (take("(")) {
             Token name;
             t = callback(t, &name);
             return t && type_alias(name, t) && semi();
         }
-        if (!identifier() || (!fn.symbol && !qualify()) || !type_alias(tok, t, ref))
+        if (!identifier() || (!fn.symbol && !qualify()) || !type_alias(tok, t, ref, rv))
             return fail("invalid typedef");
         next();
         return semi();
@@ -4030,9 +4100,9 @@ bool Parser::top_level() {
         next();
         if (!expect("=", "expected '=' after alias"))
             return false;
-        bool ref = false;
-        Type *type = declaration_type(&ref);
-        return type_alias(name, type, ref) && semi();
+        bool ref = false, rv = false;
+        Type *type = declaration_type(&ref, &rv);
+        return type_alias(name, type, ref, rv) && semi();
     }
     bool internal = false, required = false, external = false, shared = false, c_linkage = false;
     while (is("static") || is("constexpr") || is("extern") || is("inline")) {
@@ -4069,8 +4139,8 @@ bool Parser::top_level() {
         return declarator(type, var, nullptr, false, false, internal || (type->read_only && !shared),
                           external, c_linkage, false, false, shared) && semi();
     }
-    bool base_reference = false;
-    Type *base = base_type(&base_reference);
+    bool base_reference = false, base_rvalue = false;
+    Type *base = base_type(&base_reference, &base_rvalue);
     if (!base)
         return false;
     if (base_reference && is("*")) return fail("invalid pointer to reference");
@@ -4081,7 +4151,9 @@ bool Parser::top_level() {
     Type *type = stars(base);
     if (!type)
         return false;
-    bool reference = take("&") || base_reference;
+    bool two = take("&&"), one = !two && take("&");
+    bool reference = two || one || base_reference;
+    bool rvalue = !one && (base_reference ? base_rvalue : two);
     if (reference) {
         if (type->kind == VOID_TYPE) return fail("invalid void reference");
         type = pointer(type);
@@ -4130,7 +4202,7 @@ bool Parser::top_level() {
         return fail("expected constexpr integer declaration");
     if (owner || is("("))
         return declarator(type, name, owner, false, false, internal, external,
-                          c_linkage, false, required, shared || required, false, reference);
+                          c_linkage, false, required, shared || required, false, reference, false, false, false, rvalue);
     if (reference) return fail("global references are unsupported");
     for (;;) {
         if (required) {
@@ -4175,7 +4247,7 @@ bool Parser::parameter_slots(Symbol *sym) {
 
 bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         bool restricted, bool internal, bool external, bool c_linkage, bool local_decl,
-                        bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static, bool direct_only) {
+                        bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static, bool direct_only, bool returns_rvalue) {
     bool conversion = owner && (matches(name, "$cvb") || matches(name, "$cvi"));
     bool constructor = owner && same(*owner->name, name);
     bool destructor = owner && matches(name, "~");
@@ -4199,8 +4271,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         break;
                     }
                     if (!attributes()) return false;
-                    bool reference = false;
-                    Type *pt = declaration_type(&reference);
+                    bool reference = false, rvalue = false;
+                    Type *pt = declaration_type(&reference, &rvalue);
                     if (pt == &void_type && !arity && is(")"))
                         break;
                     if (pt == &void_type)
@@ -4239,6 +4311,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         return fail("out of memory");
                     (*tail)->type = pt;
                     (*tail)->reference = reference;
+                    (*tail)->rvalue = rvalue;
                     if (named)
                         (*tail)->name = param_name;
                     if (take("=")) {
@@ -4271,13 +4344,14 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             item->name = p->name;
             item->type = p->type;
             item->reference = p->reference;
+            item->rvalue = p->rvalue;
             item->next = locals;
             locals = item;
         }
         if (!exception_spec(&nonthrowing)) return false;
         if (take("->")) {
             if (!infer || exact_return) return fail("trailing result requires auto");
-            type = declaration_type(&returns_reference);
+            type = declaration_type(&returns_reference, &returns_rvalue);
             if (returns_reference) type = pointer(type);
             if (!type || type->kind == ARRAY)
                 return fail("unsupported trailing result");
@@ -4325,7 +4399,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             if (sym->arity != arity || sym->variadic != variadic || sym->is_const != is_const)
                 continue;
             Parameter *old = sym->params, *cur = params;
-            while (cur && cur->reference == old->reference &&
+            while (cur && cur->reference == old->reference && cur->rvalue == old->rvalue &&
                    same_unqualified_type(cur->type, old->type)) {
                 cur = cur->next;
                 old = old->next;
@@ -4342,6 +4416,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         if (owner && in_class) return fail("duplicate member declaration");
         if (sym->nonthrowing != nonthrowing) return fail("conflicting exception specification");
         if (sym->exact_return != exact_return || sym->returns_reference != returns_reference ||
+            sym->returns_rvalue != returns_rvalue ||
             sym->infer_return != infer ||
             sym->is_constexpr != compile_time || sym->variadic != variadic ||
             is_const != sym->is_const || sym->arity != arity || !same_type(sym->type, type))
@@ -4370,6 +4445,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->infer_return = infer;
         sym->exact_return = exact_return;
         sym->returns_reference = returns_reference;
+        sym->returns_rvalue = returns_rvalue;
         sym->nonthrowing = nonthrowing;
         sym->arity = arity;
         sym->variadic = variadic;
@@ -4556,6 +4632,7 @@ bool Parser::definition(Symbol *sym) {
         if (!add_local(p->name, p->type, true))
             return false;
         locals->reference = p->reference;
+        locals->rvalue = p->rvalue;
         p->local_slot = locals->slot;
     }
     fn.symbol = sym;

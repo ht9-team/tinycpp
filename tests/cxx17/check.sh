@@ -632,3 +632,30 @@ for code in 'struct X{explicit operator bool(){return true;}}; bool f(X x){retur
     reject_source "$code"
 done
 echo 'Integer and explicit boolean conversions, short circuit, access and ABI OK'
+
+cp "$root/tests/cxx17/rvalue.h" "$root/tests/cxx17/rvalue-main.cpp" "$root/tests/cxx17/rvalue-lib.cpp" .
+for file in rvalue-main rvalue-lib; do
+    "$tcpp" -I "$root/libcxx/include" -std=c++17 -c "$file.cpp" -o "$file.o"
+    g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "gcc-$file.o"
+    clang++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "clang-$file.o"
+done
+for app in rvalue-main.o gcc-rvalue-main.o clang-rvalue-main.o; do
+    for lib in rvalue-lib.o gcc-rvalue-lib.o clang-rvalue-lib.o; do
+        echo "Checking rvalue references from $lib into $app"
+        g++ "$app" "$lib" -o rvalues
+        timeout 5 ./rvalues
+    done
+done
+"$tcpp" rvalue-main.o rvalue-lib.o -o rvalues
+timeout 5 ./rvalues
+for code in 'void f(){int i=0; int &&r=i;}' \
+    'void f(){int i=0; const int &&r=i;}' \
+    'void f(int &&); void g(int &&n){f(n);}' \
+    'void f(){int i=0; int &r=static_cast<int &&>(i);}' \
+    'void f(){const int i=0; int &&r=static_cast<int &&>(i);}' \
+    'void f(){int i=0; static_cast<int &&>(i)=1;}' \
+    'int &&f(int &n){return n;}' 'void f(){void &&r=0;}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Rvalue references, forwarding, named references, move constructors and mixed ABI OK'

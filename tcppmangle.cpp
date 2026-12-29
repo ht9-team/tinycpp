@@ -20,7 +20,7 @@ static char *write_name(char *p, const Token *name) {
 
 struct Substitution {
     Type *type;
-    bool qualified, reference;
+    bool qualified, reference, rvalue;
     unsigned index;
     Substitution *next;
 };
@@ -33,7 +33,7 @@ static bool same_unqualified(Type *a, Type *b) {
     return !a->base || same_type(a->base, b->base);
 }
 
-static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qualified, bool reference) {
+static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qualified, bool reference, bool rvalue = false) {
     if (!qualified && (t->kind == SCHAR_TYPE || t->kind == SHORT_TYPE)) {
         *p++ = t->kind == SCHAR_TYPE ? 'a' : 's';
         return p;
@@ -59,7 +59,8 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
         return p;
     }
     for (Substitution *s = *list; s; s = s->next) {
-        if (!s->type || s->qualified != qualified || s->reference != reference || !same_unqualified(s->type, t))
+        if (!s->type || s->qualified != qualified || s->reference != reference ||
+            s->rvalue != rvalue || !same_unqualified(s->type, t))
             continue;
         *p++ = 'S';
         if (s->index) {
@@ -79,7 +80,7 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
         *p++ = 'K';
         p = write_type(a, p, t, list, false, false);
     } else if (t->kind == POINTER) {
-        *p++ = reference ? 'R' : 'P';
+        *p++ = rvalue ? 'O' : reference ? 'R' : 'P';
         p = write_type(a, p, t->base, list, t->base->read_only, false);
     } else if (t->kind == ARRAY) {
         if (!t->base || !t->base->size) return nullptr;
@@ -96,7 +97,7 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
     Substitution *s = (Substitution *)a->alloc(sizeof(Substitution));
     if (!s)
         return nullptr;
-    *s = {t, qualified, reference, *list ? (*list)->index + 1 : 0, *list};
+    *s = {t, qualified, reference, rvalue, *list ? (*list)->index + 1 : 0, *list};
     *list = s;
     return p;
 }
@@ -163,7 +164,7 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle) {
     if (symbol->arity >= 0 && !explicit_params && !symbol->variadic)
         *p++ = 'v';
     for (Parameter *param = explicit_params; param; param = param->next) {
-        p = write_type(a, p, param->type, &list, false, param->reference);
+        p = write_type(a, p, param->type, &list, false, param->reference, param->rvalue);
         if (!p)
             return nullptr;
     }
