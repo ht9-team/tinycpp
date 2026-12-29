@@ -104,3 +104,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 ## Windows 原生应用
 
 下载 Actions 的 `tinycpp-windows-x64`，运行 TinyCPP.exe。编辑或打开单份 UTF-8 源码，选择 Compile 后用 Save .o 保存 Linux x86-64 ELF 目标文件。顶部可切换 16 套主题。Import、Export 和 Rollback 管理独立配置，数据保存在本机 LocalAppData 下的 TinyCPP 目录。下方依次输入 HTTPS 文件地址、用户名和密码，再手动 Pull 或 Push。认证信息仅在本次进程内使用。
+
+## Android
+
+从 Actions 的 `tinycpp-android` 下载 TinyCPP.apk。支持 API 24 及以上 arm64-v8a、x86_64 设备。顶部显示版本，支持源码编辑、系统文件选择、保存 ELF、16 套主题、JSON 进出和 WebDAV 手动拉取与推送。此包使用每次运行独立生成的测试密钥签名，跨构建升级需先导出配置并卸载旧包。没有使用正式发布签名。

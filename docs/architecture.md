@@ -182,3 +182,9 @@ Linux 通过 tcpp-config 显式管理配置，编译器只使用 --config 指定
 ### Windows 原生应用
 
 apps/win32 使用 Win32、GDI、系统文件对话框和 WinHTTP，静态链接编译内核与 MinGW 运行库。UI 主线程处理控件和主题，编译与同步在工作线程执行。任务期间禁用编辑，完成后通过窗口消息回传结果，代码变更立即清除旧目标。--self-test 在临时配置目录中创建实际窗口控件，切换 16 种主题、回滚、编译和检查错误路径。
+
+### Android 应用
+
+系统 Activity 与文件选择器负责展示和用户授权的文档访问，JNI 桥接 C++ 编译、设置模型和条件同步。HTTPS 由 HttpsURLConnection 处理，禁用明文、重定向和缓存。应用只申请网络权限。构建由 SDK 的 javac、d8、aapt2、zipalign 与 apksigner 完成。两个 ABI 的 JNI 库静态纳入内核和 C++ 运行库，由系统加载。CI 使用 API 35 模拟器验证点击编译、可保存状态与主题重启恢复。
+
+Windows 多行 EDIT 的程序化替换单独使已编译对象失效，人工编辑则由 EN_CHANGE 使其失效。两条路径均在真实 Windows runner 上回归。

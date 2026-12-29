@@ -45,6 +45,15 @@ static void message(const std::wstring &s, bool failed = false) {
     SetWindowTextW(status, s.c_str());
     InvalidateRect(status, nullptr, TRUE);
 }
+static void invalidate_object() {
+    object.clear();
+    EnableWindow(item(Save), FALSE);
+}
+static void replace_source(const wchar_t *source) {
+    // Multi-line EDIT does not send EN_CHANGE on WM_SETTEXT.
+    invalidate_object();
+    SetWindowTextW(item(Code), source);
+}
 static void apply_theme() {
     if (background) DeleteObject(background);
     if (paper) DeleteObject(paper);
@@ -143,7 +152,7 @@ static void action(int id) {
         std::wstring src = utf16(bytes);
         if (!ok || (src.empty() && !bytes.empty()) || src.find(L'\0') != Path::npos)
             return message(L"Expected UTF-8 source up to 1 MiB", true);
-        SetWindowTextW(item(Code), src.c_str());
+        replace_source(src.c_str());
         message(L"Source opened");
     } else if (id == Save && !object.empty()) {
         Path path = choose(true, L"ELF object\0*.o\0\0", L"o");
@@ -223,8 +232,7 @@ static LRESULT CALLBACK dispatch(HWND h, UINT msg, WPARAM w, LPARAM l) {
     }
     case WM_COMMAND:
         if (LOWORD(w) == Code && HIWORD(w) == EN_CHANGE) {
-            object.clear();
-            EnableWindow(item(Save), FALSE);
+            invalidate_object();
             if (status) message(L"Edited    /    Compile to update the object");
         } else if ((LOWORD(w) == ThemeBox && HIWORD(w) == CBN_SELCHANGE) ||
                    (LOWORD(w) >= Open && LOWORD(w) <= Reset && HIWORD(w) == BN_CLICKED))
@@ -267,7 +275,13 @@ static int exercise() {
     MSG msg{};
     while (busy && GetMessageW(&msg, nullptr, 0, 0) > 0) DispatchMessageW(&msg);
     if (object.size() < 64 || memcmp(object.data(), "\177ELF", 4)) return 5;
-    SetWindowTextW(item(Code), L"int main( {");
+    SendMessageW(item(Code), EM_SETSEL, 0, 0);
+    SendMessageW(item(Code), EM_REPLACESEL, TRUE, (LPARAM)L" ");
+    if (!object.empty() || IsWindowEnabled(item(Save))) return 8;
+    SendMessageW(item(Build), BM_CLICK, 0, 0);
+    while (busy && GetMessageW(&msg, nullptr, 0, 0) > 0) DispatchMessageW(&msg);
+    if (object.empty()) return 9;
+    replace_source(L"int main( {");
     if (!object.empty() || IsWindowEnabled(item(Save))) return 6;
     SendMessageW(item(Build), BM_CLICK, 0, 0);
     while (busy && GetMessageW(&msg, nullptr, 0, 0) > 0) DispatchMessageW(&msg);
@@ -315,7 +329,7 @@ int WINAPI wWinMain(HINSTANCE app, HINSTANCE, LPWSTR args, int show) {
     HWND editor = control(L"EDIT", L"", ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL | WS_HSCROLL |
                             ES_AUTOHSCROLL | ES_WANTRETURN | WS_TABSTOP, Code, mono);
     SendMessageW(editor, EM_SETLIMITTEXT, 1024*1024, 0);
-    SetWindowTextW(editor, L"int main() {\r\n    return 42;\r\n}\r\n");
+    replace_source(L"int main() {\r\n    return 42;\r\n}\r\n");
     for (int id = Url; id <= Password; ++id) {
         HWND edit = control(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL | (id == Password ? ES_PASSWORD : 0), id, normal);
         SendMessageW(edit, EM_SETLIMITTEXT, 2048, 0);

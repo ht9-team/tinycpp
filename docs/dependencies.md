@@ -10,3 +10,5 @@
 Apache httpd 和 openssl 命令仅在 Actions 中搭建本机临时测试服务。条件请求依据 [RFC 9110 第 13 节](https://www.rfc-editor.org/rfc/rfc9110.html#section-13) 和 [RFC 4918](https://www.rfc-editor.org/rfc/rfc4918.html)。第三方公告会变动，更新版本时应重新核对版本、校验值、依赖和公告。
 
 Windows 应用只调用系统提供的 Win32、GDI、文件选择器和 WinHTTP，不随程序分发系统 DLL。编译工具采用公开源码的 [MinGW-w64](https://www.mingw-w64.org/) 与 GCC，工作流检查导入表以排除额外的编译器运行库 DLL。
+
+Android 界面只使用系统 SDK 控件、系统文件选择器和 HTTPS API。NDK 以静态方式链接 [LLVM libc++](https://libcxx.llvm.org/)，采用 SDK 自带工具完成封装，不引入第三方 Gradle 插件或应用框架。测试签名只用于 Actions 测试 APK。
