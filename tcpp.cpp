@@ -239,6 +239,14 @@ static bool read_header(void *context, Arena *arena, const char *parent,
         if (prefix && path[prefix - 1] != '/')
             path[prefix++] = '/';
         strcpy(path + prefix, name);
+        if (!file) {
+            struct stat info;
+            if (stat(path, &info) || !S_ISREG(info.st_mode)) continue;
+            FILE *probe = fopen(path, "rb");
+            if (!probe) continue;
+            fclose(probe);
+            return true;
+        }
         Source source;
         if (!read_source(path, &source))
             continue;

@@ -35,5 +35,6 @@ struct Lexer {
     Location at;
 };
 
+bool next_pp_token(Lexer *lexer, Token *token, Diagnostic *error);
 bool next_token(Lexer *lexer, Token *token, Diagnostic *error);
 #endif

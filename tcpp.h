@@ -23,6 +23,7 @@ struct PPOptions {
     const char **defines;
     size_t define_count;
     void *context;
+    // A null output requests a lookup only, without reading or recording a dependency.
     bool (*include)(void *, Arena *, const char *, const char *, bool, IncludeFile *);
     const bool *undefines;
 };

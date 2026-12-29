@@ -8,6 +8,7 @@ static bool needs_preprocessing(Source source) {
     // All predefined macro names start with __. A headerless source can
     // still depend on them, even without a single preprocessor directive.
     for (size_t i = 1; i < source.size; ++i) {
+        if (source.data[i - 1] == '%' && source.data[i] == ':') return true;
         if (source.data[i - 1] == '_' && source.data[i] == '_') return true;
         if (source.data[i - 1] == 92 && (source.data[i] == '\n' || source.data[i] == '\r'))
             return true;

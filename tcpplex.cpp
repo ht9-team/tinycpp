@@ -1,4 +1,26 @@
 #include "tcpplex.h"
+#include <string.h>
+
+// Keep the spelling until macro stringification and token pasting are done.
+struct Alternative {
+    char spelling[7], primary[3];
+};
+static const Alternative alternatives[] = {
+    {"and", "&&"}, {"and_eq", "&="}, {"bitand", "&"}, {"bitor", "|"},
+    {"compl", "~"}, {"not", "!"}, {"not_eq", "!="}, {"or", "||"},
+    {"or_eq", "|="}, {"xor", "^"}, {"xor_eq", "^="},
+    {"<:", "["}, {":>", "]"}, {"<%", "{"}, {"%>", "}"}, {"%:", "#"}, {"%:%:", "##"}
+};
+
+static const char *primary(const Token *token) {
+    if (token->length < 2 || token->length > 6) return nullptr;
+    for (size_t i = 0; i < sizeof(alternatives) / sizeof(*alternatives); ++i) {
+        const char *s = alternatives[i].spelling;
+        if (*s == token->text[0] && strlen(s) == token->length && !memcmp(token->text, s, token->length))
+            return alternatives[i].primary;
+    }
+    return nullptr;
+}
 
 static bool digit(char c) {
     return c >= '0' && c <= '9';
@@ -24,7 +46,7 @@ static void advance(Lexer *l) {
     }
 }
 
-bool next_token(Lexer *l, Token *token, Diagnostic *error) {
+bool next_pp_token(Lexer *l, Token *token, Diagnostic *error) {
     for (;;) {
         char c = peek(l);
         if (c == ' ' || (c >= '\t' && c <= '\r')) {
@@ -86,7 +108,16 @@ bool next_token(Lexer *l, Token *token, Diagnostic *error) {
         char first = peek(l);
         advance(l);
         char second = peek(l);
-        if (first == '.' && second == '.' && peek(l, 1) == '.') {
+        if (first == '%' && second == ':' && peek(l, 1) == '%' && peek(l, 2) == ':') {
+            advance(l);
+            advance(l);
+            advance(l);
+        } else if ((first == '<' && second == ':' &&
+                    !(peek(l, 1) == ':' && peek(l, 2) != ':' && peek(l, 2) != '>')) ||
+                   (first == ':' && second == '>') || (first == '<' && second == '%') ||
+                   (first == '%' && (second == '>' || second == ':'))) {
+            advance(l);
+        } else if (first == '.' && second == '.' && peek(l, 1) == '.') {
             advance(l);
             advance(l);
         } else if ((first == '#' && second == '#') || (first == ':' && second == ':') || (first == '-' && second == '>') ||
@@ -101,5 +132,18 @@ bool next_token(Lexer *l, Token *token, Diagnostic *error) {
             advance(l);
     }
     token->length = l->offset - start;
+    if (token->kind == TK_WORD && primary(token)) token->kind = TK_PUNCT;
+    return true;
+}
+
+bool next_token(Lexer *l, Token *token, Diagnostic *error) {
+    if (!next_pp_token(l, token, error)) return false;
+    if (token->kind == TK_PUNCT) {
+        const char *op = primary(token);
+        if (op) {
+            token->text = op;
+            token->length = strlen(op);
+        }
+    }
     return true;
 }

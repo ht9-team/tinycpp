@@ -118,3 +118,36 @@ echo '#define F(x) __VA_ARGS__' >bad.cpp
 if "$tcpp" -E bad.cpp 2>err; then exit 1; fi
 grep -Fq 'variadic placeholder' err
 echo 'Macro prescan, stringification, paste, variadic arguments and includes OK'
+
+for name in availability alternatives; do
+    for compiler in "$tcpp" g++ clang++; do
+        set -- -std=c++17 -I "$root/include" "$root/$name.cpp" -o exercise
+        if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
+        "$compiler" "$@"
+        timeout 5 ./exercise
+    done
+    "$tcpp" -E -I "$root/include" "$root/$name.cpp" -o expanded.ii
+    "$tcpp" -run expanded.ii
+done
+echo '#error probe must not load me' >only-probed.h
+cat >probe.cpp <<'EOF_PROBE'
+#if !__has_include("only-probed.h") || __has_include(<only-probed.h>)
+#error relative lookup
+#endif
+int main() {return 0;}
+EOF_PROBE
+"$tcpp" -c -MMD -MF probe.d probe.cpp -o probe.o
+grep -Fq 'probe.cpp' probe.d
+if grep -Fq 'only-probed.h' probe.d; then exit 1; fi
+for condition in '__has_include()' '__has_include("x" "y")' '__has_include(<bad)' \
+    '__has_include("x"' '__has_include' '1.0' '0 || 1e-4' '1 && 0x1p1'; do
+    printf '#if %s\n#endif\n' "$condition" >bad.cpp
+    for compiler in "$tcpp" g++ clang++; do
+        if "$compiler" -std=c++17 -E bad.cpp >out 2>err; then
+            echo "unexpected acceptance by $compiler for $condition" >&2
+            exit 1
+        fi
+        if test "$compiler" = "$tcpp"; then grep -Fq '[ERROR]' err; fi
+    done
+done
+echo 'C++17 header probes, dependency isolation, alternative tokens and conditional arithmetic OK'

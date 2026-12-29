@@ -30,8 +30,10 @@ struct Once {
 };
 
 static bool match(const Item *i, const char *text) {
-    return i && i->token.length == strlen(text) &&
-           !memcmp(i->token.text, text, i->token.length);
+    if (!i) return false;
+    if (*text == '#' && i->token.text[0] == '%')
+        text = text[1] ? "%:%:" : "%:";
+    return i->token.length == strlen(text) && !memcmp(i->token.text, text, i->token.length);
 }
 
 static bool equal(Token a, Token b) {
@@ -121,7 +123,7 @@ struct Preprocessor {
     Item *stringify(Argument *arg);
     bool paste(Item *left, Item *right);
     bool substitute(Macro *m, Argument *args, int depth, Item **replacement);
-    bool include(Item *i, ObjectImage *out, int depth);
+    bool include(Item *i, ObjectImage *out, int depth, bool *present = nullptr);
     bool file(IncludeFile input, ObjectImage *out, int depth, bool command_line = false);
 };
 
@@ -133,7 +135,7 @@ bool Preprocessor::macro_stack(Item *arg) {
         return error("expected quoted macro name");
     Lexer input = {{item->token.text + 1, item->token.length - 2}, 0, at};
     Token name;
-    if (!next_token(&input, &name, &state->error) || name.kind != TK_WORD ||
+    if (!next_pp_token(&input, &name, &state->error) || name.kind != TK_WORD ||
         name.length != input.source.size) return error("invalid macro name");
     if (match(arg, "push_macro")) {
         SavedMacro *s = (SavedMacro *)arena.alloc(sizeof(SavedMacro));
@@ -261,7 +263,7 @@ bool Preprocessor::paste(Item *left, Item *right) {
     Lexer joined = {{text, len}, 0, at};
     Token tok;
     Diagnostic diag = {};
-    if (!next_token(&joined, &tok, &diag) || tok.kind == TK_END || tok.length != len)
+    if (!next_pp_token(&joined, &tok, &diag) || tok.kind == TK_END || tok.length != len)
         return error("paste does not form a single token");
     left->token = tok;
     return true;
@@ -327,6 +329,29 @@ bool Preprocessor::expand(Item *i, ObjectImage *out, int depth, bool condition, 
     if (depth > 64)
         return error("macro expansion too deep");
     while (i) {
+        if (condition && match(i, "__has_include")) {
+            if (!match(i->next, "(")) return error("expected '(' after __has_include");
+            i = i->next->next;
+            Item *header = nullptr;
+            Item **tail = &header;
+            int nesting = 0;
+            while (i && (nesting || !match(i, ")"))) {
+                if (match(i, "(")) ++nesting;
+                if (match(i, ")")) --nesting;
+                *tail = copy(i->token);
+                if (!*tail) return false;
+                (*tail)->spaced = i->spaced;
+                tail = &(*tail)->next;
+                i = i->next;
+            }
+            if (!i) return error("unterminated __has_include");
+            i = i->next;
+            bool present = false;
+            if (!include(header, nullptr, 0, &present)) return false;
+            if (!append(out, present ? "1 " : "0 ", 2))
+                return error("preprocessed output too large");
+            continue;
+        }
         if (condition && match(i, "defined")) {
             i = i->next;
             bool paren = match(i, "(");
@@ -334,7 +359,7 @@ bool Preprocessor::expand(Item *i, ObjectImage *out, int depth, bool condition, 
                 i = i->next;
             if (!word(i))
                 return error("expected identifier after defined");
-            bool present = find(i->token) != nullptr;
+            bool present = match(i, "__has_include") || find(i->token) != nullptr;
             i = i->next;
             if (paren) {
                 if (!match(i, ")"))
@@ -425,8 +450,8 @@ bool Preprocessor::expand(Item *i, ObjectImage *out, int depth, bool condition, 
     return true;
 }
 
-bool Preprocessor::include(Item *i, ObjectImage *out, int depth) {
-    if (!state->pp.include)
+bool Preprocessor::include(Item *i, ObjectImage *out, int depth, bool *present) {
+    if (!present && !state->pp.include)
         return error("no header resolver for this compilation");
     if (word(i)) {
         Item *expanded = nullptr;
@@ -461,6 +486,10 @@ bool Preprocessor::include(Item *i, ObjectImage *out, int depth) {
     if (!name)
         return error("out of memory");
     memcpy(name, begin, length);
+    if (present) {
+        *present = state->pp.include && state->pp.include(state->pp.context, &arena, path, name, system, nullptr);
+        return true;
+    }
     IncludeFile input = {};
     if (!state->pp.include(state->pp.context, &arena, path, name, system, &input))
         return error("cannot open header");
@@ -503,7 +532,7 @@ bool Preprocessor::file(IncludeFile input, ObjectImage *out, int depth, bool com
     Lexer lexer = {source, 0, {1, 1}};
     Token tok = {};
     Diagnostic diag = {};
-    if (!next_token(&lexer, &tok, &diag)) {
+    if (!next_pp_token(&lexer, &tok, &diag)) {
         at = diag.at;
         return error(diag.message);
     }
@@ -532,7 +561,7 @@ bool Preprocessor::file(IncludeFile input, ObjectImage *out, int depth, bool com
                 previous = word(*tail) ? find(tok) : nullptr;
             }
             tail = &(*tail)->next;
-            if (!next_token(&lexer, &tok, &diag)) {
+            if (!next_pp_token(&lexer, &tok, &diag)) {
                 at = diag.at;
                 return error(diag.message);
             }
@@ -569,7 +598,7 @@ bool Preprocessor::file(IncludeFile input, ObjectImage *out, int depth, bool com
                 if (match(dir, "ifdef") || match(dir, "ifndef")) {
                     if (!word(arg) || arg->next)
                         return error("expected one macro name");
-                    active = (find(arg->token) != nullptr) != match(dir, "ifndef");
+                    active = (match(arg, "__has_include") || find(arg->token) != nullptr) != match(dir, "ifndef");
                 } else {
                     ObjectImage expression = {};
                     if (!expand(arg, &expression, 0, true) ||
@@ -637,7 +666,7 @@ bool preprocess(TCPPState *state, Source source, ObjectImage *out) {
         if (state->pp.undefines && state->pp.undefines[i]) {
             Lexer lexer = {{d, strlen(d)}, 0, {1, 1}};
             Token name;
-            if (!next_token(&lexer, &name, &state->error) || name.kind != TK_WORD ||
+            if (!next_pp_token(&lexer, &name, &state->error) || name.kind != TK_WORD ||
                 name.length != lexer.source.size) return pp.error("expected macro name after -U");
             pp.remove(name);
         } else if (!pp.file({"<command line>", {d, strlen(d)}}, out, 0, true)) {

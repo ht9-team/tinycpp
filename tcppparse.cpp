@@ -227,7 +227,7 @@ struct Parser {
     PackItem *pack, *expanding;
     int pack_size;
     int template_depth;
-    bool discarded, declaration_only;
+    bool discarded, declaration_only, preprocessor;
 
     bool combine(Token *out, Token prefix, Token suffix);
     bool qualify();
@@ -496,6 +496,7 @@ bool Parser::literal(int64_t *result, Type **type) {
     for (size_t j = i; j < len; ++j) {
         char c = p[j];
         if (c == '.' || (radix == 16 ? c == 'p' || c == 'P' : c == 'e' || c == 'E')) {
+            if (preprocessor) return fail("floating literal in preprocessor condition");
             if (!real_literal(tok, radix == 16, result, type))
                 return fail("invalid or out-of-range floating literal");
             next();
@@ -538,6 +539,7 @@ bool Parser::literal(int64_t *result, Type **type) {
             return fail("invalid integer suffix");
         }
     }
+    if (preprocessor) rank = 1; // intmax_t and uintmax_t in conditional directives
     if (!rank && !u && value <= INT32_MAX)
         *type = &int_type;
     else if (!rank && (u || radix != 10) && value <= UINT32_MAX)
@@ -6130,6 +6132,7 @@ bool condition_value(Source source, bool *value) {
     p.lexer = {source, 0, {1, 1}};
     p.state = &state;
     p.unit = &unit;
+    p.preprocessor = true;
     p.next();
     Node *n = p.expr();
     int64_t result;

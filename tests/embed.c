@@ -7,6 +7,10 @@ int main(void) {
     unsigned char data[1024] = {0};
     TCPPResult result;
     const char with_include[] = "#include <not-allowed.h>\n";
+    const char probe[] = "#if __has_include(\"/etc/passwd\") || __has_include(<stdio.h>)\n"
+                         "#error filesystem access\n#endif\nint main(){return 0;}";
+    if (tcpp_compile_buffer(probe, sizeof(probe)-1, NULL, 0, &result) != TCPP_BUFFER_TOO_SMALL)
+        return 8;
     const char with_macro[] = "#define VALUE 42\nint main(){return VALUE;}";
     if (tcpp_compile_buffer(with_include, sizeof(with_include)-1, data, sizeof(data), &result)
             != TCPP_SOURCE_ERROR || !result.message)
