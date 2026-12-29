@@ -354,6 +354,7 @@ struct Parser {
     bool scoped_enum();
     Type *alias(Token name);
     Enumerator *enumerator(Token name);
+    Node *scalar(Node *input, Type *target, bool direct = false);
     Node *convert(Type *to, Node *value);
     Node *binary(Kind kind, Node *a, Node *b);
     Node *expr(int minimum = 1);
@@ -388,7 +389,8 @@ struct Parser {
     bool declarator(Type *type, Token name, Type *owner, bool in_class,
                     bool restricted, bool internal, bool external, bool c_linkage, bool local_decl = false,
                     bool compile_time = false, bool shared = false, bool infer = false,
-                    bool returns_reference = false, bool exact_return = false, bool is_static = false);
+                    bool returns_reference = false, bool exact_return = false, bool is_static = false,
+                    bool direct_only = false);
     bool parameter_slots(Symbol *sym);
     bool definition(Symbol *sym);
     bool finish_pending();
@@ -527,7 +529,7 @@ bool Parser::attributes(bool *fall) {
 
 bool Parser::assertion() {
     if (!expect("(", "expected '(' after static_assert")) return false;
-    Node *test = expr();
+    Node *test = scalar(expr(), &bool_type, true);
     int64_t value;
     if (!evaluate(test, &value) || test->type->kind == SCOPED_ENUM)
         return fail("expected a constant assertion");
@@ -1448,15 +1450,32 @@ Type *Parser::base_type(bool *reference) {
                     return nullptr;
                 continue;
             }
-            bool is_static = false, required = false, shared = false;
-            while (is("static") || is("constexpr") || is("inline")) {
+            bool is_static = false, required = false, shared = false, direct_only = false;
+            while (is("static") || is("constexpr") || is("inline") || is("explicit")) {
                 if (!is_static && take("static")) is_static = true;
                 else if (!required && take("constexpr")) required = true;
                 else if (!shared && take("inline")) shared = true;
+                else if (!direct_only && take("explicit")) direct_only = true;
                 else {
                     fail("duplicate member specifier");
                     return nullptr;
                 }
+            }
+            if (take("operator")) {
+                Type *target = base_type();
+                if (local_tag || is_static || (target != &bool_type && target != &int_type) || !is("(")) {
+                    fail("expected non-static int or bool conversion");
+                    return nullptr;
+                }
+                Token key = {TK_WORD, tok.at, target == &bool_type ? "$cvb" : "$cvi", 4};
+                if (!declarator(target, key, t, true, restricted, false, false, false,
+                                false, required, shared || required, false, false, false, false, direct_only))
+                    return nullptr;
+                continue;
+            }
+            if (direct_only) {
+                fail("explicit requires a conversion function");
+                return nullptr;
             }
             if (is("~") || same(tok, *t->name)) {
                 Token name = tok;
@@ -1660,6 +1679,24 @@ static Type *wide_common(Type *a, Type *b) {
     return u ? &ulong_type : &long_type;
 }
 
+// Select one user conversion followed by a standard integer conversion.
+// Explicit bool is considered in conditions, but not for copy initialization.
+Node *Parser::scalar(Node *input, Type *target, bool direct) {
+    if (!input || input->type->kind != RECORD || target->kind >= SCOPED_ENUM) return input;
+    bool boolean = target->kind == BOOL_TYPE;
+    Token key = {TK_WORD, tok.at, boolean ? "$cvb" : "$cvi", 4};
+    Symbol *method = lookup(key, input->type);
+    if (!method || (method->direct_only && !direct)) {
+        key.text = boolean ? "$cvi" : "$cvb";
+        method = lookup(key, input->type);
+        if (!method || method->direct_only) return bad("no implicit scalar conversion");
+    }
+    Node *call_node = finish_call(method, input, nullptr);
+    if (call_node && call_node->symbol->direct_only && (!direct || target->kind != call_node->type->kind))
+        return bad("explicit conversion requires matching direct initialization");
+    return call_node;
+}
+
 Node *Parser::convert(Type *to, Node *value) {
     if (!value || value->type == to || (!wide_integer(to) &&
         to->kind != INT_TYPE && to->kind != BOOL_TYPE && to->kind != UINT_TYPE && to->kind != UCHAR_TYPE && to->kind != USHORT_TYPE &&
@@ -1672,6 +1709,14 @@ Node *Parser::convert(Type *to, Node *value) {
 }
 
 Node *Parser::binary(Kind kind, Node *a, Node *b) {
+    if (kind == ASSIGN && a) {
+        b = scalar(b, a->type);
+    } else if (kind != ASSIGN) {
+        bool condition = kind == LAND || kind == LOR;
+        Type *target = condition ? &bool_type : &int_type;
+        a = scalar(a, target, condition);
+        b = scalar(b, target, condition);
+    }
     if (!a || !b)
         return nullptr;
     bool p = pointer_like(a->type), q = pointer_like(b->type);
@@ -1965,7 +2010,8 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw) {
                 arg = reference_address(param->type, arg);
                 if (!arg) return nullptr;
             }
-            if (!param || !accepts(param->type, arg))
+            if (param && !param->reference) arg = scalar(arg, param->type);
+            if (!param || !arg || !accepts(param->type, arg))
                 return bad("argument type or count mismatch");
             arg = convert(param->type, arg);
             if (!arg) return nullptr;
@@ -2178,8 +2224,9 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
             type = deduce(raw, p->read_only, p->reference, false);
         }
         if (raw) raw = raw->next;
-        if (!type || type->kind == VOID_TYPE || (!p->reference && type->kind == RECORD)) {
-            fail("expected scalar or reference lambda parameter");
+        if (!type || type->kind == VOID_TYPE ||
+            (!p->reference && type->kind == RECORD && (!type->size || nontrivial(type, 0)))) {
+            fail("expected scalar, reference or trivial lambda parameter");
             return nullptr;
         }
         last->next = (Parameter *)arena->alloc(sizeof(Parameter));
@@ -2194,8 +2241,7 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
         last->name = p->name;
         last->abi_slot = method->arity++;
     }
-    method->registers = method->arity > 6 ? 6 : method->arity;
-    method->stack_words = method->arity - method->registers;
+    if (!parameter_slots(method)) return nullptr;
     method->link_name = linkage_name(arena, method, true);
     if (!method->link_name) {
         fail("cannot name lambda");
@@ -2410,7 +2456,7 @@ Node *Parser::functional(Type *type) {
         if (zero) zero->type = type;
         return zero;
     }
-    Node *input = expr();
+    Node *input = scalar(expr(), type, true);
     if (!input) return nullptr;
     if (list) take(",");
     if (!expect(end, "expected one conversion operand")) return nullptr;
@@ -2477,7 +2523,7 @@ Node *Parser::unary() {
         Type *target = stars(base_type());
         if (!target || !expect(">", "expected '>'") || !expect("(", "expected '('"))
             return nullptr;
-        Node *operand = expr(0);
+        Node *operand = scalar(expr(0), target, true);
         if (!operand || !close()) return nullptr;
         if (target->kind != VOID_TYPE && (target->kind == RECORD ||
             (!accepts(target, operand) &&
@@ -2566,6 +2612,8 @@ Node *Parser::unary() {
         Node *operand = expr(13);
         if (!operand)
             return nullptr;
+        if (kind != PREINC) operand = scalar(operand, kind == NOT ? &bool_type : &int_type, kind == NOT);
+        if (!operand) return nullptr;
         if (operand->type->kind == SCOPED_ENUM) return bad("invalid unary operator on scoped enum");
         if (kind == PREINC && (!writable(operand) || operand->type == &bool_type))
             return bad("increment requires a variable");
@@ -2825,6 +2873,8 @@ Node *Parser::expr(int minimum) {
             return bad("assignment requires a variable");
         next();
         if (op->kind == CHOOSE) {
+            lhs = scalar(lhs, &bool_type, true);
+            if (!lhs) return nullptr;
             if (lhs->type->kind == SCOPED_ENUM) return bad("scoped enum is not a condition");
             Node *yes = expr(0);
             if (!yes || !expect(":", "expected ':'"))
@@ -3356,7 +3406,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
                 return nullptr;
             tail = &(*tail)->next;
         } else if (take("(")) {
-            Node *value = expr();
+            Node *value = scalar(expr(), type, true);
             if (!value || !close()) return nullptr;
             *tail = init_value(type, locals->slot, nullptr, 0, value);
             if (!*tail) return nullptr;
@@ -3569,7 +3619,7 @@ Node *Parser::selection() {
     Local *before = locals;
     Node *stop = cleanups, *init = nullptr;
     ++scope;
-    Node *value = selection_head(&init);
+    Node *value = scalar(selection_head(&init), &int_type);
     if (!value || value->type->kind == VOID_TYPE ||
         value->type->kind == RECORD || pointer_like(value->type))
         return bad("expected integer switch value");
@@ -3682,6 +3732,7 @@ Node *Parser::statement() {
             if (!address || !(address->type = pointer(value->type))) return nullptr;
             value = address;
         }
+        value = scalar(value, fn.symbol->type);
         if (value && fn.symbol->type == &bool_type && value->type->kind == SCOPED_ENUM)
             return bad("scoped enum is not a boolean");
         if (value && fn.symbol->type == &bool_type && value->type != &bool_type)
@@ -3695,7 +3746,7 @@ Node *Parser::statement() {
         Local *saved = locals;
         Node *stop = cleanups, *init = nullptr;
         ++scope;
-        Node *cond = selection_head(&init);
+        Node *cond = scalar(selection_head(&init), &bool_type, true);
         if (!cond || !close()) return nullptr;
         if (cond->type->kind == SCOPED_ENUM) return bad("scoped enum is not a condition");
         int64_t choice = 0;
@@ -3741,7 +3792,7 @@ Node *Parser::statement() {
         if (!n->fourth || !expect("while", "expected while after do") ||
             !expect("(", "expected '('"))
             return nullptr;
-        n->right = expr(0);
+        n->right = scalar(expr(0), &bool_type, true);
         if (!n->right || !close() || !semi())
             return nullptr;
         if (n->right->type->kind == SCOPED_ENUM) return bad("scoped enum is not a condition");
@@ -3786,6 +3837,7 @@ Node *Parser::statement() {
         }
         if (!close())
             return nullptr;
+        n->right = scalar(n->right, &bool_type, true);
         if (n->right && n->right->type->kind == SCOPED_ENUM)
             return bad("scoped enum is not a condition");
         ++loops;
@@ -4123,7 +4175,8 @@ bool Parser::parameter_slots(Symbol *sym) {
 
 bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         bool restricted, bool internal, bool external, bool c_linkage, bool local_decl,
-                        bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static) {
+                        bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static, bool direct_only) {
+    bool conversion = owner && (matches(name, "$cvb") || matches(name, "$cvi"));
     bool constructor = owner && same(*owner->name, name);
     bool destructor = owner && matches(name, "~");
     Symbol *head = lookup(name, owner);
@@ -4235,6 +4288,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     if (arity >= 0 && type->kind == RECORD && type != owner &&
         (!type->size || nontrivial(type, 0)))
         return fail("expected complete trivial record result");
+    if (conversion && (arity || variadic)) return fail("conversion function cannot take arguments");
     if (owner && !is_static) {
         if ((constructor || destructor) && is_const)
             return fail("invalid const qualifier");
@@ -4322,6 +4376,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->owner = owner;
         sym->is_static = is_static;
         sym->is_const = is_const;
+        sym->conversion = conversion;
+        sym->direct_only = direct_only;
         sym->constructor = constructor;
         sym->destructor = destructor;
         sym->restricted = restricted;
@@ -5004,6 +5060,7 @@ Node *Parser::quoted() {
 }
 
 Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node *n) {
+    n = scalar(n, type);
     if (!n || !accepts(type, n))
         return bad("invalid initializer type");
     if (type->kind == RECORD && nontrivial(type, 0))

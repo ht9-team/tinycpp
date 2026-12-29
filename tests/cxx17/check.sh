@@ -612,3 +612,23 @@ for code in 'struct P{int x;}; int n; constexpr P p{n};' \
     reject_source "$code"
 done
 echo 'Constant aggregates, member evaluation, nested calls and runtime reads OK'
+
+cp "$root/tests/cxx17/conversions.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 conversions.cpp -o conversions
+    timeout 5 ./conversions
+done
+"$tcpp" -c conversions.cpp -o conversions.o
+readelf -sW conversions.o >conversion-symbols
+grep -q '_ZNK6NumbercviEv' conversion-symbols
+grep -q '_ZNK4FlagcvbEv' conversion-symbols
+for code in 'struct X{explicit operator bool(){return true;}}; bool f(X x){return x;}' \
+    'struct X{explicit operator bool(){return true;}}; void f(X x){bool b=x;}' \
+    'struct X{operator bool(int);};' 'struct X{static operator int();};' \
+    'struct X{operator int(){return 1;}}; int f(const X &x){return x;}' \
+    'class X{operator int(){return 1;}}; int f(X x){return x;}' \
+    'struct X{}; int f(X x){if(x)return 1;return 0;}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Integer and explicit boolean conversions, short circuit, access and ABI OK'

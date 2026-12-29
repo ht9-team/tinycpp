@@ -39,6 +39,7 @@ struct Symbol {
     bool defined, literal, internal, variadic, block_only;
     Type *owner;
     bool restricted, is_const, is_static, constructor, destructor, returns_reference;
+    bool conversion, direct_only;
     size_t offset, size, index;
     Symbol *next;
     int64_t *constant_value;

@@ -134,7 +134,11 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle) {
         if (symbol->is_const)
             *p++ = 'K';
         p = write_name(p, symbol->owner->name);
-        if (symbol->constructor || symbol->destructor) {
+        if (symbol->conversion) {
+            *p++ = 'c';
+            *p++ = 'v';
+            *p++ = symbol->type->kind == BOOL_TYPE ? 'b' : 'i';
+        } else if (symbol->constructor || symbol->destructor) {
             *p++ = symbol->constructor ? 'C' : 'D';
             *p++ = '1';
         } else {
