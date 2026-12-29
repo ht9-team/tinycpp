@@ -528,3 +528,28 @@ for code in 'class A{static constexpr int x=1;}; int n=A::x;' \
     reject_source "$code"
 done
 echo 'Static members, constexpr calls, object evaluation and shared storage across compilers OK'
+
+cp "$root/tests/cxx17/return-record.h" "$root/tests/cxx17/return-main.cpp" "$root/tests/cxx17/return-lib.cpp" .
+for file in return-main return-lib; do
+    "$tcpp" -std=c++17 -c "$file.cpp" -o "$file.o"
+    g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "gcc-$file.o"
+    clang++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "clang-$file.o"
+done
+for app in return-main.o gcc-return-main.o clang-return-main.o; do
+    for lib in return-lib.o gcc-return-lib.o clang-return-lib.o; do
+        echo "Checking aggregate returns from $lib into $app"
+        g++ "$app" "$lib" -o records
+        timeout 5 ./records
+    done
+done
+"$tcpp" return-main.o return-lib.o -o records
+timeout 5 ./records
+for code in 'struct A{int x;}; struct B{int x;}; A f(){return B{1};}' \
+    'struct A{int x;}; A f(){return {1,2};}' \
+    'struct A{int x;}; A f(); int g(){A &a=f(); return a.x;}' \
+    'struct A{int x;}; A f(); int g(){auto &[v](f()); return v;}' \
+    'struct A{int x;}; A f(); int g(){f().x=1;return 0;}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Aggregate return ABI, cleanups, direct decomposition and temporary ranges OK'

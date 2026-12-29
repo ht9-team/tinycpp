@@ -350,6 +350,7 @@ struct Parser {
                     bool restricted, bool internal, bool external, bool c_linkage, bool local_decl = false,
                     bool compile_time = false, bool shared = false, bool infer = false,
                     bool returns_reference = false, bool exact_return = false, bool is_static = false);
+    bool parameter_slots(Symbol *sym);
     bool definition(Symbol *sym);
     bool finish_pending();
     bool accessible(Type *owner, bool restricted);
@@ -1424,6 +1425,11 @@ Type *Parser::base_type(bool *reference) {
             first = field;
         }
         t->fields = first;
+        // A method returning its own class was declared before its size was known.
+        for (Symbol *s = unit->symbols; s; s = s->next) {
+            if (s->owner == t && s->type == t && s->arity >= 0 && !parameter_slots(s))
+                return nullptr;
+        }
         // const references in an earlier method declaration were formed
         // before the class had its final size and declaration-order fields.
         for (QualifiedRecord *q = incomplete; q; q = q->next) {
@@ -1610,7 +1616,7 @@ Node *Parser::static_member(Symbol *sym, Node *object) {
 }
 
 Node *Parser::member(Node *object, Token name) {
-    if (!object || object->type->kind != RECORD || (!lvalue(object) && object->kind != TEMPORARY))
+    if (!object || object->type->kind != RECORD)
         return bad("expected record");
     Type *owner = object->type;
     Symbol *method = lookup(name, owner);
@@ -1752,7 +1758,7 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw) {
     int count = 0;
     Parameter *param = sym->params;
     if (object) {
-        if (!param || (!lvalue(object) && object->kind != TEMPORARY) ||
+        if (!param || object->type->kind != RECORD ||
             !accessible(sym->owner, sym->restricted))
             return bad("invalid member object");
         if (object->type->read_only && !sym->is_const && !sym->constructor && !sym->destructor)
@@ -1771,7 +1777,7 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw) {
         if (!param && sym->variadic) {
             if (count >= 1024 || arg->type->kind == RECORD || arg->type->kind == VOID_TYPE)
                 return bad("invalid variadic argument");
-            arg->abi_slot = count;
+            arg->abi_slot = count + indirect_result(sym->type);
         } else {
             if (param && param->reference) {
                 arg = reference_address(param->type, arg);
@@ -1817,8 +1823,15 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw) {
     Node *n = node(CALL, args);
     if (n) {
         n->symbol = sym;
-        n->value = count;
+        n->value = count + indirect_result(sym->type);
         n->type = sym->type;
+        if (n->type->kind == RECORD) {
+            int size = align_to(n->type->size, 8);
+            if (!size || size > 16777216 - fn.frame || nontrivial(n->type, 0))
+                return bad("invalid record result");
+            fn.frame = align_to(fn.frame, 8) + size;
+            n->result_slot = fn.frame;
+        }
         if (sym->returns_reference) {
             n = node(DEREF, n);
             if (n) n->type = sym->type->base;
@@ -2836,7 +2849,7 @@ Node *Parser::reference_address(Type *target, Node *value) {
     Node *address = nullptr;
     if (lvalue(value) && compatible(target, source)) {
         address = node(ADDR, value);
-    } else if (type->read_only && value->kind == TEMPORARY && compatible(target, source)) {
+    } else if (type->read_only && value->type->kind == RECORD && compatible(target, source)) {
         address = node(ADDR, value);
     } else if (type->read_only && type->kind < VOID_TYPE && value->type->kind < VOID_TYPE) {
         if (fn.frame > 16777216 - type->size) return bad("excessive stack frame");
@@ -2888,7 +2901,7 @@ Node *Parser::range_element(Node *loop, Node *range, Node *group) {
         element = range->type->base;
         if (range->type->read_only) element = qualified_type(element, true);
         ptr = pointer(element);
-    } else if (range->type->kind == RECORD && lvalue(range)) {
+    } else if (range->type->kind == RECORD) {
         Token first = {TK_WORD, tok.at, "begin", 5};
         Token last = {TK_WORD, tok.at, "end", 3};
         Symbol *open = lookup(first, range->type), *close_range = lookup(last, range->type);
@@ -2951,14 +2964,21 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
     } while (take(","));
     if (!expect("]", "expected ']'")) return nullptr;
     bool range = loop && take(":");
-    if (!range && !expect("=", "expected structured binding initializer")) return nullptr;
+    bool paren = !range && take("(");
+    bool braces = !range && !paren && take("{");
+    if (!range && !paren && !braces && !expect("=", "expected structured binding initializer")) return nullptr;
     Node *group = node(BLOCK);
     if (!group) return nullptr;
     Node *source = expr();
+    if (!source || (paren && !close())) return nullptr;
+    if (braces) {
+        take(",");
+        if (!expect("}", "expected one structured binding initializer")) return nullptr;
+    }
     if (range) source = range_element(loop, source, group);
-    if (!source || (!lvalue(source) && source->kind != TEMPORARY))
+    if (!source || (!lvalue(source) && source->type->kind != RECORD))
         return bad("expected array or record object");
-    if (source->kind == TEMPORARY && reference && !read_only && !forwarding)
+    if (!lvalue(source) && reference && !read_only && !forwarding)
         return bad("cannot bind mutable lvalue reference to temporary");
     Type *type = source->type;
     bool array = type->kind == ARRAY;
@@ -3420,18 +3440,21 @@ Node *Parser::statement() {
                 return nullptr;
             return node(RETURN, node(NUM), cleanup(nullptr));
         }
-        Node *value = expr(0);
+        Node *value = !fn.symbol->infer_return && fn.symbol->type->kind == RECORD && is("{") ?
+                      temporary_record(fn.symbol->type) : expr(0);
         if (value && fn.symbol->infer_return) {
             bool ref = false;
             Type *result = fn.symbol->exact_return ? expression_type(value, &ref) :
                            value->type->kind == VOID_TYPE ? &void_type : deduce(value, false, false, false);
             if (ref) result = pointer(result);
-            if (!result || result->kind == RECORD || result->kind == ARRAY)
+            if (!result || result->kind == ARRAY ||
+                (result->kind == RECORD && (!result->size || nontrivial(result, 0))))
                 return bad("unsupported deduced return type");
             if (fn.symbol->return_known && (ref != fn.symbol->returns_reference ||
                                             !same_type(fn.symbol->type, result)))
                 return bad("inconsistent auto return type");
             fn.symbol->type = result;
+            if (indirect_result(result) && !parameter_slots(fn.symbol)) return nullptr;
             fn.symbol->returns_reference = ref;
             fn.symbol->return_known = true;
             if (result == &void_type) {
@@ -3864,6 +3887,27 @@ bool Parser::top_level() {
     }
 }
 
+bool Parser::parameter_slots(Symbol *sym) {
+    // The hidden return pointer takes RDI before this and all source parameters.
+    sym->registers = sym->arity >= 0 && indirect_result(sym->type) ? 1 : 0;
+    sym->stack_words = 0;
+    // All supported fields have INTEGER class. If the complete record
+    // cannot fit, no register is consumed by any of its eightbytes.
+    for (Parameter *p = sym->params; p; p = p->next) {
+        int words = (p->type->size + 7) / 8;
+        if (words <= 2 && sym->registers + words <= 6) {
+            p->abi_slot = sym->registers;
+            sym->registers += words;
+        } else {
+            p->abi_slot = 6 + sym->stack_words;
+            sym->stack_words += words;
+            if (sym->stack_words > 2097152)
+                return fail("excessive argument size");
+        }
+    }
+    return true;
+}
+
 bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         bool restricted, bool internal, bool external, bool c_linkage, bool local_decl,
                         bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static) {
@@ -3878,8 +3922,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     int arity = -1;
     bool saw_default = false, variadic = false;
     if (take("(")) {
-        if (type->kind == ARRAY || type->kind == RECORD)
-            return fail("aggregate return by value is unsupported");
+        if (type->kind == ARRAY)
+            return fail("invalid array return type");
         arity = 0;
         if (!take(")")) {
             {
@@ -3969,12 +4013,15 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             if (!infer || exact_return) return fail("trailing result requires auto");
             type = declaration_type(&returns_reference);
             if (returns_reference) type = pointer(type);
-            if (!type || type->kind == RECORD || type->kind == ARRAY)
+            if (!type || type->kind == ARRAY)
                 return fail("unsupported trailing result");
             infer = false;
         }
         locals = saved;
     }
+    if (arity >= 0 && type->kind == RECORD && type != owner &&
+        (!type->size || nontrivial(type, 0)))
+        return fail("expected complete trivial record result");
     if (owner && !is_static) {
         if ((constructor || destructor) && is_const)
             return fail("invalid const qualifier");
@@ -4074,20 +4121,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                 if (p->type->kind == RECORD)
                     return fail("variadic functions require scalar named parameters");
         }
-        // All supported fields have INTEGER class. If the complete record
-        // cannot fit, no register is consumed by any of its eightbytes.
-        for (Parameter *p = params; p; p = p->next) {
-            int words = (p->type->size + 7) / 8;
-            if (words <= 2 && sym->registers + words <= 6) {
-                p->abi_slot = sym->registers;
-                sym->registers += words;
-            } else {
-                p->abi_slot = 6 + sym->stack_words;
-                sym->stack_words += words;
-                if (sym->stack_words > 2097152)
-                    return fail("excessive argument size");
-            }
-        }
+        if (!parameter_slots(sym)) return false;
         if (!owner && !local_decl) {
             for (ScopeName *s = names; s; s = s->next) {
                 if (!same(name, s->qualified)) continue;
@@ -4228,6 +4262,8 @@ Node *Parser::member_initializers() {
 }
 
 bool Parser::definition(Symbol *sym) {
+    if (sym->type->kind == RECORD && (!sym->type->size || nontrivial(sym->type, 0)))
+        return fail("expected complete trivial record result");
     fn = {};
     labels = nullptr;
     branches = nullptr;

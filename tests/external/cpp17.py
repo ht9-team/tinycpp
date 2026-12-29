@@ -91,7 +91,7 @@ if counts["error"] or counts["self-host-disagreement"]:
 
 # Keep verified C++17 milestones as per-file regressions, independent of the
 # exploratory counts and of changes in acceptance elsewhere in the corpus.
-required = {"cplusplus.C", "cplusplus_1z.C", "decomp18.C", "decomp33.C", "decomp53.C",
+required = {"cplusplus.C", "cplusplus_1z.C", "decomp18.C", "decomp20.C", "decomp33.C", "decomp53.C",
             "constexpr-if34.C", "constexpr-if3.C", "constexpr-if10.C", "constexpr-if29.C", "constexpr-if6.C", "constexpr-if7.C", "init-statement1.C",
             "fallthrough1.C", "fallthrough2.C", "init-statement5.C", "constexpr-if18.C",
             "init-statement3.C", "init-statement7.C"}

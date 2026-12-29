@@ -52,6 +52,11 @@ bool same_type(Type *a, Type *b) {
     return true;
 }
 
+// SysV AMD64, for the naturally aligned INTEGER-class aggregates we support.
+bool indirect_result(Type *type) {
+    return type->kind == RECORD && type->size > 16;
+}
+
 bool pointer_like(Type *t) {
     return t->kind == POINTER || t->kind == ARRAY;
 }

@@ -18,9 +18,9 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 当前内核从整数 C++ 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 int、unsigned int、short、unsigned short、long、unsigned long、long long、unsigned long long、char、signed char、unsigned char、bool、非限定枚举、[enum class 与 enum struct](tests/cxx17/enum.h)、typedef 和 using 别名、指针、[多维定长数组和行引用](tests/cxx17/matrix.cpp)、命名结构体、sizeof、alignof、多函数、递归、函数声明、逗号分隔的全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、逗号表达式、复合移位、块内函数原型、函数内 goto、分支、32/64 位整数 switch、while、do…while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。int 为 32 位，long 为 64 位，支持十进制、十六进制、八进制和二进制整数字面量、数字分隔符、U/L/LL 后缀，以及最多 64 位的整数常量计算。内置 Linux x86-64 静态链接器，可直接输出可执行文件。已通过独立自举，语言范围仍是受限 C++ 子集。
 
-[C++17 语法示例](tests/cxx17/deduction.cpp) 演示整数 const 与 constexpr、局部 auto、左值引用、标量 static_cast、if constexpr 和带初始化语句的 if/switch。支持 [if、while 和 switch 的标量条件声明](tests/cxx17/conditions.cpp)，检查跳入 if constexpr 分支的非法控制流。允许只含预处理指令或完全为空的翻译单元。[整数 constexpr 函数](tests/cxx17/constant.cpp) 支持递归、局部整数、分支和循环。常量求值上限为 64 层调用、10 万步，不支持指针和类对象的编译期解释。预处理支持反斜线续行。[范围循环与结构化绑定](tests/cxx17/range.cpp) 支持遍历内建定长数组，按值或按左值引用拆分数组和聚合对象。[成员范围](tests/cxx17/member-range.cpp) 支持 begin/end 返回同类型指针的左值对象和绑定到左值的 auto&&，暂不支持自定义迭代器与哨兵、ADL 或 tuple 协议。
+[C++17 语法示例](tests/cxx17/deduction.cpp) 演示整数 const 与 constexpr、局部 auto、左值引用、标量 static_cast、if constexpr 和带初始化语句的 if/switch。支持 [if、while 和 switch 的标量条件声明](tests/cxx17/conditions.cpp)，检查跳入 if constexpr 分支的非法控制流。允许只含预处理指令或完全为空的翻译单元。[整数 constexpr 函数](tests/cxx17/constant.cpp) 支持递归、局部整数、分支和循环。常量求值上限为 64 层调用、10 万步，不支持指针和类对象的编译期解释。预处理支持反斜线续行。[范围循环与结构化绑定](tests/cxx17/range.cpp) 支持遍历内建定长数组，按值或按左值引用拆分数组和聚合对象。[成员范围](tests/cxx17/member-range.cpp) 支持 begin/end 返回同类型指针的左值对象和临时对象和绑定到左值的 auto&&，暂不支持自定义迭代器与哨兵、ADL 或 tuple 协议。
 
-[求值顺序与引用返回](tests/cxx17/order.cpp) 展示函数和成员返回左值引用、匿名形参、局部函数指针别名与间接调用。暂不支持全局引用对象和聚合按值返回。
+[求值顺序与引用返回](tests/cxx17/order.cpp) 展示函数和成员返回左值引用、匿名形参、局部函数指针别名与间接调用。暂不支持全局引用对象。
 
 [静态成员示例](tests/cxx17/static-main.cpp) 演示 static constexpr 整数与静态函数、inline static 数据、类外定义及跨文件共享。静态函数可用类名或对象调用。暂不支持静态与非静态同名重载、静态对象动态初始化或类内非 inline 的 static const 整数初始化。
 
@@ -38,7 +38,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [函数内 Lambda 示例](tests/cxx17/lambda.cpp) 支持普通与泛型参数、局部值和引用捕获、mutable、显式返回类型与立即调用。目前不支持初始化捕获、this 捕获、非平凡对象复制和闭包返回。
 
-示例见 [控制流](tests/abi/flow.cpp) 和 [多文件调用](tests/abi/caller.cpp)。[结构体与指针](tests/abi/record-main.cpp) 展示自引用类型、数组参数和字段访问。支持仅含整数和指针的平凡结构体按值传参，暂不支持聚合返回。可以传入多个源文件或先用 `-c` 分别生成目标文件。
+示例见 [控制流](tests/abi/flow.cpp) 和 [多文件调用](tests/abi/caller.cpp)。[结构体与指针](tests/abi/record-main.cpp) 展示自引用类型、数组参数和字段访问。支持仅含整数和指针的平凡结构体按值传参和[按值返回](tests/cxx17/return-main.cpp)，包括返回值推导、结构化绑定与成员调用。暂不支持非平凡对象按值返回。可以传入多个源文件或先用 `-c` 分别生成目标文件。
 
 ## 使用 Linux CLI
 

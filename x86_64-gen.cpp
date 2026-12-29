@@ -14,7 +14,7 @@ struct Generator {
     Unit *unit;
     ObjectImage *text;
     Loop *loop;
-    int depth;
+    int depth, result_pointer;
     bool failed;
 
     void emit(unsigned byte) {
@@ -73,7 +73,7 @@ struct Generator {
     }
 
     void address(Node *n) {
-        if (n->kind == TEMPORARY) {
+        if (n->kind == TEMPORARY || (n->kind == CALL && n->type->kind == RECORD)) {
             expr(n);
         } else if (n->kind == DEREF) {
             expr(n->left);
@@ -217,6 +217,13 @@ void Generator::call(Node *n) {
             word(8 * pos);
         }
     }
+    if (indirect_result(n->type)) {
+        pair(0x48, 0x8d);
+        emit(0x85);
+        word(-n->result_slot);
+        pair(0x48, 0x89);
+        pair(0x04, 0x24); // first staged argument is the result buffer
+    }
     if (n->right) {
         pair(0x4c, 0x8b);
         pair(0x9c, 0x24);
@@ -318,7 +325,22 @@ void Generator::expr(Node *n) {
         return;
     case CALL:
         call(n);
-        if (n->type->size == 2) {
+        if (n->type->kind == RECORD) {
+            if (!indirect_result(n->type)) {
+                // Caller slots are rounded up to a full eightbyte.
+                pair(0x48, 0x89);
+                emit(0x85);
+                word(-n->result_slot);
+                if (n->type->size > 8) {
+                    pair(0x48, 0x89);
+                    emit(0x95);
+                    word(8 - n->result_slot);
+                }
+            }
+            pair(0x48, 0x8d);
+            emit(0x85);
+            word(-n->result_slot);
+        } else if (n->type->size == 2) {
             pair(0x0f, representation(n->type)->kind == SHORT_TYPE ? 0xbf : 0xb7);
             emit(0xc0);
         } else if (n->type->size == 1) {
@@ -501,8 +523,32 @@ void Generator::statement(Node *n) {
         for (Node *s = n->left; s && s != n->right; s = s->next)
             statement(s);
         break;
-    case RETURN:
+    case RETURN: {
         expr(n->left);
+        Type *result = n->left->type;
+        bool small = result->kind == RECORD && !indirect_result(result);
+        if (result->kind == RECORD) {
+            // Copy before running cleanups. Never read past a short record,
+            // even if the source ends at a page boundary.
+            pair(0x48, 0x89);
+            emit(0xc6); // mov rsi, rax
+            if (small) {
+                pair(0x6a, 0);
+                pair(0x6a, 0);
+                depth += 2;
+                pair(0x48, 0x89);
+                emit(0xe7); // mov rdi, rsp
+            } else {
+                pair(0x48, 0x8b);
+                emit(0xbd);
+                word(-result_pointer);
+                pair(0x48, 0x89);
+                emit(0xf8); // return the incoming buffer address in rax
+            }
+            emit(0xb9);
+            word(result->size);
+            pair(0xf3, 0xa4);
+        }
         if (n->right) {
             emit(0x50);
             ++depth;
@@ -510,8 +556,14 @@ void Generator::statement(Node *n) {
             --depth;
             emit(0x58);
         }
+        if (small) {
+            emit(0x58); // pop rax
+            emit(0x5a); // pop rdx
+            depth -= 2;
+        }
         pair(0xc9, 0xc3); // leave, ret
         break;
+    }
     case ZERO_FILL:
         address(n->left);
         pair(0x48, 0x89);
@@ -612,7 +664,7 @@ void Generator::statement(Node *n) {
 }
 
 bool x86_64_generate(Unit *unit, const Function *fn) {
-    Generator g = {unit, &unit->text, nullptr, 0, false};
+    Generator g = {unit, &unit->text, nullptr, 0, 0, false};
     Symbol *symbol = fn->symbol;
     symbol->offset = unit->text.size;
     Node *first = fn->body->left;
@@ -623,10 +675,20 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
         g.emit(0x55);
         g.pair(0x48, 0x89);
         g.emit(0xe5); // mov rbp, rsp
-        if (fn->frame) {
+        int frame = fn->frame;
+        if (indirect_result(symbol->type)) {
+            frame = align_to(frame, 8) + 8;
+            g.result_pointer = frame;
+        }
+        if (frame) {
             g.pair(0x48, 0x81);
             g.emit(0xec);
-            g.word((fn->frame + 15) & ~15);
+            g.word((frame + 15) & ~15);
+        }
+        if (g.result_pointer) {
+            g.pair(0x48, 0x89);
+            g.emit(0xbd);
+            g.word(-g.result_pointer); // spill rdi beyond source locals
         }
         if (fn->save_area) {
             for (int i = 0; i < 6; ++i) {

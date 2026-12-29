@@ -21,7 +21,7 @@ struct Node {
     Symbol *symbol;
     Node *left, *right, *third, *fourth, *next;
     unsigned height;
-    int abi_slot;
+    int abi_slot, result_slot;
     Label target;
     int64_t *constant_value;
     bool null_literal, declared_reference;

@@ -36,6 +36,7 @@ extern Type const_char_type;
 Type *representation(Type *t);
 bool unsigned_integer(Type *t);
 bool same_type(Type *a, Type *b);
+bool indirect_result(Type *type);
 bool pointer_like(Type *type);
 bool compatible(Type *dst, Type *src);
 int align_to(int bytes, int alignment);
