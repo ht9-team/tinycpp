@@ -214,6 +214,10 @@ void Generator::expr(Node *n) {
     if (failed)
         return;
     switch (n->kind) {
+    case SEQUENCE:
+        statement(n->left);
+        expr(n->right);
+        return;
     case VA_START:
         expr(n->left);
         pair(0xc7, 0x00);

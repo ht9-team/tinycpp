@@ -1,0 +1,61 @@
+#ifndef TCPP_VECTOR
+#define TCPP_VECTOR
+#include <new>
+namespace std {
+// Values implement copy_from, move_from and clear. Explicit operations
+// report failure without exceptions and avoid copying owning pointers.
+template<class T> class vector {
+    T *data_;
+    size_t size_, capacity_;
+public:
+    vector() : data_(nullptr), size_(0), capacity_(0) {}
+    ~vector() { delete[] data_; }
+    size_t size() const { return size_; }
+    size_t capacity() const { return capacity_; }
+    bool empty() const { return !size_; }
+    T &operator[](size_t i) { return data_[i]; }
+    void clear() {
+        while (size_) data_[--size_].clear();
+    }
+    void pop_back() {
+        if (size_) data_[--size_].clear();
+    }
+    bool reserve(size_t count) {
+        if (count <= capacity_) return true;
+        T *next = new T[count];
+        if (!next) return false;
+        for (size_t i = 0; i < size_; ++i) next[i].move_from(data_[i]);
+        delete[] data_;
+        data_ = next;
+        capacity_ = count;
+        return true;
+    }
+    bool push_back(const T &value) {
+        T copy;
+        if (!copy.copy_from(value)) return false;
+        if (size_ == capacity_ && (capacity_ > SIZE_MAX / 2 ||
+            !reserve(capacity_ ? capacity_ * 2 : 4))) return false;
+        data_[size_++].move_from(copy);
+        return true;
+    }
+    void move_from(vector &other) {
+        if (this == &other) return;
+        delete[] data_;
+        data_ = other.data_;
+        size_ = other.size_;
+        capacity_ = other.capacity_;
+        other.data_ = nullptr;
+        other.size_ = 0;
+        other.capacity_ = 0;
+    }
+    bool copy_from(const vector &other) {
+        vector copy;
+        if (!copy.reserve(other.size_)) return false;
+        for (size_t i = 0; i < other.size_; ++i)
+            if (!copy.push_back(other.data_[i])) return false;
+        move_from(copy);
+        return true;
+    }
+};
+}
+#endif

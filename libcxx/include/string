@@ -1,0 +1,61 @@
+#ifndef TCPP_STRING
+#define TCPP_STRING
+#include <new>
+#include <string.h>
+namespace std {
+class string {
+    char *data_;
+    size_t size_;
+public:
+    string(const char *s = nullptr) : data_(nullptr), size_(0) {
+        if (s) assign(s);
+    }
+    ~string() { clear(); }
+    void clear() {
+        free(data_);
+        data_ = nullptr;
+        size_ = 0;
+    }
+    size_t size() const { return size_; }
+    bool empty() const { return !size_; }
+    const char *c_str() const {
+        if (!data_) return "";
+        return data_;
+    }
+    char &operator[](size_t i) { return data_[i]; }
+    bool assign(const char *s) {
+        if (!s) return false;
+        size_t n = strlen(s);
+        char *p = (char *)malloc(n + 1);
+        if (!p) return false;
+        memcpy(p, s, n + 1);
+        free(data_);
+        data_ = p;
+        size_ = n;
+        return true;
+    }
+    bool append(const char *s) {
+        if (!s) return false;
+        size_t n = strlen(s);
+        if (n >= SIZE_MAX - size_) return false;
+        char *p = (char *)malloc(size_ + n + 1);
+        if (!p) return false;
+        if (size_) memcpy(p, data_, size_);
+        memcpy(p + size_, s, n + 1);
+        free(data_);
+        data_ = p;
+        size_ += n;
+        return true;
+    }
+    bool copy_from(const string &source) { return assign(source.c_str()); }
+    void move_from(string &source) {
+        if (this == &source) return;
+        clear();
+        data_ = source.data_;
+        size_ = source.size_;
+        source.data_ = nullptr;
+        source.size_ = 0;
+    }
+};
+}
+#endif

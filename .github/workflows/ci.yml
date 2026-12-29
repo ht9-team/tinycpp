@@ -69,7 +69,7 @@ jobs:
           cp -R include dist/
           cp build/stage3/tcpp dist/tcpp-stage3
           cp build/standalone/tcpp2 dist/tcpp-standalone
-          cp -R libc dist/
+          cp -R libc libcxx dist/
         env:
           CC: cc
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -50,6 +50,7 @@ check: tcpp build/plain/tcpp build/passes/tcpp build/repeat build/embed
 	CC="$(CC)" sh tests/smoke/check.sh
 	sh tests/abi/check.sh
 	sh tests/cpp/check.sh
+	sh tests/libcxx/check.sh
 	sh tests/pp/check.sh
 	sh tests/link/check.sh
 	./build/repeat
@@ -76,7 +77,7 @@ bootstrap-probe: build/plain/tcpp build/passes/tcpp build/embed $(PROBE_OBJECTS)
 	    build/probe/tcpp -D__cplusplus=201703 -I include -c $$file -o build/probe/second.o; \
 	    cmp build/probe/$${file%.cpp}.o build/probe/second.o; \
 	done
-	set -e; for suite in smoke abi cpp pp link; do \
+	set -e; for suite in smoke abi cpp libcxx pp link; do \
 	    CC="$(CC)" TCPP_PLAIN="$(CURDIR)/build/probe/tcpp" sh tests/$$suite/check.sh; \
 	done
 

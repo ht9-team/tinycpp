@@ -21,7 +21,7 @@ for gen in 1 2; do
     cmp "$base/seed" "$base/tcpp$gen"
 done
 sha256sum "$base/seed" "$base/tcpp1" "$base/tcpp2"
-for suite in smoke abi cpp pp link; do
+for suite in smoke abi cpp libcxx pp link; do
     TCPP_PLAIN="$base/tcpp2" sh "tests/$suite/check.sh"
 done
 "$base/tcpp2" -I include -DTCPP_FREESTANDING libc/linux.cpp -run tests/abi/storage.cpp

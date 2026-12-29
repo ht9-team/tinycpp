@@ -18,7 +18,7 @@ struct Field {
 struct Parameter {
     Type *type;
     Parameter *next;
-    bool has_default;
+    bool has_default, reference;
     int32_t default_value;
     int abi_slot; // 0..5 register, 6+ stack word
     Token name;
@@ -33,7 +33,7 @@ struct Symbol {
     int registers, stack_words;
     bool defined, literal, internal, variadic;
     Type *owner;
-    bool restricted, is_const, constructor, destructor;
+    bool restricted, is_const, constructor, destructor, returns_reference;
     size_t offset, size, index;
     Symbol *next;
 };
