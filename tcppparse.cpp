@@ -46,6 +46,17 @@ struct MemberAlias {
     MemberAlias *next;
 };
 
+// An introduced member keeps its original field offset or function symbol.
+// Access at the use site belongs to the class containing the using-declaration.
+struct MemberUsing {
+    Type *owner, *declaring;
+    Token name;
+    int access;
+    Field *field;
+    Symbol *functions;
+    MemberUsing *next, *overload;
+};
+
 struct Enumerator {
     Token name;
     int64_t value;
@@ -389,7 +400,7 @@ struct Parser {
     Node *lambda();
     Symbol *lambda_method(Closure *closure, Node *raw);
     Node *lambda_call(Closure *closure, Node *object);
-    Node *finish_call(Symbol *sym, Node *object, Node *raw, bool braces = false, bool converting = false, bool selected = false);
+    Node *finish_call(Symbol *sym, Node *object, Node *raw, bool braces = false, bool converting = false, bool selected = false, MemberUsing *via = nullptr);
     Node *construct(Symbol *ctor, Node *object, bool copy, bool base = false, Node *input = nullptr);
     bool operator_name(Token *name);
     bool free_operator_name(Token *name);
@@ -552,6 +563,10 @@ struct Parser {
     bool friend_function();
     MemberAlias *member_alias(Type *owner, Token name);
     bool declare_member_alias(Type *owner, int access);
+    MemberUsing *introduced(Type *owner, Token name);
+    bool introduce(Type *owner, int access);
+    bool introduce_member(Type *owner, int access, Type *base, Token name, bool require_type);
+    Node *introduced_call(MemberUsing *entry, Node *object);
     bool qualified_expression();
     Type *declaration_type(bool *reference, bool *rvalue = nullptr);
     bool exact_placeholder();
@@ -638,11 +653,11 @@ struct Parser {
     bool base_path(Type *derived, Type *base, Type *object);
     bool check_base(Type *derived, Type *base, Type *object = nullptr);
     Node *receiver();
-    Node *static_member(Symbol *sym, Node *object = nullptr);
+    Node *static_member(Symbol *sym, Node *object = nullptr, MemberUsing *via = nullptr);
     Node *member(Node *object, Token name, bool invoke = true);
     Type *member_owner(Type *type, Token name);
     Symbol *member_symbol(Type *type, Token name);
-    Node *base_object(Node *object, Type *base);
+    Node *base_object(Node *object, Type *base, bool granted = false);
     Node *pointer_adjust(Type *target, Node *value, int offset);
     bool base_pattern(bool initializer, Lexer *end, bool *expand);
     bool add_base(Type *type, int access, int *size, int *extent);
@@ -869,7 +884,7 @@ Generic *Parser::member_type_template(Type *owner, Token name) {
 }
 
 bool Parser::valid_member_type(Type *owner, Token name) {
-    if (same(*owner->name, name) || lookup(name, owner) || member_alias(owner, name) ||
+    if (same(*owner->name, name) || lookup(name, owner) || introduced(owner, name) || member_alias(owner, name) ||
         member_template(owner, name)) return fail("conflicting member type template");
     for (Field *f = owner->fields; f; f = f->next)
         if (same(f->name, name)) return fail("member type template conflicts with field");
@@ -3395,11 +3410,91 @@ MemberAlias *Parser::visible_member_alias(Token name) {
     return m;
 }
 
+MemberUsing *Parser::introduced(Type *owner, Token name) {
+    if (!owner) return nullptr;
+    for (MemberUsing *m = unit->member_usings; m; m = m->next)
+        if (m->owner->name == owner->name && same(m->name, name)) return m;
+    return nullptr;
+}
+
+bool Parser::introduce(Type *owner, int access) {
+    do {
+        bool require_type = take("typename");
+        bool expand = pack_type.length && same(tok, pack_type);
+        Type *base = nullptr;
+        if (expand) next();
+        else base = unqualified_name(nullptr, nullptr);
+        if (!expect("::", "expected a base qualifier") || !identifier())
+            return fail("expected base member name");
+        Token name = tok;
+        next();
+        if (expand) {
+            if (!expect("...", "unexpanded base pack in using declaration")) return false;
+            for (PackItem *item = pack; item; item = item->next)
+                if (!introduce_member(owner, access, item->type, name, require_type)) return false;
+        } else if (!introduce_member(owner, access, base, name, require_type)) return false;
+    } while (take(","));
+    return semi();
+}
+
+bool Parser::introduce_member(Type *owner, int access, Type *base, Token name, bool require_type) {
+    if (!base || base->kind != RECORD || base->name == owner->name || !check_base(owner, base))
+        return fail("expected an accessible base class");
+    Type *declaring = member_owner(base, name);
+    if (!declaring || !check_base(base, declaring)) return fail("unknown base member");
+    for (Field *f = owner->fields; f; f = f->next)
+        if (same(f->name, name)) return fail("using conflicts with member field");
+    if (member_alias(owner, name) || member_template(owner, name) || member_type_template(owner, name))
+        return fail("conflicting member using declaration");
+    MemberUsing *prior = introduced(owner, name);
+    Symbol *local = lookup(name, owner);
+    MemberAlias *alias = member_alias(declaring, name);
+    if (alias) {
+        if (local || prior || !accessible(declaring, alias->access))
+            return fail("cannot introduce base type");
+        MemberAlias *m = (MemberAlias *)unit->persistent.alloc(sizeof(MemberAlias));
+        if (!m) return fail("out of memory");
+        m->info = alias->info;
+        m->owner = owner;
+        m->access = access;
+        m->next = unit->member_aliases;
+        unit->member_aliases = m;
+        return true;
+    }
+    if (require_type) return fail("expected base member type");
+    Symbol *method = lookup(name, declaring);
+    Field *field = declaring->fields;
+    while (field && !same(field->name, name)) field = field->next;
+    if (introduced(declaring, name)) return fail("chained member using is unsupported");
+    if (!method && !field) return fail("expected base field or function");
+    if (field && !accessible(declaring, field->access, owner)) return false;
+    for (Symbol *s = method; s; s = s->overload) {
+        if (s->constructor || s->destructor) return fail("unsupported inherited special member");
+        if (!accessible(declaring, s->access, s->is_static ? nullptr : owner)) return false;
+    }
+    if (local && (!method || method->arity < 0 || local->arity < 0 ||
+                  local->is_static != method->is_static)) return fail("conflicting local member");
+    for (MemberUsing *m = prior; m; m = m->overload) {
+        if (declaring->name == m->declaring->name || !method || !m->functions ||
+            method->arity < 0 || m->functions->arity < 0 || method->is_static != m->functions->is_static)
+            return fail("duplicate or conflicting member using declaration");
+    }
+    MemberUsing *entry = (MemberUsing *)unit->persistent.alloc(sizeof(MemberUsing));
+    if (!entry) return fail("out of memory");
+    *entry = {owner, declaring, name, access, field, method, unit->member_usings, prior};
+    unit->member_usings = entry;
+    return true;
+}
+
 bool Parser::declare_member_alias(Type *owner, int access) {
     bool using_name = is("using");
     next();
     Token name = tok;
     if (using_name) {
+        Lexer look = lexer;
+        Token marker;
+        if (!next_token(&look, &marker, &state->error)) return false;
+        if (!matches(marker, "=")) return introduce(owner, access);
         if (!identifier()) return fail("expected nested type name");
         next();
         if (!expect("=", "expected '=' in member alias")) return false;
@@ -3414,7 +3509,7 @@ bool Parser::declare_member_alias(Type *owner, int access) {
         if (!ref && is("(")) target = callback_signature(target, true);
     }
     if (!target || !semi()) return false;
-    if (same(*owner->name, name) || lookup(name, owner) || member_alias(owner, name) ||
+    if (same(*owner->name, name) || lookup(name, owner) || introduced(owner, name) || member_alias(owner, name) ||
         member_template(owner, name) || member_type_template(owner, name))
         return fail("conflicting nested type");
     for (Field *f = owner->fields; f; f = f->next)
@@ -4032,6 +4127,12 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                         return nullptr;
                     }
                 Symbol *prior = lookup(name, t);
+                MemberUsing *entry = introduced(t, name);
+                if (entry && (!entry->functions || entry->functions->arity < 0 || !is("(") ||
+                              entry->functions->is_static != is_static)) {
+                    fail("member conflicts with using declaration");
+                    return nullptr;
+                }
                 if (member_alias(t, name) || member_template(t, name) || member_type_template(t, name) || (prior && (prior->arity < 0 || !is("(") || prior->is_static != is_static))) {
                     fail("conflicting member declaration");
                     return nullptr;
@@ -4273,12 +4374,12 @@ Node *Parser::scalar(Node *input, Type *target, bool direct) {
     return call_node;
 }
 
-Node *Parser::base_object(Node *object, Type *base) {
+Node *Parser::base_object(Node *object, Type *base, bool granted) {
     if (!object || !base) return nullptr;
     if (object->type->name == base->name) return object;
     int offset = base_offset(object->type, base);
     if (offset < 0) return bad("ambiguous or unrelated base class");
-    if (!check_base(object->type, base)) return nullptr;
+    if (!granted && !check_base(object->type, base)) return nullptr;
     Node *part = node(MEMBER, object);
     if (!part) return nullptr;
     part->type = object->type->read_only ? qualified_type(base, true) : base;
@@ -4480,8 +4581,9 @@ Node *Parser::receiver() {
     return object;
 }
 
-Node *Parser::static_member(Symbol *sym, Node *object) {
-    if (!sym || !sym->is_static || !accessible(sym->owner, sym->access))
+Node *Parser::static_member(Symbol *sym, Node *object, MemberUsing *via) {
+    if (!sym || !sym->is_static ||
+        !accessible(via ? via->owner : sym->owner, via ? via->access : sym->access))
         return bad("expected accessible static member");
     Node *result = nullptr;
     if (sym->arity < 0) {
@@ -4565,7 +4667,7 @@ Node *Parser::member_template_call(Generic *g, Node *object) {
 // members base_object additionally requires a unique subobject.
 Type *Parser::member_owner(Type *type, Token name) {
     if (!type || type->kind != RECORD) return nullptr;
-    if (lookup(name, type) || member_alias(type, name) || member_template(type, name) ||
+    if (lookup(name, type) || introduced(type, name) || member_alias(type, name) || member_template(type, name) ||
         member_type_template(type, name)) return type;
     for (Field *f = type->fields; f; f = f->next)
         if (f->name.length && same(f->name, name)) return type;
@@ -4606,6 +4708,8 @@ Node *Parser::member(Node *object, Token name, bool invoke) {
     Type *owner = member_owner(object->type, name);
     if (!owner) return bad("unknown member");
     if (!check_base(object->type, owner)) return nullptr;
+    MemberUsing *entry = introduced(owner, name);
+    if (entry && entry->functions) return introduced_call(entry, object);
     Generic *g = member_template(owner, name);
     if (g) return member_template_call(g, object);
     Symbol *method = lookup(name, owner);
@@ -4620,9 +4724,14 @@ Node *Parser::member(Node *object, Token name, bool invoke) {
     Field *f = owner->fields;
     while (f && !same(f->name, name))
         f = f->next;
+    if (entry) f = entry->field;
     if (!f || !check_base(access_object(object), owner, access_object(object)) ||
-        !accessible(owner, f->access, access_object(object)))
+        !accessible(owner, entry ? entry->access : f->access, access_object(object)))
         return bad("unknown member");
+    if (entry) {
+        object = base_object(object, entry->declaring, true);
+        if (!object) return nullptr;
+    }
     Node *n = node(MEMBER, object);
     if (!n)
         return nullptr;
@@ -5015,7 +5124,63 @@ Node *Parser::argument_object(Parameter *param, Node *source) {
     return arg;
 }
 
-Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, bool converting, bool selected) {
+// A declaration in the derived class replaces only a base overload with
+// the same parameter types and implicit-object qualifiers.
+static bool hidden_overload(Symbol *local, Symbol *base) {
+    for (Symbol *s = local; s; s = s->overload) {
+        if (s->arity != base->arity || s->variadic != base->variadic ||
+            s->is_const != base->is_const || s->ref_qualifier != base->ref_qualifier) continue;
+        Parameter *a = s->params, *b = base->params;
+        if (!s->is_static) {
+            a = a->next;
+            b = b->next;
+        }
+        while (a && a->reference == b->reference && a->rvalue == b->rvalue &&
+               same_unqualified_type(a->type, b->type)) {
+            a = a->next;
+            b = b->next;
+        }
+        if (!a) return true;
+    }
+    return false;
+}
+
+Node *Parser::introduced_call(MemberUsing *entry, Node *object) {
+    Symbol *head = entry->functions;
+    Symbol *local = lookup(entry->name, entry->owner);
+    if (head->is_static && (head->arity < 0 || !is("("))) {
+        if (local || entry->overload) return bad("ambiguous static member address");
+        return static_member(head, object, entry);
+    }
+    Node *self = head->is_static ? nullptr : object;
+    if (!head->is_static && !self) return bad("missing member object");
+    Node *raw = nullptr;
+    Parameter *hint = self ? head->params->next : head->params;
+    if (!expect("(", "expected member call") || !arguments(&raw, ")", head, hint)) return nullptr;
+    Symbol *best = nullptr;
+    MemberUsing *via = nullptr;
+    for (int pass = 0; pass < 2; ++pass) {
+        MemberUsing *m = nullptr;
+        do {
+            for (Symbol *s = m ? m->functions : local; s; s = s->overload) {
+                if ((m && hidden_overload(local, s)) || !viable(s, self, raw)) continue;
+                if (!pass) {
+                    if (!best || better(s, best, self, raw, nullptr)) {
+                        best = s;
+                        via = m;
+                    }
+                } else if (s != best && !better(best, s, self, raw, nullptr))
+                    return bad("ambiguous introduced overload");
+            }
+            m = m ? m->overload : entry;
+        } while (m);
+        if (!best) return bad("no viable introduced overload");
+    }
+    Node *result = finish_call(best, self, raw, false, false, true, via);
+    return head->is_static ? sequence_receiver(object, result) : result;
+}
+
+Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, bool converting, bool selected, MemberUsing *via) {
     if ((sym->overload || sym->hidden_friend) && !selected) {
         Symbol *best = nullptr;
         for (Symbol *s = sym; s; s = s->overload)
@@ -5030,20 +5195,25 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
     }
     if (sym->deleted) return bad("use of deleted function");
     if (converting && sym->direct_only) return bad("implicit conversion requires a non-explicit constructor");
-    if (sym->is_static && !accessible(sym->owner, sym->access)) return nullptr;
+    if (via) {
+        if (!accessible(via->owner, via->access, object ? access_object(object) : nullptr)) return nullptr;
+        if (object) {
+            object = base_object(object, via->owner);
+            if (!object) return nullptr;
+        }
+    } else if (sym->is_static && !accessible(sym->owner, sym->access)) return nullptr;
     if (sym->infer_return && !sym->return_known) return bad("call before return type deduction");
     Node *args = nullptr;
     int count = 0;
     Parameter *param = sym->params;
     int gp = sym->registers, xmm = sym->vector_registers, stack = sym->stack_words;
     if (object) {
-        object = base_object(object, sym->owner);
+        object = base_object(object, sym->owner, via != nullptr);
         if (!object) return nullptr;
-        if (!param || object->type->kind != RECORD ||
-            (!sym->constructor && !sym->destructor &&
-             !check_base(access_object(object), sym->owner, access_object(object))) ||
-            !accessible(sym->owner, sym->access, access_object(object)))
-            return bad("invalid member object");
+        if (!param || object->type->kind != RECORD) return bad("invalid member object");
+        if (!via && !sym->constructor && !sym->destructor &&
+            !check_base(access_object(object), sym->owner, access_object(object))) return nullptr;
+        if (!via && !accessible(sym->owner, sym->access, access_object(object))) return nullptr;
         if (!accepts_object(sym, object))
             return bad("member function cannot bind to this object");
         args = node(ADDR, object);
@@ -5948,12 +6118,14 @@ Node *Parser::member_address(Type *owner, Token name) {
     owner = member_owner(owner, name);
     if (!owner) return bad("expected non-static data member");
     if (!check_base(qualifier, owner, qualifier)) return nullptr;
-    for (Field *f = owner->fields; f; f = f->next) {
+    MemberUsing *entry = introduced(owner, name);
+    Field *fields = entry ? entry->field : owner->fields;
+    for (Field *f = fields; f; f = f->next) {
         if (!same(f->name, name)) continue;
-        if (f->reference || !accessible(owner, f->access, qualifier))
+        if (f->reference || !accessible(owner, entry ? entry->access : f->access, qualifier))
             return bad("cannot take address of reference or private member");
         Node *value = node(NUM);
-        if (!value || !(value->type = member_pointer(owner, f->type))) return nullptr;
+        if (!value || !(value->type = member_pointer(entry ? entry->declaring : owner, f->type))) return nullptr;
         value->value = f->offset;
         return value;
     }
@@ -6421,7 +6593,9 @@ Node *Parser::unary() {
             Symbol *member_sym = declaring ? lookup(tok, declaring) : nullptr;
             next();
             if (disambiguator && (!g || !is("<"))) return bad("expected member template-id");
-            if (g) n = member_template_call(g, nullptr);
+            MemberUsing *entry = introduced(declaring, member_name);
+            if (entry && entry->functions && entry->functions->is_static) n = introduced_call(entry, nullptr);
+            else if (g) n = member_template_call(g, nullptr);
             else if (member_sym && member_sym->is_static) n = static_member(member_sym);
             else n = member(base_object(receiver(), type), member_name);
         } else {
@@ -6520,7 +6694,9 @@ Node *Parser::unary() {
             if (declaring && !check_base(owner, declaring)) return nullptr;
             Generic *g = member_template(declaring, name);
             Symbol *found = declaring ? lookup(name, declaring) : nullptr;
-            if (g) n = member_template_call(g, enclosing && !g->is_static ? lexical_object() : nullptr);
+            MemberUsing *entry = introduced(declaring, name);
+            if (entry && entry->functions && entry->functions->is_static) n = introduced_call(entry, nullptr);
+            else if (g) n = member_template_call(g, enclosing && !g->is_static ? lexical_object() : nullptr);
             else if (found && found->is_static) n = static_member(found);
             else n = member(enclosing ? lexical_object() : receiver(), name);
             if (n && fn.symbol && matches(fn.symbol->name, "$invoke") && (n->kind == MEMBER || n->kind == DEREF))

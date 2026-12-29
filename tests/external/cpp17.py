@@ -167,6 +167,31 @@ for name, body in [
         exercise(i, name, checkout / f"init-{name}-{i}", driver)
     print("GCC init runtime OK", name, flush=True)
 
+# Keep original access and using-declaration regressions untouched.
+inheritance_cases = [f"access{i}" for i in range(1, 10)] + ["protected1"] + [
+    f"using{i}" for i in range(1, 9)]
+inheritance = survey("inherit", inheritance_cases, "inheritance.json")
+for row in inheritance:
+    if row["name"] in {"access1.C", "access4.C", "access7.C", "access9.C", "using1.C", "using7.C"} and row["status"] != "accepted":
+        raise SystemExit(f"lost inherited member lookup: {row}")
+    if row["name"] in {"access2.C", "access6.C", "using4.C", "using5.C"} and row["status"] != "all-rejected":
+        raise SystemExit(f"invalid inherited member access: {row}")
+checkout = sources / "inherit"
+for name, body in [
+        ("access1.C", "int main(){ C c; c.i=42; c.f(); return c.i; }"),
+        ("access4.C", "int calls; int Container::Count(){return ++calls;} "
+                      "int main(){ INetContentTypeParameterList x; x.Clear(); return calls!=1; }"),
+        ("access7.C", "int calls; void B::f(){++calls;} int main(){ h(); return calls!=1; }"),
+        ("access9.C", "int BaseClass::x=3; int main(){ DerivedB b; return 0; }"),
+        ("using1.C", None)]:
+    source = checkout / name
+    if body:
+        source = checkout / f"execute-{name}"
+        source.write_text(f'#include "{name}"\n{body}\n')
+    for i, compiler in enumerate(compilers):
+        exercise(i, name, checkout / f"inherit-{name}-{i}", source)
+    print("GCC inherit runtime OK", name, flush=True)
+
 variadic_cases = [f"variadic{i}" for i in range(1, 21)] + [
     f"variadic-sizeof{i}" for i in (1, 2, 3, 4, "4a")] + [
     "variadic-empty1", "variadic-value1", "constexpr-variadic", "variadic-explicit1", "variadic-explicit2"]
@@ -462,7 +487,7 @@ for number, source in [(2, checkout / "elide2.C"), (5, bases), (6, constructed),
         exercise(i, row["name"], checkout / f"elide-{number}-{i}", source, skip=gcc_rejects and i == 0)
     print("GCC cpp1z runtime", row["name"], runtime["cpp1z/" + row["name"]], flush=True)
 
-if len(runtime) < 67 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 72 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

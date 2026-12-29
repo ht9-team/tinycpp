@@ -10,6 +10,7 @@
 struct Node;
 struct Closure;
 struct MemberAlias;
+struct MemberUsing;
 struct Generic;
 struct ClassArguments;
 struct ConstantObject;
@@ -90,6 +91,7 @@ struct Unit {
     Symbol *symbols;
     Type *records;
     MemberAlias *member_aliases;
+    MemberUsing *member_usings;
     Generic *member_templates, *member_type_templates;
     ClassArguments *class_arguments;
     Closure *closures;

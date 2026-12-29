@@ -1399,6 +1399,27 @@ for code in 'struct B{int n;}; class D:B{}; int f(D &d){return d.n;}' \
 done
 echo 'Base access, pointer adjustment, inherited members, decomposition and slicing OK'
 
+cp "$root"/tests/cxx17/member-using.cpp .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 member-using.cpp -o member-using
+    timeout 5 ./member-using
+done
+for code in 'class B{int n;}; struct D:B{using B::n;};' \
+    'struct B{int n;}; struct D{using B::n;};' \
+    'struct B{int n;}; struct D:B{using B::missing;};' \
+    'struct B{int n;}; struct D:B{using B::n; int n;};' \
+    'struct B{int n;}; struct D:B{int n; using B::n;};' \
+    'struct B{int n;}; struct D:B{using B::n; using B::n;};' \
+    'struct B{int n;}; class D:public B{using B::n;}; int f(D &d){return d.n;}' \
+    'struct B{int n;}; struct D:private B{using B::n;}; B *f(D *d){return d;}' \
+    'struct B{int f();}; class D:public B{using B::f;}; int f(D &d){return d.f();}' \
+    'struct A{int f(int);}; struct B{int f(int);}; struct D:A,B{using A::f,B::f;}; int f(D &d){return d.f(1);}' \
+    'struct B{int f(int);private:int f(long);}; struct D:B{using B::f;};'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Member using-declarations, access changes, overload sets and base pack expansion OK'
+
 cp "$root"/tests/cxx17/allocation.cpp .
 for compiler in g++ clang++; do
     "$compiler" -std=c++17 -pedantic-errors allocation.cpp -o allocation
