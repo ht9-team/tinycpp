@@ -637,3 +637,5 @@ portable-core 的 Windows 分支复用 windows-2025 预装的 MinGW-w64，通过
 全局及局部 static 列表通过 list_literal 推导类型和收集元素，store_list 为非空列表分配私有 ELF 数据数组。指向元素的指针使用数据重定位，长度写入描述符的第二个机器字。空列表不分配数组。初值允许可静态求值的标量和地址，元素本身也可引用其他静态对象或字符串。
 
 constexpr 列表的长度与数值元素保存在翻译单元的常量对象中。求值器识别精简标准库的 begin 与 end，以元素为单位处理一次偏移和解引用，读取前检查上下界，不把宿主地址转成目标整数。通用指针常量求值与静态列表的动态初始化仍未覆盖。tests/libcxx/static-list.cpp 由 TinyCPP 和宿主链接器分别链接运行。tests/external/cpp17.py 增加固定 GCC 修订的 12 份 cpp0x/constexpr-initlist 样例，其中第二份保留所有断言并由额外入口遍历求和。
+
+空的自动存储列表直接对目标清零，常量求值时不需要表示栈地址。模板形参模式保留名字，定义阶段对最外层 constexpr 内置标量和数组声明检查直接读取固定类型标量形参的情形。依赖类型、复合表达式与嵌套作用域留给实例化处理。GCC constexpr-initlist7.C 必须给出相应诊断，constexpr-initlist11.C 必须能链接运行，11a 的非空自动存储常量列表必须被拒绝。

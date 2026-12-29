@@ -257,8 +257,11 @@ print("GCC cpp1z runtime OK lambda-this7.C")
 list_cases = ["constexpr-initlist"] + [f"constexpr-initlist{i}" for i in range(2, 12)] + ["constexpr-initlist11a"]
 list_rows = survey("cpp0x", list_cases, "initlists.json")
 for row in list_rows:
-    if row["name"] == "constexpr-initlist2.C" and row["status"] != "accepted":
+    if row["name"] in {"constexpr-initlist2.C", "constexpr-initlist8.C", "constexpr-initlist11.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost static list constant evaluation: {row}")
+    if row["name"] == "constexpr-initlist7.C" and (row["status"] != "all-rejected" or
+            not all("function parameter is not a constant initializer" in d for d in row["diagnostics"][2:])):
+        raise SystemExit(f"missed nondependent constant initializer: {row}")
     if row["name"] == "constexpr-initlist11a.C" and row["accepted"][2:] != [False, False]:
         raise SystemExit(f"accepted an invalid local constexpr backing array: {row}")
 driver = sources / "cpp0x" / "check-list.cpp"
@@ -269,3 +272,11 @@ for i, compiler in enumerate(compilers):
                    timeout=10, check=True)
     subprocess.run([program], timeout=5, check=True)
 print("GCC cpp0x runtime OK constexpr-initlist2.C")
+
+for i, compiler in enumerate(compilers):
+    program = driver.with_name(f"static-list-{i}")
+    subprocess.run([compiler, *compiler_flags(i, "constexpr-initlist11.C"),
+                    driver.with_name("constexpr-initlist11.C"), "-o", program],
+                   timeout=10, check=True)
+    subprocess.run([program], timeout=5, check=True)
+print("GCC cpp0x runtime OK constexpr-initlist11.C")

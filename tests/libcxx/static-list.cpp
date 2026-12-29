@@ -26,7 +26,16 @@ int sum(Numbers xs) {
     for (int i : xs) n += i;
     return n;
 }
+template<class T> int valid(int value) {
+    constexpr int width = sizeof(value);
+    constexpr int n = sizeof(T);
+    { constexpr int value = 2; static_assert(value == 2); }
+    return width + n;
+}
 int main() {
+    constexpr Numbers local_empty{};
+    static_assert(local_empty.size() == 0);
+    if (valid<int>(3) != 8) return 7;
     if (sum(fixed) != 42 || sum(pair_values) != 42 || sum(inferred) != 42) return 1;
     if (nothing.begin() != nothing.end() || sum(nothing) != 0) return 2;
     if (*pointers.begin()[0] + *pointers.begin()[1] != 42) return 3;

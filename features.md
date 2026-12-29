@@ -165,6 +165,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　[首轮 GCC 列表对照](https://github.com/ht9-team/tinycpp/actions/runs/52575813219) 发现未实例化模板误接受普通形参作为常量初值，增加定义阶段诊断。空自动存储列表直接清零，补充 constexpr-initlist11.C 运行和 7、11a 反例。
 - 2026-12-30　[局部静态标量与 16 线程初始化](https://github.com/ht9-team/tinycpp/actions/runs/52574283216) 通过。增加静态列表存储、常量长度和索引、双链接器检查及 GCC constexpr-initlist 系列 12 份原例。四份依赖 <tuple> 的 decomp12、17、23、29 仍待实现，其中 12、29 还需要类模板实参推导。
 - 2026-12-30　[局部初始化列表与花括号范围](https://github.com/ht9-team/tinycpp/actions/runs/52572294386) 通过。新增局部静态标量和指针、跨调用共享、Lambda 词法查找、16 线程初始化回归以及 GCC lambda-init1.C 原例运行。
 - 2026-12-30　[Windows 原生 C 接口和全平台构建](https://github.com/ht9-team/tinycpp/actions/runs/52571514324) 通过。新增局部 std::initializer_list、auto 列表、只读元素数组、花括号范围及 GCC lambda-init5.C 运行回归。

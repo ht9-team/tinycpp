@@ -83,6 +83,8 @@ for linker in "$bin" g++; do
     timeout 5 ./static-list
 done
 for body in 'auto v = {};' 'auto v = {1,2L};' \
+    'template<class T> void f(int i){constexpr int a[] = {1, i, 2};}' \
+    'template<class T> void f(long i){constexpr long n = i;}' \
     'int n; constexpr auto v = {n, 42};' \
     'std::initializer_list<int> v = {2.5};' \
     'void f(){static std::initializer_list<unsigned char> v{300};}' \

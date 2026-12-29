@@ -147,6 +147,7 @@ struct Pattern {
     bool dependent, reference, pointer, read_only, second, forwarding, expansion, has_default;
     bool nested_pack, deduce_head, skip_head;
     Type *fixed;
+    Token name;
     Pattern *next;
 };
 
@@ -305,6 +306,7 @@ struct Parser {
     Symbol *substitute_function(Generic *g, FunctionBinding *args, bool declare);
     bool nested_pattern(Generic *g, Pattern *p);
     bool template_condition(Generic *g, Lexer start);
+    bool template_constant(Generic *g);
     bool explicit_instantiation(bool external);
     Node *template_call(Generic *g, Instantiation *request = nullptr, Node *object = nullptr);
     bool arguments(Node **out, const char *end, Symbol *sym = nullptr, Parameter *hint = nullptr,
@@ -1078,6 +1080,52 @@ bool Parser::template_condition(Generic *g, Lexer start) {
     return fail("overloaded function used as a condition");
 }
 
+// A fixed scalar parameter is never a constant when read directly in a
+// constexpr scalar or array initializer. Check the outer function scope
+// before replay, leaving dependent types and compound expressions alone.
+bool Parser::template_constant(Generic *g) {
+    Lexer look = lexer;
+    Token t;
+    if (!next_token(&look, &t, &state->error)) return false;
+    bool scalar_type = false;
+    while (matches(t, "int") || matches(t, "char") || matches(t, "bool") ||
+           matches(t, "float") || matches(t, "double") || matches(t, "short") ||
+           matches(t, "long") || matches(t, "unsigned") || matches(t, "signed") ||
+           matches(t, "auto") || matches(t, "const")) {
+        if (!matches(t, "const")) scalar_type = true;
+        if (!next_token(&look, &t, &state->error)) return false;
+    }
+    if (!scalar_type || t.kind != TK_WORD) return true;
+    if (!next_token(&look, &t, &state->error)) return false;
+    while (matches(t, "[")) {
+        if (!next_token(&look, &t, &state->error)) return false;
+        if (t.kind == TK_DECIMAL && !next_token(&look, &t, &state->error)) return false;
+        if (!matches(t, "]")) return true;
+        if (!next_token(&look, &t, &state->error)) return false;
+    }
+    bool equal = matches(t, "=");
+    if (equal && !next_token(&look, &t, &state->error)) return false;
+    bool braces = matches(t, "{");
+    if (!braces && !equal) return true;
+    if (braces && !next_token(&look, &t, &state->error)) return false;
+    while (t.kind == TK_WORD || t.kind == TK_DECIMAL) {
+        Token item = t;
+        if (!next_token(&look, &t, &state->error)) return false;
+        if (!(braces ? matches(t, "}") || matches(t, ",") : matches(t, ";") || matches(t, ",")))
+            return true;
+        for (Pattern *p = g->parameters; p; p = p->next) {
+            if (p->name.length && same(item, p->name) && p->fixed && !p->pointer &&
+                p->fixed->kind < VOID_TYPE) {
+                tok = item;
+                return fail("function parameter is not a constant initializer");
+            }
+        }
+        if (!braces || !matches(t, ",")) return true;
+        if (!next_token(&look, &t, &state->error)) return false;
+    }
+    return true;
+}
+
 static const Operator *operator_token(Token token);
 
 // A conditional expression must be parenthesized when it is used as a
@@ -1254,7 +1302,10 @@ bool Parser::function_template(Generic *g) {
                 }
                 if (!is(")")) return fail("expected trailing function parameter pack");
             } else {
-                if (identifier()) next();
+                if (identifier()) {
+                    p->name = tok;
+                    next();
+                }
                 if (take("=")) {
                     if (is(",") || is(")")) return fail("missing default argument");
                     int level = 0;
@@ -1325,6 +1376,7 @@ bool Parser::function_template(Generic *g) {
         if (tok.kind == TK_END || state->error.message) return fail("unterminated function template");
         if (g->pack.length && is("(") && conditional_fold(lexer, &state->error))
             return fail("expected cast-expression in fold");
+        if (nesting == 1 && is("constexpr") && !template_constant(g)) return false;
         if ((is("if") || is("while") || is("static_assert")) && !template_condition(g, start))
             return false;
         if (is("{")) ++nesting;
@@ -8311,6 +8363,20 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
     bool aggregate = type->kind == RECORD || type->kind == ARRAY;
     if (is("{") && initializer_list_type(type)) {
         if (global) return store_list(list_literal(type, true), global, offset);
+        // Empty lists have no backing storage, so the two zero words
+        // also form a constant object in an automatic declaration.
+        Lexer look = lexer;
+        Token first;
+        if (!next_token(&look, &first, &state->error)) return nullptr;
+        if (matches(first, "}")) {
+            next();
+            next();
+            Node *dest = node(VAR);
+            if (!dest) return nullptr;
+            dest->type = type;
+            dest->value = slot - offset;
+            return node(ZERO_FILL, dest);
+        }
         Node *list = list_literal(type);
         return list ? init_value(type, slot, global, offset, list) : nullptr;
     }
