@@ -36,22 +36,69 @@ struct Lexer {
     Location at;
 };
 
-enum ValueType { TY_I32 };
+// Zero-filled blocks. No pointer into the function arena may outlive codegen.
+struct Block;
+struct Arena {
+    Block *head;
+    void *alloc(size_t bytes);
+    void clear();
+    ~Arena() { clear(); }
+};
 
-struct IntegerLiteral {
-    ValueType type;
-    int32_t value;
+struct ObjectImage {
+    unsigned char *data;
+    size_t size, capacity;
+    bool resize(size_t length);
+    ~ObjectImage();
+};
+
+struct Symbol {
+    Token name;
+    const char *link_name;
+    int arity; // -1 for objects
+    bool defined;
+    size_t offset, size, index;
+    Symbol *next;
+};
+
+struct Relocation {
+    size_t offset;
+    Symbol *symbol;
+    unsigned type;
+    Relocation *next;
+};
+
+struct Unit {
+    Arena persistent;
+    Symbol *symbols;
+    Relocation *relocs;
+    ObjectImage text, data;
+};
+
+enum Kind {
+    NUM, VAR, CALL, NEG, NOT, INV, PREINC, POSTINC,
+    MUL, DIVIDE, MOD, ADD, SUB, SHL, SHR, LT, LE, GT, GE, EQ, NE,
+    BAND, BXOR, BOR, LAND, LOR, CHOOSE, ASSIGN,
+    BLOCK, RETURN, IF, LOOP, BREAK, CONTINUE, EXPR
+};
+
+struct Node {
+    Kind kind;
+    int32_t value; // immediate, local slot or increment
+    Symbol *symbol;
+    Node *left, *right, *third, *fourth, *next;
+    unsigned height;
 };
 
 struct Function {
-    const char *symbol;
-    IntegerLiteral result;
+    Symbol *symbol;
+    Node *body;
+    int slots;
 };
 
-// M0 has one leaf function and no relocations. The symbol outlives parsing.
 struct FunctionCode {
     const char *symbol;
-    unsigned char bytes[16];
+    const unsigned char *bytes;
     size_t size;
 };
 
@@ -68,14 +115,9 @@ struct TCPPState {
 };
 
 bool next_token(Lexer *lexer, Token *token, Diagnostic *error);
-bool parse_function(Source source, Function *fn, Diagnostic *error);
-void x86_64_generate(const Function *fn, FunctionCode *code);
-struct ObjectImage {
-    unsigned char data[1024];
-    size_t size;
-};
-
+bool parse_unit(TCPPState *state, Source source, Unit *unit);
+bool x86_64_generate(Unit *unit, const Function *fn);
 bool tcpp_compile(TCPPState *state, Source source, ObjectImage *out);
-bool write_elf64(ObjectImage *out, const FunctionCode *code);
+bool write_elf64(ObjectImage *out, Unit *unit);
 
 #endif

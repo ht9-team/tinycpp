@@ -63,7 +63,7 @@ reject "$plain" -c bad.cpp -o a.o
 grep -qF "bad.cpp:3:1: expected ';'" err
 cmp a.o stats.o
 for body in '' 'int main(){return 010;}' 'int main(){return 2147483648;}' \
-            'int main(){return 0;} extra' '/* bad' 'int main(){return 1+2;}'; do
+            'int main(){return 0;} extra' '/* bad' 'int main(){return 1+;}'; do
     printf '%s' "$body" >bad.cpp
     reject "$plain" -c bad.cpp -o bad.o
     test ! -e bad.o

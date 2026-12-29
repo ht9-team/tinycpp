@@ -2,7 +2,7 @@ CXX ?= c++
 CXXFLAGS ?= -O2 -g
 WITH_PASSES ?= 0
 COMMON := -std=c++17 -Wall -Wextra -Wpedantic -fno-exceptions -fno-rtti -I.
-CORE := libtcpp.cpp tcpplex.cpp tcppparse.cpp x86_64-gen.cpp tcppelf.cpp
+CORE := libtcpp.cpp tcppmem.cpp tcpplex.cpp tcppparse.cpp x86_64-gen.cpp tcppelf.cpp
 PLAIN := $(CORE:%.cpp=build/plain/%.o)
 PASSES := $(CORE:%.cpp=build/passes/%.o) build/passes/passes/stats.o
 LINUX := build/plain/tcpp.o build/passes/tcpp.o
@@ -48,6 +48,7 @@ build/embed: tests/embed.c libtcpp.h build/plain/libtcpp.a
 
 check: tcpp build/plain/tcpp build/passes/tcpp build/repeat build/embed
 	CC="$(CC)" sh tests/smoke/check.sh
+	sh tests/abi/check.sh
 	./build/repeat
 
 clean:

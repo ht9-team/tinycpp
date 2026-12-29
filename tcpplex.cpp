@@ -64,7 +64,15 @@ bool next_token(Lexer *l, Token *token, Diagnostic *error) {
             advance(l);
     } else {
         token->kind = TK_PUNCT;
+        char first = peek(l);
         advance(l);
+        char second = peek(l);
+        if ((first == second && (first == '+' || first == '-' || first == '&' ||
+                                 first == '|' || first == '<' || first == '>')) ||
+            (second == '=' && (first == '<' || first == '>' || first == '!' ||
+                               first == '=' || first == '+' || first == '-' ||
+                               first == '*' || first == '/' || first == '%')))
+            advance(l);
     }
     token->length = l->offset - start;
     return true;

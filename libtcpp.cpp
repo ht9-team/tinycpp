@@ -9,25 +9,15 @@ bool tcpp_compile(TCPPState *state, Source source, ObjectImage *out) {
 #ifdef TCPP_WITH_PASSES
     state->stats = {};
 #endif
-    Function fn = {};
-    if (!parse_function(source, &fn, &state->error))
+    Unit unit = {};
+    if (!parse_unit(state, source, &unit)) {
+#ifdef TCPP_WITH_PASSES
+        state->stats = {};
+#endif
         return false;
-
-#ifdef TCPP_WITH_PASSES
-    const Pass *pass = state->pass;
-    if (pass && pass->on_function)
-        pass->on_function(&state->stats, &fn);
-#endif
-
-    FunctionCode code = {};
-    x86_64_generate(&fn, &code);
-
-#ifdef TCPP_WITH_PASSES
-    if (pass && pass->on_x86_64_code)
-        pass->on_x86_64_code(&state->stats, &code);
-#endif
-    if (!write_elf64(out, &code)) {
-        state->error = {{1, 1}, "object exceeds M0 output capacity"};
+    }
+    if (!write_elf64(out, &unit)) {
+        state->error = {{1, 1}, "cannot allocate object image"};
         return false;
     }
     return true;

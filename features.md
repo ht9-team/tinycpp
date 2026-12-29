@@ -16,7 +16,7 @@ TinyCPP（命令名 `tcpp`）是一个参考 TCC 风格的小型自举 C++ 编�
 
 ## 当前能力
 
-M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/52462321646)。Linux x86-64 CLI 和公共 C 接口可以把返回一个十进制整数的 main 函数编译为 ELF64 可重定位目标文件。Windows x64、Android arm64 静态内核已交叉编译并链接 C 调用程序。尚无独立链接器、完整 C++ 前端、自举或 GUI。
+M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/52462321646)。M1 已加入整数表达式、局部与全局变量、控制流、递归、跨文件函数调用和 ELF64 重定位。Windows x64、Android arm64 静态内核已交叉编译并链接 C 调用程序。尚无独立链接器、完整 C++ 前端、自举或 GUI。
 
 [架构设计](docs/architecture.md) 描述数据所有权、扩展接口、配置同步和平台边界。所有构建和测试只在 GitHub Actions 运行。
 
@@ -28,7 +28,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 - **实现**　用受限 C++ 编写 `tcpp.cpp`、`tcpp.h`、`tcpplex.cpp`、`tcppparse.cpp`、`x86_64-gen.cpp` 和 `tcppelf.cpp`。手写词法和递归下降解析，直接输出 ELF64 可重定位目标文件，首版借用宿主启动代码和链接器。
 - **验收**　`Makefile` 和 `tests/smoke/check.sh` 由 Actions 调用。检查 ELF 类型、架构、全局符号 `main` 和退出码。更换返回值仍然正确，非法输入报告文件、行、列并以非零状态退出。
 
-### F02 前端、预处理和调用约定 · planned
+### F02 前端、预处理和调用约定 · in progress
 
 - **结果**　可编译包含头文件、结构体、指针、数组、控制流、递归和外部函数调用的多文件程序，支持 `-E`、`-c`。
 - **实现**　逐步加入 `tcpppp.cpp`、`tcpptype.cpp`、`tcppsym.cpp`、`tcppgen.cpp`。按 System V AMD64 ABI 处理整数和指针传参、栈对齐、返回值与寄存器保存。按实际需求补充聚合类型、可变参数和浮点。
@@ -135,9 +135,10 @@ make WITH_PASSES=1
 
 F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10 独立于编译内核，F11 贯穿各阶段。每个阶段均保留 `make check` 作为统一测试入口。
 
-**下一步**　进入 F02。先扩展整数表达式、括号和优先级，并用宿主编译器对照执行有明确定义的用例。引入多函数前将固定输出缓冲区换成可增长的节缓冲区。
+**下一步**　进入 F02。继续补全预处理、数组、指针和结构体，扩展混合链接测试。
 
 ## 变更记录
 
+- 2026-12-29　F02 首批整数前端与后端接入，新增 tests/abi 双向混合链接、递归和控制流用例。
 - 2026-12-29　M0、统计扩展、跨平台静态内核、公共 C 接口与内存检查通过远端 CI。补充应用层和配置同步边界。
 - 2026-12-29　建立 TinyCPP 初始规划，区分宿主辅助自举和独立自举。增加默认关闭的两层代码生成扩展，暂缓虚拟机和多平台支持。
