@@ -381,7 +381,7 @@ Type *Parser::instantiate(Generic *g) {
     }
     if (arg->name) name = *arg->name;
     else {
-        name.text = "0123456789" + (int)arg->kind;
+        name.text = &"0123456789"[(int)arg->kind];
         name.length = 1;
     }
     Token unique;
