@@ -658,7 +658,7 @@ for code in 'void f(){int i=0; int &&r=i;}' \
     'void f(int *p){const_cast<long *>(p);}' \
     'void f(const int *p){const_cast<long &>(*p);}' \
     'void f(){const_cast<int *>(0);}' \
-    'static_assert(reinterpret_cast<int>(1) == 1);' \
+    'int x; static_assert(reinterpret_cast<unsigned long>(&x) != 0);' \
     'struct A{void f() &;}; void g(){A{}.f();}' \
     'struct A{void f() &&;}; void g(A &&a){a.f();}' \
     'struct A{void f() const &&;}; void g(const A &a){a.f();}' \
@@ -678,4 +678,10 @@ for code in 'void f(){int i=0; int &&r=i;}' \
     echo "$code" >bad.cpp
     reject_source "$code"
 done
-echo 'Rvalue references, qualified members, forwarding, move constructors and mixed ABI OK'
+# GCC folds the same-type cast before checking this constant expression.
+# Require the C++17 restriction on TinyCPP independently of GCC's behavior.
+echo 'static_assert(reinterpret_cast<int>(1) == 1);' >bad.cpp
+status=0
+timeout 10 "$tcpp" -std=c++17 -fsyntax-only bad.cpp >out 2>log || status=$?
+test "$status" -eq 1 && grep -Fq '[ERROR]' log || { cat log >&2; exit 1; }
+echo 'Rvalue references, qualified members, pointer casts, forwarding, move constructors and mixed ABI OK'
