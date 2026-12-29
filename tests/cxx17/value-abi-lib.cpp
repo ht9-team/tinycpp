@@ -18,7 +18,7 @@ int stacked(int a, int b, int c, int d, int e, int f, Parcel p, long tail) {
 double scale(Scalar x, Parcel p, double bias) { return x.x * p.n + bias; }
 int unpack(Envelope e) {
     auto &[part, tag] = e;
-    if (&part != &e.p) return -1;
+    if (&part != &e.p || live != 2) return -1;
     return ++part.n + tag;
 }
 int unique_value(Fixed value) { return value.n; }

@@ -20,7 +20,13 @@ int main() {
     if (live || deaths != 8) return 13;
     {
         Envelope e = {{38}, 2};
-        if (unpack(e) != 42 || e.p.n != 38 || copies != 4 || live != 1) return 14;
+        // Parameter destruction may be deferred to the end of this
+        // full-expression. Observe post-call lifetime on the next line.
+        int result = unpack(e);
+        if (result != 42) return 14;
+        if (e.p.n != 38) return 19;
+        if (copies != 4) return 20;
+        if (live != 1) return 21;
     }
     if (live || deaths != 10) return 15;
     if (unique_value(Fixed(42)) != 42) return 16;
