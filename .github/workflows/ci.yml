@@ -104,6 +104,8 @@ jobs:
           g++ --version
           clang++ --version
           python3 tests/external/run.py
+      - name: Compare binary32 and binary64 literal encodings and runtime arithmetic
+        run: python3 tests/external/floating.py
       - name: Survey pinned GCC C++17 and reference cases with both TinyCPP generations
         run: python3 tests/external/cpp17.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

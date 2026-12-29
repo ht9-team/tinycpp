@@ -154,6 +154,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-29　F13 增加两种浮点宽度的字面量与运行时按位对照、精确中点和次正规数测试，GCC 原始运行验收增加 decomp1.C、decomp7.C。
 - 2026-12-29　[浮点标量、局部函数指针和混合调用](https://github.com/ht9-team/tinycpp/actions/runs/52532554414) 已通过。固定 GCC 新增的 6 个语法正例，加入 SSE 聚合体分块、整对象回退和可变参数集成回归。
 - 2026-12-29　[索引序列与嵌套推导](https://github.com/ht9-team/tinycpp/actions/runs/52529897282) 通过。F13 扩展二进制浮点标量和 SSE2 生成，新增三编译器混合调用与浮点诊断回归。
 - 2026-12-29　[别名模板与类内类型](https://github.com/ht9-team/tinycpp/actions/runs/52528887012) 通过，GCC variadic-sizeof3.C 转为共同接受。加入序列生成、类模板实参包推导及 GCC variadic-explicit2.C 回归。
