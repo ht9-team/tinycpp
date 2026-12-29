@@ -103,7 +103,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 - **嵌套 Lambda**　内层闭包可按值或引用再捕获外层的字段，保留外层副本的只读性与原始引用的写回语义。
 - **可写变量模板与值包**　按实例分配全局存储，支持跨文件修改和同址检查。固定非类型参数和尾部参数包分别校验转换。
 - **函数模板前置声明**　支持声明与定义分离，保存提前调用所需的特化参数。测试覆盖改名、默认值、指针和参数包。
-- **显式实例化**　类与函数支持显式实例化定义。函数支持 extern template 声明，按函数类型推导并检查形参和返回类型。
+- **显式实例化**　类与函数支持显式实例化定义。函数及成员函数模板支持 extern template 声明，按函数类型推导并检查对象限定、形参和返回类型。
 - **指针模板实参**　支持命名全局对象、数组衰减、普通函数、显式类型空指针及指针包。
 - **模板默认值**　类、别名、变量及函数模板支持按需替换默认类型和整数，前置声明的默认值按位置合并。
 - **参数包**　函数及类模板支持尾部类型和整数包、同一包转发、成员形参展开和四种折叠，精简 utility 提供 integer_sequence::size()、value_type、index_sequence 和序列生成器。多包展开与通用偏特化待补。
@@ -164,6 +164,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　[成员函数模板和 GCC decomp56.C](https://github.com/ht9-team/tinycpp/actions/runs/52560765473) 通过。新增成员函数模板显式实例化、引用限定重载及 GCC ref-qual18.C 回归。
 - 2026-12-30　[嵌套 Lambda 与 GCC constexpr-if25.C](https://github.com/ht9-team/tinycpp/actions/runs/52558776663) 通过。新增类内成员函数模板和 GCC decomp56.C 运行回归。
 - 2026-12-30　[变量模板共享状态与值包](https://github.com/ht9-team/tinycpp/actions/runs/52557742361) 通过。新增 Lambda 嵌套再捕获、静态成员常量条件和 GCC constexpr-if25.C 的独立调用入口。
 - 2026-12-29　[函数模板前置声明](https://github.com/ht9-team/tinycpp/actions/runs/52556273224) 通过。新增可写变量模板、固定值与尾包、跨文件状态验证及 GCC ref-qual9.C、fold-ice1.C 回归。

@@ -548,7 +548,7 @@ tests/cxx17/template-addresses.cpp 覆盖 template<class T, T *P>、函数指针
 
 explicit_instantiation 将类实例化交给原有的 instantiate，按实例记录重复定义。函数形式读取声明的参数表，直接以形参类型参与模板推导，随后对照替换所得的函数类型。不会产生调用代码或进行调用时的隐式转换。函数 extern template 只解析签名，让后续调用保留外部引用。显式定义输出 ELF 弱符号，供另一翻译单元解析。
 
-tests/cxx17/explicit-lib.cpp 与 explicit-main.cpp 由 TinyCPP 分别编译。CI 比较六个导出和导入符号，按两种目标文件顺序静态链接运行，并和 G++、Clang++ 对照。另用 GCC constexpr-if38.C 检查两个函数指针实例的语法。当前仅支持已有函数签名子集、TinyCPP 自身的实例命名。暂不支持 extern 类模板、变量模板显式实例化或一般成员实例化语法。
+tests/cxx17/explicit-lib.cpp 与 explicit-main.cpp 由 TinyCPP 分别编译。CI 比较十个导出和导入符号，按两种目标文件顺序静态链接运行，并和 G++、Clang++ 对照。另用 GCC constexpr-if38.C 检查两个函数指针实例的语法。当前仅支持已有函数签名子集、TinyCPP 自身的实例命名。暂不支持 extern 类模板、普通成员的 extern 实例化或变量模板显式实例化。
 
 ### 分离函数模板声明与定义
 
@@ -573,3 +573,9 @@ tests/cxx17/lambda.cpp 验证三层写回、独立副本与带副作用的接收
 Unit 按所属类和名称保存成员模板，Generic 同时记录访问权限、对象限定和定义处的类型与常量绑定。调用时先沿公开基类查找声明，按对象的 const 和引用类别选取同参数模式的候选，再复用函数模板的推导与实例缓存。member_instance 把替换后的声明交给普通成员声明器处理，隐式接收者、基类地址调整、参数槽和函数体沿用现有成员调用路径。用对象调用静态模板时仍保留接收者的副作用。
 
 tests/cxx17/member-templates.cpp 对照 G++ 和 Clang++ 检查实例隔离、引用写回、默认值、静态常量调用、私有成员和尾部包。GCC decomp56.C 原文由四个编译器构建运行，覆盖结构化绑定后的调用。暂不处理成员模板类外定义、构造函数模板或不同参数模式之间的一般重载决议。
+
+### 带对象限定的显式实例化
+
+instance_signature 读取显式声明中的参数、const、引用限定和异常说明。matches_instance 用临时符号视图跳过隐藏接收者，按声明核对源语言类型，保留原始 ABI 参数和槽位。成员模板根据限定选择定义，显式实例化普通类模板成员时在已生成的同名成员中查找完全匹配的声明。
+
+GCC ref-qual18.C 覆盖两种成员形式。tests/cxx17/explicit-main.cpp 使用四条 extern 成员模板声明，调用可写左值、只读左值、临时对象及静态函数。CI 对比调用方未定义符号和提供方弱定义，再以两种顺序链接运行。现阶段仍限 TinyCPP 实例名编码与类内模板定义。

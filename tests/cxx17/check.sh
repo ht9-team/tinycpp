@@ -492,9 +492,9 @@ for part in lib main; do
     "$tcpp" -std=c++17 -c "explicit-$part.cpp" -o "explicit-$part.o"
 done
 # Each consumer reference must have a matching weak definition in the provider.
-readelf -sW explicit-main.o | awk '$7=="UND" && /[$]fn[$]/ {print $8}' | sort >imports
-readelf -sW explicit-lib.o | awk '$5=="WEAK" && $7!="UND" && /[$]fn[$]/ {print $8}' | sort >exports
-test "$(wc -l <imports)" -eq 6
+readelf -sW explicit-main.o | awk '$7=="UND" && /[$](fn|MR|KR|MO|MM)[$]/ {print $8}' | sort >imports
+readelf -sW explicit-lib.o | awk '$5=="WEAK" && $7!="UND" && /[$](fn|MR|KR|MO|MM)[$]/ {print $8}' | sort >exports
+test "$(wc -l <imports)" -eq 10
 cmp imports exports
 "$tcpp" explicit-main.o explicit-lib.o -o explicit
 timeout 5 ./explicit
@@ -505,6 +505,11 @@ for compiler in g++ clang++; do
     timeout 5 ./explicit
 done
 for code in \
+    'struct A{template<class T> void f(T) & {} }; template void A::f<int>(int) &&;' \
+    'struct A{template<class T> void f(T) const {} }; template void A::f<int>(int);' \
+    'struct A{template<class T> void f(T){} }; template void A::f<int>(long);' \
+    'struct A{template<class T> void f(T){} }; template void A::f(int); template void A::f<int>(int);' \
+    'template<class T> struct A{void f(T) & {} }; template void A<int>::f(int) &&;' \
     'template<class T> T f(T t){return t;} template int f<int>(long);' \
     'template<class T> T &f(T &t){return t;} template int *f(int &);' \
     'template<class T> T f(T t){return t;} template long f(int);' \
@@ -516,7 +521,7 @@ do
     echo "$code" >bad.cpp
     reject_source "$code"
 done
-echo 'Explicit class and function instantiations, extern templates and six ELF imports OK'
+echo 'Explicit class, member and function instantiations, extern templates and ten ELF imports OK'
 
 cp "$root/tests/cxx17/template-addresses.cpp" .
 "$tcpp" -std=c++17 -I "$root/libcxx/include" template-addresses.cpp -o template-addresses

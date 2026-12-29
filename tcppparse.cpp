@@ -463,7 +463,8 @@ struct Parser {
     bool exact_placeholder();
     Type *qualified_type(Type *type, bool read_only);
     Type *callback(Type *result, Token *name, bool global = false);
-    Type *callback_signature(Type *result, bool bare = false);
+    Type *callback_signature(Type *result, bool bare = false, bool method = false);
+    Type *instance_signature(Instantiation *request, bool method);
     Type *function_type(Symbol *signature);
     Type *type_id(bool *reference, bool *rvalue);
     bool parameter_pattern(Pattern *pattern, Token *name);
@@ -1645,6 +1646,29 @@ Symbol *Parser::substitute_function(Generic *g, FunctionBinding *args, bool decl
     return sym;
 }
 
+Type *Parser::instance_signature(Instantiation *request, bool method) {
+    Type *signature = callback_signature(request->result, true, method);
+    if (!signature) return nullptr;
+    signature->signature->returns_reference = request->reference;
+    signature->signature->returns_rvalue = request->rvalue;
+    return signature;
+}
+
+// Compare the written parameters without the ABI's implicit receiver.
+// A temporary view keeps symbol tables and generated parameter slots intact.
+static bool matches_instance(Type *signature, Symbol *sym) {
+    if (sym->arity < 0 || sym->is_const != signature->signature->is_const ||
+        sym->ref_qualifier != signature->signature->ref_qualifier) return false;
+    Symbol visible = *sym;
+    if (sym->owner && !sym->is_static) {
+        visible.params = visible.params->next;
+        --visible.arity;
+    }
+    Type actual = *signature;
+    actual.signature = &visible;
+    return same_type(signature, &actual);
+}
+
 bool Parser::explicit_instantiation(bool external) {
     if (take("class") || take("struct")) {
         if (external) return fail("extern class instantiation unsupported");
@@ -1666,6 +1690,29 @@ bool Parser::explicit_instantiation(bool external) {
     // Declarators store reference returns as pointers plus category flags.
     if (request.result && request.reference) request.result = pointer(request.result);
     if (!request.result) return false;
+    Generic *primary = generic(tok);
+    if (primary || record(tok)) {
+        if (primary && primary->alias_template) return fail("expected class template name");
+        Type *owner = base_type();
+        if (!owner || owner->kind != RECORD || !expect("::", "expected member name")) return false;
+        bool dependent = take("template");
+        if (!identifier()) return fail("expected member name");
+        Token name = tok;
+        Generic *method = member_template(owner, name);
+        next();
+        if (method) return template_call(method, &request) && semi();
+        if (!primary || dependent || external) return fail("expected member template");
+        Type *signature = instance_signature(&request, true);
+        if (!signature || !semi()) return false;
+        for (Symbol *s = lookup(name, owner); s; s = s->overload) {
+            if (!matches_instance(signature, s)) continue;
+            if (!s->defined || s->explicit_definition)
+                return fail("missing or repeated member definition");
+            s->explicit_definition = true;
+            return true;
+        }
+        return fail("no matching member for explicit instantiation");
+    }
     Generic *g = generic(tok, true);
     if (!g || g->variable) return fail("expected function template");
     return template_call(g, &request) && semi();
@@ -1717,10 +1764,15 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object) {
     Type *signature = nullptr;
     Parameter *declared = nullptr;
     if (request) {
-        signature = callback_signature(request->result, true);
+        signature = instance_signature(request, g->owner != nullptr);
         if (!signature) return nullptr;
-        signature->signature->returns_reference = request->reference;
-        signature->signature->returns_rvalue = request->rvalue;
+        if (g->owner) {
+            Generic *first = g;
+            while (g && (g->owner != first->owner || !same(g->name, first->name) ||
+                g->is_const != signature->signature->is_const ||
+                g->ref_qualifier != signature->signature->ref_qualifier)) g = g->next;
+            if (!g) return bad("no member template with matching object qualifiers");
+        }
         declared = signature->signature->params;
     } else if (!g->variable && (!expect("(", "expected template call") ||
         !arguments(&raw, ")", nullptr, nullptr, &expanded))) return nullptr;
@@ -1876,8 +1928,7 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object) {
         }
     }
     if (request) {
-        Type *actual = function_type(sym);
-        if (!actual || !same_type(signature, actual))
+        if (!matches_instance(signature, sym))
             return bad("explicit instantiation does not match function type");
         if (sym->explicit_definition) return bad("repeated explicit instantiation");
         if (request->external && sym->defined) return bad("late extern template declaration");
@@ -1888,7 +1939,7 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object) {
         Node *entry = node(VAR);
         if (!entry) return nullptr;
         entry->symbol = sym;
-        entry->type = actual;
+        entry->type = signature;
         return entry;
     }
     if (g->variable) {
@@ -2361,7 +2412,7 @@ Type *Parser::type_id(bool *reference, bool *rvalue) {
     return callback_signature(result, true);
 }
 
-Type *Parser::callback_signature(Type *result, bool bare) {
+Type *Parser::callback_signature(Type *result, bool bare, bool method) {
     if (!expect("(", "expected callback parameters")) return nullptr;
     if (result->kind == RECORD || result->kind == FUNCTION_TYPE || result->kind == ARRAY) {
         fail("unsupported callback return type");
@@ -2417,6 +2468,13 @@ Type *Parser::callback_signature(Type *result, bool bare) {
             }
         } while (take(","));
         if (!close()) return nullptr;
+    }
+    if (method) {
+        sym->is_const = take("const");
+        if (is("&") || is("&&")) {
+            sym->ref_qualifier = is("&") ? 'R' : 'O';
+            next();
+        }
     }
     if (!parameter_slots(sym) || !exception_spec(&sym->nonthrowing)) return nullptr;
     Type *type = function_type(sym);

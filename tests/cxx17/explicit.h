@@ -7,3 +7,13 @@ template<class T> struct Box {
     T value;
     T get() const { return value; }
 };
+
+template<class T> struct Select {
+    T value;
+    template<class U> T pick(const U &n) & { return value + n; }
+    template<class U> T pick(const U &n) const & { return value - n; }
+    template<class U> T pick(const U &n) && { return value * n; }
+    template<int N> static int add(int n) { return n + N; }
+    int get() const & { return value; }
+    int get() && { return -value; }
+};
