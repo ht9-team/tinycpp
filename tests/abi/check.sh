@@ -155,3 +155,15 @@ for input in 'void bad(void x);' 'int main(){void x;}' \
     grep -qF '[ERROR]' log
 done
 echo 'Unsigned integers, pointer casts and host libc calls OK'
+for module in values values-main; do
+    src="$root/tests/abi/$module.cpp"
+    "$tcpp" -c "$src" -o "$module.o"
+    c++ -std=c++17 -c "$src" -o "host-$module.o"
+done
+for app in values-main.o host-values-main.o; do
+    for lib in values.o host-values.o; do
+        c++ "$app" "$lib" -o values
+        ./values
+    done
+done
+echo 'Integer aggregate ABI, register rollback, stack and nested calls OK'

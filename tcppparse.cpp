@@ -140,13 +140,16 @@ struct Parser {
         return nullptr;
     }
 
-    bool add_local(Token name, Type *type) {
+    bool add_local(Token name, Type *type, bool parameter = false) {
         for (Local *l = locals; l && l->scope == scope; l = l->next)
             if (same(l->name, name))
                 return fail("duplicate local declaration");
         if (!type->size || type->size > 16777216 - fn.frame)
             return fail("invalid size or excessive stack frame");
-        fn.frame = align_to(fn.frame + type->size, type->align);
+        if (parameter && type->kind == RECORD)
+            fn.frame = align_to(fn.frame, 8) + align_to(type->size, 8);
+        else
+            fn.frame = align_to(fn.frame + type->size, type->align);
         Local *l = (Local *)temporary.alloc(sizeof(Local));
         if (!l)
             return fail("out of memory");
@@ -202,6 +205,7 @@ struct Parser {
     Node *scoped_statement();
     Node *declaration(Type *base);
     Node *quoted();
+    Node *temporary_record(Type *type);
     Node *initializer(Type *type, int slot, Symbol *global, int offset, int level);
     Node *init_value(Type *type, int slot, Symbol *global, int offset, Node *n);
     bool top_level();
@@ -597,12 +601,14 @@ Node *Parser::call(Symbol *sym, Node *object, bool implicit) {
         if (!args)
             return nullptr;
         args->type = param->type;
+        args->abi_slot = param->abi_slot;
         param = param->next;
         ++count;
     }
     if (!implicit && !take(end)) {
         do {
-            Node *arg = expr();
+            Node *arg = param && param->type->kind == RECORD && is("{") ?
+                        temporary_record(param->type) : expr();
             if (!arg)
                 return nullptr;
             if (!param || !accepts(param->type, arg))
@@ -615,6 +621,7 @@ Node *Parser::call(Symbol *sym, Node *object, bool implicit) {
             arg = convert(param->type, arg);
             if (!arg)
                 return nullptr;
+            arg->abi_slot = param->abi_slot;
             param = param->next;
             arg->next = args; // evaluate arguments right to left
             args = arg;
@@ -631,6 +638,7 @@ Node *Parser::call(Symbol *sym, Node *object, bool implicit) {
         arg = convert(param->type, arg);
         if (!arg)
             return nullptr;
+        arg->abi_slot = param->abi_slot;
         arg->next = args;
         args = arg;
         ++count;
@@ -831,6 +839,22 @@ Node *Parser::unary() {
     return n;
 }
 
+Node *Parser::temporary_record(Type *t) {
+    if (!t->size || t->size > 16777216 - fn.frame || nontrivial(t, 0))
+        return bad("invalid or nontrivial temporary");
+    fn.frame = align_to(fn.frame + t->size, t->align);
+    int slot = fn.frame;
+    Node *init = initializer(t, slot, nullptr, 0, 0);
+    if (!init)
+        return nullptr;
+    Node *value = node(TEMPORARY, init);
+    if (value) {
+        value->value = slot;
+        value->type = t;
+    }
+    return value;
+}
+
 Node *Parser::expr(int minimum) {
     if (++depth > 192)
         return bad("expression nesting limit exceeded");
@@ -866,19 +890,7 @@ Node *Parser::expr(int minimum) {
         } else {
             Node *rhs = nullptr;
             if (op->kind == ASSIGN && lhs->type->kind == RECORD && is("{")) {
-                Type *t = lhs->type;
-                if (!t->size || t->size > 16777216 - fn.frame)
-                    return bad("invalid temporary size");
-                fn.frame = align_to(fn.frame + t->size, t->align);
-                int slot = fn.frame;
-                Node *init = initializer(t, slot, nullptr, 0, 0);
-                if (!init)
-                    return nullptr;
-                rhs = node(TEMPORARY, init);
-                if (rhs) {
-                    rhs->value = slot;
-                    rhs->type = t;
-                }
+                rhs = temporary_record(lhs->type);
             } else {
                 rhs = expr(op->precedence + !assignment);
             }
@@ -1355,8 +1367,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         break;
                     if (pt == &void_type)
                         return fail("invalid void parameter");
-                    if (!pt || pt->kind == RECORD)
-                        return fail("expected scalar parameter");
+                    if (!pt || (pt->kind == RECORD && (!pt->size || nontrivial(pt, 0))))
+                        return fail("expected scalar or trivial record parameter");
                     if (++arity > 1024)
                         return fail("too many parameters");
                     Token param_name = tok;
@@ -1457,6 +1469,20 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->internal = internal;
         sym->type = type;
         sym->params = params;
+        // All supported fields have INTEGER class. If the complete record
+        // cannot fit, no register is consumed by any of its eightbytes.
+        for (Parameter *p = params; p; p = p->next) {
+            int words = (p->type->size + 7) / 8;
+            if (words <= 2 && sym->registers + words <= 6) {
+                p->abi_slot = sym->registers;
+                sym->registers += words;
+            } else {
+                p->abi_slot = 6 + sym->stack_words;
+                sym->stack_words += words;
+                if (sym->stack_words > 2097152)
+                    return fail("excessive argument size");
+            }
+        }
         bool mangle = arity >= 0 && !c_linkage && (owner || !matches(name, "main"));
         sym->link_name = linkage_name(&unit->persistent, sym, mangle);
         if (!sym->link_name)
@@ -1590,7 +1616,7 @@ bool Parser::definition(Symbol *sym) {
     cleanups = nullptr;
     loop_base = nullptr;
     for (Parameter *p = sym->params; p; p = p->next) {
-        if (!add_local(p->name, p->type))
+        if (!add_local(p->name, p->type, true))
             return false;
     }
     fn.symbol = sym;

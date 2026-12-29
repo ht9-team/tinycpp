@@ -137,20 +137,39 @@ struct Generator {
 };
 
 void Generator::call(Node *n) {
-    int argc = n->symbol->arity;
-    int stack = argc > 6 ? argc - 6 : 0;
-    // Pad before pushing arguments so the first stack argument stays at rsp.
+    int count = n->symbol->registers;
+    int stack = n->symbol->stack_words;
     int pad = (depth + stack) & 1;
-    if (pad) {
-        emit(0x50);
-        ++depth;
+    int slots = count + stack + pad;
+    if (slots) {
+        pair(0x48, 0x81);
+        emit(0xec);
+        word(8 * slots);
+        depth += slots;
     }
+    // Stage register values below the outgoing stack area. Nested calls
+    // use lower addresses, so a partial argument list stays intact.
     for (Node *arg = n->left; arg; arg = arg->next) {
         expr(arg);
-        emit(0x50);
-        ++depth;
+        int pos = arg->abi_slot;
+        if (pos >= 6)
+            pos += count - 6;
+        if (arg->type->kind == RECORD) {
+            pair(0x48, 0x89);
+            emit(0xc6); // mov rsi, rax
+            pair(0x48, 0x8d);
+            pair(0xbc, 0x24); // lea rdi, [rsp+disp32]
+            word(8 * pos);
+            emit(0xb9);
+            word(arg->type->size);
+            pair(0xf3, 0xa4);
+        } else {
+            pair(0x48, 0x89);
+            pair(0x84, 0x24);
+            word(8 * pos);
+        }
     }
-    for (int i = 0; i < argc && i < 6; ++i) {
+    for (int i = 0; i < count; ++i) {
         if (i >= 4)
             emit(0x41);
         emit(0x58 + regs[i]);
@@ -488,29 +507,35 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
             g.word((fn->frame + 15) & ~15);
         }
         int offset = 0;
-        Parameter *param = symbol->params;
-        for (int i = 0; i < symbol->arity; ++i) {
+        for (Parameter *param = symbol->params; param; param = param->next) {
             Type *type = param->type;
-            offset = align_to(offset + type->size, type->align);
-            unsigned reg = 0;
-            if (i >= 6) {
-                if (type->size == 8)
-                    g.emit(0x48);
-                g.pair(0x8b, 0x85);
-                g.word(16 + 8 * (i - 6));
-            } else {
-                reg = regs[i];
+            bool record = type->kind == RECORD;
+            int words = (type->size + 7) / 8;
+            if (record)
+                offset = align_to(offset, 8) + 8 * words;
+            else
+                offset = align_to(offset + type->size, type->align);
+            for (int part = 0; part < words; ++part) {
+                int slot = param->abi_slot + part;
+                unsigned reg = 0;
+                if (slot >= 6) {
+                    if (record || type->size == 8)
+                        g.emit(0x48);
+                    g.pair(0x8b, 0x85);
+                    g.word(16 + 8 * (slot - 6));
+                } else {
+                    reg = regs[slot];
+                }
+                unsigned rex = 0x40;
+                if (record || type->size == 8)
+                    rex |= 8;
+                if (slot >= 4 && slot < 6)
+                    rex |= 4;
+                if (rex != 0x40 || (type->size == 1 && reg >= 4))
+                    g.emit(rex);
+                g.pair(!record && type->size == 1 ? 0x88 : 0x89, 0x85 + reg * 8);
+                g.word(-offset + 8 * part);
             }
-            unsigned rex = 0x40;
-            if (type->size == 8)
-                rex |= 8;
-            if (i >= 4 && i < 6)
-                rex |= 4;
-            if (rex != 0x40 || (type->size == 1 && reg >= 4))
-                g.emit(rex);
-            g.pair(type->size == 1 ? 0x88 : 0x89, 0x85 + reg * 8);
-            g.word(-offset);
-            param = param->next;
         }
         g.statement(fn->body);
         g.pair(0x31, 0xc0); // implicit return 0 for main

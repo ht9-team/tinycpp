@@ -20,6 +20,7 @@ struct Parameter {
     Parameter *next;
     bool has_default;
     int32_t default_value;
+    int abi_slot; // 0..5 register, 6+ stack word
     Token name;
 };
 
@@ -29,6 +30,7 @@ struct Symbol {
     Type *type;
     Parameter *params;
     int arity; // -1 for objects
+    int registers, stack_words;
     bool defined, literal, internal;
     Type *owner;
     bool restricted, is_const, constructor, destructor;
