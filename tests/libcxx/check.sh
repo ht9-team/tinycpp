@@ -5,7 +5,7 @@ bin=${TCPP_PLAIN:-$root/build/plain/tcpp}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
-for example in lifetime array main; do
+for example in lifetime nested array main; do
     src="$root/tests/libcxx/$example.cpp"
     if ! "$bin" -I "$root/include" -I "$root/libcxx/include" -c "$src" -o demo.o; then
         "$bin" -I "$root/include" -I "$root/libcxx/include" -E "$src" | nl -ba
@@ -18,12 +18,11 @@ for example in lifetime array main; do
 done
 grep -Fx TinyCPP native
 echo 'Dynamic array lifetime, vector<string>, copy, move and allocation failure OK'
-for type in 'std::pair<int, std::string>' 'std::array<std::string, 2>'; do
-    printf '#include <string>\n#include <utility>\n#include <array>\nint main(){ %s x; }\n' "$type" >bad.cpp
-    if "$bin" -I "$root/include" -I "$root/libcxx/include" -c bad.cpp -o bad.o 2>err; then exit 1; fi
-    grep -Fq 'unsupported nested constructor' err
-    test ! -e bad.o
+for compiler in g++ clang++; do
+    "$compiler" -std=c++17 -pedantic-errors "$root/tests/libcxx/nested.cpp" -o nested
+    timeout 5 ./nested
 done
+echo 'Global and automatic string subobjects in array and pair OK'
 src="$root/tests/libcxx/algorithm.cpp"
 for compiler in g++ clang++; do
     "$compiler" -std=c++17 -pedantic-errors "$src" -o reference

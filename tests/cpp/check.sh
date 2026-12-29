@@ -45,7 +45,23 @@ for source in 'class X { X() {} }; int main() { X x; }' \
     grep -qF '[ERROR]' log
     test ! -e bad.o
 done
-echo 'C++ initialization, nested destruction and loop exits OK'
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 "$root/tests/cpp/subobjects.cpp" -o subobjects
+    timeout 5 ./subobjects
+    for source in 'struct A { A(int) {} }; A x[2] = {{1}};' \
+        'class A { A() {} }; struct B { A a; }; B b;' \
+        'class A { ~A() {} }; A x[2];' \
+        'struct A { A(int) {} }; struct B { A a; B() {} }; B b;' \
+        'struct A { A(int) {} }; struct B { A a; B() : a(1), a(2) {} };' \
+        'struct A { A() {} }; int main(){ A x[1] = {{}, {}}; }'; do
+        echo "$source" >invalid-subobject.cpp
+        status=0
+        timeout 10 "$compiler" -std=c++17 -fsyntax-only invalid-subobject.cpp >out 2>err || status=$?
+        if test "$status" -ne 1; then echo "$compiler exit $status for $source"; exit 1; fi
+        if test "$compiler" = "$tcpp"; then grep -Fq '[ERROR]' err; fi
+    done
+done
+echo 'C++ subobject initialization, multidimensional arrays, nested destruction and loop exits OK'
 "$tcpp" -run "$root/tests/cpp/selection.cpp"
 for body in 'case 1: case 1: break;' 'default: default: break;' 'case 1: continue;' 'case x: break;'; do
     echo "int foo(int x){switch(x){ $body } return 0;}" >bad.cpp

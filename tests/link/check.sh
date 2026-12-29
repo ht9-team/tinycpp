@@ -123,7 +123,7 @@ echo 'ELF init arrays, dynamic globals, nonlocal lambdas and mixed startup order
 
 # Use the array-based termination ABI with both compilers. The default
 # hosted G++ ABI uses __cxa_atexit, which requires a separate runtime.
-printf 'start1\nstart2\nopen\nmain\nclose\nstop2\nstop1\nlast\n' >lifetime-expected
+printf 'start1\nstart2\nstart3\nstart4\nstart3\nopen\nmain\nclose\nstop3\nstop4\nstop3\nstop2\nstop1\nlast\n' >lifetime-expected
 for srcfile in lifetime-lib lifetime-main; do
     "$tcpp" -std=c++17 -c "$root/tests/link/$srcfile.cpp" -o "$srcfile.o"
     g++ -std=c++17 -pedantic-errors -O0 -fno-pie -fno-stack-protector -fno-exceptions -fno-use-cxa-atexit \

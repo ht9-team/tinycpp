@@ -7,6 +7,6 @@ struct Guard {
 Guard guard;
 int main(int argc, char **argv) {
     puts("main");
-    if (argc != 2 || argv[1][0] != 'X' || total() != 3) return 1;
+    if (argc != 2 || argv[1][0] != 'X' || total() != 18) return 1;
     return 37;
 }

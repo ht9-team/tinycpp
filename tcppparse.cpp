@@ -612,7 +612,8 @@ struct Parser {
     Node *direct_base(Node *object, Field *field);
     int base_bytes(Type *type);
     bool nontrivial(Type *type, int level);
-    bool nested_constructor(Type *type, int level);
+    bool needs_constructor(Type *type, int level);
+    Node *stored_part(Type *type, int slot, Symbol *global, int offset);
     Node *member_initializers();
 };
 
@@ -3493,7 +3494,6 @@ bool Parser::add_base(Type *type, int *size, int *extent) {
     Type *base = base_type();
     if (!base || base->kind != RECORD || !base->size || base->read_only)
         return fail("expected a complete base class");
-    if (nested_constructor(base, 0)) return fail("unsupported nested constructor");
     for (Field *f = type->fields; f; f = f->next)
         if (base->name == f->type->name) return fail("duplicate direct base class");
     int bytes = base_bytes(base);
@@ -6127,21 +6127,31 @@ bool Parser::nontrivial(Type *type, int level) {
     return false;
 }
 
-// Fields and fixed arrays currently support destructor scheduling only.
-// Never arrange destruction of a subobject whose constructor we skipped.
-bool Parser::nested_constructor(Type *type, int level) {
-    if (level > 64)
-        return true;
-    if (type->kind == ARRAY)
-        return nested_constructor(type->base, level + 1);
-    if (type->kind != RECORD)
-        return false;
-    if (level && special(type, true))
-        return true;
+// Destructor-only aggregates need cleanup but no constructor call.
+bool Parser::needs_constructor(Type *type, int level) {
+    if (level > 64) return true;
+    if (type->kind == ARRAY) return needs_constructor(type->base, level + 1);
+    if (type->kind != RECORD) return false;
+    if (special(type, true)) return true;
     for (Field *f = type->fields; f; f = f->next)
-        if ((f->name.length || level) && nested_constructor(f->type, level + 1))
-            return true;
+        if (needs_constructor(f->type, level + 1)) return true;
     return false;
+}
+
+// Local slots count down from the frame pointer. Globals use a symbol
+// relocation followed by the byte offset of the complete subobject.
+Node *Parser::stored_part(Type *type, int slot, Symbol *global, int offset) {
+    Node *dest = node(VAR);
+    if (!dest) return nullptr;
+    if (global) {
+        dest->symbol = global;
+        dest->type = global->type;
+        dest = node(MEMBER, dest);
+        if (!dest) return nullptr;
+        dest->value = offset;
+    } else dest->value = slot - offset;
+    dest->type = type;
+    return dest;
 }
 
 Node *Parser::direct_base(Node *object, Field *field) {
@@ -6180,7 +6190,7 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
     int count = array ? type->size / type->base->size : 0;
     if (array) {
         if (skip >= count) return group;
-        if (!has_defaults(type)) {
+        if (!has_defaults(type) && !needs_constructor(type, level)) {
             if (reference_fields(type)) return bad("missing reference element initializer");
             return group;
         }
@@ -6200,9 +6210,9 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
         Type *part = array ? type->base : f->type;
         int pos = array ? i * part->size : f->offset;
         bool base = f && !f->name.length;
-        Symbol *ctor = base ? special(part, true) : nullptr;
+        Symbol *ctor = special(part, true);
         bool preset = f && f->has_default;
-        if (!preset && !ctor && !has_defaults(part) && !(base && nontrivial(part, 0))) {
+        if (!preset && !has_defaults(part) && !needs_constructor(part, level + 1)) {
             if ((f && f->reference) || reference_fields(part)) return bad("missing reference member initializer");
             continue;
         }
@@ -6242,14 +6252,11 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
                 init = node(EXPR, assign);
             }
         } else if (ctor) {
-            if (global) return bad("unsupported global base constructor");
-            if (!dest) {
-                dest = node(VAR);
-                if (!dest) return nullptr;
-                dest->type = part;
-                dest->value = slot - offset - pos;
-            }
-            init = base_action(call(ctor, dest, true));
+            if (!dest) dest = stored_part(part, slot, global, offset + pos);
+            if (!dest) return nullptr;
+            Node *invoke = call(ctor, dest, true);
+            if (!invoke) return nullptr;
+            init = base ? base_action(invoke) : node(EXPR, invoke);
         } else init = fill_defaults(part, dest, node(BLOCK), slot, global, offset + pos, 0, level + 1);
         if (!init) return nullptr;
         init->value = i + 1;
@@ -6265,7 +6272,7 @@ bool Parser::schedule(Node *object, int level, bool base) {
         return fail("object nesting limit exceeded");
     Type *type = object->type;
     if (type->kind == ARRAY && nontrivial(type->base, level + 1)) {
-        if (type->size / type->base->size > 1024 || special(type->base, true))
+        if (type->size / type->base->size > 1024)
             return fail("unsupported nontrivial array construction");
         for (int i = 0; i < type->size; i += type->base->size) {
             Node *element = node(MEMBER, object);
@@ -6955,8 +6962,6 @@ Node *Parser::declaration(Node *loop, Node **decision) {
         object->type = type;
         object->value = locals->slot;
         locals->barrier = is("=") || is("{") || is("(") || nontrivial(type, 0) || has_defaults(type);
-        if (nested_constructor(type, 0))
-            return bad("unsupported nested constructor");
         Symbol *ctor = special(type, true);
         Node **initial = tail;
         if (ctor) {
@@ -6967,7 +6972,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
                 return nullptr;
             tail = &(*tail)->next;
         } else if (!is("(") && !is("=") && !is("{") && (has_defaults(type) ||
-                   (type->kind == RECORD && type->fields && !type->fields->name.length && nontrivial(type, 0)))) {
+                   needs_constructor(type, 0))) {
             if (type->read_only && !has_defaults(type)) return bad("object requires an initializer");
             *tail = fill_defaults(type, nullptr, node(BLOCK), locals->slot);
             if (!*tail) return nullptr;
@@ -8109,8 +8114,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     sym->defined = true;
     if (arity < 0) {
         bool lifetime = nontrivial(type, 0);
-        if (lifetime && (type->kind != RECORD || owner || shared || compile_time ||
-                         nested_constructor(type, 0) || deduced_init))
+        if (lifetime && (owner || shared || compile_time || deduced_init))
             return fail("unsupported global object lifetime");
         if (!type->size)
             return fail("incomplete global type");
@@ -8149,9 +8153,12 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             global_expression = false;
             if (!init) return false;
             initializing_record = nullptr;
+            if (lifetime && needs_constructor(type, 0) && !lifetime_function(sym, init, false)) return false;
             if (!compile_time && (floating(type) || type->kind == MEMBER_POINTER)) sym->constant_value = nullptr;
-        } else if (has_defaults(type)) {
-            if (!fill_defaults(type, nullptr, node(BLOCK), 0, sym)) return false;
+        } else if (has_defaults(type) || needs_constructor(type, 0)) {
+            Node *init = fill_defaults(type, nullptr, node(BLOCK), 0, sym);
+            if (!init || (lifetime && needs_constructor(type, 0) && !lifetime_function(sym, init, false)))
+                return false;
         } else if (type->read_only || reference_fields(type)) {
             return fail("object requires an initializer");
         }
@@ -8256,6 +8263,12 @@ Node *Parser::member_initializer(Node *group) {
                 init = node(EXPR, assign);
             }
         }
+    } else if (special(field->type, true)) {
+        Node *part = direct_base(receiver(), field);
+        if (!part) return nullptr;
+        Node *invoke = call(special(field->type, true), part);
+        if (!invoke) return nullptr;
+        init = node(EXPR, invoke);
     } else {
         Node *dest = member(receiver(), name);
         bool ref_member = dest && dest->kind == DEREF && dest->declared_reference;
@@ -9207,13 +9220,19 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         } else if (index) {
             return bad("too many scalar initializers");
         }
-        if (base && special(element, true)) {
-            if (global || !is("{")) return bad("expected braced base initializer");
-            Node *part = node(VAR);
+        Symbol *ctor = special(element, true);
+        if (ctor) {
+            Node *part = stored_part(element, slot, global, pos);
             if (!part) return nullptr;
-            part->type = element;
-            part->value = slot - pos;
-            *tail = base_action(call(special(element, true), part));
+            Node *invoke = nullptr;
+            if (is("{")) invoke = call(ctor, part);
+            else {
+                Node *arg = expr();
+                if (!arg) return nullptr;
+                invoke = finish_call(ctor, part, arg);
+            }
+            if (!invoke) return nullptr;
+            *tail = base ? base_action(invoke) : node(EXPR, invoke);
         } else if (bind_reference) {
             if (global) return bad("static reference member storage is unsupported");
             bool braces = take("{");

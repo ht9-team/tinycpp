@@ -20,9 +20,9 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [初始化列表示例](tests/libcxx/initializer-list.cpp) 使用精简 `<initializer_list>`，支持函数内的 `std::initializer_list<int> a{20,22};`、`auto b = {20,22};`、`for (int x : {20,22})` 和按值传参。副本共享只读元素数组，不能将局部数组的地址带出其生命周期。[静态列表示例](tests/libcxx/static-list.cpp) 支持全局和函数内 static 列表，元素限常量标量及可重定位地址。对 `constexpr auto xs = {20, 22};` 可在编译期读取 `xs.size()`、`xs.begin()[0]` 和 `xs.end()[-1]`。函数内的空列表可声明为 `constexpr`。函数模板定义时会诊断直接以固定类型标量形参初始化外层 constexpr 标量或数组的常见写法。暂不支持静态列表的动态初值、通用 constexpr 迭代器、非平凡元素和列表构造函数的重载优先级。
 
-[默认成员初值示例](tests/cxx17/member-defaults.cpp) 覆盖标量常量初值、指向前面字段的引用成员、`mutable`、构造函数覆盖、嵌套数组和静态存储。暂不支持任意运行时默认表达式或类类型字段的非平凡构造。
+[默认成员初值示例](tests/cxx17/member-defaults.cpp) 覆盖标量常量初值、指向前面字段的引用成员、`mutable`、构造函数覆盖、嵌套数组和静态存储。支持类类型字段的默认构造和构造函数初始化列表。暂不支持任意运行时默认表达式。
 
-[继承示例](tests/cxx17/inheritance-main.cpp) 使用公开、非虚的单继承与多重继承。支持[基类构造与析构](tests/cxx17/base-life-main.cpp)、模板基类、空基类布局、继承成员、按值切片、指针与引用转换、显式向下转换，以及所有数据成员来自同一类时的结构化绑定。精简 type_traits 提供 `is_base_of` 和 `is_base_of_v`。基类按声明顺序构造、逆序析构。[基类参数包示例](tests/cxx17/base-packs.cpp) 展示 `T...`、`Box<T>...`、`Index<N>...` 及构造函数初始化列表中的 `Box<T>(values)...`。暂不支持非公开继承、虚基类、虚函数、一般非平凡成员构造及非平凡派生对象按值传递。
+[继承示例](tests/cxx17/inheritance-main.cpp) 使用公开、非虚的单继承与多重继承。支持[基类构造与析构](tests/cxx17/base-life-main.cpp)、模板基类、空基类布局、继承成员、按值切片、指针与引用转换、显式向下转换，以及所有数据成员来自同一类时的结构化绑定。精简 type_traits 提供 `is_base_of` 和 `is_base_of_v`。基类按声明顺序构造、逆序析构。[基类参数包示例](tests/cxx17/base-packs.cpp) 展示 `T...`、`Box<T>...`、`Index<N>...` 及构造函数初始化列表中的 `Box<T>(values)...`。暂不支持非公开继承、虚基类、虚函数及非平凡派生对象按值传递。
 
 ## 下载与选择
 
@@ -145,7 +145,9 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 
 [全局动态初始化](tests/link/init-lib.cpp) 支持命名空间作用域的函数调用、普通全局变量读取、立即调用的 Lambda 和保存的简单闭包。支持显式初始化捕获，禁止非局部捕获默认值。普通全局对象在各翻译单元内按声明顺序初始化，内置链接器按目标文件顺序处理各单元。可运行 `tcpp tests/link/init-lib.cpp -run tests/link/init-main.cpp Alpha Beta`。带初始化表的目标文件需要启动代码，不能与 `-nostdlib` 一起使用。暂不处理动态 inline 变量和初始化优先级。
 
-[全局对象生命周期](tests/link/lifetime-lib.cpp) 支持普通全局类对象的默认、圆括号和花括号构造，以及从 main 正常返回后的逆序析构。链接 G++ 的全局析构对象时需使用 `-fno-use-cxa-atexit -fno-exceptions -fno-pie` 生成初始化表和终止表。内置运行时尚无 `__cxa_atexit`，不支持提前退出清理、动态 inline 对象及嵌套的非平凡成员构造。
+[全局对象生命周期](tests/link/lifetime-lib.cpp) 支持普通全局类对象的默认、圆括号和花括号构造，以及从 main 正常返回后的逆序析构。链接 G++ 的全局析构对象时需使用 `-fno-use-cxa-atexit -fno-exceptions -fno-pie` 生成初始化表和终止表。内置运行时尚无 `__cxa_atexit`，不支持提前退出清理及动态 inline 对象。
+
+[固定数组与类成员](tests/cpp/subobjects.cpp) 按下标和声明顺序构造，离开作用域时逆序析构。支持局部和全局对象、多维数组、缺省元素补齐、成员初始化列表，例如 `Part grid[2][2] = {{{1}, 2}, {{4}}};`。可运行 `tcpp -run tests/cpp/subobjects.cpp`。每层非平凡数组最多 1024 个元素，暂不支持含非平凡成员的动态分配和异常清理。
 
 [生命周期示例](tests/cpp/lifetime.cpp) 覆盖局部对象的直接构造、标量成员初始化列表和逆序析构，包含提前返回、break、continue 与析构型成员数组。暂不支持带构造函数的数组、异常展开和自定义拷贝语义。
 
@@ -207,7 +209,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 ## 精简 C++ 库
 
-`libcxx/include` 提供 new、string、vector、array、utility 中的 pair、make_pair、swap、接收具名对象的 move 和 forward 及六个 C 包装头子集。[类型特征示例](tests/libcxx/traits.cpp) 覆盖 type_traits 的 is_same、is_class、is_trivial、is_const、is_pointer、is_reference、is_lvalue_reference、is_rvalue_reference 与对应的 _v 变量模板，remove_const、remove_pointer、remove_reference 与对应的 _t 别名，以及 integral_constant 的 value 成员，make_pair 只支持平凡值。[算法示例](tests/libcxx/algorithm.cpp) 覆盖 algorithm 的 min、max、clamp、find、fill、copy、reverse、sort 和 numeric 的 accumulate、iota。当前以普通整数和指针区间为主。示例见 [vector 与 string](tests/libcxx/main.cpp)。支持引用参数、类内返回引用的下标运算符、默认构造的 new/new[] 与 delete/delete[]。分配失败返回空指针或 false。[容器范围示例](tests/libcxx/ranges.cpp) 演示 array、vector 和 string 的指针区间与算法组合。vector 支持整数等平凡元素，非平凡元素须实现 copy_from、move_from 和 clear。array 和 pair 只支持无需调用构造函数的子对象，嵌套 string 会报告编译错误。暂不兼容完整标准库的隐式拷贝、迭代器、异常及分配器。
+`libcxx/include` 提供 new、string、vector、array、utility 中的 pair、make_pair、swap、接收具名对象的 move 和 forward 及六个 C 包装头子集。[类型特征示例](tests/libcxx/traits.cpp) 覆盖 type_traits 的 is_same、is_class、is_trivial、is_const、is_pointer、is_reference、is_lvalue_reference、is_rvalue_reference 与对应的 _v 变量模板，remove_const、remove_pointer、remove_reference 与对应的 _t 别名，以及 integral_constant 的 value 成员，make_pair 只支持平凡值。[算法示例](tests/libcxx/algorithm.cpp) 覆盖 algorithm 的 min、max、clamp、find、fill、copy、reverse、sort 和 numeric 的 accumulate、iota。当前以普通整数和指针区间为主。示例见 [vector 与 string](tests/libcxx/main.cpp)。支持引用参数、类内返回引用的下标运算符、默认构造的 new/new[] 与 delete/delete[]。分配失败返回空指针或 false。[容器范围示例](tests/libcxx/ranges.cpp) 演示 array、vector 和 string 的指针区间与算法组合。vector 支持整数等平凡元素，非平凡元素须实现 copy_from、move_from 和 clear。[嵌套容器示例](tests/libcxx/nested.cpp) 演示 array 和 pair 中 string 成员的默认构造、赋值和清理。暂不兼容完整标准库的隐式拷贝、迭代器、异常及分配器。
 
 ```sh
 ./tcpp-standalone -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/main.cpp
