@@ -107,6 +107,7 @@ struct Pattern {
 struct Generic {
     Token name, parameter, second, first, area;
     bool extent, function, value_parameter, automatic_value, forward;
+    bool variable, dependent_value;
     Type *value_type;
     Generic *equal_types;
     Lexer after_pattern;
@@ -169,6 +170,7 @@ struct Parser {
     bool function_template(Generic *g);
     bool template_condition(Generic *g, Lexer start);
     Node *template_call(Generic *g);
+    Type *template_value(Generic *g, Type *first, bool reference, int64_t *value);
     bool capture(Closure *closure, Token name, bool reference, bool automatic);
     Node *lambda();
     Symbol *lambda_method(Closure *closure, Node *raw);
@@ -581,7 +583,9 @@ bool Parser::generic_definition() {
     else return fail("expected template parameter name");
     if (take(",")) {
         if (g->value_parameter) return fail("expected a single integral parameter");
-        g->extent = take("int");
+        g->dependent_value = same(tok, param);
+        if (g->dependent_value) next();
+        g->extent = g->dependent_value || take("int");
         if (!g->extent && !take("class") && !take("typename"))
             return fail("expected a second type or integer parameter");
         if (identifier() && !same(tok, param)) {
@@ -622,7 +626,8 @@ bool Parser::generic_definition() {
         if (prior) {
             if (!prior->forward || prior->value_parameter != g->value_parameter ||
                 prior->automatic_value != g->automatic_value || prior->value_type != g->value_type ||
-                prior->extent != g->extent || !prior->second.length != !g->second.length)
+                prior->extent != g->extent || prior->dependent_value != g->dependent_value ||
+                !prior->second.length != !g->second.length)
                 return fail("conflicting class template declaration");
             g->equal_types = prior->equal_types;
         }
@@ -674,8 +679,9 @@ bool Parser::template_condition(Generic *g, Lexer start) {
 // Save patterns for deduction. Parse each body on first use of its specialization.
 bool Parser::function_template(Generic *g) {
     g->function = true;
-    take("inline");
-    take("constexpr");
+    bool shared = take("inline");
+    bool required = take("constexpr");
+    if (!shared) take("inline");
     take("const");
     if ((!g->value_parameter && same(tok, g->parameter)) ||
         (g->second.length && !g->extent && same(tok, g->second)) || is("auto")) next();
@@ -687,6 +693,17 @@ bool Parser::function_template(Generic *g) {
     g->name = tok;
     g->name_end = lexer.offset;
     next();
+    if (required && take("=")) {
+        g->variable = true;
+        if (is(";")) return fail("expected variable template initializer");
+        while (!is(";")) {
+            if (state->error.message || tok.kind == TK_END) return fail("unterminated variable template");
+            next();
+        }
+        g->next = generics;
+        generics = g;
+        return semi();
+    }
     Lexer start = lexer;
     if (!expect("(", "expected function template parameters")) return false;
     Pattern **tail = &g->parameters;
@@ -787,41 +804,56 @@ static void integer_key(int64_t value, char *digits) {
         digits[j] = "0123456789abcdef"[((uint64_t)value >> (j * 4)) & 15];
 }
 
+Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *value) {
+    Node *arg = expr(11);
+    if (!arg || arg->type->kind >= SCOPED_ENUM || !evaluate(arg, value)) {
+        fail("expected integral constant template argument");
+        return nullptr;
+    }
+    Type *type = g->dependent_value ? first : g->extent ? &int_type :
+                 g->automatic_value ? qualified_type(arg->type, false) : g->value_type;
+    if (!type || (g->dependent_value && reference) || type->kind >= SCOPED_ENUM ||
+        narrowed(type, *value) != *value ||
+        (type->size == 8 && unsigned_integer(type) != unsigned_integer(arg->type) && *value < 0)) {
+        fail("template argument out of range");
+        return nullptr;
+    }
+    return type;
+}
+
 Node *Parser::template_call(Generic *g) {
     if (template_depth >= 16) return bad("template nesting limit exceeded");
     next();
     Type *type = nullptr, *second = nullptr;
     Type *value_type = nullptr;
     int64_t value = 0;
+    bool ref = false, second_ref = false;
     if (take("<")) {
         if (!is(">") && !g->value_parameter) {
-            type = stars(base_type());
+            type = declaration_type(&ref);
             if (!type) return nullptr;
         }
         if (g->value_parameter || (g->second.length && take(","))) {
             if (g->value_parameter || g->extent) {
-                Node *arg = expr(11);
-                if (!arg || arg->type->kind >= SCOPED_ENUM || !evaluate(arg, &value))
-                    return bad("expected integral constant template argument");
-                value_type = g->extent ? &int_type : g->automatic_value ?
-                             qualified_type(arg->type, false) : g->value_type;
-                if (!value_type || narrowed(value_type, value) != value ||
-                    (value_type->size == 8 && unsigned_integer(value_type) != unsigned_integer(arg->type) &&
-                     value < 0))
-                    return bad("template argument out of range");
+                value_type = template_value(g, type, ref, &value);
+                if (!value_type) return nullptr;
             } else {
-                second = stars(base_type());
+                second = declaration_type(&second_ref);
                 if (!second) return nullptr;
             }
         }
-        if (!expect(">", "expected '>' after function template argument")) return nullptr;
-    }
+        if (is(">>")) {
+            ++tok.text;
+            --tok.length;
+            ++tok.at.column;
+        } else if (!expect(">", "expected '>' after template argument")) return nullptr;
+    } else if (g->variable) return bad("expected variable template arguments");
     bool explicit_type = type != nullptr, explicit_second = second != nullptr;
-    if (!expect("(", "expected template call")) return nullptr;
+    if (!g->variable && !expect("(", "expected template call")) return nullptr;
     Node *raw = nullptr;
     Node **tail = &raw;
     Pattern *p = g->parameters;
-    if (!take(")")) {
+    if (!g->variable && !take(")")) {
         do {
             Node *arg = expr();
             if (!arg || !p) return bad("invalid function template arguments");
@@ -850,7 +882,9 @@ Node *Parser::template_call(Generic *g) {
         (g->second.length && !g->extent && !second)) return bad("cannot deduce function template argument");
     Token unique = g->name;
     Token tag = {TK_WORD, tok.at, "fn", 2};
-    if (!combine(&unique, unique, tag) || (type && !type_key(type, &unique)) ||
+    Token reference_tag = {TK_WORD, tok.at, "R", 1};
+    if (!combine(&unique, unique, tag) || (ref && !combine(&unique, unique, reference_tag)) ||
+        (type && !type_key(type, &unique)) || (second_ref && !combine(&unique, unique, reference_tag)) ||
         (second && !type_key(second, &unique))) return nullptr;
     if (value_type) {
         char digits[16];
@@ -865,9 +899,9 @@ Node *Parser::template_call(Generic *g) {
         child.state = state;
         child.unit = unit;
         child.aliases = g->captured;
-        child.declaration_only = discarded;
-        if (type && !child.type_alias(g->parameter, type)) return nullptr;
-        if (second && !child.type_alias(g->second, second)) return nullptr;
+        child.declaration_only = discarded && !g->variable;
+        if (type && !child.type_alias(g->parameter, type, ref)) return nullptr;
+        if (second && !child.type_alias(g->second, second, second_ref)) return nullptr;
         child.enumerators = g->captured_values;
         if (value_type) {
             Enumerator *param = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
@@ -889,7 +923,17 @@ Node *Parser::template_call(Generic *g) {
         if (!child.top_level() || !child.finish_pending()) return nullptr;
         sym = lookup(unique);
         if (!sym || (!sym->defined && !discarded)) return bad("missing function specialization");
-        sym->internal = sym->defined;
+        if (!g->variable) sym->internal = sym->defined;
+    }
+    if (g->variable) {
+        if (sym->arity >= 0 || !sym->constant_value) return bad("expected constant variable template");
+        Node *n = node(VAR);
+        if (!n) return nullptr;
+        n->symbol = sym;
+        n->type = sym->type;
+        n->declared_type = sym->type;
+        n->constant_value = sym->constant_value;
+        return n;
     }
     return finish_call(sym, nullptr, raw);
 }
@@ -916,19 +960,8 @@ Type *Parser::instantiate(Generic *g) {
     }
     if (g->second.length && !expect(",", "missing second template argument")) return nullptr;
     if (g->value_parameter || g->extent) {
-        Node *value = expr(11);
-        if (!value || value->type->kind >= SCOPED_ENUM || !evaluate(value, &bound)) {
-            fail("expected integral template argument");
-            return nullptr;
-        }
-        value_type = g->extent ? &int_type : g->automatic_value ?
-                     qualified_type(value->type, false) : g->value_type;
-        if (!value_type || narrowed(value_type, bound) != bound ||
-            (value_type->size == 8 && unsigned_integer(value_type) != unsigned_integer(value->type) &&
-             bound < 0)) {
-            fail("class template argument out of range");
-            return nullptr;
-        }
+        value_type = template_value(g, arg, ref, &bound);
+        if (!value_type) return nullptr;
         char digits[16];
         integer_key(bound, digits);
         Token suffix = {TK_WORD, tok.at, digits, 16};

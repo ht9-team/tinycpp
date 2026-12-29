@@ -586,6 +586,9 @@ for code in 'template<class,class> struct S; template<class T> struct S<T,T>{}; 
     'template<class> struct S; template<int> struct S{};' \
     'int g(); int g(int); template<class> void f(){if constexpr(g){}}' \
     'int g(); int g(int); template<class T> void f(){while(!g){}}' \
+    'template<class T,T V> struct Val{}; Val<unsigned char, 256> bad;' \
+    'template<class T,T V> constexpr T val=V; int n=val<bool,2>;' \
+    'template<class T> constexpr int width=sizeof(T); void f(){width<int> = 1;}' \
     'template<bool> struct Flag{}; Flag<2> value;' \
     'template<int N> struct Box{}; int n; Box<n> value;' \
     'template<class T> struct S{}; template<class U> struct S{};'; do

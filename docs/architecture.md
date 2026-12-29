@@ -366,6 +366,10 @@ GCC decomp52.C 要求同一声明区域的结构化绑定名与局部类名互�
 
 ### 类模板实参和同类型偏特化
 
-类模板保存主模板和可选的 X<T,T> 偏特化游标。使用时先将类型、左值引用、限定符、指针和整数实参编码，再比较实参类型及引用类别。匹配后才实例化类体。整数与 auto 非类型实参同时保存数值与类型，匿名形参使用源码无法拼写的内部名。前置声明可用于登记主模板，尚不支持任意不完整实例、一般偏特化模式和偏序。类型特征头只提供 value 查询，make_pair 按值接收平凡元素。见 tests/cxx17/class-patterns.cpp、tests/libcxx/traits.cpp 和 GCC constexpr-if2.C、decomp40.C。
+类模板保存主模板和可选的 X<T,T> 偏特化游标。使用时先将类型、左值引用、限定符、指针和整数实参编码，再比较实参类型及引用类别。匹配后才实例化类体。整数与 auto 非类型实参同时保存数值与类型，匿名形参使用源码无法拼写的内部名。前置声明可用于登记主模板，尚不支持任意不完整实例、一般偏特化模式和偏序。类型特征头提供 value 和 _v 查询，make_pair 按值接收平凡元素。见 tests/cxx17/class-patterns.cpp、tests/libcxx/traits.cpp 和 GCC constexpr-if2.C、decomp40.C。
 
 记录函数模板定义时，先检查简单布尔条件中的裸重载函数名。模板形参同名或之前有可能遮蔽名字的声明时，保留到实例化后按正常作用域解析。这个预检查不等价于完整的两阶段名字查找。GCC constexpr-if15.C 和 tests/cxx17/class-patterns.cpp 分别覆盖非法重载条件和有效遮蔽。
+
+### 常量变量模板
+
+形如 template<class T, T N> 的依赖非类型参数先绑定 T，再按目标整数宽度验证 N。类模板、函数模板和 constexpr 变量模板共用转换、边界检查和实例标识。变量模板的初始化器在首次使用时按定义环境求值，产生有地址的只读对象，inline 实例沿用弱定义。tests/cxx17/class-patterns.cpp 检查等值实参地址、不同实例隔离和窄化错误，tests/libcxx/traits.cpp 对照标准库的 integral_constant、is_same_v、is_class_v 与 is_trivial_v。暂不支持可变变量模板、指针非类型形参或完整的 integral_constant 转换接口。

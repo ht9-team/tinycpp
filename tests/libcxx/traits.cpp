@@ -11,8 +11,15 @@ static_assert(!std::is_same<const int *, int *>::value);
 static_assert(std::is_same<void, void>::value);
 static_assert(std::is_class<Tag>::value && !std::is_class<Tag *>::value);
 static_assert(std::is_trivial<Tag>::value && !std::is_trivial<Named>::value);
+static_assert(std::is_class_v<Tag> && !std::is_class_v<Tag *>);
+static_assert(std::is_trivial_v<Tag> && !std::is_trivial_v<Named>);
+static_assert(std::is_same_v<int, int> && !std::is_same_v<const int, int>);
+static_assert(!std::is_same_v<int &, int> && std::is_same_v<int &, int &>);
+static_assert(std::integral_constant<long, 42>::value == 42L);
+static_assert(std::is_same_v<decltype(std::integral_constant<long, 42>::value), const long>);
+static_assert(std::bool_constant<std::is_same_v<int, int>>::value);
 template<class T> int kind() {
-    if constexpr (std::is_same<T, long>::value) return 42;
+    if constexpr (std::is_same_v<T, long>) return 42;
     return 1;
 }
 int main() {
