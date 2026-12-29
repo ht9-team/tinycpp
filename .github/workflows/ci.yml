@@ -17,23 +17,28 @@ jobs:
         run: make -j2 check CXXFLAGS="-Os -g -Werror" LDFLAGS="-static -s"
       - name: Rebuild the selected production compiler modules with TinyCPP and exercise the hybrid compiler
         run: make bootstrap-probe CXXFLAGS="-Os -g -Werror" LDFLAGS="-static"
+      - name: Rebuild all compiler sources through stage3 and compare and test both generations
+        run: make bootstrap-check
       - name: Diagnose failed bootstrap probes
         if: failure()
         run: |
           command -v gdb || (sudo apt-get update && sudo apt-get install -y --no-install-recommends gdb)
-          if test -x build/probe/memory; then
-            readelf -rWs build/probe/tcppmem.o
-            readelf -rW build/probe/memory
-            gdb -q -batch -ex run -ex 'bt 16' -ex 'x/8i $pc' -ex 'info registers' --args build/probe/memory || true
+          for bin in build/stage{3,2,1}/tcpp build/probe/tcpp; do
+            if test -x "$bin"; then
+              gdb -q -batch -ex run -ex 'bt 16' -ex 'x/8i $pc' --args "$bin" -D__cplusplus=201703 -I include -c tcpp.cpp -o build/diagnose.o || true
+              break
+            fi
+          done
+          if test -x build/plain/tcpp; then
+            build/plain/tcpp -D__cplusplus=201703 -I include -E tcpp.cpp | nl -ba
           fi
-          if test -x build/probe/tcpp; then
-            gdb -q -batch -ex run -ex 'bt 16' -ex 'x/8i $pc' -ex 'info registers' --args build/probe/tcpp -I include -c tcpptype.cpp -o build/probe/diagnose.o || true
-            for module in tcpptype tcpplex tcppmem; do
-              echo "Checking $module in isolation"
-              g++ -static build/plain/{tcpp,tcpplink}.o "build/probe/$module.o" build/plain/libtcpp.a -o build/probe/isolated
-              build/probe/isolated -I include -c tcpptype.cpp -o build/probe/diagnose.o && cmp build/probe/{tcpptype,diagnose}.o || echo "failed $module"
-            done
-          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
+        with:
+          name: bootstrap-diagnostics
+          path: build/stage*/
+          if-no-files-found: ignore
+          retention-days: 5
       - name: Verify static linkage and package
         run: |
           set -eu
@@ -56,6 +61,8 @@ jobs:
             cp "build/$variant/"{tcpp,libtcpp.a} "dist/$variant/"
           done
           cp libtcpp.h dist/
+          cp -R include dist/
+          cp build/stage3/tcpp dist/tcpp-stage3
         env:
           CC: cc
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

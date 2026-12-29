@@ -85,3 +85,10 @@ clean:
 
 .SECONDARY: $(LINUX)
 -include $(PLAIN:.o=.d) $(PASSES:.o=.d) $(LINUX:.o=.d)
+
+.PHONY: bootstrap bootstrap-check
+bootstrap: build/plain/tcpp
+	CC="$(CC)" sh tests/bootstrap/stages.sh $(CORE) tcpplink.cpp tcpp.cpp
+
+bootstrap-check: bootstrap build/passes/tcpp build/embed
+	CC="$(CC)" sh tests/bootstrap/compare.sh build/stage2 build/stage3

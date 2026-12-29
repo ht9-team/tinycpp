@@ -309,9 +309,11 @@ Type *Parser::array(Type *base) {
         }
         lexer = saved;
         tok = mark;
-    } else if (!number(&count) || !expect("]", "expected ']'"))
+    } else if (!constant(expr(), &count) || !expect("]", "expected ']'")) {
+        fail("expected constant array bound");
         return nullptr;
-    if (!count || !base->size || count > 16777216 / base->size) {
+    }
+    if (count <= 0 || !base->size || count > 16777216 / base->size) {
         fail("invalid array length");
         return nullptr;
     }
@@ -713,6 +715,15 @@ Node *Parser::call(Symbol *sym, Node *object, bool implicit) {
                         temporary_record(param->type) : expr();
             if (!arg)
                 return nullptr;
+            if (!param && sym->variadic) {
+                if (count >= 1024 || arg->type->kind == RECORD || arg->type->kind == VOID_TYPE)
+                    return bad("invalid variadic argument");
+                arg->abi_slot = count;
+                arg->next = args;
+                args = arg;
+                ++count;
+                continue;
+            }
             if (!param || !accepts(param->type, arg))
                 return bad("argument type or count mismatch");
             if (param->type == &bool_type && arg->type != &bool_type) {
@@ -746,17 +757,32 @@ Node *Parser::call(Symbol *sym, Node *object, bool implicit) {
         ++count;
         param = param->next;
     }
-    if (count != sym->arity)
+    if (count < sym->arity || (count != sym->arity && !sym->variadic))
         return bad("argument count mismatch");
     Node *n = node(CALL, args);
     if (n) {
         n->symbol = sym;
+        n->value = count;
         n->type = sym->type;
     }
     return n;
 }
 
 Node *Parser::unary() {
+    if (take("__tcpp_va_start")) {
+        if (!fn.symbol || !fn.symbol->variadic || !take("("))
+            return bad("va_start requires a variadic function");
+        Node *dest = expr();
+        if (!dest || dest->type->kind != POINTER || dest->type->base->size != 24 || !close())
+            return bad("expected va_list address");
+        Node *n = node(VA_START, dest);
+        if (n) {
+            n->type = &void_type;
+            n->symbol = fn.symbol;
+            n->value = fn.save_area;
+        }
+        return n;
+    }
     if (is("sizeof") || is("alignof")) {
         bool align = is("alignof");
         next();
@@ -1508,7 +1534,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     Parameter *params = nullptr;
     Parameter **tail = &params;
     int arity = -1;
-    bool unnamed = false, saw_default = false;
+    bool unnamed = false, saw_default = false, variadic = false;
     if (take("(")) {
         if (type->kind == ARRAY || type->kind == RECORD)
             return fail("aggregate return by value is unsupported");
@@ -1516,6 +1542,12 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         if (!take(")")) {
             {
                 do {
+                    if (take(".")) {
+                        if (!arity || !take(".") || !take(".") || owner)
+                            return fail("invalid variadic signature");
+                        variadic = true;
+                        break;
+                    }
                     Type *pt = stars(base_type());
                     if (pt == &void_type && !arity && is(")"))
                         break;
@@ -1593,7 +1625,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     if (owner && !in_class && !sym)
         return fail("undeclared member function");
     if (sym) {
-        if (is_const != sym->is_const || sym->arity != arity || !same_type(sym->type, type))
+        if (sym->variadic != variadic || is_const != sym->is_const || sym->arity != arity || !same_type(sym->type, type))
             return fail("conflicting declaration");
         Parameter *old = sym->params;
         for (Parameter *param = params; param; param = param->next) {
@@ -1615,6 +1647,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             return fail("out of memory");
         sym->name = name;
         sym->arity = arity;
+        sym->variadic = variadic;
         sym->owner = owner;
         sym->is_const = is_const;
         sym->constructor = constructor;
@@ -1623,6 +1656,11 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->internal = internal;
         sym->type = type;
         sym->params = params;
+        if (variadic) {
+            for (Parameter *p = params; p; p = p->next)
+                if (p->type->kind == RECORD)
+                    return fail("variadic functions require scalar named parameters");
+        }
         // All supported fields have INTEGER class. If the complete record
         // cannot fit, no register is consumed by any of its eightbytes.
         for (Parameter *p = params; p; p = p->next) {
@@ -1774,6 +1812,10 @@ bool Parser::definition(Symbol *sym) {
             return false;
     }
     fn.symbol = sym;
+    if (sym->variadic) {
+        fn.frame = align_to(fn.frame, 8) + 48;
+        fn.save_area = fn.frame;
+    }
     Node *initial = sym->constructor ? member_initializers() : nullptr;
     if (!expect("{", "expected '{' or ';'"))
         return false;

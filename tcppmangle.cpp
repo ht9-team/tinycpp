@@ -134,6 +134,8 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle) {
         if (!p)
             return nullptr;
     }
+    if (symbol->variadic)
+        *p++ = 'z';
     *p = 0;
     return text;
 }

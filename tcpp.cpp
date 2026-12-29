@@ -160,7 +160,7 @@ static bool save_object(const Options *opt, const ObjectImage *obj) {
                 break;
             done += (size_t)n;
         }
-        ok = done == obj->size && (!opt->link || fchmod(fd, 0700) == 0);
+        ok = done == obj->size && (!opt->link || fchmod(fd, S_IRWXU) == 0);
         if (close(fd) != 0)
             ok = false;
         if (ok)
@@ -337,18 +337,18 @@ int main(int argc, char **argv) {
     }
     if (run_args)
         return run_program(&opt, &executable, run_args);
-    const ObjectImage &obj = opt.link ? executable : objects[0];
+    const ObjectImage *obj = opt.link ? &executable : &objects[0];
     if (!opt.output) {
-        if ((obj.size && fwrite(obj.data, 1, obj.size, stdout) != obj.size) || fflush(stdout)) {
+        if ((obj->size && fwrite(obj->data, 1, obj->size, stdout) != obj->size) || fflush(stdout)) {
             log_line(&opt, "ERROR", "cannot write preprocessed source");
             return 1;
         }
         return 0;
     }
-    if (!save_object(&opt, &obj)) {
+    if (!save_object(&opt, obj)) {
         log_line(&opt, "ERROR", "cannot write %s: %s", opt.output, strerror(errno));
         return 1;
     }
-    log_line(&opt, "INFO", "wrote %s (%zu bytes)", opt.output, obj.size);
+    log_line(&opt, "INFO", "wrote %s (%zu bytes)", opt.output, obj->size);
     return 0;
 }

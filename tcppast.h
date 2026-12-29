@@ -7,7 +7,7 @@ enum Kind {
     NUM, VAR, ADDR, DEREF, MEMBER, CALL, CONVERT, TEMPORARY, NEG, NOT, INV, PREINC, POSTINC,
     MUL, DIVIDE, MOD, ADD, SUB, SHL, SHR, LT, LE, GT, GE, EQ, NE,
     BAND, BXOR, BOR, LAND, LOR, CHOOSE, ASSIGN, COMPOUND,
-    BLOCK, RETURN, IF, LOOP, BREAK, CONTINUE, EXPR, ZERO_FILL, SWITCH, CASE_LABEL, DEFAULT_LABEL
+    BLOCK, RETURN, IF, LOOP, BREAK, CONTINUE, EXPR, ZERO_FILL, SWITCH, CASE_LABEL, DEFAULT_LABEL, VA_START
 };
 
 struct Label {
@@ -28,7 +28,7 @@ struct Node {
 struct Function {
     Symbol *symbol;
     Node *body;
-    int frame;
+    int frame, save_area;
 };
 
 bool x86_64_generate(Unit *unit, const Function *fn);

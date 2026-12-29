@@ -1,0 +1,24 @@
+#ifndef TCPP_STDIO_H
+#define TCPP_STDIO_H
+#include <stddef.h>
+#include <stdarg.h>
+struct FILE;
+extern "C" FILE *stdout;
+extern "C" FILE *stderr;
+#define SEEK_SET 0
+#define SEEK_END 2
+extern "C" FILE *fopen(const char *, const char *);
+extern "C" int fclose(FILE *);
+extern "C" int fseek(FILE *, long, int);
+extern "C" long ftell(FILE *);
+extern "C" size_t fread(void *, size_t, size_t, FILE *);
+extern "C" size_t fwrite(const void *, size_t, size_t, FILE *);
+extern "C" int fflush(FILE *);
+extern "C" int rename(const char *, const char *);
+extern "C" int puts(const char *);
+extern "C" int fputc(int, FILE *);
+extern "C" int printf(const char *, ...);
+extern "C" int fprintf(FILE *, const char *, ...);
+extern "C" int vfprintf(FILE *, const char *, va_list *);
+#define vfprintf(stream,format,args) vfprintf(stream,format,&(args))
+#endif

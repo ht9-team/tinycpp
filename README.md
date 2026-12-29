@@ -70,3 +70,7 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 [生命周期示例](tests/cpp/lifetime.cpp) 覆盖局部对象的直接构造、标量成员初始化列表和逆序析构，包含提前返回、break、continue 与析构型成员数组。暂不支持带构造函数的数组、全局动态初始化、异常展开和自定义拷贝语义。
 
 [回调示例](tests/cpp/callback.cpp) 使用结构体内的函数指针字段，支持标量参数、赋值时的签名检查与间接调用。自举使用目标头文件和显式的 C++ 预处理宏。
+
+### 三代自举
+
+Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、stage2 和 stage3，宿主 cc 仅负责链接启动对象和静态 libc。`make bootstrap-check` 比较后两代的每个目标文件与编译器本身，再分别运行五组回归。制品中的 `tcpp-stage3` 是自举版本，`include/` 包含目标头文件。可变参数支持整数和指针，暂不支持浮点。

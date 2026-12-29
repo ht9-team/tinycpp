@@ -148,6 +148,10 @@ struct Generator {
 void Generator::call(Node *n) {
     int count = n->symbol->registers;
     int stack = n->symbol->stack_words;
+    if (n->symbol->variadic) {
+        count = n->value < 6 ? n->value : 6;
+        stack = n->value - count;
+    }
     int pad = (depth + stack) & 1;
     int slots = count + stack + pad;
     if (slots) {
@@ -189,6 +193,8 @@ void Generator::call(Node *n) {
         emit(0x58 + regs[i]);
         --depth;
     }
+    if (n->symbol->variadic)
+        pair(0x31, 0xc0); // no vector arguments
     if (n->right) {
         pair(0x41, 0xff);
         emit(0xd3); // call r11
@@ -208,6 +214,24 @@ void Generator::expr(Node *n) {
     if (failed)
         return;
     switch (n->kind) {
+    case VA_START:
+        expr(n->left);
+        pair(0xc7, 0x00);
+        word(8 * n->symbol->registers);
+        pair(0xc7, 0x40);
+        emit(4);
+        word(48);
+        pair(0x48, 0x8d);
+        emit(0x8d);
+        word(16 + 8 * n->symbol->stack_words);
+        pair(0x48, 0x89);
+        pair(0x48, 8);
+        pair(0x48, 0x8d);
+        emit(0x8d);
+        word(-n->value);
+        pair(0x48, 0x89);
+        pair(0x48, 16);
+        return;
     case NUM:
         emit(0xb8);
         word(n->value);
@@ -535,6 +559,13 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
             g.pair(0x48, 0x81);
             g.emit(0xec);
             g.word((fn->frame + 15) & ~15);
+        }
+        if (fn->save_area) {
+            for (int i = 0; i < 6; ++i) {
+                g.emit(i < 4 ? 0x48 : 0x4c);
+                g.pair(0x89, 0x85 + regs[i] * 8);
+                g.word(-fn->save_area + 8 * i);
+            }
         }
         int offset = 0;
         for (Parameter *param = symbol->params; param; param = param->next) {
