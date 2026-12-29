@@ -24,7 +24,7 @@ bool tcpp_compile(TCPPState *state, Source source, ObjectImage *out) {
 #endif
     state->error_file[0] = 0;
     ObjectImage expanded = {};
-    if (state->pp.define_count || needs_preprocessing(source)) {
+    if (state->pp.define_count || state->pp.forced_count || needs_preprocessing(source)) {
         if (!preprocess(state, source, &expanded))
             return false;
         source = {expanded.size ? (const char *)expanded.data : "", expanded.size};

@@ -69,6 +69,7 @@ struct Preprocessor {
     const char *path;
     Location at;
     size_t budget;
+    bool macros_only;
 
     bool error(const char *message) {
         if (!state->error.message) {
@@ -574,7 +575,7 @@ bool Preprocessor::file(IncludeFile input, ObjectImage *out, int depth, bool com
             break;
         }
         if (!match(line, "#")) {
-            if (active && (!expand(line, out, 0, false) || !append(out, "\n", 1)))
+            if (active && !macros_only && (!expand(line, out, 0, false) || !append(out, "\n", 1)))
                 return error("preprocessed output too large");
             continue;
         }
@@ -672,6 +673,23 @@ bool preprocess(TCPPState *state, Source source, ObjectImage *out) {
             pp.remove(name);
         } else if (!pp.file({"<command line>", {d, strlen(d)}}, out, 0, true)) {
             return false;
+        }
+    }
+    // Command-line headers start in the working directory, independently
+    // of the main file. Nested includes use their actual parent as usual.
+    for (int phase = 0; phase < 2; ++phase) {
+        pp.macros_only = phase == 0;
+        for (size_t i = 0; i < state->pp.forced_count; ++i) {
+            const ForcedHeader *header = &state->pp.forced[i];
+            if (header->macros_only != pp.macros_only) continue;
+            IncludeFile input = {};
+            if (!state->pp.include || !state->pp.include(state->pp.context, &pp.arena, "",
+                                                        header->path, false, &input)) {
+                pp.path = header->path;
+                pp.at = {1, 1};
+                return pp.error("cannot open forced header");
+            }
+            if (!pp.file(input, out, 1)) return false;
         }
     }
     return pp.file({state->pp.input, source}, out, 0);

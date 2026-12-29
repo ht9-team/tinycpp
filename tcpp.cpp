@@ -42,6 +42,8 @@ struct Options {
     const char *defines[64];
     bool undefines[64];
     size_t define_count;
+    ForcedHeader forced[64];
+    size_t forced_count;
 };
 
 static void help() {
@@ -65,6 +67,8 @@ static void help() {
          "  -MP                  add empty rules for headers (default: off)\n"
          "  -E FILE              preprocess only (default: stdout)\n"
          "  -I DIR               header search path (default: no added directories)\n"
+         "  -imacros FILE         load macros before forced includes (default: none)\n"
+         "  -include FILE         include before each source (default: none, 64 combined)\n"
          "  -D NAME[=VALUE]      define a macro (default value: 1)\n"
          "  -U NAME              undefine a macro in argument order (default: none)\n"
          "  -o OUTPUT            output path (default for -c: a.o)\n"
@@ -79,6 +83,7 @@ static void help() {
          "Examples:\n"
          "  tcpp main.cpp -o hello\n"
          "  tcpp -std=c++17 -fsyntax-only main.cpp library.cpp\n"
+         "  tcpp -imacros options.h -include prefix.h -c main.cpp -o main.o\n"
          "  tcpp @compile.rsp -UDEBUG -c main.cpp -o main.o\n"
          "  tcpp -run main.cpp first second\n"
          "  tcpp -c main.cpp\n"
@@ -141,6 +146,7 @@ struct Arguments {
             if (option_value) option_value = false;
             else if (!strcmp(arg, "-run")) run = true;
             else option_value = !strcmp(arg, "-o") || !strcmp(arg, "--config") ||
+                                !strcmp(arg, "-include") || !strcmp(arg, "-imacros") ||
                                 !strcmp(arg, "-D") || !strcmp(arg, "-U") || !strcmp(arg, "-I") ||
                                 !strcmp(arg, "-L") || !strcmp(arg, "-l") ||
                                 !strcmp(arg, "-MF") || !strcmp(arg, "-MT") || !strcmp(arg, "-MQ");
@@ -554,6 +560,12 @@ int main(int argc, char **argv) {
                 opt.library[opt.count] = true;
                 opt.inputs[opt.count++] = value;
             }
+        } else if (!strcmp(arg, "-include") || !strcmp(arg, "-imacros")) {
+            if (++i == argc || !*argv[i] || opt.forced_count >= 64) {
+                log_line(&opt, "ERROR", "expected a header for %s (combined limit 64)", arg);
+                return 2;
+            }
+            opt.forced[opt.forced_count++] = {argv[i], !strcmp(arg, "-imacros")};
         } else if (!strncmp(arg, "-I", 2) || !strncmp(arg, "-D", 2) || !strncmp(arg, "-U", 2)) {
             const char *value = arg[2] ? arg + 2 : i + 1 < argc ? argv[++i] : nullptr;
             if (!value || !*value || (arg[1] == 'I' ? opt.directory_count : opt.define_count) == 64) {
@@ -642,7 +654,8 @@ int main(int argc, char **argv) {
         return 2;
     }
     TCPPState state = {};
-    state.pp = {nullptr, opt.defines, opt.define_count, &opt, read_header, opt.undefines};
+    state.pp = {nullptr, opt.defines, opt.define_count, &opt, read_header, opt.undefines,
+                opt.forced, opt.forced_count};
     if (opt.stats || opt.layout) {
 #ifdef TCPP_WITH_PASSES
         state.pass = opt.layout ? &layout_pass : &stats_pass;

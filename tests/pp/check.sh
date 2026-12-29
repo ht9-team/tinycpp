@@ -151,3 +151,43 @@ for condition in '__has_include()' '__has_include("x" "y")' '__has_include(<bad)
     done
 done
 echo 'C++17 header probes, dependency isolation, alternative tokens and conditional arithmetic OK'
+
+# Command-line headers apply per translation unit, before directive-free files.
+mkdir src config
+printf '#error lookup must start in the working directory\n' >src/first.h
+printf '#define BIAS 2\nint discarded_from_nested_header;\n' >config/detail.h
+printf '#include "detail.h"\n#define OFFSET (BASE + BIAS)\nint discarded_declaration;\n' >config/macros.h
+printf '#pragma once\n#if OFFSET != 42\n#error missing command line definition\n#endif\nstruct Value {int n;};\n' >first.h
+printf 'constexpr int value() {return OFFSET;}\n' >'config/second file.h'
+printf 'int other(); int main(){Value v{value()}; return v.n != 42 || other() != 42;}\n' >src/app.cpp
+printf 'int other(){return value();}\n' >src/lib.cpp
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 -include first.h -imacros macros.h -I config -DBASE=40 \
+        -include first.h -include 'second file.h' src/app.cpp src/lib.cpp -o forced
+    timeout 5 ./forced
+done
+printf '%s\n' '-include first.h -imacros macros.h -I config -DBASE=40 -include first.h -include "second file.h"' >flags.rsp
+"$tcpp" @flags.rsp -E src/app.cpp -o forced.ii
+if grep -q 'discarded_' forced.ii; then exit 1; fi
+"$tcpp" @flags.rsp -c -MMD -o forced.o src/app.cpp
+"$tcpp" -c forced.ii -o expanded.o
+cmp expanded.o forced.o
+grep -Fx 'forced.o: src/app.cpp config/macros.h config/detail.h first.h config/second\ file.h' forced.d
+"$tcpp" @flags.rsp -MM -MT forced.o src/app.cpp >scanned.d
+cmp scanned.d forced.d
+printf '#define READY 42\n' >'@literal.h'
+printf 'int main(){return READY != 42;}\n' >src/plain.cpp
+"$tcpp" -imacros '@literal.h' -run src/plain.cpp
+"$tcpp" -include '@literal.h' -fsyntax-only src/plain.cpp
+cp first.h original.h
+if "$tcpp" @flags.rsp -c -o first.h src/app.cpp 2>err; then exit 1; fi
+cmp first.h original.h
+for option in -include -imacros; do
+    "$tcpp" -h | grep -F -- "$option FILE"
+    if "$tcpp" -E src/app.cpp "$option" 2>err; then exit 1; fi
+    grep -Fq '[ERROR]' err
+    if "$tcpp" "$option" not-found.h -E src/app.cpp -o first.h 2>err; then exit 1; fi
+    grep -Fq 'not-found.h:1:1: cannot open forced header' err
+    cmp first.h original.h
+done
+echo 'Forced headers, macro-only includes, response paths and dependency order OK'

@@ -18,6 +18,11 @@ struct IncludeFile {
     Source contents;
 };
 
+struct ForcedHeader {
+    const char *path;
+    bool macros_only;
+};
+
 struct PPOptions {
     const char *input;
     const char **defines;
@@ -26,6 +31,8 @@ struct PPOptions {
     // A null output requests a lookup only, without reading or recording a dependency.
     bool (*include)(void *, Arena *, const char *, const char *, bool, IncludeFile *);
     const bool *undefines;
+    const ForcedHeader *forced;
+    size_t forced_count;
 };
 
 struct TCPPState {
