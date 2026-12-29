@@ -30,7 +30,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [内联与属性示例](tests/cxx17/inline-main.cpp) 展示多个翻译单元共享 inline 变量、函数与类内定义，支持检查紧邻 case/default 的 [[fallthrough]]，能解析 [[maybe_unused]] 等属性，当前没有完整的属性警告系统。
 
-[函数模板示例](tests/cxx17/functions.cpp) 支持单个具名类型参数、按值或按引用及指针推导、显式指定类型、递归与 auto 返回类型。函数模板实例目前只在当前翻译单元内链接，不支持模板重载、偏序或 SFINAE。
+[函数模板示例](tests/cxx17/functions.cpp) 支持一到两个具名类型参数、按值或按引用及指针推导、显式指定类型、递归与 auto 返回类型。[非类型参数示例](tests/cxx17/template-values.cpp) 包含整数、布尔、auto 常量、类型加整数参数组合和 if constexpr 递归。函数模板实例目前只在当前翻译单元内链接，不支持模板重载、偏序或 SFINAE。
 
 [函数内 Lambda 示例](tests/cxx17/lambda.cpp) 支持普通与泛型参数、局部值和引用捕获、mutable、显式返回类型与立即调用。目前不支持初始化捕获、this 捕获、非平凡对象复制和闭包返回。
 

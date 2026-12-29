@@ -399,3 +399,21 @@ for code in 'decltype(missing) x;' 'using R = int&; R *p;' \
     reject_source "$code"
 done
 echo 'Decltype, parenthesized names, declaration aliases and trailing results OK'
+
+cp "$root/tests/cxx17/template-values.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 template-values.cpp -o template-values
+    timeout 5 ./template-values
+done
+for code in 'template<int N> int f(){return N;} int g(int i){return f<i>();}' \
+    'template<unsigned N> int f(){return N;} int g(){return f<-1>();}' \
+    'template<bool B> int f(){return 0;} int g(){return f<2>();}' \
+    'template<class T, class U> int f(T,U,U){return 0;} int g(){return f(1,1L,2);}' \
+    'template<class T, int N> int f(T){return N;} int g(){return f(1);}' \
+    'template<int N> void f(){static_assert(N==0);} void g(){if constexpr(true) f<1>();}' \
+    'template<int N> void f(){static_assert(N==0);} void g(){if constexpr(false) f<1>(); f<1>();}' \
+    'template<int N> void f(int){} void g(){if constexpr(false) f<1>();}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Two-type deduction, integral and auto arguments, discarded calls and recursion OK'
