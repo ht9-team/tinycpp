@@ -829,3 +829,9 @@ tests/cxx17/tuple.cpp 覆盖复制、引用、传参次序和可写索引。GCC 
 局部类用外层函数链接名、类名和函数内顺序号构造类型键。在词法作用域中仍然通过原拼写查找。类布局完成后，local_methods 取走这一定义新增的待编译函数体，交给共享 Unit 的子解析器处理。外层栈帧、跳转和析构队列保持不变。子解析器可查找外层的静态对象和部分整型常量，拒绝直接读取外层自动对象。静态数据成员和成员模板不允许出现在 C++17 局部类中。
 
 tests/cxx17/local-classes.cpp 验证同名类型的模板实例隔离、成员调用、构造析构及外层方法恢复。class-deduction20.C 用追加入口执行局部调用对象和作用域守卫。当前类型键服务于自研内核，未实现局部类型的标准 ABI 编码及跨翻译单元的内联局部类合并。
+
+## Linux 包的 CMake 工具链
+
+cmake/TinyCPP.cmake 通过 CMAKE_CURRENT_LIST_DIR 定位安装包并选用 tcpp-standalone，源树内默认寻找 build/standalone/tcpp2。可用绝对路径指定 CMAKE_CXX_COMPILER。TinyCPPRules.cmake 设置 C++17 模式和 GCC 格式的头文件依赖选项。保留 CMake 自己的编译、链接与目标指针宽度探测，未设置强制成功标志。工具链只针对原生 Linux x86-64 的 CXX 项目，静态归档由宿主 ar 和 ranlib 生成。它不提供 GNU 扩展、标准库自动链接或完整的 C++17 兼容保证。
+
+examples/records 使用 target_compile_features 传递 cxx_std_17，库中实例化列表构造函数，客户端解构 tuple 并调用局部类。tests/cxx17/toolchain.sh 将工具链和示例放到含空格的独立目录，分别使用 Ninja 与 Unix Makefiles 构建。CTest 检查结果，readelf 排除动态解释器和依赖项，随后触碰 utility，核对只重新编译使用它的客户端并再次执行。CI 对宿主构建版和最终独立包分别验证。

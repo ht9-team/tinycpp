@@ -1,0 +1,16 @@
+# Native Linux x86-64 toolchain. CMake also reads this file in try_compile.
+get_filename_component(_tinycpp_root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+if(NOT CMAKE_CXX_COMPILER)
+    if(EXISTS "${_tinycpp_root}/tcpp-standalone")
+        set(CMAKE_CXX_COMPILER "${_tinycpp_root}/tcpp-standalone")
+    else()
+        set(CMAKE_CXX_COMPILER "${_tinycpp_root}/build/standalone/tcpp2")
+    endif()
+endif()
+if(NOT EXISTS "${CMAKE_CXX_COMPILER}")
+    message(FATAL_ERROR "TinyCPP requires the extracted Linux package or an absolute CMAKE_CXX_COMPILER path")
+endif()
+set(CMAKE_USER_MAKE_RULES_OVERRIDE_CXX "${CMAKE_CURRENT_LIST_DIR}/TinyCPPRules.cmake")
+set(CMAKE_CXX_STANDARD_INCLUDE_DIRECTORIES
+    "${_tinycpp_root}/libcxx/include" "${_tinycpp_root}/include")
+unset(_tinycpp_root)

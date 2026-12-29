@@ -15,6 +15,8 @@ jobs:
           persist-credentials: false
       - name: Build and exercise static CLI variants
         run: make -j2 check CXXFLAGS="-Os -g -Werror" LDFLAGS="-static -s"
+      - name: Verify native CMake toolchain integration with Ninja and Make
+        run: sh tests/cxx17/toolchain.sh build/plain/tcpp
       - name: Rebuild the selected production compiler modules with TinyCPP and exercise the hybrid compiler
         run: make bootstrap-probe CXXFLAGS="-Os -g -Werror" LDFLAGS="-static"
       - name: Rebuild all compiler sources through stage3 and compare and test both generations
@@ -70,7 +72,7 @@ jobs:
           cp -R include dist/
           cp build/stage3/tcpp dist/tcpp-stage3
           cp build/standalone/tcpp2 dist/tcpp-standalone
-          cp -R libc libcxx examples dist/
+          cp -R libc libcxx examples cmake dist/
           mkdir -p dist/tests/{abi,libcxx,cxx17}
           cp tests/cxx17/{allocation,protected,special-members,constant-constructors,range-lifetime,iterators,value-abi-main,value-abi-lib}.cpp tests/cxx17/value-abi.h dist/tests/cxx17/
           cp tests/cxx17/result-abi* dist/tests/cxx17/
@@ -93,6 +95,7 @@ jobs:
           rm totals.log vector.log
           sha256sum {plain,passes}/tcpp tcpp-stage3 tcpp-standalone > SHA256SUMS
           sha256sum -c SHA256SUMS
+          sh ../tests/cxx17/toolchain.sh
         env:
           CC: cc
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
