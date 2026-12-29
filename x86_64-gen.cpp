@@ -505,6 +505,16 @@ void Generator::expr(Node *n) {
                 real_convert(n->type, common);
                 calculate((Kind)n->value, common, common);
                 real_convert(common, n->type);
+            } else if (common && !pointer_like(common)) {
+                // The address is already saved. Promote the loaded value in
+                // place so a side-effecting left operand is evaluated once.
+                if (common->size == 8 && n->type->size < 8 && !unsigned_integer(n->type))
+                    pair(0x48, 0x98); // cdqe
+                calculate((Kind)n->value, common, common);
+                if (n->type->kind == BOOL_TYPE && common->size == 8) {
+                    test(common);
+                    boolean(0x95);
+                }
             } else calculate((Kind)n->value, n->type, n->right->type);
             emit(0x59);
         }

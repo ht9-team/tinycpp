@@ -3318,7 +3318,8 @@ Node *Parser::apply_operator(const Operator *op, Node *lhs, Node *rhs) {
     if (op->precedence != 1 || op->kind == ASSIGN) return binary(op->kind, lhs, rhs);
     if (!writable(lhs) || lhs->type->kind == RECORD) return bad("assignment requires a variable");
     Node *operation = binary(op->kind, lhs, rhs);
-    if (!operation || !accepts(lhs->type, operation) || (operation->left != lhs && !floating(operation->type)))
+    if (!operation || !accepts(lhs->type, operation) ||
+        (operation->left != lhs && (operation->left->kind != CONVERT || operation->left->left != lhs)))
         return bad("invalid compound assignment");
     Node *n = node(COMPOUND, lhs, operation->right);
     if (n) {
@@ -5966,6 +5967,11 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
             op.type = n->calculation_type;
             left.type = right.type = op.type;
             if (!real_cast(dest->type, op.type, old, &left.value)) return false;
+        } else if (n->calculation_type) {
+            op.type = n->calculation_type;
+            left.type = right.type = op.type;
+            left.value = narrowed(op.type, old);
+            right.value = narrowed(op.type, rhs);
         } else if (floating(dest->type) && !n->right) {
             if (!real_cast(&int_type, dest->type, rhs, &right.value)) return false;
         }

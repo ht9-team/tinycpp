@@ -10,6 +10,15 @@ static_assert(.25f + .75 == 1 && static_cast<int>(-3.9) == -3);
 static_assert(!-0.0 && -0.f == 0 && 1e-7f < 0.001);
 static_assert(static_cast<unsigned long long>(0x1.8p63) == 0xc000000000000000ULL);
 static_assert(static_cast<double>(0xffffffffffffffffULL) == 0x1p64);
+constexpr int mixed_width(int n) {
+    unsigned long mask = 1;
+    mask |= 1ULL << 52;
+    n /= 3LL;
+    unsigned x = 0xffffffffU;
+    x /= -2L;
+    return mask == 0x10000000000001ULL && x == 0x80000001U ? n : 0;
+}
+static_assert(mixed_width(-126) == -42);
 constexpr double scale(double x) { x *= 2; ++x; return x; }
 static_assert(scale(20.5) == 42);
 constexpr float a = 1.25f;
@@ -55,5 +64,10 @@ int main() {
     if (moved.point.first != 3 || moved.point.second != 8 || moved.scale != 42) return 17;
     if (rollback_gp(1, 2, 3, 4, 5, 6, s, 11.) != 42) return 18;
     if (rollback_fp(1, 2, 3, 4, 5, 6, 7, r, nums, 4) != 62) return 19;
+    if (mixed_width(-126) != -42) return 20;
+    int items[2] = {-128, 8};
+    int index = 0;
+    items[index++] /= 3L;
+    if (index != 1 || items[0] != -42 || items[1] != 8) return 21;
     return 0;
 }
