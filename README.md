@@ -242,7 +242,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 ## 外部测试
 
-下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。已接入 59 个运行用例，部分需要附加驱动。
+下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。已接入 59 个运行用例，部分需要附加驱动。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 

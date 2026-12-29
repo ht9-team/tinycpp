@@ -957,7 +957,6 @@ done
 echo 'Default member initialization, mutable fields and static reference relocation OK'
 
 cp "$root/tests/cxx17/reference-fields.cpp" .
-matching=0
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 reference-fields.cpp -o references
     timeout 5 ./references || { status=$?; echo "$compiler reference-fields returned $status"; exit "$status"; }
@@ -965,15 +964,10 @@ for compiler in "$tcpp" g++ clang++; do
     status=0
     timeout 5 ./copy-list-result || status=$?
     echo "$compiler aggregate prvalue lifetime returned $status"
-    if test "$compiler" = "$tcpp"; then
-        test "$status" -eq 0
-    elif test "$status" -eq 0; then
-        matching=$((matching+1))
-    elif test "$status" -ne 10 && test "$status" -ne 12; then
-        exit "$status"
-    fi
+    # Ubuntu Clang can destroy the referent at the semicolon (DR 1697).
+    if test "$compiler" = clang++ && test "$status" -eq 10; then continue; fi
+    test "$status" -eq 0
 done
-test "$matching" -gt 0
 for code in 'struct V{int &x;}; int f(){V a;return 0;}' \
     'struct V{int &&x;}; void f(int &n){V v{n};}' \
     'struct V{int &&x;}; void f(V &v){V other=v;}' \
@@ -1461,13 +1455,19 @@ done
 echo 'Per-iteration copy lifetime, temporary ranges, array captures and structured object copies OK'
 
 cp "$root"/tests/cxx17/result-abi* .
+# GCC 13 rejects a static call through a temporary receiver (PR 110441).
+# Use the runner's newer G++ for the mixed links. The external survey
+# separately records the default compiler's decision on the original case.
+result_cxx=g++
+if command -v g++-14 >/dev/null; then result_cxx=g++-14; fi
+"$result_cxx" --version
 for unit in result-abi-main result-abi-lib; do
     if ! "$tcpp" -std=c++17 -c "$unit.cpp" -o "$unit.o"; then
         nl -ba result-abi.h
         nl -ba "$unit.cpp"
         exit 1
     fi
-    g++ -std=c++17 -pedantic-errors -fno-exceptions -fno-elide-constructors -c "$unit.cpp" -o "gcc-$unit.o"
+    "$result_cxx" -std=c++17 -pedantic-errors -fno-exceptions -fno-elide-constructors -c "$unit.cpp" -o "gcc-$unit.o"
     clang++ -std=c++17 -pedantic-errors -fno-exceptions -fno-elide-constructors -c "$unit.cpp" -o "clang-$unit.o"
 done
 for main in result-abi-main.o gcc-result-abi-main.o clang-result-abi-main.o; do

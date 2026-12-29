@@ -165,6 +165,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　拆分直接列表与纯右值延寿的运行对照，分别记录 Clang++ 提前析构和默认 G++ 拒绝经临时对象调用静态函数的情况。交叉链接优先选用 G++ 14。
 - 2026-12-30　[非平凡类返回和九种交叉链接](https://github.com/ht9-team/tinycpp/actions/runs/52599913256) 通过。增加逗号及静态成员调用的结果存储、局部聚合右值引用成员与临时对象延寿。GCC 调查加入 elide1.C 到 elide8.C，运行矩阵加入第 2、5、8 例。验收见 tests/cxx17/reference-fields.cpp、result-abi-main.cpp 和 tests/external/cpp17.py。
 - 2026-12-30　[独立版示例和逐项运行报告](https://github.com/ht9-team/tinycpp/actions/runs/52597938226) 通过。新增非平凡类的返回存储、纯右值直接构造、返回形参时的隐式移动及九种交叉链接，见 tests/cxx17/result-abi-* 和打包示例。
 - 2026-12-30　Linux 制品加入四组自研 C++17 可运行示例及打包后验证。tinycpp-comparison 新增 gcc-runtime.json，逐次记录 56 个上游样例在四种编译器配置下的执行情况，单列参考编译器拒绝及超时。

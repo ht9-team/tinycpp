@@ -3,6 +3,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import signal
 from pathlib import Path
 import subprocess
 import time
@@ -57,6 +58,13 @@ def exercise(index, name, program, source, extra=(), skip=False):
         result["status"] = "passed"
     except subprocess.CalledProcessError as exc:
         result["compile" if result["status"] == "compile-failed" else "exit"] = exc.returncode
+        # The original DR 1697 fixture uses __builtin_abort for its order
+        # assertions. Report this exact Clang divergence, never a TinyCPP failure.
+        if (case == "cpp1z/elide2.C" and label == "clang++" and
+                result["status"] == "run-failed" and exc.returncode == -signal.SIGABRT):
+            result["status"] = "reference-aborted"
+            print("Clang DR 1697 runtime assertion failed", flush=True)
+            return
         raise
     except subprocess.TimeoutExpired:
         result["status"] = result["status"].replace("failed", "timeout")
@@ -391,18 +399,20 @@ int main() {
 """)
 for number, source in [(2, checkout / "elide2.C"), (5, bases), (8, immovable)]:
     row = elision_rows[number - 1]
-    if row["status"] != "accepted":
+    gcc_rejects = number == 8 and row["accepted"] == [False, True, True, True]
+    if row["status"] != "accepted" and not gcc_rejects:
         raise SystemExit(f"lost copy elision coverage: {row}")
     for i, compiler in enumerate(compilers):
-        exercise(i, row["name"], checkout / f"elide-{number}-{i}", source)
-    print("GCC cpp1z runtime OK", row["name"], flush=True)
+        exercise(i, row["name"], checkout / f"elide-{number}-{i}", source, skip=gcc_rejects and i == 0)
+    print("GCC cpp1z runtime", row["name"], runtime["cpp1z/" + row["name"]], flush=True)
 
 if len(runtime) < 59 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())
 message = (f"GCC runtime: {len(runtime)} files, {all_four} passed on all four compilers, "
-           f"{totals['passed']} successful runs, {totals['reference-rejected']} reference rejections")
+           f"{totals['passed']} successful runs, {totals['reference-rejected']} reference rejections, "
+           f"{totals['reference-aborted']} reference assertion failures")
 print(message)
 with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     print(f"\n### GCC execution matrix\n\n{message}\n", file=summary)

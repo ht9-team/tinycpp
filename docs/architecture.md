@@ -744,7 +744,7 @@ range_element 为绑定的临时范围和迭代器保存循环级清理。declar
 
 ### 可复核的 GCC 运行报告和制品示例
 
-tests/external/cpp17.py 的 exercise 统一编译并运行选出的上游用例，逐次写出 gcc-runtime.json。键由上游目录和原文件名组成，inputs 标明驱动或直接编译的源码。每个配置记录编译返回码、执行退出码或超时阶段。lambda-init20.C 仅允许在语法调查中拒绝该文件的参考编译器跳过。报告保留部分失败结果，已有 CI 步骤无论成功或失败均尝试上传。最终检查覆盖至少 59 个文件及每份文件的四列记录。
+tests/external/cpp17.py 的 exercise 统一编译并运行选出的上游用例，逐次写出 gcc-runtime.json。键由上游目录和原文件名组成，inputs 标明驱动或直接编译的源码。每个配置记录编译返回码、执行退出码或超时阶段。lambda-init20.C 和 elide8.C 对语法阶段拒绝该文件的参考编译器单列拒绝状态。elide2.C 只将 Clang++ 的运行期 SIGABRT 单列为参考断言失败。报告保留部分失败结果，已有 CI 步骤无论成功或失败均尝试上传。最终检查覆盖至少 59 个文件及每份文件的四列记录。
 
 Linux 打包阶段复制五组 C++17 示例到 dist/tests/cxx17。切换到 dist 后用 tcpp-standalone 逐一执行，验证打包路径、相对头文件查找、多翻译单元链接和运行。示例只包含自研源码，不随制品分发外部测试集。
 
@@ -761,3 +761,5 @@ tests/cxx17/result-abi.h、result-abi-lib.cpp 和 result-abi-main.cpp 检查对�
 sequence_before 将前置表达式放入类纯右值初始化块，保留 result_slot 和清理节点。这样 `Anchor a = (++steps, build(42));` 在 a 的地址上构造一次。带副作用的静态成员接收者也使用这条路径。C++17 中仅有类内显式默认或删除的非 explicit 构造函数、且字段公开的类支持空聚合列表，非空列表尚未完整处理。预处理器提供 __cpp_aggregate_bases，GCC elide5.C 的驱动实际引用条件分支内的对象。
 
 Field::rvalue 保存引用类别。引用字段使用指针存储，读取产生左值，成员名和结构化绑定名保留声明类型。复制含右值引用成员的对象时检查隐式删除规则，移动时保留所指地址。局部聚合的花括号初始化把所绑定类临时量的析构登记到外层清理链，成员本身不析构引用目标。tests/cxx17/reference-fields.cpp 检查逆序析构、写回和非法复制，GCC elide2.C 核对 DR 1697 的构造、调用和析构顺序。当前仍缺少静态引用临时量、跨完整表达式的通用清理和所有引用列表转换规则。
+
+[首次拆分对照](https://github.com/ht9-team/tinycpp/actions/runs/52601576710) 中，直接列表初始化在三方通过。复制初始化时 Clang++ 提前析构，TinyCPP 与 G++ 保留临时对象。默认 G++ 在经临时对象调用静态成员时误选删除的移动构造。交叉链接优先从运行器选择 g++-14，原始 GCC 调查继续用默认 g++。两代 TinyCPP 的语法和执行要求保持一致。
