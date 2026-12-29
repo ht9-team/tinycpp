@@ -65,6 +65,7 @@ struct ConstantObject {
     ConstantCell *fields;
     ConstantObject *elements;
     int count;
+    bool constructing;
 
     bool store(Arena *storage, int offset, int64_t value) {
         ConstantCell *field = (ConstantCell *)storage->alloc(sizeof(ConstantCell));
@@ -626,6 +627,7 @@ struct Parser {
     Node *direct_base(Node *object, Field *field);
     int base_bytes(Type *type);
     bool nontrivial(Type *type, int level, bool trait = false);
+    bool trivial_assignment(Type *type, int level);
     Node *copy_part(Node *dest, Node *source, bool assign, bool base, int level, bool converting = false);
     Node *return_object(Node *value);
     Node *copy_fields(Node *dest, Node *source, bool assign, int level);
@@ -3937,12 +3939,12 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, bool
                     next();
                 }
                 if (dtor || is("(")) {
-                    if (is_static || required || local_tag || (dtor && direct_only)) {
+                    if (is_static || local_tag || (dtor && (direct_only || required))) {
                         fail("invalid or unsupported special member specifier");
                         return nullptr;
                     }
                     if (!declarator(&void_type, name, t, true, restricted, false, false, false,
-                                    false, false, shared, false, false, false, false, direct_only))
+                                    false, required, shared || required, false, false, false, false, direct_only))
                         return nullptr;
                     continue;
                 }
@@ -4306,7 +4308,7 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
     if (kind == ASSIGN) {
         if (a->type->kind == RECORD && reference_fields(a->type))
             return bad("assignment deleted for reference member");
-        if (a->type->kind == RECORD && nontrivial(a->type, 0))
+        if (a->type->kind == RECORD && !trivial_assignment(a->type, 0))
             return bad("nontrivial assignment requires explicit copy or move");
         if (!writable(a) || !accepts(a->type, b))
             return bad("incompatible assignment");
@@ -6735,6 +6737,21 @@ static bool transfer_parameter(Symbol *s) {
            (!p->next || p->next->has_default);
 }
 
+// A user-provided default or converting constructor alone does not
+// preclude trivial assignment. Exclude transfers requiring user code.
+bool Parser::trivial_assignment(Type *type, int level) {
+    if (level > 64 || type->read_only) return false;
+    if (type->kind == ARRAY) return trivial_assignment(type->base, level + 1);
+    if (type->kind != RECORD) return true;
+    Token key = {TK_WORD, tok.at, "@aS", 3};
+    if (lookup(key, type) || special(type, false)) return false;
+    for (Symbol *s = special(type, true); s; s = s->overload)
+        if (transfer_parameter(s) && s->params->next->rvalue) return false;
+    for (Field *f = type->fields; f; f = f->next)
+        if (f->reference || !trivial_assignment(f->type, level + 1)) return false;
+    return true;
+}
+
 // Copy subobjects in declaration order. Reference fields are stored as
 // pointers and retain the original referent. Default initializers never run.
 Node *Parser::copy_fields(Node *dest, Node *source, bool assign, int level) {
@@ -7695,8 +7712,9 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
             continue;
         }
         if (required) {
-            if (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER && (!integer_record(type) || nontrivial(type, 0)))
-                return bad("expected constexpr integer or trivial integer record");
+            if (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER &&
+                (!integer_record(type) || (nontrivial(type, 0) && (!special(type, true) || special(type, false)))))
+                return bad("expected constexpr scalar or literal record");
             type = qualified_type(type, true);
             if (!type) return nullptr;
         }
@@ -8531,7 +8549,8 @@ bool Parser::top_level() {
         class_scope = nullptr;
         return ok && semi();
     }
-    if (required && ((type->kind > VOID_TYPE && type->kind != MEMBER_POINTER && (!integer_record(type) || is("("))) || matches(name, "main")))
+    if (required && ((type->kind > VOID_TYPE && type->kind != MEMBER_POINTER &&
+                     (!integer_record(type) || (is("(") && !direct_global(type)))) || matches(name, "main")))
         return fail("expected constexpr integer declaration");
     if (owner || (is("(") && !direct_global(type)))
         return declarator(type, name, owner, false, false, internal, external,
@@ -8619,6 +8638,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     bool conversion = owner && (matches(name, "$cvb") || matches(name, "$cvi"));
     bool constructor = owner && same(*owner->name, name);
     bool destructor = owner && matches(name, "~");
+    if (compile_time && destructor) return fail("constexpr destructor requires C++20");
     Symbol *head = lookup(name, owner);
     if (owner && !in_class && head) is_static = head->is_static;
     if (owner && !is_static && !is("("))
@@ -8950,7 +8970,9 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     }
     if (arity < 0) {
         bool lifetime = nontrivial(type, 0);
-        if (lifetime && (owner || shared || compile_time || deduced_init))
+        bool constant_ctor = lifetime && compile_time && integer_record(type) &&
+                             special(type, true) && !special(type, false);
+        if (lifetime && (owner || shared || (compile_time && !constant_ctor) || deduced_init))
             return fail("unsupported global object lifetime");
         if (!type->size)
             return fail("incomplete global type");
@@ -8970,6 +8992,21 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             global_expression = true;
             Node *init = construct(ctor, object, take("="));
             global_expression = false;
+            if (constant_ctor) {
+                sym->constant_object = constant_record(&unit->persistent, init, 0);
+                if (!sym->constant_object) return fail("expected constant construction");
+                // Only the final value of each scalar is serialized. Padding
+                // stays zero and the object has no dynamic startup action.
+                for (Field *f = type->fields; f; f = f->next) {
+                    if (f->type->kind >= VOID_TYPE) return fail("unsupported constant subobject");
+                    ConstantCell *c = sym->constant_object->fields;
+                    while (c && c->slot != f->offset) c = c->next;
+                    if (!c) continue;
+                    for (int i = 0; i < f->type->size; ++i)
+                        unit->data.data[sym->offset + f->offset + i] = (unsigned char)((uint64_t)c->value >> (8 * i));
+                }
+                return true;
+            }
             if (!init || !lifetime_function(sym, init, false)) return false;
         } else if (sym->constant_value) {
             if (is("=") || is("{")) return fail("repeated static member initializer");
@@ -9204,10 +9241,11 @@ bool Parser::definition(Symbol *sym) {
         int index = 0;
         for (Field *field = sym->owner->fields; field; field = field->next) {
             ++index;
-            if (!field->reference && !reference_fields(field->type)) continue;
+            bool required = sym->is_constexpr && field->type->kind < VOID_TYPE;
+            if (!required && !field->reference && !reference_fields(field->type)) continue;
             Node *entry = initial->left;
             while (entry && entry->value != index) entry = entry->next;
-            if (!entry) return fail("uninitialized reference member");
+            if (!entry) return fail(required ? "uninitialized constexpr member" : "uninitialized reference member");
         }
     }
     if (!sym->defaulted && !expect("{", "expected '{' or ';'"))
@@ -9294,6 +9332,7 @@ struct ConstantFrame {
     Arena storage;
     ConstantCell *cells;
     ConstantObject *receiver;
+    Arena *construction;
 
     ConstantCell *cell(int slot, bool create) {
         for (ConstantCell *c = cells; c; c = c->next)
@@ -9315,7 +9354,7 @@ struct ConstantEvaluation {
     bool expression(Node *n, int64_t *result);
     bool bind_address(Node *n, ConstantCell *cell, Arena *storage);
     ConstantCell *dereference(Node *n);
-    bool invoke(Node *n, int64_t *result);
+    bool invoke(Node *n, int64_t *result, ConstantObject *target = nullptr, Arena *storage = nullptr);
     bool initialize(ConstantObject *object, Arena *storage, Node *init, int slot);
     ConstantObject *object(Node *n, Arena *storage);
     bool update(Node *n, int64_t *result);
@@ -9332,6 +9371,12 @@ static bool evaluate(Node *n, int64_t *result) {
 bool ConstantEvaluation::initialize(ConstantObject *object, Arena *storage, Node *init, int slot) {
     if (!init || --budget < 0) return false;
     if (init->kind == ZERO_FILL) return true;
+    if (init->kind == INITIALIZE_INTO)
+        return initialize(object, storage, init->left, init->result_slot);
+    if (init->kind == EXPR && init->left->kind == CALL && init->left->symbol->constructor) {
+        int64_t ignored;
+        return invoke(init->left, &ignored, object, storage);
+    }
     if (init->kind == BLOCK) {
         for (Node *p = init->left; p; p = p->next)
             if (!initialize(object, storage, p, slot)) return false;
@@ -9369,9 +9414,10 @@ ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage) {
     }
     if (n->kind == DEREF && frame && n->left->kind == VAR && !n->left->symbol && n->left->value == 8)
         return frame->receiver;
-    if (n->kind != TEMPORARY || !integer_record(n->type)) return nullptr;
+    bool materialized = n->kind == SEQUENCE && n->result_slot && !n->third;
+    if ((!materialized && n->kind != TEMPORARY) || !integer_record(n->type)) return nullptr;
     ConstantObject *o = (ConstantObject *)storage->alloc(sizeof(ConstantObject));
-    return o && initialize(o, storage, n->left, n->value) ? o : nullptr;
+    return o && initialize(o, storage, n->left, materialized ? n->result_slot : n->value) ? o : nullptr;
 }
 
 // Pointer parameters refer only to live evaluator cells. Never manufacture
@@ -9416,9 +9462,10 @@ bool ConstantEvaluation::bind_address(Node *n, ConstantCell *cell, Arena *storag
     return true;
 }
 
-bool ConstantEvaluation::invoke(Node *n, int64_t *result) {
+bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target, Arena *storage) {
     Symbol *sym = n->symbol;
     if (!sym || !sym->constant_body || depth >= 64) return false;
+    if (sym->constructor != (target != nullptr)) return false;
     ConstantFrame callee = {};
     // Calls store arguments in reverse evaluation order, tagged by ABI slot.
     for (Node *arg = n->left; arg; arg = arg->next) {
@@ -9427,7 +9474,8 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result) {
         if (!p) return false;
         if (sym->owner && !sym->is_static && p == sym->params) {
             if (arg->kind != ADDR) return false;
-            callee.receiver = object(arg->left, &callee.storage);
+            callee.receiver = target ? target : object(arg->left, &callee.storage);
+            callee.construction = storage;
             // Naming a live object need not read its value. A field read
             // below still requires a known constant object.
             if (!callee.receiver && arg->left->kind != VAR) return false;
@@ -9448,9 +9496,11 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result) {
     }
     ConstantFrame *parent = frame;
     frame = &callee;
+    if (target) target->constructing = true;
     ++depth;
     int flow = execute(sym->constant_body, result);
     --depth;
+    if (target) target->constructing = false;
     frame = parent;
     if (flow == EVAL_NEXT && sym->type->kind == VOID_TYPE) {
         *result = 0;
@@ -9512,12 +9562,23 @@ int ConstantEvaluation::execute(Node *n, int64_t *result) {
 
 bool ConstantEvaluation::update(Node *n, int64_t *result) {
     Node *dest = n->left;
-    if (!frame || (dest->kind != VAR && dest->kind != DEREF) || dest->symbol || dest->type->kind >= VOID_TYPE)
+    if (!frame || dest->symbol || dest->type->kind >= VOID_TYPE)
         return false;
+    bool field = dest->kind == MEMBER && frame->construction &&
+                 object(dest->left, &frame->storage) == frame->receiver;
+    if (!field && dest->kind != VAR && dest->kind != DEREF) return false;
     int64_t rhs = n->value;
     if (n->right && !expression(n->right, &rhs)) return false;
-    ConstantCell *c = dest->kind == DEREF ? dereference(dest) : frame->cell(dest->value, n->kind == ASSIGN);
-    if (!c || c->immutable) return false;
+    ConstantCell *c = nullptr;
+    if (field) {
+        c = frame->receiver->fields;
+        while (c && c->slot != dest->value) c = c->next;
+        if (!c && n->kind == ASSIGN) {
+            if (!frame->receiver->store(frame->construction, dest->value, 0)) return false;
+            c = frame->receiver->fields;
+        }
+    } else c = dest->kind == DEREF ? dereference(dest) : frame->cell(dest->value, n->kind == ASSIGN);
+    if (!c || (c->immutable && !field)) return false;
     int64_t old = c->value;
     if (n->kind != ASSIGN) {
         // Use the same target-width arithmetic and overflow checks as literals.
@@ -9625,6 +9686,7 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
             *result = f->value;
             return true;
         }
+        if (o->constructing) return false;
         *result = 0;
         return true;
     }

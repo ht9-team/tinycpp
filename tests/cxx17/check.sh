@@ -1029,6 +1029,31 @@ for code in 'struct P{int x;}; int n; constexpr P p{n};' \
 done
 echo 'Constant aggregates, member evaluation, nested calls and runtime reads OK'
 
+cp "$root/tests/cxx17/constant-constructors.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    if ! "$compiler" -std=c++17 -c constant-constructors.cpp -o constructors.o; then
+        nl -ba constant-constructors.cpp
+        exit 1
+    fi
+    readelf -SW constructors.o >sections
+    if grep -E '\.(init_array|ctors)\b' sections; then exit 1; fi
+    "$compiler" constructors.o -o constructors
+    timeout 5 ./constructors || { status=$?; echo "$compiler constant construction returned $status"; exit "$status"; }
+done
+for code in 'struct A{int n; constexpr A(){} };' \
+    'struct A{int n; A(int x):n(x){} }; constexpr A a(1);' \
+    'struct A{int n; constexpr A(int x):n(x){} }; int k; constexpr A a{k};' \
+    'struct A{int n; constexpr A(int x):n(x){} }; void f(int x){constexpr A a{x};}' \
+    'struct A{int n; constexpr A(int x):n(42/x){} }; constexpr A a(0);' \
+    'struct A{int n; constexpr A(int x):n(x){} ~A(){} }; constexpr A a(1);' \
+    'struct A{constexpr ~A(){} };' \
+    'struct A{const int n; constexpr A(int x):n(x){} }; void f(A &a,A &b){a=b;}' \
+    'struct A{int n; constexpr A(int x):n(x){} }; constexpr A a(1); void f(){a.n=3;}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Constant construction, direct field updates, static data and runtime construction OK'
+
 cp "$root/tests/cxx17/conversions.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 conversions.cpp -o conversions

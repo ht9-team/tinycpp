@@ -41,6 +41,7 @@ Linux 制品附带可直接运行的 C++17 示例。解压后在制品根目录�
 ```sh
 chmod +x tcpp-standalone
 ./tcpp-standalone -std=c++17 -run tests/cxx17/special-members.cpp
+./tcpp-standalone -std=c++17 -run tests/cxx17/constant-constructors.cpp
 ./tcpp-standalone -std=c++17 -run tests/cxx17/range-lifetime.cpp
 ./tcpp-standalone -std=c++17 -run tests/cxx17/iterators.cpp
 ./tcpp-standalone -std=c++17 tests/cxx17/value-abi-lib.cpp -run tests/cxx17/value-abi-main.cpp
@@ -63,7 +64,7 @@ chmod +x tcpp-standalone
 
 [特殊成员函数](tests/cxx17/special-members.cpp) 支持显式默认的构造、析构、复制和移动操作。删除函数保留在重载集中，调用或取址时诊断。局部 Lambda 可以按值捕获有复制构造或析构函数的对象，也可复制闭包。用 `tcpp -run tests/cxx17/special-members.cpp` 查看运行结果，成功退出码为 0。暂未完整实现隐式删除、聚合资格、异常说明推导和复杂表达式中临时对象的生存期。
 
-[C++17 语法示例](tests/cxx17/deduction.cpp) 演示整数 const 与 constexpr、局部 auto、左值引用、标量 static_cast、if constexpr 和带初始化语句的 if/switch。支持 [if、while 和 switch 的标量条件声明](tests/cxx17/conditions.cpp)，检查跳入 if constexpr 分支的非法控制流。允许只含预处理指令或完全为空的翻译单元。[整数 constexpr 函数](tests/cxx17/constant.cpp) 支持递归、局部整数、分支和循环。常量求值上限为 64 层调用、10 万步，支持[含整数字段的平凡常量对象](tests/cxx17/constant-members.cpp)、临时聚合读取、整型 constexpr 成员函数和成员 auto 返回推导。常量求值支持整数指针及引用形参、调用方局部整数的读写和 constexpr void 函数。尚不支持通用指针算术、非平凡构造与字段写入。预处理支持反斜线续行。[范围循环与结构化绑定](tests/cxx17/range.cpp) 支持遍历内建定长数组，按值或按左值引用拆分数组和聚合对象。[成员范围](tests/cxx17/member-range.cpp) 支持 begin/end 返回同类型指针的左值对象和临时对象和绑定到左值的 auto&&，也支持[自定义迭代器和不同类型的哨兵](tests/cxx17/iterators.cpp)，可以运行 `tcpp -run tests/cxx17/iterators.cpp`。支持普通嵌套类、友元函数、成员或关联命名空间中的 begin/end。迭代器及哨兵目前限指针和可平凡复制的值，暂不支持完整 ADL 和 tuple 协议。
+[C++17 语法示例](tests/cxx17/deduction.cpp) 演示整数 const 与 constexpr、局部 auto、左值引用、标量 static_cast、if constexpr 和带初始化语句的 if/switch。支持 [if、while 和 switch 的标量条件声明](tests/cxx17/conditions.cpp)，检查跳入 if constexpr 分支的非法控制流。允许只含预处理指令或完全为空的翻译单元。[整数 constexpr 函数](tests/cxx17/constant.cpp) 支持递归、局部整数、分支和循环。常量求值上限为 64 层调用、10 万步，支持[含整数字段的平凡常量对象](tests/cxx17/constant-members.cpp)、临时聚合读取、整型 constexpr 成员函数和成员 auto 返回推导。常量求值支持整数指针及引用形参、调用方局部整数的读写和 constexpr void 函数。[constexpr 构造函数](tests/cxx17/constant-constructors.cpp) 支持平坦标量字段、默认成员值、构造期间读写当前对象、循环和分支。支持全局与局部显式类型常量及临时量，暂不支持通用指针算术、嵌套类常量构造和任意对象写入。预处理支持反斜线续行。[范围循环与结构化绑定](tests/cxx17/range.cpp) 支持遍历内建定长数组，按值或按左值引用拆分数组和聚合对象。[成员范围](tests/cxx17/member-range.cpp) 支持 begin/end 返回同类型指针的左值对象和临时对象和绑定到左值的 auto&&，也支持[自定义迭代器和不同类型的哨兵](tests/cxx17/iterators.cpp)，可以运行 `tcpp -run tests/cxx17/iterators.cpp`。支持普通嵌套类、友元函数、成员或关联命名空间中的 begin/end。迭代器及哨兵目前限指针和可平凡复制的值，暂不支持完整 ADL 和 tuple 协议。
 
 [求值顺序与引用返回](tests/cxx17/order.cpp) 展示函数和成员返回左值引用、匿名形参、局部函数指针别名与间接调用。暂不支持全局引用对象。
 
@@ -242,7 +243,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 ## 外部测试
 
-下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。已接入 59 个运行用例，部分需要附加驱动。
+下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。已接入 60 个运行用例，部分需要附加驱动。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
