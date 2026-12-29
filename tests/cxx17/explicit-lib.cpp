@@ -1,5 +1,13 @@
 #include "explicit.h"
 int answer() { return 42; }
+template<class T> T twice(T value) { return value + value; }
+template<class T> T &identity(T &value) { return value; }
+template<class T> T from_pointer(const T *value) { return *value; }
+template<int (*F)()> int select_value() {
+    if constexpr (F) return F();
+    else return 7;
+}
+
 template int twice<int>(int);
 template long twice(long);
 template int &identity(int &);

@@ -169,6 +169,8 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 从 Actions 的 `tinycpp-android` 下载 TinyCPP.apk。支持 API 24 及以上 arm64-v8a、x86_64 设备。顶部显示版本，支持源码编辑、系统文件选择、保存 ELF、16 套主题、JSON 进出和 WebDAV 手动拉取与推送。此包使用每次运行独立生成的测试密钥签名，跨构建升级需先导出配置并卸载旧包。没有使用正式发布签名。
 
+[函数模板前置声明](tests/cxx17/template-forward.cpp) 支持先调用后定义。调用方也可以只包含[声明头文件](tests/cxx17/explicit.h)，把定义和显式实例化集中在独立的源文件里。暂不支持同名函数模板重载和只有占位返回类型的前置声明。
+
 [显式实例化](tests/cxx17/explicit-lib.cpp) 支持 `template struct Box<int>;` 和函数实例化定义。可在[调用方](tests/cxx17/explicit-main.cpp) 用 `extern template int twice(int);` 引用另一翻译单元的定义。跨文件模板符号目前只适用于 TinyCPP 自身，尚不兼容 GCC 或 Clang 的模板名称编码。
 
 [指针模板参数](tests/cxx17/template-addresses.cpp) 支持全局对象地址、数组名、函数地址、指针包和显式指针类型的 `nullptr` 默认值。可写 `template<class T, T *P>` 或 `template<int (*F)(int)>`。尚不支持成员指针和通用地址常量表达式。

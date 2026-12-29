@@ -143,6 +143,7 @@ struct QualifiedRecord {
 struct Pattern {
     bool dependent, reference, pointer, read_only, second, forwarding, expansion, has_default;
     bool nested_pack, deduce_head, skip_head;
+    Type *fixed;
     Pattern *next;
 };
 
@@ -172,6 +173,18 @@ struct TemplateDefault {
     Generic *declaration;
 };
 
+// Only persistent types and values may outlive a call site's function arena.
+struct FunctionBinding {
+    Token unique;
+    Type *type, *second, *value_type;
+    bool ref, rv, second_ref, second_rv;
+    PackItem *items;
+    int count;
+    int64_t value;
+    Symbol *address;
+    FunctionBinding *next;
+};
+
 struct Generic {
     Token name, parameter, second, first, area;
     Token pack, pack_argument;
@@ -185,6 +198,9 @@ struct Generic {
     Lexer after_pattern;
     size_t name_end;
     Pattern *parameters;
+    Pattern result;
+    bool placeholder_result, constant_function;
+    FunctionBinding *pending_calls;
     Alias *captured;
     Enumerator *captured_values;
     Lexer cursor;
@@ -263,6 +279,8 @@ struct Parser {
     Type *default_argument(TemplateDefault *source, Type *first, bool first_ref, bool first_rv,
                            bool *ref, bool *rv, int64_t *value = nullptr, Symbol **address = nullptr);
     bool function_template(Generic *g);
+    bool merge_template(Generic *g, Generic *prior);
+    Symbol *substitute_function(Generic *g, FunctionBinding *args, bool declare);
     bool nested_pattern(Generic *g, Pattern *p);
     bool template_condition(Generic *g, Lexer start);
     bool explicit_instantiation(bool external);
@@ -933,19 +951,7 @@ bool Parser::generic_definition() {
         next();
     } else {
         if (prior) {
-            if (!prior->forward || prior->value_parameter != g->value_parameter ||
-                prior->automatic_value != g->automatic_value ||
-                prior->dependent_pointer != g->dependent_pointer ||
-                (!prior->value_type != !g->value_type) ||
-                (g->value_type && !same_type(prior->value_type, g->value_type)) ||
-                prior->extent != g->extent || prior->dependent_value != g->dependent_value ||
-                prior->first_pack != g->first_pack || !prior->pack.length != !g->pack.length ||
-                !prior->second.length != !g->second.length)
-                return fail("conflicting class template declaration");
-            if ((prior->first_default && g->first_default) || (prior->second_default && g->second_default))
-                return fail("repeated default template argument");
-            if (!g->first_default) g->first_default = prior->first_default;
-            if (!g->second_default) g->second_default = prior->second_default;
+            if (!merge_template(g, prior)) return false;
             g->equal_types = prior->equal_types;
             g->nonempty = prior->nonempty;
             g->pointer_case = prior->pointer_case;
@@ -1065,24 +1071,64 @@ bool Parser::nested_pattern(Generic *g, Pattern *p) {
     return false;
 }
 
+bool Parser::merge_template(Generic *g, Generic *prior) {
+    if (!prior->forward || prior->value_parameter != g->value_parameter ||
+        prior->automatic_value != g->automatic_value ||
+        prior->dependent_pointer != g->dependent_pointer ||
+        (!prior->value_type != !g->value_type) ||
+        (g->value_type && !same_type(prior->value_type, g->value_type)) ||
+        prior->extent != g->extent || prior->dependent_value != g->dependent_value ||
+        prior->first_pack != g->first_pack || !prior->pack.length != !g->pack.length ||
+        !prior->second.length != !g->second.length)
+        return fail("conflicting template declaration");
+    if ((prior->first_default && g->first_default) || (prior->second_default && g->second_default))
+        return fail("repeated default template argument");
+    if (!g->first_default) g->first_default = prior->first_default;
+    if (!g->second_default) g->second_default = prior->second_default;
+    return true;
+}
+
+static bool matching_pattern(Pattern *a, Pattern *b) {
+    while (a && b) {
+        if (a->dependent != b->dependent || a->second != b->second ||
+            a->reference != b->reference || a->forwarding != b->forwarding ||
+            a->pointer != b->pointer || a->read_only != b->read_only ||
+            a->expansion != b->expansion || a->nested_pack != b->nested_pack ||
+            (!a->fixed != !b->fixed) || (a->fixed && !same_type(a->fixed, b->fixed))) return false;
+        a = a->next;
+        b = b->next;
+    }
+    return !a && !b;
+}
+
 // Save patterns for deduction. Parse each body on first use of its specialization.
 bool Parser::function_template(Generic *g) {
     g->function = true;
     bool shared = take("inline");
     bool required = take("constexpr");
     if (!shared) take("inline");
-    take("const");
-    if ((!g->value_parameter && same(tok, g->parameter)) ||
-        (g->second.length && !g->extent && same(tok, g->second)) || is("auto")) next();
-    else if (!exact_placeholder() && !base_type()) return false;
-    take("*");
-    if (!take("&&")) take("&");
-    if (!identifier() || !qualify() || generic(tok, true) || lookup(tok))
-        return fail("invalid function template name");
+    g->constant_function = required;
+    Pattern *result = &g->result;
+    result->read_only = take("const");
+    result->second = g->second.length && !g->extent && same(tok, g->second);
+    result->dependent = result->second || (!g->value_parameter && same(tok, g->parameter));
+    if (result->dependent) next();
+    else if (take("auto") || exact_placeholder()) g->placeholder_result = true;
+    else {
+        result->fixed = base_type();
+        if (!result->fixed) return false;
+    }
+    result->pointer = take("*");
+    result->forwarding = take("&&");
+    result->reference = result->forwarding || take("&");
+    if (!identifier() || !qualify() || lookup(tok)) return fail("invalid function template name");
+    Generic *prior = generic(tok, true);
+    if (prior && !merge_template(g, prior)) return false;
     g->name = tok;
     g->name_end = lexer.offset;
     next();
     if (required && take("=")) {
+        if (prior) return fail("conflicting variable template declaration");
         if (g->first_default && g->second.length && !g->second_default)
             return fail("missing trailing template default");
         g->variable = true;
@@ -1108,7 +1154,10 @@ bool Parser::function_template(Generic *g) {
             p->second = g->second.length && !g->extent && same(tok, g->second);
             p->dependent = p->expansion || p->second || (!g->value_parameter && same(tok, g->parameter));
             if (p->dependent) next();
-            else if (!nested_pattern(g, p) && !base_type()) return false;
+            else if (!nested_pattern(g, p)) {
+                p->fixed = base_type();
+                if (!p->fixed) return false;
+            }
             if (!p->read_only) p->read_only = take("const");
             p->pointer = take("*");
             p->forwarding = take("&&");
@@ -1164,6 +1213,21 @@ bool Parser::function_template(Generic *g) {
             next();
         }
     }
+    if (prior) {
+        if (g->constant_function != prior->constant_function ||
+            g->placeholder_result != prior->placeholder_result ||
+            !matching_pattern(&g->result, &prior->result) ||
+            !matching_pattern(g->parameters, prior->parameters))
+            return fail("conflicting function template signature");
+        g->pending_calls = prior->pending_calls;
+    }
+    if (take(";")) {
+        if (g->placeholder_result) return fail("forward declaration requires explicit result");
+        g->forward = true;
+        g->next = generics;
+        generics = g;
+        return true;
+    }
     if (!expect("{", "expected function template definition")) return false;
     int nesting = 1;
     while (nesting) {
@@ -1178,6 +1242,13 @@ bool Parser::function_template(Generic *g) {
     }
     g->next = generics;
     generics = g;
+    // Revisit calls made while only the declaration was visible. A
+    // definition can rename template parameters, so bind by position.
+    for (FunctionBinding *args = g->pending_calls; args; args = args->next) {
+        Symbol *sym = lookup(args->unique);
+        if (sym && !sym->defined && !sym->extern_template &&
+            !substitute_function(g, args, false)) return false;
+    }
     return true;
 }
 
@@ -1443,6 +1514,45 @@ bool Parser::bind_pack(Generic *g, PackItem *items, int count) {
     return true;
 }
 
+Symbol *Parser::substitute_function(Generic *g, FunctionBinding *args, bool declare) {
+    Parser child = {};
+    child.state = state;
+    child.unit = unit;
+    child.aliases = g->captured;
+    child.declaration_only = declare && !g->variable;
+    if (args->type && !child.type_alias(g->parameter, args->type, args->ref, args->rv)) return nullptr;
+    if (args->second && !child.type_alias(g->second, args->second, args->second_ref, args->second_rv))
+        return nullptr;
+    child.enumerators = g->captured_values;
+    if (g->pack.length && !child.bind_pack(g, args->items, args->count)) return nullptr;
+    if (args->value_type) {
+        Enumerator *param = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
+        if (!param) {
+            fail("out of memory");
+            return nullptr;
+        }
+        *param = {g->extent ? g->second : g->parameter, args->value, child.enumerators,
+                  args->value_type, args->address};
+        child.enumerators = param;
+    }
+    child.names = names;
+    child.area = g->area;
+    child.generics = generics;
+    child.instantiating = g;
+    child.instance_name = args->unique;
+    child.template_depth = template_depth + 1;
+    child.lexer = g->cursor;
+    child.tok = g->first;
+    if (!child.top_level() || !child.finish_pending()) return nullptr;
+    Symbol *sym = lookup(args->unique);
+    if (!sym || (!sym->defined && !declare)) {
+        fail("missing function specialization");
+        return nullptr;
+    }
+    if (!g->variable) sym->internal = sym->defined;
+    return sym;
+}
+
 bool Parser::explicit_instantiation(bool external) {
     if (take("class") || take("struct")) {
         if (external) return fail("extern class instantiation unsupported");
@@ -1651,38 +1761,19 @@ Node *Parser::template_call(Generic *g, Instantiation *request) {
     if (g->pack.length && !pack_key(g, items, &unique)) return nullptr;
     Symbol *sym = lookup(unique);
     bool declare = request ? request->external : discarded || (sym && sym->extern_template);
+    if (g->forward && request && !request->external) return bad("missing function template definition");
     if (!sym || (!sym->defined && !declare)) {
-        Parser child = {};
-        child.state = state;
-        child.unit = unit;
-        child.aliases = g->captured;
-        child.declaration_only = declare && !g->variable;
-        if (type && !child.type_alias(g->parameter, type, ref, rv)) return nullptr;
-        if (second && !child.type_alias(g->second, second, second_ref, second_rv)) return nullptr;
-        child.enumerators = g->captured_values;
-        if (g->pack.length && !child.bind_pack(g, items, count)) return nullptr;
-        if (value_type) {
-            Enumerator *param = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
-            if (!param) return bad("out of memory");
-            param->name = g->extent ? g->second : g->parameter;
-            param->type = value_type;
-            param->value = value;
-            param->address = address;
-            param->next = child.enumerators;
-            child.enumerators = param;
+        FunctionBinding args = {unique, type, second, value_type, ref, rv, second_ref, second_rv,
+                                items, count, value, address, nullptr};
+        sym = substitute_function(g, &args, declare || g->forward);
+        if (!sym) return nullptr;
+        if (g->forward && !declare) {
+            FunctionBinding *saved = (FunctionBinding *)unit->persistent.alloc(sizeof(FunctionBinding));
+            if (!saved) return bad("out of memory");
+            *saved = args;
+            saved->next = g->pending_calls;
+            g->pending_calls = saved;
         }
-        child.names = names;
-        child.area = g->area;
-        child.generics = generics;
-        child.instantiating = g;
-        child.instance_name = unique;
-        child.template_depth = template_depth + 1;
-        child.lexer = g->cursor;
-        child.tok = g->first;
-        if (!child.top_level() || !child.finish_pending()) return nullptr;
-        sym = lookup(unique);
-        if (!sym || (!sym->defined && !declare)) return bad("missing function specialization");
-        if (!g->variable) sym->internal = sym->defined;
     }
     if (request) {
         Type *actual = function_type(sym);

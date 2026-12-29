@@ -429,6 +429,22 @@ for code in 'decltype(missing) x;' 'using R = int&; R *p;' \
 done
 echo 'Decltype, parenthesized names, declaration aliases and trailing results OK'
 
+cp "$root/tests/cxx17/template-forward.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 template-forward.cpp -o template-forward
+    timeout 5 ./template-forward
+done
+for code in \
+    'template<class T> int f(T); template<class U> int f(U) {return U::missing;} int n(){return f(1);}' \
+    'template<class T> int f(T); int n(){return f(1);} template<class U> int f(U) {return U::missing;}' \
+    'template<class T=int> void f(); template<class U=int> void f(){}' \
+    'template<class T> void f(T); template void f<int>(int);'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Forward template calls, deferred bodies, renamed parameters and defaults OK'
+
 cp "$root"/tests/cxx17/explicit* .
 for part in lib main; do
     "$tcpp" -std=c++17 -c "explicit-$part.cpp" -o "explicit-$part.o"

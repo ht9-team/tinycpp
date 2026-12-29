@@ -548,4 +548,10 @@ tests/cxx17/template-addresses.cpp 覆盖 template<class T, T *P>、函数指针
 
 explicit_instantiation 将类实例化交给原有的 instantiate，按实例记录重复定义。函数形式读取声明的参数表，直接以形参类型参与模板推导，随后对照替换所得的函数类型。不会产生调用代码或进行调用时的隐式转换。函数 extern template 只解析签名，让后续调用保留外部引用。显式定义输出 ELF 弱符号，供另一翻译单元解析。
 
-tests/cxx17/explicit-lib.cpp 与 explicit-main.cpp 由 TinyCPP 分别编译。CI 比较六个导出和导入符号，按两种目标文件顺序静态链接运行，并和 G++、Clang++ 对照。另用 GCC constexpr-if38.C 检查两个函数指针实例的语法。当前仅支持已有函数签名子集、可见的模板定义和 TinyCPP 自身的实例命名。暂不支持 extern 类模板、变量模板显式实例化或一般成员实例化语法。
+tests/cxx17/explicit-lib.cpp 与 explicit-main.cpp 由 TinyCPP 分别编译。CI 比较六个导出和导入符号，按两种目标文件顺序静态链接运行，并和 G++、Clang++ 对照。另用 GCC constexpr-if38.C 检查两个函数指针实例的语法。当前仅支持已有函数签名子集、TinyCPP 自身的实例命名。暂不支持 extern 类模板、变量模板显式实例化或一般成员实例化语法。
+
+### 分离函数模板声明与定义
+
+函数模板前置声明保存固定和依赖类型模式。merge_template 和类模板共享默认实参合并逻辑。调用处首先替换签名并建立目标符号，FunctionBinding 只记录持久化的实参、类型和实例键。定义出现后，substitute_function 在定义的环境内按位置绑定实参，编译仍被需要的函数体。未在本文件定义的实例保留外部引用。extern template 不触发延迟生成。
+
+tests/cxx17/template-forward.cpp 检验定义前调用、匿名和改名参数、指针、默认值及参数包。explicit.h 只声明函数模板，调用方无法通过隐式生成函数体绕过链接检查。每个名字暂只允许一个函数模板，前置声明要求明确的返回类型。暂不支持一般重载集、SFINAE 或跨声明合并函数形参默认值。
