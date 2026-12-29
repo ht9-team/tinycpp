@@ -125,7 +125,7 @@ fold_cases = [f"fold{i}" for i in range(1, 14)] + [
 fold_rows = survey("cpp1z", fold_cases, "folds.json")
 for row in fold_rows:
     name = row["name"]
-    if name in {"fold1.C", "fold4.C", "fold5.C", "fold7.C", "fold11.C", "fold-ice1.C", "fold2.C", "fold-lambda3.C"} and row["status"] != "accepted":
+    if name in {"fold1.C", "fold4.C", "fold5.C", "fold7.C", "fold11.C", "fold-ice1.C", "fold2.C", "fold-lambda.C", "fold-lambda3.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost fold coverage for {name}")
     if name in {"fold3.C", "fold6.C"}:
         reason = "empty unary fold" if name == "fold3.C" else "expected cast-expression in fold"
@@ -153,7 +153,7 @@ required = {"decomp1.C", "decomp11.C", "decomp7.C", "cplusplus.C", "cplusplus_1z
             "constexpr-if29.C", "constexpr-if6.C", "constexpr-if7.C", "init-statement1.C",
             "fallthrough1.C", "fallthrough2.C", "init-statement5.C", "constexpr-if18.C",
             "init-statement3.C", "init-statement7.C"}
-runtime_cases = ["constexpr-if1.C", "constexpr-if22.C", "constexpr-if37.C", "init-statement3.C", "init-statement7.C", "decomp1.C", "decomp5.C", "decomp7.C", "decomp8.C", "decomp19.C", "decomp47.C", "decomp48.C", "decomp49.C", "decomp56.C"] + [
+runtime_cases = ["constexpr-if1.C", "constexpr-if22.C", "constexpr-if26.C", "constexpr-if37.C", "init-statement3.C", "init-statement7.C", "decomp1.C", "decomp5.C", "decomp7.C", "decomp8.C", "decomp19.C", "decomp47.C", "decomp48.C", "decomp49.C", "decomp56.C"] + [
     f"eval-order{i}.C" for i in range(4, 9)]
 required.update(runtime_cases)
 required.add("constexpr-if33.C")
@@ -183,7 +183,7 @@ driver.write_text("int foo(); int main() { return foo() != 1; }\n")
 # test never calls it. Keep the original source intact.
 instantiate = checkout / "instantiate-unnamed.cpp"
 instantiate.write_text('#include "constexpr-if33.C"\nint main() { d<int>(); }\n')
-for name in runtime_cases + ["fold1.C", "constexpr-if25.C", "constexpr-if33.C"]:
+for name in runtime_cases + ["fold1.C", "fold-lambda.C", "constexpr-if25.C", "constexpr-if33.C"]:
     extra = [driver] if name == "constexpr-if25.C" else []
     source = instantiate if name == "constexpr-if33.C" else checkout / name
     print("GCC cpp1z runtime checking", name, flush=True)

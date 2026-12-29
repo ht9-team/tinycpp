@@ -365,7 +365,9 @@ for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 lambda.cpp -o lambda
     timeout 5 ./lambda
 done
-for body in 'auto f=[n]{n++;};' 'auto f=[]{return n;};' \
+for body in 'auto f=[](int, int){}; f(1);' 'auto f=[](void, int){};' \
+    'auto f=[](auto &, auto){}; f(1,2);' 'auto f=[](int a, int a){};' \
+    'auto f=[n]{n++;};' 'auto f=[]{return n;};' \
     'auto f=[missing]{};' 'auto f=[n](int n){return n;};' \
     'auto f=[&,&n]{};' 'const auto f=[n]() mutable {return ++n;}; f();' \
     'auto f=[n]{ [&n]{++n;}(); };' 'auto f=[]{ [&n]{++n;}(); };' \
@@ -373,7 +375,7 @@ for body in 'auto f=[n]{n++;};' 'auto f=[]{return n;};' \
     echo "int main(){ int n=1; $body }" >bad.cpp
     reject_source "$body"
 done
-echo 'Lambda capture, nested references, mutable copies, generic and immediate calls OK'
+echo 'Lambda capture, nested references, mutable copies, unnamed parameters and per-element folds OK'
 
 cp "$root/tests/cxx17/order.cpp" "$root/tests/cxx17/order-lib.cpp" .
 for file in order order-lib; do

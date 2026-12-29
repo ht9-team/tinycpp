@@ -10,7 +10,24 @@ int visits;
 Constant object;
 Constant &visit() { ++visits; return object; }
 
+template<class... T> auto cast_sum(int i) {
+    return (0 + ... + [i] { return T(i); }());
+}
+template<int... V> auto constant_sum() {
+    return (0 + ... + [](auto add) { return V + add; }(1));
+}
+template<class... T> int captured_sum(T... xs) {
+    return (0 + ... + [xs] { return xs; }());
+}
 int main() {
+    auto ignore = [](int, long, const int &, auto, int n) { return n; };
+    if (ignore(1, 2, 3, true, 42) != 42) return 12;
+    if ([](void) { return 42; }() != 42) return 13;
+    auto any = [](auto...) { return 42; };
+    if (any() != 42 || any(1, 2L, 3.0) != 42) return 14;
+    if (cast_sum<int, double>(21) != 42 || cast_sum<>(42) != 0) return 15;
+    if (constant_sum<19, 21>() != 42 || constant_sum<>() != 0) return 16;
+    if (captured_sum(10, 14L, 18) != 42) return 17;
     int a = 1, b = 4;
     auto by_value = [a, b](int n) { return a + b + n; };
     auto both = [=, &b](int n) -> int { b += n; return a + b; };

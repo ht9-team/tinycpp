@@ -221,7 +221,8 @@ struct LambdaParameter {
 struct Closure {
     Token name, body;
     Token pack_type, pack_argument;
-    PackItem *pack;
+    PackItem *pack, *expanding;
+    Enumerator *enumerators;
     int pack_size;
     Lexer cursor;
     Type *type, *result;
@@ -4149,8 +4150,9 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
         child.pack_argument = closure->pack_argument;
         child.pack = closure->pack;
         child.pack_size = closure->pack_size;
+        child.expanding = closure->expanding;
     }
-    child.enumerators = enumerators;
+    child.enumerators = closure->enumerators;
     child.names = names;
     child.generics = generics;
     child.template_depth = template_depth + 1;
@@ -4190,6 +4192,10 @@ Node *Parser::lambda() {
     c->pack_type = pack_type;
     c->pack_argument = pack_argument;
     c->pack = pack;
+    // The lambda body is replayed from the original tokens. Preserve its
+    // enclosing expansion even when a generic call occurs in another scope.
+    c->expanding = expanding;
+    c->enumerators = enumerators;
     c->pack_size = pack_size;
     c->next = unit->closures;
     unit->closures = c;
@@ -4234,13 +4240,17 @@ Node *Parser::lambda() {
                 p->rvalue = take("&&");
                 p->reference = p->rvalue || take("&");
                 p->expansion = !p->type && take("...");
-                if (!identifier()) return bad("expected lambda parameter name");
-                for (Field *f = type->fields; f; f = f->next)
-                    if (same(f->name, tok)) return bad("lambda parameter shadows capture");
-                p->name = tok;
-                for (LambdaParameter *prior = c->params; prior; prior = prior->next)
-                    if (same(prior->name, p->name)) return bad("duplicate lambda parameter");
-                next();
+                if (p->type == &void_type && count == 1 && !p->reference && is(")")) break;
+                if (p->type && p->type->kind == VOID_TYPE) return bad("invalid void lambda parameter");
+                if (identifier()) {
+                    for (Field *f = type->fields; f; f = f->next)
+                        if (same(f->name, tok)) return bad("lambda parameter shadows capture");
+                    p->name = tok;
+                    for (LambdaParameter *prior = c->params; prior; prior = prior->next)
+                        if (same(prior->name, p->name)) return bad("duplicate lambda parameter");
+                    next();
+                } else if (!is(",") && !is(")")) return bad("invalid lambda parameter");
+                else if (p->expansion) p->name = {TK_WORD, tok.at, "$unused", 7};
                 if (p->expansion && !is(")")) return bad("expected trailing lambda parameter pack");
                 *tail = p;
                 tail = &p->next;
