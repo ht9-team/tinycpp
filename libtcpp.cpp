@@ -9,6 +9,13 @@ bool tcpp_compile(TCPPState *state, Source source, ObjectImage *out) {
 #ifdef TCPP_WITH_PASSES
     state->stats = {};
 #endif
+    state->error_file[0] = 0;
+    ObjectImage expanded = {};
+    if (state->pp.define_count || memchr(source.data, '#', source.size)) {
+        if (!preprocess(state, source, &expanded))
+            return false;
+        source = {expanded.size ? (const char *)expanded.data : "", expanded.size};
+    }
     Unit unit = {};
     if (!parse_unit(state, source, &unit)) {
 #ifdef TCPP_WITH_PASSES

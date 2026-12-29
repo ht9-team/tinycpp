@@ -20,7 +20,7 @@ struct Diagnostic {
 };
 
 enum TokenKind {
-    TK_END, TK_WORD, TK_DECIMAL, TK_PUNCT
+    TK_END, TK_WORD, TK_DECIMAL, TK_QUOTED, TK_PUNCT
 };
 
 struct Token {
@@ -106,7 +106,22 @@ struct FunctionCode {
 #include "tcpppass.h"
 #endif
 
+struct IncludeFile {
+    const char *path;
+    Source contents;
+};
+
+struct PPOptions {
+    const char *input;
+    const char **defines;
+    size_t define_count;
+    void *context;
+    bool (*include)(void *, Arena *, const char *, const char *, bool, IncludeFile *);
+};
+
 struct TCPPState {
+    PPOptions pp;
+    char error_file[1024];
     Diagnostic error;
 #ifdef TCPP_WITH_PASSES
     const Pass *pass;
@@ -115,6 +130,8 @@ struct TCPPState {
 };
 
 bool next_token(Lexer *lexer, Token *token, Diagnostic *error);
+bool preprocess(TCPPState *state, Source source, ObjectImage *out);
+bool condition_value(Source source, bool *value);
 bool parse_unit(TCPPState *state, Source source, Unit *unit);
 bool x86_64_generate(Unit *unit, const Function *fn);
 bool tcpp_compile(TCPPState *state, Source source, ObjectImage *out);

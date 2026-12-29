@@ -438,10 +438,7 @@ static char *linkage_name(Arena *a, Token name, int arity, bool c_linkage) {
 
 bool Parser::top_level() {
     bool external = take("extern");
-    bool c_linkage = external && take("\"");
-    if (c_linkage && (!expect("C", "expected C linkage") ||
-                      !expect("\"", "expected closing quote")))
-        return false;
+    bool c_linkage = external && take("\"C\"");
     if (!expect("int", "expected 'int'") || !identifier())
         return fail("expected identifier");
     Token name = tok;
@@ -554,4 +551,74 @@ bool parse_unit(TCPPState *state, Source source, Unit *unit) {
         p.temporary.clear();
     }
     return !state->error.message;
+}
+
+// Preprocessor conditions use the same precedence and short-circuit rules as
+// source expressions. This subset limits integer constants to signed 32 bits.
+static bool constant(Node *n, int32_t *result) {
+    if (!n)
+        return false;
+    if (n->kind == NUM) {
+        *result = n->value;
+        return true;
+    }
+    int32_t a, b;
+    if (!constant(n->left, &a))
+        return false;
+    switch (n->kind) {
+    case NEG: *result = (int32_t)(0u - (uint32_t)a); return true;
+    case INV: *result = ~a; return true;
+    case NOT: *result = !a; return true;
+    case CHOOSE: return constant(a ? n->right : n->third, result);
+    case LAND: if (!a) { *result = 0; return true; } break;
+    case LOR: if (a) { *result = 1; return true; } break;
+    default: break;
+    }
+    if (!constant(n->right, &b))
+        return false;
+    switch (n->kind) {
+    case ADD: *result = (int32_t)((uint32_t)a + (uint32_t)b); break;
+    case SUB: *result = (int32_t)((uint32_t)a - (uint32_t)b); break;
+    case MUL: *result = (int32_t)((uint32_t)a * (uint32_t)b); break;
+    case DIVIDE: case MOD:
+        if (!b || (a == INT32_MIN && b == -1))
+            return false;
+        *result = n->kind == MOD ? a % b : a / b;
+        break;
+    case SHL: case SHR:
+        if (b < 0 || b >= 32)
+            return false;
+        *result = n->kind == SHL ? (int32_t)((uint32_t)a << b) : a >> b;
+        break;
+    case BAND: *result = a & b; break;
+    case BOR: *result = a | b; break;
+    case BXOR: *result = a ^ b; break;
+    case LT: *result = a < b; break;
+    case LE: *result = a <= b; break;
+    case GT: *result = a > b; break;
+    case GE: *result = a >= b; break;
+    case EQ: *result = a == b; break;
+    case NE: *result = a != b; break;
+    case LAND: case LOR: *result = !!b; break;
+    default: return false;
+    }
+    return true;
+}
+
+bool condition_value(Source source, bool *value) {
+    if (!source.size)
+        return false;
+    TCPPState state = {};
+    Unit unit = {};
+    Parser p = {};
+    p.lexer = {source, 0, {1, 1}};
+    p.state = &state;
+    p.unit = &unit;
+    p.next();
+    Node *n = p.expr();
+    int32_t result;
+    if (p.tok.kind != TK_END || state.error.message || !constant(n, &result))
+        return false;
+    *value = result != 0;
+    return true;
 }

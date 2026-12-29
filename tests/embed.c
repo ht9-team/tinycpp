@@ -6,6 +6,14 @@ int main(void) {
     const size_t len = sizeof(source) - 1;
     unsigned char data[1024] = {0};
     TCPPResult result;
+    const char with_include[] = "#include <not-allowed.h>\n";
+    const char with_macro[] = "#define VALUE 42\nint main(){return VALUE;}";
+    if (tcpp_compile_buffer(with_include, sizeof(with_include)-1, data, sizeof(data), &result)
+            != TCPP_SOURCE_ERROR || !result.message)
+        return 6;
+    if (tcpp_compile_buffer(with_macro, sizeof(with_macro)-1, NULL, 0, &result)
+            != TCPP_BUFFER_TOO_SMALL)
+        return 7;
     if (!tcpp_version()[0] ||
         tcpp_compile_buffer(NULL, 0, NULL, 0, &result) != TCPP_INVALID_ARGUMENT ||
         tcpp_compile_buffer(source, len, NULL, 0, &result) != TCPP_BUFFER_TOO_SMALL)

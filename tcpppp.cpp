@@ -1,0 +1,411 @@
+#include "tcpp.h"
+#include <string.h>
+
+struct Item {
+    Token token;
+    Item *next;
+};
+
+struct Macro {
+    Token name;
+    Item *params, *body;
+    bool function, active;
+    Macro *next;
+};
+
+struct Guard {
+    bool parent, selected, seen_else;
+};
+
+struct Once {
+    const char *path;
+    Once *next;
+};
+
+static bool match(const Item *i, const char *text) {
+    return i && i->token.length == strlen(text) &&
+           !memcmp(i->token.text, text, i->token.length);
+}
+
+static bool equal(Token a, Token b) {
+    return a.length == b.length && !memcmp(a.text, b.text, a.length);
+}
+
+static bool word(const Item *i) {
+    return i && i->token.kind == TK_WORD;
+}
+
+static bool append(ObjectImage *out, const char *p, size_t n) {
+    size_t pos = out->size;
+    if (n > 64 * 1024 * 1024 - pos || !out->resize(pos + n))
+        return false;
+    if (n)
+        memcpy(out->data + pos, p, n);
+    return true;
+}
+
+struct Preprocessor {
+    TCPPState *state;
+    Arena arena;
+    Macro *macros;
+    Once *once;
+    const char *path;
+    Location at;
+    size_t budget;
+
+    bool error(const char *message) {
+        if (!state->error.message) {
+            state->error = {at, message};
+            if (path) {
+                size_t n = strlen(path);
+                if (n >= sizeof(state->error_file))
+                    n = sizeof(state->error_file) - 1;
+                memcpy(state->error_file, path, n);
+                state->error_file[n] = 0;
+            }
+        }
+        return false;
+    }
+
+    Item *copy(Token tok) {
+        if (!budget) {
+            error("preprocessor token limit exceeded");
+            return nullptr;
+        }
+        --budget;
+        Item *item = (Item *)arena.alloc(sizeof(Item));
+        if (!item) {
+            error("out of memory");
+            return nullptr;
+        }
+        item->token = tok;
+        return item;
+    }
+
+    Macro *find(Token name) {
+        for (Macro *m = macros; m; m = m->next)
+            if (equal(name, m->name))
+                return m;
+        return nullptr;
+    }
+
+    void remove(Token name) {
+        Macro **ptr = &macros;
+        while (*ptr) {
+            if (equal(name, (*ptr)->name)) {
+                *ptr = (*ptr)->next;
+                return;
+            }
+            ptr = &(*ptr)->next;
+        }
+    }
+
+    bool define(Item *i, bool command_line);
+    bool expand(Item *i, ObjectImage *out, int depth, bool condition);
+    bool include(Item *i, ObjectImage *out, int depth);
+    bool file(IncludeFile input, ObjectImage *out, int depth, bool command_line = false);
+};
+
+bool Preprocessor::define(Item *i, bool command_line) {
+    if (!word(i))
+        return error("expected macro name");
+    Macro *m = (Macro *)arena.alloc(sizeof(Macro));
+    if (!m)
+        return error("out of memory");
+    m->name = i->token;
+    i = i->next;
+    if (command_line) {
+        if (!i)
+            i = copy({TK_DECIMAL, at, "1", 1});
+        else if (match(i, "="))
+            i = i->next;
+        else
+            return error("expected -DNAME or -DNAME=VALUE");
+    } else if (match(i, "(") && i->token.text == m->name.text + m->name.length) {
+        m->function = true;
+        i = i->next;
+        Item **tail = &m->params;
+        if (!match(i, ")")) {
+            for (;;) {
+                if (!word(i))
+                    return error("expected macro parameter");
+                for (Item *param = m->params; param; param = param->next)
+                    if (equal(i->token, param->token))
+                        return error("duplicate macro parameter");
+                *tail = copy(i->token);
+                if (!*tail)
+                    return false;
+                tail = &(*tail)->next;
+                i = i->next;
+                if (!match(i, ","))
+                    break;
+                i = i->next;
+            }
+        }
+        if (!match(i, ")"))
+            return error("expected ')' after macro parameters");
+        i = i->next;
+    }
+    for (Item *b = i; b; b = b->next)
+        if (match(b, "#"))
+            return error("macro stringification and pasting are unsupported");
+    m->body = i;
+    remove(m->name);
+    m->next = macros;
+    macros = m;
+    return !state->error.message;
+}
+
+// Arguments remain borrowed token ranges, never splice a macro's definition.
+struct Argument {
+    Token name;
+    Item *first, *end;
+    Argument *next;
+};
+
+bool Preprocessor::expand(Item *i, ObjectImage *out, int depth, bool condition) {
+    if (depth > 64)
+        return error("macro expansion too deep");
+    while (i) {
+        if (condition && match(i, "defined")) {
+            i = i->next;
+            bool paren = match(i, "(");
+            if (paren)
+                i = i->next;
+            if (!word(i))
+                return error("expected identifier after defined");
+            bool present = find(i->token) != nullptr;
+            i = i->next;
+            if (paren) {
+                if (!match(i, ")"))
+                    return error("expected ')' after defined");
+                i = i->next;
+            }
+            if (!append(out, present ? "1 " : "0 ", 2))
+                return error("preprocessed output too large");
+            continue;
+        }
+        Macro *m = word(i) ? find(i->token) : nullptr;
+        if (!m || m->active || (m->function && !match(i->next, "("))) {
+            bool zero = condition && word(i) && !match(i, "true") && !match(i, "false");
+            if (!append(out, zero ? "0" : i->token.text, zero ? 1 : i->token.length) ||
+                !append(out, " ", 1))
+                return error("preprocessed output too large");
+            i = i->next;
+            continue;
+        }
+        if (!budget)
+            return error("macro expansion limit exceeded");
+        --budget;
+        i = i->next;
+        Item *replacement = m->body;
+        if (m->function) {
+            i = i->next;
+            Argument *args = nullptr;
+            for (Item *param = m->params; param; param = param->next) {
+                Item *start = i;
+                int level = 0;
+                while (i) {
+                    if (!level && (match(i, ",") || match(i, ")")))
+                        break;
+                    if (match(i, "("))
+                        ++level;
+                    if (match(i, ")"))
+                        --level;
+                    i = i->next;
+                }
+                if (!match(i, param->next ? "," : ")"))
+                    return error("macro argument count mismatch");
+                Argument *arg = (Argument *)arena.alloc(sizeof(Argument));
+                if (!arg)
+                    return error("out of memory");
+                *arg = {param->token, start, i, args};
+                args = arg;
+                if (param->next)
+                    i = i->next;
+            }
+            if (!match(i, ")"))
+                return error("macro argument count mismatch");
+            i = i->next;
+            replacement = nullptr;
+            Item **tail = &replacement;
+            for (Item *b = m->body; b; b = b->next) {
+                Argument *a = args;
+                while (a && !equal(a->name, b->token))
+                    a = a->next;
+                Item *end = a ? a->end : b->next;
+                for (Item *t = a ? a->first : b; t != end; t = t->next) {
+                    *tail = copy(t->token);
+                    if (!*tail)
+                        return false;
+                    tail = &(*tail)->next;
+                }
+            }
+        }
+        m->active = true;
+        bool ok = expand(replacement, out, depth + 1, condition);
+        m->active = false;
+        if (!ok)
+            return false;
+    }
+    return true;
+}
+
+bool Preprocessor::include(Item *i, ObjectImage *out, int depth) {
+    if (!state->pp.include)
+        return error("no header resolver for this compilation");
+    bool system = match(i, "<");
+    const char *begin;
+    size_t length;
+    if (system) {
+        begin = i->token.text + 1;
+        while (i && !match(i, ">"))
+            i = i->next;
+        if (!i || i->next)
+            return error("invalid angle header");
+        length = (size_t)(i->token.text - begin);
+    } else if (i && !i->next && i->token.kind == TK_QUOTED && i->token.text[0] == '"') {
+        begin = i->token.text + 1;
+        length = i->token.length - 2;
+    } else {
+        return error("expected quoted or angle header");
+    }
+    if (!length || length > 4096)
+        return error("invalid header name");
+    char *name = (char *)arena.alloc(length + 1);
+    if (!name)
+        return error("out of memory");
+    memcpy(name, begin, length);
+    IncludeFile input = {};
+    if (!state->pp.include(state->pp.context, &arena, path, name, system, &input))
+        return error("cannot open header");
+    return file(input, out, depth + 1);
+}
+
+bool Preprocessor::file(IncludeFile input, ObjectImage *out, int depth, bool command_line) {
+    if (depth > 32)
+        return error("include nesting limit exceeded");
+    for (Once *o = once; o; o = o->next)
+        if (input.path && !strcmp(o->path, input.path))
+            return true;
+    const char *saved = path;
+    path = input.path;
+    Guard guards[64] = {};
+    int level = 0;
+    bool active = true;
+    Lexer lexer = {input.contents, 0, {1, 1}};
+    Token tok = {};
+    Diagnostic diag = {};
+    if (!next_token(&lexer, &tok, &diag)) {
+        at = diag.at;
+        return error(diag.message);
+    }
+    if (command_line && tok.kind == TK_END)
+        return error("empty macro name");
+    while (tok.kind != TK_END) {
+        at = tok.at;
+        Item *line = nullptr;
+        Item **tail = &line;
+        while (tok.kind != TK_END && tok.at.line == at.line) {
+            *tail = copy(tok);
+            if (!*tail)
+                return false;
+            tail = &(*tail)->next;
+            if (!next_token(&lexer, &tok, &diag)) {
+                at = diag.at;
+                return error(diag.message);
+            }
+        }
+        if (command_line) {
+            if (tok.kind != TK_END)
+                return error("invalid multiline definition");
+            if (!define(line, true))
+                return false;
+            break;
+        }
+        if (!match(line, "#")) {
+            if (active && (!expand(line, out, 0, false) || !append(out, "\n", 1)))
+                return error("preprocessed output too large");
+            continue;
+        }
+        Item *dir = line->next;
+        if (!dir)
+            continue;
+        Item *arg = dir->next;
+        if (match(dir, "if") || match(dir, "ifdef") || match(dir, "ifndef") ||
+            match(dir, "elif")) {
+            if (match(dir, "elif")) {
+                if (!level || guards[level-1].seen_else)
+                    return error("unexpected #elif");
+            } else {
+                if (level == 64)
+                    return error("conditional nesting limit exceeded");
+                guards[level++] = {active, false, false};
+            }
+            Guard *g = &guards[level-1];
+            active = false;
+            if (g->parent && !g->selected) {
+                if (match(dir, "ifdef") || match(dir, "ifndef")) {
+                    if (!word(arg) || arg->next)
+                        return error("expected one macro name");
+                    active = (find(arg->token) != nullptr) != match(dir, "ifndef");
+                } else {
+                    ObjectImage expression = {};
+                    if (!expand(arg, &expression, 0, true) ||
+                        !condition_value({(const char *)expression.data, expression.size}, &active))
+                        return error("invalid preprocessor condition");
+                }
+                g->selected = active;
+            }
+        } else if (match(dir, "else")) {
+            if (arg || !level || guards[level-1].seen_else)
+                return error("unexpected #else");
+            Guard *g = &guards[level-1];
+            active = g->parent && !g->selected;
+            g->seen_else = true;
+        } else if (match(dir, "endif")) {
+            if (arg || !level)
+                return error("unexpected #endif");
+            active = guards[--level].parent;
+        } else if (active) {
+            if (match(dir, "define")) {
+                if (!define(arg, false))
+                    return false;
+            } else if (match(dir, "undef")) {
+                if (!word(arg) || arg->next)
+                    return error("expected macro name");
+                remove(arg->token);
+            } else if (match(dir, "include")) {
+                if (!include(arg, out, depth))
+                    return false;
+            } else if (match(dir, "pragma") && match(arg, "once") && !arg->next) {
+                Once *o = (Once *)arena.alloc(sizeof(Once));
+                if (!o)
+                    return error("out of memory");
+                *o = {path, once};
+                once = o;
+            } else {
+                return error(match(dir, "error") ? "#error directive" : "unsupported directive");
+            }
+        }
+    }
+    if (level)
+        return error("missing #endif");
+    path = saved;
+    return true;
+}
+
+bool preprocess(TCPPState *state, Source source, ObjectImage *out) {
+    Preprocessor pp = {};
+    pp.state = state;
+    pp.budget = 1000000;
+    state->error = {};
+    state->error_file[0] = 0;
+    out->size = 0;
+    for (size_t i = 0; i < state->pp.define_count; ++i) {
+        const char *d = state->pp.defines[i];
+        if (!pp.file({"<command line>", {d, strlen(d)}}, out, 0, true))
+            return false;
+    }
+    return pp.file({state->pp.input, source}, out, 0);
+}

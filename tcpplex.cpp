@@ -54,6 +54,20 @@ bool next_token(Lexer *l, Token *token, Diagnostic *error) {
     token->text = l->source.data + start;
     if (start == l->source.size) {
         token->kind = TK_END;
+    } else if (peek(l) == '"' || peek(l) == 39) {
+        token->kind = TK_QUOTED;
+        char quote = peek(l);
+        advance(l);
+        while (peek(l) && peek(l) != quote && peek(l) != '\n' && peek(l) != '\r') {
+            if (peek(l) == 92 && peek(l, 1))
+                advance(l);
+            advance(l);
+        }
+        if (peek(l) != quote) {
+            *error = {token->at, "unterminated quoted token"};
+            return false;
+        }
+        advance(l);
     } else if (letter(peek(l))) {
         token->kind = TK_WORD;
         while (letter(peek(l)) || digit(peek(l)))

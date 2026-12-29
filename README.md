@@ -13,12 +13,14 @@ chmod +x plain/tcpp passes/tcpp
 ./plain/tcpp --version
 printf 'int main() { return 42; }\n' > main.cpp
 ./plain/tcpp -c main.cpp
+./plain/tcpp -E main.cpp -I include -DDEBUG=1 -o main.ii
 cc a.o -o hello
 ./hello
 echo "$?"
 ./passes/tcpp -c main.cpp -o stats.o -d -color -fpass=stats
 ```
 
+- `-E` 只预处理，默认输出到标准输出。`-I DIR` 增加头文件目录，`-D NAME[=VALUE]` 预定义宏。支持单行对象宏、基础函数宏、条件编译、文件包含与 `#pragma once`。不支持字符串化、拼接和可变参数宏。
 - `-c` 编译一个文件，`-o` 指定目标文件，默认 `a.o`。首次运行示例预期退出码为 42。链接程序需要单独的宿主工具链。
 - `-h` 或 `--help` 查看参数，`--version` 和兼容拼写 `--verison` 输出相同版本。
 - `-d` 开启详细日志，`-color` 独立控制颜色。两者默认关闭。日志写入标准错误，重定向、设置 `NO_COLOR` 或终端不支持时使用纯文本。

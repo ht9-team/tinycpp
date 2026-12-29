@@ -15,13 +15,20 @@ struct Options {
     bool debug;
     bool color;
     bool stats;
+    const char *directories[64];
+    size_t directory_count;
+    const char *defines[64];
+    size_t define_count;
 };
 
 static void help() {
     puts("TinyCPP " TCPP_VERSION "  (Linux x86-64 ELF)\n"
-         "Usage: tcpp -c FILE [-o OUTPUT] [options]\n"
+         "Usage: tcpp (-c | -E) FILE [-o OUTPUT] [options]\n"
          "  -c FILE              compile one file, no linking\n"
-         "  -o OUTPUT            object path (default: a.o)\n"
+         "  -E FILE              preprocess only (default: stdout)\n"
+         "  -I DIR               header search path (default: no added directories)\n"
+         "  -D NAME[=VALUE]      define a macro (default value: 1)\n"
+         "  -o OUTPUT            output path (default for -c: a.o)\n"
          "  -h, --help           show this help\n"
          "  --version, --verison show build version\n"
          "  -d                   detailed logging (default: off)\n"
@@ -29,7 +36,8 @@ static void help() {
          "  -fpass=stats         function and code sizes (default: off, requires WITH_PASSES=1)\n"
          "Examples:\n"
          "  tcpp -c main.cpp\n"
-         "  tcpp -c main.cpp -o main.o -d -color -fpass=stats");
+         "  tcpp -E main.cpp -I include -DDEBUG=1 -o main.ii\n"
+         "  tcpp -c main.cpp -I include -DDEBUG=1 -o main.o -d -color -fpass=stats");
 }
 
 static void log_line(const Options *opt, const char *level, const char *fmt, ...) {
@@ -68,6 +76,42 @@ static bool read_source(const char *path, Source *source) {
     return true;
 }
 
+static bool read_header(void *context, Arena *arena, const char *parent,
+                        const char *name, bool system, IncludeFile *file) {
+    Options *opt = (Options *)context;
+    const char *slash = strrchr(parent, '/');
+    for (size_t i = 0; i <= opt->directory_count; ++i) {
+        if (i == 0 && system && name[0] != '/')
+            continue;
+        const char *dir = i ? opt->directories[i - 1] : parent;
+        size_t prefix = i ? strlen(dir) : slash ? (size_t)(slash - parent + 1) : 0;
+        if (name[0] == '/') {
+            if (i)
+                break;
+            prefix = 0;
+        }
+        char *path = (char *)arena->alloc(prefix + strlen(name) + 2);
+        if (!path)
+            return false;
+        memcpy(path, dir, prefix);
+        if (prefix && path[prefix - 1] != '/')
+            path[prefix++] = '/';
+        strcpy(path + prefix, name);
+        Source source;
+        if (!read_source(path, &source))
+            continue;
+        char *copy = (char *)arena->alloc(source.size + 1);
+        if (copy)
+            memcpy(copy, source.data, source.size);
+        free((void *)source.data);
+        if (!copy)
+            return false;
+        *file = {path, {copy, source.size}};
+        return true;
+    }
+    return false;
+}
+
 static bool save_object(const Options *opt, const ObjectImage *obj) {
     struct stat src, dest;
     if (stat(opt->input, &src) != 0)
@@ -101,8 +145,7 @@ static bool save_object(const Options *opt, const ObjectImage *obj) {
 
 int main(int argc, char **argv) {
     Options opt = {};
-    opt.output = "a.o";
-    bool compile = false;
+    bool compile = false, pp_only = false;
     for (int i = 1; i < argc; ++i) {
         const char *arg = argv[i];
         if (!strcmp(arg, "-h") || !strcmp(arg, "--help")) {
@@ -117,6 +160,18 @@ int main(int argc, char **argv) {
             const char *term = getenv("TERM");
             opt.color = isatty(STDERR_FILENO) && !getenv("NO_COLOR") &&
                         term && strcmp(term, "dumb");
+        } else if (!strcmp(arg, "-E")) {
+            pp_only = true;
+        } else if (!strncmp(arg, "-I", 2) || !strncmp(arg, "-D", 2)) {
+            const char *value = arg[2] ? arg + 2 : i + 1 < argc ? argv[++i] : nullptr;
+            if (!value || !*value || (arg[1] == 'I' ? opt.directory_count : opt.define_count) == 64) {
+                log_line(&opt, "ERROR", "expected a value for -%c (limit 64)", arg[1]);
+                return 2;
+            }
+            if (arg[1] == 'I')
+                opt.directories[opt.directory_count++] = value;
+            else
+                opt.defines[opt.define_count++] = value;
         } else if (!strcmp(arg, "-c")) {
             compile = true;
         } else if (!strcmp(arg, "-o") && i + 1 < argc) {
@@ -130,11 +185,15 @@ int main(int argc, char **argv) {
             return 2;
         }
     }
-    if (!compile || !opt.input || !*opt.output) {
-        log_line(&opt, "ERROR", "expected -c FILE [-o OUTPUT] (see -h)");
+    if (!opt.output && compile)
+        opt.output = "a.o";
+    if (compile == pp_only || !opt.input || (opt.output && !*opt.output) ||
+        (pp_only && opt.stats)) {
+        log_line(&opt, "ERROR", "expected -c or -E FILE [-o OUTPUT] (see -h)");
         return 2;
     }
     TCPPState state = {};
+    state.pp = {opt.input, opt.defines, opt.define_count, &opt, read_header};
     if (opt.stats) {
 #ifdef TCPP_WITH_PASSES
         state.pass = &stats_pass;
@@ -151,12 +210,20 @@ int main(int argc, char **argv) {
     if (opt.debug)
         log_line(&opt, "DEBUG", "target=x86_64-linux-gnu input_bytes=%zu", source.size);
     ObjectImage obj = {};
-    bool ok = tcpp_compile(&state, source, &obj);
+    bool ok = pp_only ? preprocess(&state, source, &obj) : tcpp_compile(&state, source, &obj);
     free((void *)source.data);
     if (!ok) {
         Diagnostic d = state.error;
-        log_line(&opt, "ERROR", "%s:%zu:%zu: %s", opt.input, d.at.line, d.at.column, d.message);
+        log_line(&opt, "ERROR", "%s:%zu:%zu: %s", state.error_file[0] ? state.error_file : opt.input,
+                 d.at.line, d.at.column, d.message);
         return 1;
+    }
+    if (!opt.output) {
+        if ((obj.size && fwrite(obj.data, 1, obj.size, stdout) != obj.size) || fflush(stdout)) {
+            log_line(&opt, "ERROR", "cannot write preprocessed source");
+            return 1;
+        }
+        return 0;
     }
     if (!save_object(&opt, &obj)) {
         log_line(&opt, "ERROR", "cannot write %s: %s", opt.output, strerror(errno));
