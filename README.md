@@ -65,7 +65,7 @@ echo "$?"
 ./passes/tcpp -c main.cpp -o stats.o -d -color -fpass=stats
 ```
 
-- 默认语言模式为 C++17，可显式传入 -std=c++17，预定义 __cplusplus 为 201703L。当前实现为子集。-fsyntax-only 检查一个或多个翻译单元，不写入目标文件。支持整数 static_assert。参见 [多文件 Make 示例](examples/cxx17/)，在解压目录使用 make -C examples/cxx17 CXX="$PWD/plain/tcpp" 构建。
+- 默认语言模式为 C++17，可显式传入 -std=c++17，预定义 __cplusplus 为 201703L。当前实现为子集。-fsyntax-only 检查一个或多个翻译单元，不写入目标文件。支持整数 static_assert。参见 [多文件 Make 示例](examples/cxx17/)，该示例在主程序和库中实例化同一份变参模板，在解压目录使用 make -C examples/cxx17 CXX="$PWD/plain/tcpp" 构建。
 - `-run FILE [ARGS...]` 直接编译运行受信任程序，后续参数原样传给程序。可在 `-run` 前放置其他输入文件和编译选项。程序可使用 `int main(int argc, char **argv)`。此模式需要可执行的 /tmp，使用独立子进程，无沙箱隔离。
 - [CMake 示例](examples/cxx17/CMakeLists.txt) 用 `cmake -S examples/cxx17 -B out -G Ninja -DCMAKE_CXX_COMPILER="$PWD/plain/tcpp"` 配置，执行 `cmake --build out && ctest --test-dir out` 构建并运行。需要 CMake、Ninja、ar 和 ranlib。CMake 将编译器标为 unknown，可探测目标指针宽度。TinyCPP 负责源码编译和可执行文件链接。
 - `-static` 显式选择静态链接，最多接受 64 个输入文件。内置启动代码、简化的 write、puts 和 abort，支持 GNU/LLVM 普通静态归档。用 `tcpp main.o -Llib -lwide -o demo` 按顺序链接，库只在显式 `-L` 目录中查找。指定 `-nostdlib` 时需要输入提供 `_start`。
@@ -176,6 +176,5 @@ GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/
 另有 125 个 GCC cpp1z 原始文件作为 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。其中 12 份原始样例还会逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
 
 另从 GCC cpp0x 目录选取 23 份成员函数引用限定样例和 3 份右值样例，同样按 C++17 模式检查，结果单列于 `references.json`。自研 [Cell 示例](tests/cxx17/rvalue.h) 通过 TinyCPP、G++ 和 Clang++ 交叉编译调用端与实现端，验证符号兼容性与重载结果。
-
 
 GCC 14.2 的 19 份 C++17 折叠表达式样例独立记录在 `folds.json`。其中 `fold1.C` 还用四个编译器分别编译并运行，TinyCPP 使用自带的精简 `<cassert>`。该头文件支持 NDEBUG 和失败终止，尚未输出断言源码信息。

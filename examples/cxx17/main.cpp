@@ -18,5 +18,8 @@ int main() {
     if ((all >> 32) != 0xffffffffU || limit / 2 != -4611686018427387904LL) return 2;
     if (fallback() != 0x123456789LL || (all & 0777) != 511) return 3;
     if (0xffff'ffffU < 1 || (0xffffffffU + 1LL) != 4294967296LL) return 4;
+    static_assert(sizeof(sum_words()) == 8);
+    if (library_sum(20, 22) != 42 || sum_words(20U, 22U) != 42) return 5;
+    if (sum_words(0xffffffffU, 1U, 5ULL) != 0x100000005ULL) return 6;
     puts("C++17 integers OK");
 }

@@ -178,8 +178,32 @@ echo 'Weak archive members and strong definition precedence OK'
 ulimit -c 0
 printf '#include <stdlib.h>\nint main(){abort();}\n' >abort.cpp
 echo 'int main(){__builtin_abort();}' >builtin.cpp
-for file in abort.cpp builtin.cpp; do
-    "$tcpp" -I "$root/include" "$file" -o abort-test
+cat >assert.cpp <<'EOF_ASSERT'
+#define NDEBUG
+#include <cassert>
+int disabled() {
+    int calls = 0;
+    assert(++calls == 1);
+    return calls;
+}
+#undef NDEBUG
+#include <cassert>
+int main() {
+    if (disabled()) return 1;
+    int calls = 0;
+    assert(++calls == 1);
+    if (calls != 1) return 2;
+#ifdef TRIGGER_ASSERT
+    assert(false);
+    return 3;
+#else
+    return 0;
+#endif
+}
+EOF_ASSERT
+"$tcpp" -I "$root/libcxx/include" -run assert.cpp
+for file in abort.cpp builtin.cpp assert.cpp; do
+    "$tcpp" -DTRIGGER_ASSERT -I "$root/include" -I "$root/libcxx/include" "$file" -o abort-test
     python3 - <<'PY'
 import signal, subprocess
 status = subprocess.run(["./abort-test"], timeout=3).returncode

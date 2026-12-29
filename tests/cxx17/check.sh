@@ -145,6 +145,28 @@ cmp actual reference
 ./ninja/demo >reference
 cmp actual reference
 echo 'Make and Ninja transitive header updates OK'
+# Both translation units instantiate the same specialization. Changing the
+# fold seed must rebuild the client and the static library, then relink.
+cp wide.h original-wide.h
+sed -i 's/(0ULL + \.\.\./(1ULL + .../' wide.h
+make CXX="$tcpp" >make-log
+cmake --build ninja --verbose >ninja-log
+for log in make-log ninja-log; do
+    grep -F ' -c ' "$log" | grep -F main.cpp
+    grep -F ' -c ' "$log" | grep -F wide.cpp
+done
+for executable in ./demo ./ninja/demo; do
+    status=0
+    "$executable" || status=$?
+    test "$status" -eq 5
+done
+cp original-wide.h wide.h
+make CXX="$tcpp"
+cmake --build ninja
+./demo >reference
+cmp actual reference
+ctest --test-dir ninja --output-on-failure
+echo 'Shared variadic header rebuild and static library relink OK'
 CMAKE_NINJA_FORCE_RESPONSE_FILE=1 cmake -G Ninja -S . -B forced -DCMAKE_CXX_COMPILER="$tcpp"
 ninja -C forced -d keeprsp -v >forced-log
 grep -F '@' forced-log | grep -F '.rsp'
