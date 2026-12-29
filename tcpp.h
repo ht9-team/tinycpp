@@ -52,9 +52,8 @@ struct ObjectImage {
     ~ObjectImage();
 };
 
-enum TypeKind { INT_TYPE, CHAR_TYPE, POINTER, ARRAY, RECORD };
+#include "tcpptype.h"
 
-struct Type;
 struct Field {
     Token name;
     Type *type;
@@ -62,26 +61,10 @@ struct Field {
     Field *next;
 };
 
-struct Type {
-    TypeKind kind;
-    int size, align;
-    Type *base;
-    Token name;
-    Field *fields;
-    Type *next;
-    bool read_only;
-};
-
 struct Parameter {
     Type *type;
     Parameter *next;
 };
-
-extern Type int_type, char_type, const_int_type, const_char_type;
-bool same_type(Type *a, Type *b);
-bool pointer_like(Type *type);
-bool compatible(Type *dst, Type *src);
-int align_to(int bytes, int alignment);
 
 struct Symbol {
     Token name;

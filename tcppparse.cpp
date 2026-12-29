@@ -16,6 +16,20 @@ struct Local {
     Local *next;
 };
 
+struct Alias {
+    Token name;
+    Type *type;
+    Alias *next;
+};
+
+struct Enumerator {
+    Token name;
+    int32_t value;
+    Enumerator *next;
+};
+
+static bool constant(Node *n, int32_t *result);
+
 struct Operator {
     const char *text;
     Kind kind;
@@ -40,6 +54,8 @@ struct Parser {
     Arena temporary;
     Function fn;
     Local *locals;
+    Alias *aliases;
+    Enumerator *enumerators;
     int scope, loops, depth;
 
     bool fail(const char *msg) {
@@ -149,6 +165,10 @@ struct Parser {
     Type *stars(Type *base);
     Type *array(Type *base);
     bool starts_type();
+    bool type_alias(Token name, Type *type);
+    bool enumeration();
+    Type *alias(Token name);
+    Enumerator *enumerator(Token name);
     Node *binary(Kind kind, Node *a, Node *b);
     Node *expr(int minimum = 1);
     Node *unary();
@@ -164,13 +184,13 @@ struct Parser {
 
 Type *Parser::record(Token name) {
     for (Type *t = unit->records; t; t = t->next)
-        if (same(name, t->name))
+        if (same(name, *t->name))
             return t;
     return nullptr;
 }
 
 bool Parser::starts_type() {
-    return is("const") || is("int") || is("char") || is("struct") || record(tok);
+    return is("const") || is("int") || is("bool") || is("char") || is("struct") || record(tok) || alias(tok);
 }
 
 Type *Parser::pointer(Type *base) {
@@ -225,10 +245,17 @@ Type *Parser::base_type() {
         fail("expected int or char after const");
         return nullptr;
     }
+    if (take("bool"))
+        return &bool_type;
     if (take("int"))
         return &int_type;
     if (take("char"))
         return &char_type;
+    Type *named = alias(tok);
+    if (named) {
+        next();
+        return named;
+    }
     bool tag = take("struct");
     Type *t = record(tok);
     if (tag && identifier() && !t) {
@@ -237,7 +264,13 @@ Type *Parser::base_type() {
             fail("out of memory");
             return nullptr;
         }
-        *t = {RECORD, 0, 1, nullptr, tok, nullptr, unit->records, false};
+        Token *name = (Token *)unit->persistent.alloc(sizeof(Token));
+        if (!name) {
+            fail("out of memory");
+            return nullptr;
+        }
+        *name = tok;
+        *t = {RECORD, 0, 1, nullptr, name, nullptr, unit->records, false};
         unit->records = t;
     }
     if (!t) {
@@ -395,7 +428,7 @@ Node *Parser::unary() {
         Node *operand = expr(13);
         if (!operand)
             return nullptr;
-        if (kind == PREINC && !writable(operand))
+        if (kind == PREINC && (!writable(operand) || operand->type == &bool_type))
             return bad("increment requires a variable");
         if ((kind == INV || kind == NEG) && pointer_like(operand->type))
             return bad("invalid unary operator for pointer");
@@ -424,6 +457,8 @@ Node *Parser::unary() {
                 return nullptr;
         } else {
             n->value = is("true");
+            if (!is("nullptr"))
+                n->type = &bool_type;
             next();
         }
     } else if (identifier()) {
@@ -432,8 +467,16 @@ Node *Parser::unary() {
         while (local && !same(local->name, name))
             local = local->next;
         Symbol *sym = local ? nullptr : lookup(name);
-        if (!local && !sym)
-            return bad("undeclared identifier");
+        if (!local && !sym) {
+            Enumerator *e = enumerator(name);
+            if (!e)
+                return bad("undeclared identifier");
+            next();
+            Node *value = node(NUM);
+            if (value)
+                value->value = e->value;
+            return value;
+        }
         next();
         if (sym && sym->arity >= 0) {
             if (!expect("(", "expected '(' after function name"))
@@ -448,6 +491,11 @@ Node *Parser::unary() {
                         return nullptr;
                     if (!param || !accepts(param->type, arg))
                         return bad("argument type or count mismatch");
+                    if (param->type == &bool_type && arg->type != &bool_type) {
+                        arg = node(NOT, node(NOT, arg));
+                        if (!arg)
+                            return nullptr;
+                    }
                     param = param->next;
                     arg->next = args; // evaluate arguments right to left
                     args = arg;
@@ -510,7 +558,7 @@ Node *Parser::unary() {
         }
     }
     if (is("++") || is("--")) {
-        if (!writable(n))
+        if (!writable(n) || n->type == &bool_type)
             return bad("increment requires a variable");
         int delta = is("--") ? -1 : 1;
         next();
@@ -641,6 +689,8 @@ Node *Parser::statement() {
         n = declaration(base_type());
     } else if (take("return")) {
         Node *value = expr();
+        if (value && fn.symbol->type == &bool_type && value->type != &bool_type)
+            value = node(NOT, node(NOT, value));
         if (value && !accepts(fn.symbol->type, value))
             return bad("incompatible return type");
         if (value && semi())
@@ -710,7 +760,88 @@ Node *Parser::statement() {
     return state->error.message ? nullptr : n;
 }
 
+Type *Parser::alias(Token name) {
+    for (Alias *a = aliases; a; a = a->next)
+        if (same(a->name, name))
+            return a->type;
+    return nullptr;
+}
+
+Enumerator *Parser::enumerator(Token name) {
+    for (Enumerator *e = enumerators; e; e = e->next)
+        if (same(e->name, name))
+            return e;
+    return nullptr;
+}
+
+bool Parser::type_alias(Token name, Type *type) {
+    if (!type)
+        return false;
+    if (alias(name) || record(name) || lookup(name))
+        return fail("duplicate type name");
+    Alias *a = (Alias *)unit->persistent.alloc(sizeof(Alias));
+    if (!a)
+        return fail("out of memory");
+    *a = {name, type, aliases};
+    aliases = a;
+    return true;
+}
+
+bool Parser::enumeration() {
+    if (identifier()) {
+        if (!type_alias(tok, &int_type))
+            return false;
+        next();
+    }
+    if (!expect("{", "expected enum definition"))
+        return false;
+    int64_t next_value = 0;
+    while (!take("}")) {
+        if (!identifier() || enumerator(tok) || lookup(tok))
+            return fail("invalid or duplicate enumerator");
+        Token name = tok;
+        next();
+        if (take("=")) {
+            int32_t value;
+            if (!constant(expr(), &value))
+                return fail("expected integer constant");
+            next_value = value;
+        }
+        if (next_value > INT32_MAX)
+            return fail("enumerator out of range");
+        Enumerator *e = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
+        if (!e)
+            return fail("out of memory");
+        *e = {name, (int32_t)next_value++, enumerators};
+        enumerators = e;
+        if (!take(",")) {
+            if (!expect("}", "expected '}' after enumerators"))
+                return false;
+            break;
+        }
+    }
+    return semi();
+}
+
 bool Parser::top_level() {
+    if (take("enum"))
+        return enumeration();
+    if (take("typedef")) {
+        Type *t = stars(base_type());
+        if (!identifier() || !type_alias(tok, t))
+            return fail("invalid typedef");
+        next();
+        return semi();
+    }
+    if (take("using")) {
+        if (!identifier())
+            return fail("expected alias name");
+        Token name = tok;
+        next();
+        if (!expect("=", "expected '=' after alias"))
+            return false;
+        return type_alias(name, stars(base_type())) && semi();
+    }
     bool external = take("extern");
     bool c_linkage = external && take("\"C\"");
     Type *base = base_type();
@@ -1007,6 +1138,8 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
         int32_t value;
         if (!constant(n, &value) || (type->kind == POINTER && value))
             return bad("global initializer must be a constant integer or null");
+        if (type->kind == BOOL_TYPE)
+            value = value != 0;
         for (int i = 0; i < type->size && i < 4; ++i)
             unit->data.data[global->offset + offset + i] =
                 (unsigned char)((uint32_t)value >> (i * 8));

@@ -1,10 +1,11 @@
-#include "tcpp.h"
+#include "tcpptype.h"
 
-Type int_type = {INT_TYPE, 4, 4, nullptr, {}, nullptr, nullptr, false};
-Type char_type = {CHAR_TYPE, 1, 1, nullptr, {}, nullptr, nullptr, false};
+Type int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false};
+Type bool_type = {BOOL_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false};
+Type char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false};
 
-Type const_int_type = {INT_TYPE, 4, 4, nullptr, {}, nullptr, nullptr, true};
-Type const_char_type = {CHAR_TYPE, 1, 1, nullptr, {}, nullptr, nullptr, true};
+Type const_int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, true};
+Type const_char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, true};
 
 bool same_type(Type *a, Type *b) {
     while (a != b) {

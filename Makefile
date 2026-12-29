@@ -15,7 +15,7 @@ else
 $(error WITH_PASSES must be 0 or 1)
 endif
 
-.PHONY: all core tcpp check clean
+.PHONY: all core tcpp check clean bootstrap-probe
 all: tcpp
 core: $(SELECTED)/libtcpp.a
 
@@ -51,6 +51,18 @@ check: tcpp build/plain/tcpp build/passes/tcpp build/repeat build/embed
 	sh tests/abi/check.sh
 	sh tests/pp/check.sh
 	./build/repeat
+
+# Link a real TinyCPP-built module into the compiler. This is a partial
+# bootstrap check, not a replacement for the future whole-compiler stages.
+bootstrap-probe: build/plain/tcpp build/passes/tcpp build/embed
+	mkdir -p build/probe
+	build/plain/tcpp -c tcpptype.cpp -o build/probe/tcpptype.o
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) build/plain/tcpp.o build/probe/tcpptype.o $(filter-out build/plain/tcpptype.o,$(PLAIN)) $(LDLIBS) -o build/probe/tcpp
+	build/probe/tcpp -c tcpptype.cpp -o build/probe/second.o
+	cmp build/probe/tcpptype.o build/probe/second.o
+	CC="$(CC)" TCPP_PLAIN="$(CURDIR)/build/probe/tcpp" sh tests/smoke/check.sh
+	TCPP_PLAIN="$(CURDIR)/build/probe/tcpp" sh tests/abi/check.sh
+	TCPP_PLAIN="$(CURDIR)/build/probe/tcpp" sh tests/pp/check.sh
 
 clean:
 	rm -rf build tcpp

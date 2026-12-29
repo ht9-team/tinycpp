@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 root=$PWD
-tcpp=$root/build/plain/tcpp
+tcpp=${TCPP_PLAIN:-$root/build/plain/tcpp}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
@@ -99,3 +99,30 @@ for input in 'int values[2]={1,2,3};' 'int main(){const int a=3; a=1;}' \
     test ! -e invalid.o
 done
 echo 'Global/local aggregate initialization, immutable strings and real stdout OK'
+
+cat >types.cpp <<'EOF_CPP'
+enum Number { First = -3, Second, Limit = 1 + Second * 4, End };
+typedef int Index;
+using IndexPtr = Index *;
+bool check(bool a, bool b) { return a && !b; }
+int main() {
+    Index x = End;
+    IndexPtr p = &x;
+    bool b = -256;
+    if (*p != -6 || !check(b, 0) || !check(256, false)) return 1;
+    if (sizeof(bool) != 1 || sizeof(IndexPtr) != 8) return 2;
+    return 0;
+}
+EOF_CPP
+"$tcpp" -c types.cpp -o types.o
+c++ types.o -o test-types
+./test-types
+c++ types.cpp -o host-types
+./host-types
+for input in 'enum A { X, X };' 'enum A { X = 2147483647, Y };' \
+    'using Bad = missing;' 'int main(){bool b = true; b++;}'; do
+    echo "$input" >invalid.cpp
+    if "$tcpp" -c invalid.cpp -o invalid.o 2>log; then exit 1; fi
+    grep -qF '[ERROR]' log
+done
+echo 'Type aliases, enumerators and bool conversion OK'

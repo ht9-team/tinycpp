@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-tcpp=$PWD/build/plain/tcpp
+tcpp=${TCPP_PLAIN:-$PWD/build/plain/tcpp}
 root=$PWD/tests/pp
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

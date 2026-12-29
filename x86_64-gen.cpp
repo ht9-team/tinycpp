@@ -91,8 +91,8 @@ struct Generator {
     void load(Type *t) {
         if (t->kind == ARRAY || t->kind == RECORD)
             return;
-        if (t->kind == CHAR_TYPE) {
-            pair(0x0f, 0xbe);
+        if (t->size == 1) {
+            pair(0x0f, t->kind == BOOL_TYPE ? 0xb6 : 0xbe);
             emit(0x00); // movsx eax, byte [rax]
         } else {
             if (t->kind == POINTER)
@@ -105,7 +105,11 @@ struct Generator {
         // RCX holds the address, RAX the value of the assignment expression.
         if (t->kind == POINTER)
             emit(0x48);
-        pair(t->kind == CHAR_TYPE ? 0x88 : 0x89, 0x01);
+        if (t->kind == BOOL_TYPE) {
+            pair(0x85, 0xc0);
+            boolean(0x95);
+        }
+        pair(t->size == 1 ? 0x88 : 0x89, 0x01);
         if (t->kind == CHAR_TYPE) {
             pair(0x0f, 0xbe);
             emit(0xc0);
@@ -180,8 +184,8 @@ void Generator::expr(Node *n) {
         return;
     case CALL:
         call(n);
-        if (n->type->kind == CHAR_TYPE) {
-            pair(0x0f, 0xbe);
+        if (n->type->size == 1) {
+            pair(0x0f, n->type->kind == BOOL_TYPE ? 0xb6 : 0xbe);
             emit(0xc0);
         }
         return;
@@ -416,9 +420,9 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
                 rex |= 8;
             if (i >= 4 && i < 6)
                 rex |= 4;
-            if (rex != 0x40 || (type->kind == CHAR_TYPE && reg >= 4))
+            if (rex != 0x40 || (type->size == 1 && reg >= 4))
                 g.emit(rex);
-            g.pair(type->kind == CHAR_TYPE ? 0x88 : 0x89, 0x85 + reg * 8);
+            g.pair(type->size == 1 ? 0x88 : 0x89, 0x85 + reg * 8);
             g.word(-offset);
             param = param->next;
         }

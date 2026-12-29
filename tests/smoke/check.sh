@@ -2,7 +2,7 @@
 set -eu
 export LC_ALL=C
 root=$PWD
-plain=$root/build/plain/tcpp
+plain=${TCPP_PLAIN:-$root/build/plain/tcpp}
 passes=$root/build/passes/tcpp
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

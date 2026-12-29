@@ -20,8 +20,8 @@ struct Substitution {
 };
 
 static char *write_type(Arena *a, char *p, Type *t, Substitution **list) {
-    if (t->kind == INT_TYPE || t->kind == CHAR_TYPE) {
-        *p++ = t->kind == INT_TYPE ? 'i' : 'c';
+    if (t->kind == INT_TYPE || t->kind == CHAR_TYPE || t->kind == BOOL_TYPE) {
+        *p++ = t->kind == INT_TYPE ? 'i' : t->kind == BOOL_TYPE ? 'b' : 'c';
         return p;
     }
     for (Substitution *s = *list; s; s = s->next) {
@@ -60,7 +60,7 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list) {
         if (!p)
             return nullptr;
     } else {
-        p = write_name(p, t->name);
+        p = write_name(p, *t->name);
     }
     Substitution *s = (Substitution *)a->alloc(sizeof(Substitution));
     if (!s)
@@ -80,7 +80,7 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle) {
                 ++cap;
                 t = t->base;
             }
-            cap += t->name.length + 24;
+            cap += (t->name ? t->name->length : 0) + 24;
         }
     }
     char *text = (char *)a->alloc(cap);
