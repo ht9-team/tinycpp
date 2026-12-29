@@ -207,7 +207,7 @@ GCC 14.2 的 19 份 C++17 折叠表达式样例独立记录在 `folds.json`。�
 
 GCC cpp0x 目录下的 30 份变参模板原始样例按 C++17 模式单独统计在 `variadic.json`，包括 variadic1 至 variadic20、五份 sizeof 样例及空包、值参数、常量表达式和显式实参案例。`variadic11.C` 通过数组长度检查递归计数。该组仅比较语法接受情况。
 
-另有 22 份 GCC cpp1y 的 `lambda-init` 原始样例按 C++17 模式调查，逐例结果保存在 `captures.json`。其中 5 份由四种编译器配置分别运行，包括用独立驱动核对嵌套 Lambda 对外部函数的两次调用。
+另有 22 份 GCC cpp1y 的 `lambda-init` 原始样例按 C++17 模式调查，逐例结果保存在 `captures.json`。其中 5 份由四种编译器配置分别运行，包括用独立驱动核对嵌套 Lambda 对外部函数的两次调用。另对 lambda-init20.C 单列参考编译器的 decltype 差异，两代 TinyCPP 都必须编译并运行原例。
 
 [类型特征对照](tests/external/traits.py) 枚举 336 个对象类型组合、160 个函数相关组合和 36 个成员指针相关组合。每个编译器分别核对 4,076 条静态断言，预期值和类型清单写入 `traits.json`。
 

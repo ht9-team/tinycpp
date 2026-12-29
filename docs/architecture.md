@@ -608,4 +608,4 @@ Closure 保存定义时的枚举常量、模板值参数以及包展开位置。
 
 `[x = x + 1, &target = pair.x]` 的初始化表达式在外层作用域解析。按值捕获使用 auto 推导，按引用捕获要求左值并保留 const。每个闭包字段的类型和布局保存在翻译单元内，CaptureInit 只存在于创建闭包的函数中。表达式在构造闭包时各执行一次，普通调用、泛型实例化和复制均不会重放初始化表达式。圆括号和直接花括号捕获复用实参展开，展开后必须恰有一项。暂不支持复制列表初始化、非平凡对象复制和完整的隐式捕获分析。
 
-同一作用域可重复声明类型和引用限定相同的 using 或 typedef，供 decltype 对照。tests/cxx17/lambda.cpp 覆盖重命名、原名遮蔽、引用写回、嵌套闭包、可变副本、初始化次数和单项包。tests/external/cpp17.py 另取固定 GCC 修订的 cpp1y/lambda-init.C、1 至 20 和 15a 共 22 份，按 C++17 模式执行四方语法对照。lambda-init18.C 用额外翻译单元定义 bar 并调用 foo，核对两次传参。
+同一作用域可重复声明类型和引用限定相同的 using 或 typedef，供 decltype 对照。tests/cxx17/lambda.cpp 覆盖重命名、原名遮蔽、引用写回、嵌套闭包、可变副本、初始化次数和单项包。tests/external/cpp17.py 另取固定 GCC 修订的 cpp1y/lambda-init.C、1 至 20 和 15a 共 22 份，按 C++17 模式执行四方语法对照。lambda-init18.C 用额外翻译单元定义 bar 并调用 foo，核对两次传参。lambda-init20.C 在两代 TinyCPP 上均须编译运行，参考编译器各自报告是否接受非 mutable 初始化捕获的 decltype 断言，接受时运行。

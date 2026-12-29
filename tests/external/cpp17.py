@@ -198,9 +198,16 @@ for name in runtime_cases + ["fold1.C", "fold-lambda.C", "constexpr-if25.C", "co
 # negative companion to the single-argument pack case in the same manifest.
 capture_cases = ["lambda-init"] + [f"lambda-init{i}" for i in range(1, 21)] + ["lambda-init15a"]
 capture_rows = survey("cpp1y", capture_cases, "captures.json")
-capture_runtime = ["lambda-init.C", "lambda-init11.C", "lambda-init15.C", "lambda-init18.C", "lambda-init20.C"]
+capture_runtime = ["lambda-init.C", "lambda-init11.C", "lambda-init14.C", "lambda-init15.C", "lambda-init18.C"]
 for row in capture_rows:
     name = row["name"]
+    # The Ubuntu G++ and Clang releases can disagree on the declared
+    # type of a non-mutable init-capture. Both TinyCPP generations must
+    # still satisfy the unchanged GCC regression, including its aliases.
+    if name == "lambda-init20.C":
+        print("Init-capture decltype", row, flush=True)
+        if row["accepted"][2:] != [True, True]:
+            raise SystemExit(f"lost init-capture decltype coverage: {row}")
     if name in capture_runtime and row["status"] != "accepted":
         raise SystemExit(f"lost init-capture coverage for {name}: {row['diagnostics']}")
     if name in {"lambda-init6.C", "lambda-init7.C", "lambda-init9.C", "lambda-init15a.C", "lambda-init19.C"}:
@@ -210,10 +217,13 @@ checkout = sources / "cpp1y"
 observe = checkout / "observe-capture.cpp"
 observe.write_text("void foo(); int calls; void bar(int i) { calls += i + 1; }\n"
                    "int main() { foo(); return calls != 2; }\n")
-for name in capture_runtime:
+for name in capture_runtime + ["lambda-init20.C"]:
     extra = [observe] if name == "lambda-init18.C" else []
     print("GCC cpp1y runtime checking", name, flush=True)
     for i, compiler in enumerate(compilers):
+        if name == "lambda-init20.C" and not next(r for r in capture_rows if r["name"] == name)["accepted"][i]:
+            print("Reference rejected during syntax survey", compiler, name, flush=True)
+            continue
         program = checkout / f"capture-{i}"
         subprocess.run([compiler, *compiler_flags(i, name), checkout / name, *extra, "-o", program],
                        timeout=10, check=True)

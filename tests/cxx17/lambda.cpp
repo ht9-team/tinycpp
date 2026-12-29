@@ -43,12 +43,14 @@ int main() {
     if (nested() != 42 || [a(20), b{22}] { return a + b; }() != 42) return 22;
     if ([=, original = 42] { return original; }() != 42 || one(42) != 42) return 23;
     const int fixed = 42;
-    [x = fixed, &r = fixed] {
+    auto inspect = [x = fixed, &r = fixed]() mutable {
         using Value = int;
         using Value = decltype(x);
         using Ref = const int &;
         using Ref = decltype(r);
-    }();
+        return ++x == 43 && r == 42;
+    };
+    if (!inspect() || fixed != 42) return 24;
     auto ignore = [](int, long, const int &, auto, int n) { return n; };
     if (ignore(1, 2, 3, true, 42) != 42) return 12;
     if ([](void) { return 42; }() != 42) return 13;
