@@ -542,7 +542,7 @@ TemplateDefault 保存默认实参的声明、起始游标及终止记号位置�
 
 template_value 将对象和函数的静态地址保存为 Symbol 引用。默认值、普通绑定和包元素共用这条路径。value_key 用参数类型、链接名长度和链接名区分实例，空指针使用零长度。生成代码时按目标符号重建取址表达式，常量求值可以对符号做判等和判空。实例名不含宿主进程地址。
 
-tests/cxx17/template-addresses.cpp 覆盖 template<class T, T *P>、函数指针转发、数组衰减、默认 nullptr 和指针包。拒绝自动变量、成员子对象、字符串字面量和不匹配的函数签名。暂未实现成员指针、引用实参和一般地址常量表达式。GCC constexpr-if37.C 在四个编译器下独立运行。
+tests/cxx17/template-addresses.cpp 覆盖 template<class T, T *P>、函数指针转发、数组衰减、默认 nullptr 和指针包。拒绝自动变量、成员子对象、字符串字面量和不匹配的函数签名。暂未实现成员函数指针、引用实参和一般地址常量表达式。GCC constexpr-if37.C 在四个编译器下独立运行。
 
 ### 显式实例化与跨文件构建
 
@@ -585,3 +585,7 @@ GCC ref-qual18.C 覆盖两种成员形式。tests/cxx17/explicit-main.cpp 使用
 MEMBER_POINTER 保存所属类和字段类型。Itanium ABI 使用有符号字节偏移，首字段为 0，空值为 -1。类型比较、模板键和名字编码保留所属类。词法器将 .* 和 ->* 识别为单独的运算符，优先级介于一元和乘法之间。member_access 先调整公开基类子对象，再对字节地址加上成员偏移量。结果保留对象的 const 和值类别，普通表达式与折叠共用实现。
 
 tests/cxx17/data-members-main.cpp 和 data-members-lib.cpp 由三个编译器各自编译，交叉链接九种组合并额外检查独立链接。GCC fold2.C 与 fold-lambda3.C 仅检查编译接受情况，前者含运行时除零，后者的辅助函数没有定义。暂不支持成员函数指针、成员指针的一般继承转换和完整的常量对象解引用。
+
+非类型模板参数支持 `template<int Point::*M = nullptr>`、`template<class C, int C::*M>`、`template<class T, T M>` 和自动推导包。依赖类名在实例化时绑定。特化键包含所属类、字段类型和偏移，首字段偏移 0 与空值 −1 分开编码。普通指针转换不会把首字段当作空地址。
+
+常量解释器对 `fixed.*M` 先计算偏移，再匹配接收对象已声明的字段并沿用常量对象的字段读取路径。拒绝空值、可变字段和非常量接收对象。普通 const 成员指针不具备 constexpr 资格。类型特征区分成员指针、引用和指向成员指针的普通指针，空值的非零存储表示不改变平凡性。tests/external/traits.py 用四种编译器配置各验证 532 种类型和 4076 条断言。

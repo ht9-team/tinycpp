@@ -191,7 +191,7 @@ struct Generic {
     Token pack, pack_argument;
     bool first_pack;
     bool extent, function, value_parameter, automatic_value, forward;
-    bool variable, dependent_value, dependent_pointer, alias_template;
+    bool variable, dependent_value, dependent_pointer, dependent_member, alias_template;
     Type *value_type;
     TemplateDefault *first_default, *second_default;
     Generic *equal_types, *nonempty, *value_tail;
@@ -472,7 +472,7 @@ struct Parser {
     bool expand_parameters(Pattern *pattern, Parameter **tail, int *arity);
     Type *record(Token name);
     Type *pointer(Type *base);
-    Type *stars(Type *base);
+    Type *stars(Type *base, Generic *parameter = nullptr);
     Type *member_pointer(Type *owner, Type *field);
     Node *member_access(Node *object, Node *offset, bool arrow);
     Node *member_address(Type *owner, Token name);
@@ -823,10 +823,14 @@ Type *Parser::default_argument(TemplateDefault *source, Type *first, bool first_
 bool Parser::value_parameter_type(Generic *g, Token *name) {
     g->automatic_value = take("auto");
     if (g->automatic_value) return true;
-    Type *type = stars(base_type());
+    Type *type = stars(base_type(), g);
     if (!type) return false;
+    if (g->dependent_member) {
+        g->value_type = type;
+        return true;
+    }
     if (take("(")) type = callback(type, name);
-    if (!type || (type->kind >= FLOAT_TYPE && type->kind != POINTER))
+    if (!type || (type->kind >= FLOAT_TYPE && type->kind != POINTER && type->kind != MEMBER_POINTER))
         return fail("expected integral or pointer template parameter");
     g->value_type = qualified_type(type, false);
     return g->value_type != nullptr;
@@ -866,6 +870,7 @@ bool Parser::generic_definition(Type *owner, bool restricted) {
         else if (is(">") || is(",") || is("=")) param = {TK_WORD, tok.at, "$first", 6};
         else return fail("expected template parameter name");
     }
+    g->parameter = param;
     if (g->first_pack) g->pack = param;
     if (!save_default(&g->first_default, g)) return false;
     if (g->value_parameter && take(",")) {
@@ -910,7 +915,6 @@ bool Parser::generic_definition(Type *owner, bool restricted) {
         if (!save_default(&g->second_default, g)) return false;
     }
     if (!expect(">", "expected '>' after template parameters")) return false;
-    g->parameter = param;
     g->captured = aliases;
     g->captured_values = enumerators;
     g->first = tok;
@@ -1112,7 +1116,7 @@ bool Parser::nested_pattern(Generic *g, Pattern *p) {
 bool Parser::merge_template(Generic *g, Generic *prior) {
     if (!prior->forward || prior->value_parameter != g->value_parameter ||
         prior->automatic_value != g->automatic_value ||
-        prior->dependent_pointer != g->dependent_pointer ||
+        prior->dependent_pointer != g->dependent_pointer || prior->dependent_member != g->dependent_member ||
         (!prior->value_type != !g->value_type) ||
         (g->value_type && !same_type(prior->value_type, g->value_type)) ||
         prior->extent != g->extent || prior->dependent_value != g->dependent_value ||
@@ -1394,7 +1398,7 @@ static void integer_key(int64_t value, char *digits) {
 // Keep symbolic addresses out of the integer evaluator. No host address
 // enters a specialization key or a target instruction.
 static bool static_address(Node *arg, Symbol **address) {
-    if (arg->kind == NUM && !arg->value && !floating(arg->type)) {
+    if (arg->kind == NUM && !arg->value && !floating(arg->type) && arg->type->kind != MEMBER_POINTER) {
         *address = nullptr;
         return true;
     }
@@ -1420,6 +1424,21 @@ Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *v
     Type *type = g->dependent_value ? first :
                  g->automatic_value ? qualified_type(arg->type, false) : g->value_type;
     if (g->dependent_pointer) type = pointer(first);
+    if (g->dependent_member) {
+        if (reference) {
+            fail("expected class type for member pointer");
+            return nullptr;
+        }
+        type = member_pointer(first, g->value_type);
+    }
+    if (type && type->kind == MEMBER_POINTER && !(g->dependent_value && reference)) {
+        if (arg->null_literal) *value = -1;
+        else if (!compatible(type, arg->type) || !evaluate(arg, value)) {
+            fail("expected compatible constant data member pointer");
+            return nullptr;
+        }
+        return type;
+    }
     if (g->automatic_value && type && type->kind == ARRAY) type = pointer(type->base);
     if (type && type->kind == POINTER && !(g->dependent_value && reference)) {
         if (!address || !static_address(arg, address) ||
@@ -1456,7 +1475,7 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
         if (take("__integer_pack")) {
             Type *element = g->dependent_value ? first : g->value_type;
             int64_t length = 0;
-            if (g->dependent_pointer || !element || element->kind >= FLOAT_TYPE || ref || !take("(") ||
+            if (g->dependent_pointer || g->dependent_member || !element || element->kind >= FLOAT_TYPE || ref || !take("(") ||
                 !evaluate(expr(), &length) || !close() || !take("...") ||
                 length < 0 || length > 256 - *count ||
                 (length && narrowed(element, length - 1) != length - 1)) {
@@ -1548,7 +1567,8 @@ bool Parser::pack_key(Generic *g, PackItem *items, Token *unique) {
     if (!combine(unique, *unique, tag)) return false;
     // Encode a homogeneous zero-based range by its type and length. This
     // applies to ordinary argument lists too, preserving type identity.
-    if (items && items->type->kind != POINTER && (g->value_parameter || g->extent)) {
+    if (items && items->type->kind != POINTER && items->type->kind != MEMBER_POINTER &&
+        (g->value_parameter || g->extent)) {
         int length = 0;
         PackItem *part = items;
         while (part && part->value == length && same_type(part->type, items->type)) {
@@ -2228,7 +2248,7 @@ Type *Parser::member_pointer(Type *owner, Type *field) {
     return type;
 }
 
-Type *Parser::stars(Type *base) {
+Type *Parser::stars(Type *base, Generic *parameter) {
     int count = 0;
     while (base) {
         Type *owner = nullptr;
@@ -2239,6 +2259,13 @@ Type *Parser::stars(Type *base) {
             Token sep, star;
             if (!next_token(&look, &sep, &state->error) || !matches(sep, "::") ||
                 !next_token(&look, &star, &state->error) || !matches(star, "*")) break;
+            if (parameter && parameter->parameter.length && same(tok, parameter->parameter)) {
+                parameter->dependent_member = true;
+                lexer = look;
+                next();
+                take("const");
+                return base;
+            }
             owner = record(tok);
             if (!owner) owner = alias(tok);
             if (!owner || owner->kind != RECORD) {
@@ -3195,12 +3222,13 @@ static bool reference_fields(Type *t, int level = 0) {
     return false;
 }
 
-static bool has_defaults(Type *t) {
-    if (t->kind == MEMBER_POINTER) return true;
-    if (t->kind == ARRAY) return has_defaults(t->base);
+// A null member pointer needs nonzero storage, but remains a trivial scalar.
+static bool has_defaults(Type *t, bool storage = true) {
+    if (t->kind == MEMBER_POINTER) return storage;
+    if (t->kind == ARRAY) return has_defaults(t->base, storage);
     if (t->kind != RECORD) return false;
     for (Field *f = t->fields; f; f = f->next)
-        if (f->has_default || has_defaults(f->type)) return true;
+        if (f->has_default || has_defaults(f->type, storage)) return true;
     return false;
 }
 
@@ -3223,7 +3251,7 @@ static bool member_null_constant(Node *n) {
 static bool accepts(Type *to, Node *n) {
     if (to->kind == MEMBER_POINTER && member_null_constant(n)) return true;
     return compatible(to, n->type) ||
-           (to->kind == POINTER && n->kind == NUM && !floating(n->type) && n->value == 0);
+           (to->kind == POINTER && n->kind == NUM && !floating(n->type) && n->type->kind != MEMBER_POINTER && n->value == 0);
 }
 
 static bool wide_integer(Type *t) {
@@ -3596,7 +3624,7 @@ static int conversion_rank(Parameter *param, Node *arg) {
     } else if (param->reference && !dst->read_only &&
                (!lvalue(arg) || src->read_only ||
                 (!same_unqualified_type(dst, src) && base_offset(src, dst) < 0))) return -1;
-    if (arg->null_literal) return dst->kind == POINTER ? 3 : -1;
+    if (arg->null_literal) return dst->kind == POINTER || dst->kind == MEMBER_POINTER ? 3 : -1;
     if (same_unqualified_type(dst, src)) return 0;
     if (!accepts(dst, arg)) return -1;
     if (dst->kind == POINTER && pointer_like(src)) {
@@ -4617,20 +4645,22 @@ Node *Parser::unary() {
         }
         return value;
     }
-    if (is("__is_trivial") || is("__is_class")) {
+    bool member_test = is("__is_member_pointer") || is("__is_member_object_pointer");
+    if (member_test || is("__is_trivial") || is("__is_class")) {
         bool record_test = is("__is_class");
         next();
         if (!expect("(", "expected '(' after type trait")) return nullptr;
         bool ref = false;
         Type *type = declaration_type(&ref);
         if (!type || !close()) return nullptr;
-        if (!record_test && type->kind == RECORD && !type->size)
+        if (!member_test && !record_test && type->kind == RECORD && !type->size)
             return bad("triviality requires a complete record");
         Node *value = node(NUM);
         if (value) {
             value->type = &bool_type;
-            value->value = !ref && (record_test ? type->kind == RECORD :
-                                    type->kind != VOID_TYPE && type->kind != FUNCTION_TYPE && !has_defaults(type) && !nontrivial(type, 0));
+            value->value = !ref && (member_test ? type->kind == MEMBER_POINTER :
+                                    record_test ? type->kind == RECORD :
+                                    type->kind != VOID_TYPE && type->kind != FUNCTION_TYPE && !has_defaults(type, false) && !nontrivial(type, 0));
         }
         return value;
     }
@@ -5764,7 +5794,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
             }
             *tail = binding(type, name, value, reference, rvalue);
             if (!*tail) return nullptr;
-            if (!required && floating(type)) locals->constant_value = nullptr;
+            if (!required && (floating(type) || type->kind == MEMBER_POINTER)) locals->constant_value = nullptr;
             if (required && !locals->constant_value) return bad("expected constant initializer");
             tail = &(*tail)->next;
             continue;
@@ -5828,7 +5858,7 @@ Node *Parser::declaration(Node *loop, Node **decision) {
         } else if (type->read_only || reference_fields(type) || (fn.symbol && fn.symbol->is_constexpr)) {
             return bad("variable requires an initializer");
         }
-        if (!required && floating(type)) locals->constant_value = nullptr;
+        if (!required && (floating(type) || type->kind == MEMBER_POINTER)) locals->constant_value = nullptr;
         if (required && type->kind == RECORD) {
             locals->constant_object = constant_record(&temporary, *initial, locals->slot);
             if (!locals->constant_object) return bad("expected constant aggregate initializer");
@@ -6494,7 +6524,7 @@ bool Parser::top_level() {
         lexer = saved;
         tok = mark;
         return declarator(type, var, nullptr, false, false, internal || (type->read_only && !shared),
-                          external, c_linkage, false, required && floating(type), shared) && semi();
+                          external, c_linkage, false, required && (floating(type) || type->kind == MEMBER_POINTER), shared) && semi();
     }
     bool base_reference = false, base_rvalue = false;
     Type *base = base_type(&base_reference, &base_rvalue);
@@ -6572,7 +6602,7 @@ bool Parser::top_level() {
         }
         bool local_linkage = internal || (type->read_only && !shared && !external && !lookup(name));
         if (!declarator(type, name, nullptr, false, false, local_linkage, external, c_linkage,
-                        false, required && (type->kind == RECORD || floating(type)), shared))
+                        false, required && (type->kind == RECORD || type->kind == MEMBER_POINTER || floating(type)), shared))
             return false;
         if (!take(",")) return semi();
         type = stars(base);
@@ -6789,7 +6819,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         for (Parameter *p = owner && !is_static ? params->next : params; p; p = p->next) {
             Type *t = p->type;
             if (t->kind == POINTER && !t->signature) t = t->base;
-            if (t->kind >= VOID_TYPE) return fail("expected constexpr integer or integer address");
+            if (t->kind >= VOID_TYPE && t->kind != MEMBER_POINTER) return fail("unsupported constexpr parameter");
         }
     }
     Symbol *sym = head;
@@ -6936,7 +6966,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             if (!initializer(type, 0, sym, 0, 0))
                 return false;
             initializing_record = nullptr;
-            if (!compile_time && floating(type)) sym->constant_value = nullptr;
+            if (!compile_time && (floating(type) || type->kind == MEMBER_POINTER)) sym->constant_value = nullptr;
         } else if (has_defaults(type)) {
             if (!fill_defaults(type, nullptr, node(BLOCK), 0, sym)) return false;
         } else if (type->read_only || reference_fields(type)) {
@@ -7143,7 +7173,7 @@ bool Parser::definition(Symbol *sym) {
     }
     fn.body = block();
     if (sym->infer_return) sym->return_known = true;
-    if (sym->is_constexpr && sym->type->kind > VOID_TYPE)
+    if (sym->is_constexpr && sym->type->kind > VOID_TYPE && sym->type->kind != MEMBER_POINTER)
         return fail("expected constexpr integer result");
     if (!fn.body || state->error.message || !resolve_branches())
         return false;
@@ -7470,6 +7500,26 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
             *result = n->kind == EQ ? left == right : left != right;
             return true;
         }
+    }
+    // member_access lowers .* to a byte displacement. Resolve only a
+    // declared field of a constant receiver. Never read an arbitrary address.
+    if (n->kind == DEREF && n->left->kind == ADD && n->left->left->kind == ADDR &&
+        n->left->right->type->kind == MEMBER_POINTER) {
+        int64_t offset;
+        Node *receiver = n->left->left->left;
+        if (!expression(n->left->right, &offset) || offset < 0) return false;
+        for (Field *f = receiver->type->fields; f; f = f->next) {
+            if (!f->name.length || f->offset != offset) continue;
+            if (f->mutable_field || f->reference || !same_type(f->type, n->left->right->type->base))
+                return false;
+            Node field = {};
+            field.kind = MEMBER;
+            field.type = n->type;
+            field.left = receiver;
+            field.value = offset;
+            return expression(&field, result);
+        }
+        return false;
     }
     if (n->kind == DEREF && n->type->kind < VOID_TYPE) {
         ConstantCell *target = dereference(n);

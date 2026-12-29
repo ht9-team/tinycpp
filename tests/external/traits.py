@@ -79,8 +79,24 @@ with tempfile.TemporaryDirectory() as directory:
         for cmd in compilers.values():
             subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
+    for field in ("int", "const int", "double", "Record", "int *", "int *const"):
+        lines = ["#include <type_traits>", "struct Owner {};", "struct Record {};",
+                 f"using Member = {field} Owner::*;"]
+        for suffix in ("", " const", " &", " &&", " *", " *const"):
+            member = "*" not in suffix and "&" not in suffix
+            expected = {"is_member_pointer": member, "is_member_object_pointer": member,
+                        "is_pointer": "*" in suffix, "is_reference": "&" in suffix,
+                        "is_const": suffix.endswith("const"), "is_function": False,
+                        "is_trivial": "&" not in suffix}
+            records.append(dict(type="Member" + suffix, field=field, expected=expected))
+            lines.extend(assertions("Member" + suffix, expected))
+        src.write_text("\n".join(lines) + "\n")
+        for name, cmd in compilers.items():
+            print(f"Checking {field} Owner::* on {name}", flush=True)
+            subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
+
 count = sum(len(record["expected"]) for record in records)
-if len(records) != 496 or count != 3824:
+if len(records) != 532 or count != 4076:
     raise RuntimeError("incomplete trait matrix")
 out = root / "build/comparison/traits.json"
 out.parent.mkdir(parents=True, exist_ok=True)

@@ -1029,6 +1029,12 @@ for code in \
     'struct A{int n;}; struct B{int n;}; int A::*p=&B::n;' \
     'struct A{int n;}; void f(){const A a{}; a.*&A::n=1;}' \
     'struct A{int n;}; void f(){A a; a->*&A::n=1;}' \
+    'struct A{int n;}; int *p=&A::n;' \
+    'struct A{int n;}; template<int A::*P> struct T{}; T<0> x;' \
+    'struct A{int n;}; struct B{int n;}; template<int A::*P> struct T{}; T<&B::n> x;' \
+    'struct A{int n;}; int A::*const p=&A::n; template<auto> struct T{}; T<p> x;' \
+    'struct A{int n;}; constexpr int A::*p=nullptr; static_assert(A{}.*p==0);' \
+    'struct A{mutable int n;}; constexpr A a{1}; static_assert(a.*&A::n==1);' \
     'struct A{int n;}; int A::*p=1;' \
     'struct A{int n;}; void f(int A::*p){++p;}' \
     'struct A{int &n;}; auto p=&A::n;' \

@@ -6,7 +6,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [类模板参数包示例](tests/cxx17/class-packs.cpp) 展示类型包、整型包、`auto...`、`template<class T, T... N>` 和成员函数形参展开。可把一个包转发给另一个可变参数模板，例如 `Layout<T...>::bytes`。精简 `<utility>` 提供 `std::integer_sequence<T, N...>::size()`、`value_type`、`std::index_sequence`、`make_integer_sequence`、`make_index_sequence` 和 `index_sequence_for`。序列生成上限是 256 项。可从形如 `List<Head, Rest...>` 和 `std::index_sequence<I...>` 的函数实参推导尾部包。暂不支持多包同步展开。
 
-[数据成员指针](tests/cxx17/data-members-main.cpp) 支持 `int Point::*p = &Point::x;`、`obj.*p`、`ptr->*p`、空成员指针及折叠表达式。支持在公开非虚派生对象上访问基类字段。暂不支持成员函数指针和一般成员指针类型转换。
+[数据成员指针](tests/cxx17/data-members-main.cpp) 支持 `int Point::*p = &Point::x;`、`obj.*p`、`ptr->*p`、空成员指针及折叠表达式。支持在公开非虚派生对象上访问基类字段。可用 `constexpr` 成员指针读取常量聚合对象的标量字段。精简 <type_traits> 提供 `is_member_pointer` 和 `is_member_object_pointer` 及其 `_v` 形式。暂不支持成员函数指针和一般成员指针类型转换。
 
 [默认成员初值示例](tests/cxx17/member-defaults.cpp) 覆盖标量常量初值、指向前面字段的引用成员、`mutable`、构造函数覆盖、嵌套数组和静态存储。暂不支持任意运行时默认表达式或类类型字段的非平凡构造。
 
@@ -179,7 +179,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 [显式实例化](tests/cxx17/explicit-lib.cpp) 支持 `template struct Box<int>;` 和函数实例化定义。可在[调用方](tests/cxx17/explicit-main.cpp) 用 `extern template int twice(int);` 引用另一翻译单元的定义。成员函数模板也可用 `extern template int Select<int>::pick<int>(const int &) &;`。显式定义与声明需要匹配对象限定。跨文件模板符号目前只适用于 TinyCPP 自身，尚不兼容 GCC 或 Clang 的模板名称编码。
 
-[指针模板参数](tests/cxx17/template-addresses.cpp) 支持全局对象地址、数组名、函数地址、指针包和显式指针类型的 `nullptr` 默认值。可写 `template<class T, T *P>` 或 `template<int (*F)(int)>`。尚不支持成员指针和通用地址常量表达式。
+[指针模板参数](tests/cxx17/template-addresses.cpp) 支持全局对象地址、数组名、函数地址、指针包和显式指针类型的 `nullptr` 默认值。可写 `template<class T, T *P>` 或 `template<int (*F)(int)>`。数据成员指针支持 `template<auto M>`、`template<class C, int C::*M>`、默认空值和参数包。暂不支持成员函数指针和通用地址常量表达式。
 
 [模板参数默认值](tests/cxx17/template-defaults.cpp) 支持类模板、别名模板、变量模板和函数模板。可写 `template<class T = int, class U = T>` 和 `template<class T, unsigned N = sizeof(T)>`。函数先推导实参，缺少的参数再取默认值。前置声明和定义可分别提供不同位置的默认值。
 
