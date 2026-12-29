@@ -1,0 +1,86 @@
+name: TinyCPP CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build and exercise static CLI variants
+        run: make -j2 check CXXFLAGS="-Os -Werror" LDFLAGS="-static -s"
+      - name: Verify static linkage and package
+        run: |
+          set -eu
+          for variant in plain passes; do
+            file=build/$variant/tcpp
+            readelf -lW "$file" > headers
+            readelf -dW "$file" >> headers
+            if grep -Eq 'INTERP|NEEDED' headers; then exit 1; fi
+            if [ "$(stat -c%s "$file")" -gt 20971520 ]; then
+              command -v upx || (sudo apt-get update && sudo apt-get install -y upx-ucl)
+              upx --best "$file"
+              upx -t "$file"
+            fi
+            "$file" --version
+          done
+          sh tests/smoke/check.sh
+          sha256sum build/{plain,passes}/tcpp
+        env:
+          CC: cc
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tinycpp-linux-x86_64
+          path: |
+            build/plain/tcpp
+            build/passes/tcpp
+            build/plain/libtcpp.a
+            build/passes/libtcpp.a
+          if-no-files-found: error
+  memory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: ASan, LeakSanitizer and UBSan
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: make -j2 check CXXFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-pie" LDFLAGS="-no-pie"
+  portable-core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [windows-x86_64, android-arm64]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build static core for the host
+        run: |
+          set -eu
+          if [ "${{ matrix.host }}" = windows-x86_64 ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64-posix
+            export CXX=x86_64-w64-mingw32-g++-posix AR=x86_64-w64-mingw32-ar
+          else
+            bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+            export CXX="$bin/aarch64-linux-android24-clang++" AR="$bin/llvm-ar"
+          fi
+          make -j2 core CXXFLAGS="-Os -Werror"
+          "$AR" t build/plain/libtcpp.a
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tinycpp-core-${{ matrix.host }}
+          path: build/plain/libtcpp.a
+          if-no-files-found: error
