@@ -185,4 +185,6 @@ GCC 14.2 的 19 份 C++17 折叠表达式样例独立记录在 `folds.json`。�
 
 GCC cpp0x 目录下的 30 份变参模板原始样例按 C++17 模式单独统计在 `variadic.json`，包括 variadic1 至 variadic20、五份 sizeof 样例及空包、值参数、常量表达式和显式实参案例。`variadic11.C` 通过数组长度检查递归计数。该组仅比较语法接受情况。
 
+[类型特征对照](tests/external/traits.py) 枚举 336 个类型组合。每个编译器分别核对 2,688 条静态断言，预期值和类型清单写入 `traits.json`。
+
 [浮点按位对照](tests/external/floating.py) 使用固定种子。对每种浮点宽度，G++、Clang++、普通 TinyCPP 和独立 TinyCPP 各核对 1,248 个字面量的原始位模式和 512 项运行时算术结果。舍入边界按相邻浮点数的精确十进制中点构造，汇总写入 `floating.json`。

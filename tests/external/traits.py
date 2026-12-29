@@ -1,0 +1,73 @@
+"""CI-only C++17 trait checks for every cv layer of zero to two pointers."""
+from itertools import product
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+root = Path.cwd()
+compilers = {
+    "gcc": ["g++", "-pedantic-errors"],
+    "clang": ["clang++", "-pedantic-errors"],
+    "plain": [root / "build/plain/tcpp", "-I", root / "libcxx/include"],
+    "standalone": [root / "build/standalone/tcpp2", "-I", root / "libcxx/include"],
+}
+
+
+def spelling(base, qualifiers):
+    text = ("const " if qualifiers[0] else "") + base
+    for qualified in qualifiers[1:]:
+        text += " *const" if qualified else " *"
+    return text
+
+
+def cases(base):
+    for depth in range(3):
+        for cv in product((False, True), repeat=depth + 1):
+            unreferenced = spelling(base, cv)
+            for ref in ("", " &", " &&"):
+                original = unreferenced + ref
+                yield original, {
+                    "is_const": not ref and cv[-1],
+                    "is_pointer": not ref and depth > 0,
+                    "is_reference": bool(ref),
+                    "is_lvalue_reference": ref == " &",
+                    "is_rvalue_reference": ref == " &&",
+                    "remove_reference": unreferenced,
+                    "remove_const": original if ref else spelling(base, (*cv[:-1], False)),
+                    "remove_pointer": original if ref or not depth else spelling(base, cv[:-1]),
+                }
+
+
+def assertions(t, expected):
+    for trait, result in expected.items():
+        if isinstance(result, bool):
+            yield f"static_assert(std::{trait}_v<{t}> == {str(result).lower()});"
+        else:
+            yield f"static_assert(std::is_same_v<std::{trait}_t<{t}>, {result}>);"
+
+
+records = []
+with tempfile.TemporaryDirectory() as directory:
+    src = Path(directory) / "traits.cpp"
+    for base in ("bool", "char", "short", "int", "unsigned long long", "float", "double", "Record"):
+        lines = ["#include <type_traits>", "struct Record { int x; };"]
+        for t, expected in cases(base):
+            records.append(dict(type=t, expected=expected))
+            lines.extend(assertions(t, expected))
+        src.write_text("\n".join(lines) + "\n")
+        for name, cmd in compilers.items():
+            print(f"Checking {base} on {name}", flush=True)
+            subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
+
+count = sum(len(record["expected"]) for record in records)
+if len(records) != 336 or count != 2688:
+    raise RuntimeError("incomplete trait matrix")
+out = root / "build/comparison/traits.json"
+out.parent.mkdir(parents=True, exist_ok=True)
+out.write_text(json.dumps(dict(compilers=list(compilers), assertions=count, cases=records), indent=2) + "\n")
+message = f"C++17 traits: {len(records)} types, {count} assertions per compiler, four compilers OK"
+print(message)
+with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+    print(f"\n### Type traits\n\n{message}", file=summary)
