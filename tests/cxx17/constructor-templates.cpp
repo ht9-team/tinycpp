@@ -60,6 +60,7 @@ int main() {
     if (global.first + global.second != 42 || nested.sum != 42 || nested.middle != 5.5) return 2;
     Outer<long>::Inner other(2L, 19, 40);
     if (other.sum != 42 || other.middle != 19) return 3;
+    if (Outer<int>::Inner{20, 1L, 22}.sum != 42) return 10;
     int x = 42;
     Pick plain(1L), exact(1), pointer(&x);
     if (plain.n != 1 || exact.n != 2 || pointer.n != 42) return 4;

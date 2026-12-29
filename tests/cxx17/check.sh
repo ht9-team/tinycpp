@@ -82,7 +82,10 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./tuple
     "$compiler" -std=c++17 "$@" local-classes.cpp -o local-classes
     timeout 5 ./local-classes
-    "$compiler" -std=c++17 "$@" constructor-templates.cpp -o constructor-templates
+    if ! "$compiler" -std=c++17 "$@" constructor-templates.cpp -o constructor-templates; then
+        if test "$compiler" = "$tcpp"; then "$compiler" "$@" -E constructor-templates.cpp | nl -ba; fi
+        exit 1
+    fi
     timeout 5 ./constructor-templates
 done
 for code in \

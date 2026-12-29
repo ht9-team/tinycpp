@@ -3411,7 +3411,16 @@ bool Parser::qualified_expression() {
     if (!unit->member_aliases && !unit->member_type_templates && !generic(tok)) return true;
     Lexer saved = lexer;
     Token first = tok;
+    // The final member may be a deduced class, so do not force '<'
+    // while deciding whether a block statement is a declaration.
     bool ref = false, rv = false;
+    bool declaration = nested_placeholder(lexer, true, &state->error);
+    if ((declaration || nested_placeholder(lexer, false, &state->error)) &&
+        class_placeholder(declaration ? &ref : nullptr)) {
+        lexer = saved;
+        tok = first;
+        return !declaration;
+    }
     Type *type = base_type(&ref, &rv);
     bool expression = type && (is("::") || is("(") || is("{"));
     lexer = saved;
