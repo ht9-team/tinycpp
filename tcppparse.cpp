@@ -35,8 +35,9 @@ struct Alias {
 
 struct Enumerator {
     Token name;
-    int32_t value;
+    int64_t value;
     Enumerator *next;
+    Type *type;
 };
 
 static int64_t narrowed(Type *type, int64_t value);
@@ -256,6 +257,7 @@ struct Parser {
     bool starts_type();
     bool type_alias(Token name, Type *type);
     bool enumeration();
+    bool scoped_enum();
     Type *alias(Token name);
     Enumerator *enumerator(Token name);
     Node *convert(Type *to, Node *value);
@@ -429,7 +431,8 @@ bool Parser::assertion() {
     if (!expect("(", "expected '(' after static_assert")) return false;
     Node *test = expr();
     int64_t value;
-    if (!evaluate(test, &value)) return fail("expected a constant assertion");
+    if (!evaluate(test, &value) || test->type->kind == SCOPED_ENUM)
+        return fail("expected a constant assertion");
     if (take(",")) {
         ObjectImage message = {};
         if (!strings(&message)) return fail("expected assertion message string");
@@ -547,7 +550,7 @@ Type *Parser::instantiate(Generic *g) {
     }
     if (arg->name) name = *arg->name;
     else {
-        name.text = &"0123456789"[(int)arg->kind];
+        name.text = &"0123456789ABC"[(int)arg->kind];
         name.length = 1;
     }
     Token unique;
@@ -573,7 +576,7 @@ Type *Parser::instantiate(Generic *g) {
             }
             if (second->name) suffix = *second->name;
             else {
-                suffix.text = &"0123456789"[(int)second->kind];
+                suffix.text = &"0123456789ABC"[(int)second->kind];
                 suffix.length = 1;
             }
         }
@@ -601,7 +604,7 @@ Type *Parser::instantiate(Generic *g) {
     child.template_depth = template_depth + 1;
     child.lexer = g->cursor;
     child.tok = g->first;
-    Enumerator count = {g->second, bound, enumerators};
+    Enumerator count = {g->second, bound, enumerators, &int_type};
     if (g->extent) child.enumerators = &count;
     if (second && !child.type_alias(g->second, second)) return nullptr;
     if (!child.type_alias(g->parameter, arg) || !child.top_level() || !child.finish_pending())
@@ -1017,6 +1020,7 @@ static bool accepts(Type *to, Node *n) {
 }
 
 static bool wide_integer(Type *t) {
+    t = representation(t);
     return t->kind == LONG_TYPE || t->kind == ULONG_TYPE ||
            t->kind == LLONG_TYPE || t->kind == ULLONG_TYPE;
 }
@@ -1045,6 +1049,13 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
     if (!a || !b)
         return nullptr;
     bool p = pointer_like(a->type), q = pointer_like(b->type);
+    if (kind != ASSIGN && (a->type->kind == SCOPED_ENUM || b->type->kind == SCOPED_ENUM)) {
+        if (kind < LT || kind > NE || !compatible(a->type, b->type))
+            return bad("invalid operation on scoped enum");
+        Node *test = node(kind, a, b);
+        if (test) test->type = &bool_type;
+        return test;
+    }
     if (kind != ASSIGN && (a->type->kind == RECORD || b->type->kind == RECORD))
         return bad("record values are not supported here");
     if (a->type->kind == VOID_TYPE || b->type->kind == VOID_TYPE)
@@ -1419,6 +1430,8 @@ Node *Parser::unary() {
         if (!operand || !close()) return nullptr;
         if (target->kind != VOID_TYPE && (target->kind == RECORD ||
             (!accepts(target, operand) &&
+             !(target->kind < VOID_TYPE && operand->type->kind < VOID_TYPE &&
+               (target->kind == SCOPED_ENUM || operand->type->kind == SCOPED_ENUM)) &&
              !(target->kind == BOOL_TYPE && pointer_like(operand->type)) &&
              !(target->kind == POINTER && operand->type->kind == POINTER &&
                operand->type->base->kind == VOID_TYPE &&
@@ -1481,8 +1494,11 @@ Node *Parser::unary() {
             return bad("incomplete type");
         return n;
     }
-    if (take("+"))
-        return expr(13);
+    if (take("+")) {
+        Node *positive = expr(13);
+        if (positive && positive->type->kind == SCOPED_ENUM) return bad("invalid unary plus");
+        return positive;
+    }
     if (is("-") || is("!") || is("~") || is("++") || is("--")) {
         Kind kind = is("-") ? NEG : is("!") ? NOT : is("~") ? INV : PREINC;
         int delta = is("--") ? -1 : 1;
@@ -1490,6 +1506,7 @@ Node *Parser::unary() {
         Node *operand = expr(13);
         if (!operand)
             return nullptr;
+        if (operand->type->kind == SCOPED_ENUM) return bad("invalid unary operator on scoped enum");
         if (kind == PREINC && (!writable(operand) || operand->type == &bool_type))
             return bad("increment requires a variable");
         if ((kind == INV || kind == NEG) && pointer_like(operand->type))
@@ -1565,8 +1582,10 @@ Node *Parser::unary() {
                 return bad("undeclared identifier");
             next();
             Node *value = node(NUM);
-            if (value)
+            if (value) {
                 value->value = e->value;
+                value->type = e->type;
+            }
             return value;
         }
         next();
@@ -1647,7 +1666,7 @@ Node *Parser::unary() {
         }
     }
     if (is("++") || is("--")) {
-        if (!writable(n) || n->type == &bool_type)
+        if (!writable(n) || n->type == &bool_type || n->type->kind == SCOPED_ENUM)
             return bad("increment requires a variable");
         int delta = is("--") ? -1 : 1;
         next();
@@ -1695,6 +1714,7 @@ Node *Parser::expr(int minimum) {
             return bad("assignment requires a variable");
         next();
         if (op->kind == CHOOSE) {
+            if (lhs->type->kind == SCOPED_ENUM) return bad("scoped enum is not a condition");
             Node *yes = expr(0);
             if (!yes || !expect(":", "expected ':'"))
                 return nullptr;
@@ -1720,7 +1740,8 @@ Node *Parser::expr(int minimum) {
                 } else {
                     if (!compatible(a, b))
                         return bad("incompatible conditional operands");
-                    lhs->type = wide_integer(a) || wide_integer(b) ? wide_common(a, b) :
+                    lhs->type = a->kind == SCOPED_ENUM ? a :
+                                wide_integer(a) || wide_integer(b) ? wide_common(a, b) :
                                 a->kind == UINT_TYPE || b->kind == UINT_TYPE ? &uint_type : a;
                     lhs->right = convert(lhs->type, yes);
                     no = convert(lhs->type, no);
@@ -2280,6 +2301,9 @@ Node *Parser::case_label() {
         if (!evaluate(value, &label->value))
             return bad("expected constant case value");
         Type *target = current_switch->left->type;
+        if ((target->kind == SCOPED_ENUM || value->type->kind == SCOPED_ENUM) &&
+            !compatible(target, value->type)) return bad("incompatible scoped case label");
+        target = representation(target);
         int64_t v = label->value;
         bool large = wide_integer(value->type) && unsigned_integer(value->type) && v < 0;
         if ((target->kind == UINT_TYPE && (v < 0 || v > UINT32_MAX)) ||
@@ -2405,6 +2429,8 @@ Node *Parser::statement() {
             if (!address || !(address->type = pointer(value->type))) return nullptr;
             value = address;
         }
+        if (value && fn.symbol->type == &bool_type && value->type->kind == SCOPED_ENUM)
+            return bad("scoped enum is not a boolean");
         if (value && fn.symbol->type == &bool_type && value->type != &bool_type)
             value = node(NOT, node(NOT, value));
         if (value && !accepts(fn.symbol->type, value))
@@ -2418,6 +2444,7 @@ Node *Parser::statement() {
         ++scope;
         Node *cond = selection_head(&init);
         if (!cond || !close()) return nullptr;
+        if (cond->type->kind == SCOPED_ENUM) return bad("scoped enum is not a condition");
         int64_t choice = 0;
         if (fixed && !evaluate(cond, &choice))
             return bad("if constexpr requires a constant expression");
@@ -2460,6 +2487,7 @@ Node *Parser::statement() {
         n->right = expr(0);
         if (!n->right || !close() || !semi())
             return nullptr;
+        if (n->right->type->kind == SCOPED_ENUM) return bad("scoped enum is not a condition");
     } else if (take("switch")) {
         n = selection();
     } else if (is("for") || is("while")) {
@@ -2501,6 +2529,8 @@ Node *Parser::statement() {
         }
         if (!close())
             return nullptr;
+        if (n->right && n->right->type->kind == SCOPED_ENUM)
+            return bad("scoped enum is not a condition");
         ++loops;
         Node *outer = loop_base;
         Node *saved_break = break_base;
@@ -2567,7 +2597,53 @@ bool Parser::type_alias(Token name, Type *type) {
     return true;
 }
 
+bool Parser::scoped_enum() {
+    if (!identifier()) return fail("expected scoped enum name");
+    Token *name = (Token *)unit->persistent.alloc(sizeof(Token));
+    Type *type = (Type *)unit->persistent.alloc(sizeof(Type));
+    if (!name || !type) return fail("out of memory");
+    *name = tok;
+    next();
+    Type *base = take(":") ? base_type() : &int_type;
+    if (!base || base->kind >= SCOPED_ENUM || base->kind == BOOL_TYPE)
+        return fail("expected integer enum base");
+    *type = {SCOPED_ENUM, base->size, base->align, base, name, nullptr, nullptr, false, nullptr};
+    if (!type_alias(*name, type)) return false;
+    Token saved = area;
+    area = *name;
+    if (!expect("{", "expected enum definition")) return false;
+    int64_t value = 0;
+    bool overflow = false;
+    Enumerator *before = enumerators;
+    while (!is("}")) {
+        if (!identifier() || !qualify() || enumerator(tok)) return fail("invalid scoped enumerator");
+        Token key = tok;
+        next();
+        if (take("=")) {
+            Node *init = expr();
+            if (!init || init->type->kind >= SCOPED_ENUM || !evaluate(init, &value))
+                return fail("expected integer enum constant");
+            bool large = unsigned_integer(init->type) && value < 0;
+            overflow = unsigned_integer(base) ? value < 0 && !large : large;
+        }
+        if (overflow || narrowed(base, value) != value) return fail("enumerator out of range");
+        Enumerator *e = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
+        if (!e) return fail("out of memory");
+        *e = {key, value, enumerators, base};
+        enumerators = e;
+        overflow = base->size == 8 && (unsigned_integer(base) ? value == -1 : value == INT64_MAX);
+        value = (int64_t)((uint64_t)value + 1);
+        if (!take(",")) break;
+    }
+    // Inside the definition, earlier enumerators have the fixed underlying
+    // type. After the closing brace they have their own distinct enum type.
+    for (Enumerator *e = enumerators; e != before; e = e->next) e->type = type;
+    area = saved;
+    return expect("}", "expected '}' after enumerators") && semi();
+}
+
 bool Parser::enumeration() {
+    if (take("class") || take("struct")) return scoped_enum();
     if (identifier()) {
         if (!type_alias(tok, &int_type))
             return false;
@@ -2592,7 +2668,7 @@ bool Parser::enumeration() {
         Enumerator *e = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
         if (!e)
             return fail("out of memory");
-        *e = {name, (int32_t)next_value++, enumerators};
+        *e = {name, (int32_t)next_value++, enumerators, &int_type};
         enumerators = e;
         if (!take(",")) {
             if (!expect("}", "expected '}' after enumerators"))
@@ -3110,6 +3186,7 @@ bool parse_unit(TCPPState *state, Source source, Unit *unit) {
 // Evaluate integers in target widths. Use unsigned arithmetic for raw bits
 // and check division, shifts and signed overflow before evaluating them.
 static int64_t narrowed(Type *type, int64_t value) {
+    type = representation(type);
     if (type->kind == BOOL_TYPE) return value != 0;
     if (type->kind == CHAR_TYPE || type->kind == SCHAR_TYPE) return (int8_t)value;
     if (type->kind == UCHAR_TYPE) return (uint8_t)value;

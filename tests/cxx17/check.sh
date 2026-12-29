@@ -275,3 +275,36 @@ for code in 'inline int main(){}' 'inline inline int i=0;' \
     grep -Fq '[ERROR]' log
 done
 echo 'Inline function and variable linkage, attributes and mixed ELF objects OK'
+
+cp "$root"/tests/cxx17/enum* .
+for file in enum enum-main; do
+    "$tcpp" -c "$file.cpp" -o "$file.o"
+    g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "host-$file.o"
+done
+for lib in enum.o host-enum.o; do
+    for app in enum-main.o host-enum-main.o; do
+        g++ "$app" "$lib" -o scoped
+        ./scoped
+    done
+done
+"$tcpp" enum.o enum-main.o -o scoped
+./scoped
+for code in 'int x=Code::next;' 'Code x=250;' 'Code x=Status::ok;' \
+    'auto x=Code::ok + 1;' 'int x=ok;' 'if(Status::ok){}' \
+    'bool b=Code::ok == Status::ok;' 'switch(Code::ok){case 250:break;}' \
+    'Code x=Code::ok; ++x;' 'while(Flag::low){}' 'static_assert(Code::ok);'; do
+    printf '#include "enum.h"\nint main(){ %s }\n' "$code" >bad.cpp
+    for compiler in "$tcpp" g++ clang++; do
+        if "$compiler" -std=c++17 -fsyntax-only bad.cpp >out 2>log; then
+            echo "unexpected acceptance by $compiler of $code" >&2
+            exit 1
+        fi
+    done
+done
+for code in 'enum class Bad : unsigned char { x=256 };' \
+    'enum class Bad : unsigned char { x=255, y };' 'enum class Bad {x,x};'; do
+    echo "$code" >bad.cpp
+    if "$tcpp" -fsyntax-only bad.cpp 2>log; then exit 1; fi
+    grep -Fq '[ERROR]' log
+done
+echo 'Scoped enums, distinct overloads, integer representation and mixed ABI OK'

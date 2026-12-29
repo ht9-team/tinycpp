@@ -4,7 +4,7 @@
 struct Token;
 struct Field;
 struct Symbol;
-enum TypeKind { INT_TYPE, UINT_TYPE, CHAR_TYPE, SCHAR_TYPE, UCHAR_TYPE, SHORT_TYPE, USHORT_TYPE, BOOL_TYPE, LONG_TYPE, ULONG_TYPE, LLONG_TYPE, ULLONG_TYPE, VOID_TYPE, POINTER, ARRAY, RECORD };
+enum TypeKind { INT_TYPE, UINT_TYPE, CHAR_TYPE, SCHAR_TYPE, UCHAR_TYPE, SHORT_TYPE, USHORT_TYPE, BOOL_TYPE, LONG_TYPE, ULONG_TYPE, LLONG_TYPE, ULLONG_TYPE, SCOPED_ENUM, VOID_TYPE, POINTER, ARRAY, RECORD };
 
 struct Type;
 struct Type {
@@ -33,6 +33,7 @@ extern Type ullong_type;
 extern Type void_type;
 extern Type const_int_type;
 extern Type const_char_type;
+Type *representation(Type *t);
 bool unsigned_integer(Type *t);
 bool same_type(Type *a, Type *b);
 bool pointer_like(Type *type);

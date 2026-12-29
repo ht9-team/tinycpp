@@ -93,7 +93,7 @@ if counts["error"] or counts["self-host-disagreement"]:
 # exploratory counts and of changes in acceptance elsewhere in the corpus.
 required = {"cplusplus.C", "cplusplus_1z.C", "decomp18.C", "decomp33.C",
             "constexpr-if3.C", "constexpr-if6.C", "constexpr-if7.C", "init-statement1.C",
-            "fallthrough1.C", "fallthrough2.C"}
+            "fallthrough1.C", "fallthrough2.C", "init-statement5.C"}
 limited = {f"constexpr-if{i}.C" for i in (4, 5, 8, 9)}
 for row in rows:
     name = row["name"]

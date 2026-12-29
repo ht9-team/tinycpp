@@ -17,7 +17,12 @@ Type char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nu
 Type const_int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, true, nullptr};
 Type const_char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, true, nullptr};
 
+Type *representation(Type *t) {
+    return t->kind == SCOPED_ENUM ? t->base : t;
+}
+
 bool unsigned_integer(Type *t) {
+    t = representation(t);
     return t->kind == UINT_TYPE || t->kind == ULONG_TYPE || t->kind == ULLONG_TYPE;
 }
 
@@ -37,7 +42,7 @@ bool same_type(Type *a, Type *b) {
             }
             return true;
         }
-        if (!a->base)
+        if (a->kind == SCOPED_ENUM || !a->base)
             return a->name == b->name;
         a = a->base;
         b = b->base;
@@ -52,6 +57,8 @@ bool pointer_like(Type *t) {
 bool compatible(Type *dst, Type *src) {
     if (dst->kind == VOID_TYPE || src->kind == VOID_TYPE || dst->kind == ARRAY)
         return false;
+    if (dst->kind == SCOPED_ENUM || src->kind == SCOPED_ENUM)
+        return dst->kind == src->kind && dst->name == src->name;
     if (dst->kind == RECORD || src->kind == RECORD)
         return dst->kind == RECORD && src->kind == RECORD && dst->name == src->name;
     if (dst->signature || src->signature)
@@ -62,7 +69,7 @@ bool compatible(Type *dst, Type *src) {
         if (dst->base->kind == VOID_TYPE)
             return dst->base->read_only || !src->base->read_only;
         return same_type(dst->base, src->base) ||
-            (dst->base->read_only && !dst->base->base &&
+            (dst->base->read_only && (!dst->base->base || dst->base->kind == SCOPED_ENUM) &&
              dst->base->kind == src->base->kind && dst->base->name == src->base->name);
     }
     return !pointer_like(src);

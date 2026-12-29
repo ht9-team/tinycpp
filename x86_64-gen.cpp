@@ -94,6 +94,7 @@ struct Generator {
     }
 
     void load(Type *t) {
+        t = representation(t);
         if (t->kind == ARRAY || t->kind == RECORD)
             return;
         if (t->size == 2) {
@@ -110,6 +111,7 @@ struct Generator {
     }
 
     void store(Type *t) {
+        t = representation(t);
         // RCX holds the address, RAX the value of the assignment expression.
         if (t->size == 8)
             emit(0x48);
@@ -257,16 +259,16 @@ void Generator::expr(Node *n) {
             test(n->left->type);
             boolean(0x95);
         } else if (n->type->size == 2) {
-            pair(0x0f, n->type->kind == SHORT_TYPE ? 0xbf : 0xb7);
+            pair(0x0f, representation(n->type)->kind == SHORT_TYPE ? 0xbf : 0xb7);
             emit(0xc0);
         } else if (n->type->size == 1) {
-            pair(0x0f, n->type->kind == UCHAR_TYPE ? 0xb6 : 0xbe);
+            pair(0x0f, representation(n->type)->kind == UCHAR_TYPE ? 0xb6 : 0xbe);
             emit(0xc0);
         } else if (n->type->size == 4) {
             pair(0x89, 0xc0);
         } else if (n->type->size == 8 && n->left->type->size < 8 &&
                    !pointer_like(n->left->type)) {
-            if (n->left->type->kind == UINT_TYPE)
+            if (representation(n->left->type)->kind == UINT_TYPE)
                 pair(0x89, 0xc0);
             else
                 pair(0x48, 0x98);
@@ -288,10 +290,10 @@ void Generator::expr(Node *n) {
     case CALL:
         call(n);
         if (n->type->size == 2) {
-            pair(0x0f, n->type->kind == SHORT_TYPE ? 0xbf : 0xb7);
+            pair(0x0f, representation(n->type)->kind == SHORT_TYPE ? 0xbf : 0xb7);
             emit(0xc0);
         } else if (n->type->size == 1) {
-            pair(0x0f, n->type->kind == CHAR_TYPE || n->type->kind == SCHAR_TYPE ? 0xbe : 0xb6);
+            pair(0x0f, representation(n->type)->kind == CHAR_TYPE || representation(n->type)->kind == SCHAR_TYPE ? 0xbe : 0xb6);
             emit(0xc0);
         }
         return;
