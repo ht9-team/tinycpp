@@ -1511,6 +1511,10 @@ for code in 'template<class...> struct A{}; template<class T,class... U> void f(
     'template<template<class> class... M> struct A{}; template<class,class> struct B{}; A<B> x;' \
     'template<template<class> class... M> struct A{}; template<class> struct B{}; A<B<int>> x;' \
     'template<template<class> class... M> struct A; template<class... M> struct A{};' \
+    'template<class> struct X; X<int> *p; X<int> x;' \
+    'template<class> struct X; X<int> *p; static_assert(sizeof(*p)==1);' \
+    'template<class> struct X; struct Y{X<int> x;};' \
+    'template<class...> struct X; template<class T,template<class> class...M> struct X<M<T>...>{}; template<class U,template<class> class...N> struct X<N<U>...>{};' \
     'class A{using Key=int;}; A::Key k;' \
     'struct A{using Key=int; int Key;};' 'struct A{int Key; typedef long Key;};' \
     'struct A{using Key=int; using Key=long;};' \

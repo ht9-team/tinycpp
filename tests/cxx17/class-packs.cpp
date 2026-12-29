@@ -165,7 +165,38 @@ static_assert(!std::is_same_v<Applied::models, Models<ByReference, ByPointer>>);
 static_assert(std::is_same_v<Map<long, AddConst, ByPointer>, Tags<const long, ByPointer<long>>>);
 static_assert(std::is_same_v<Map<long>, Tags<>>);
 
+// A class need not be complete to bind its primary and arguments.
+template<class> struct Deferred;
+template<class> struct Pending;
+template<class...> struct Uniform { static constexpr int count = -1; };
+template<class T, template<class> class... M> struct Uniform<M<T>...> {
+    using element = T;
+    using templates = Models<M...>;
+    static constexpr int count = sizeof...(M);
+};
+using PairOfModels = Uniform<Deferred<int &>, Pending<int &>>;
+static_assert(Uniform<>::count == -1 && Uniform<int>::count == -1);
+static_assert(PairOfModels::count == 2);
+static_assert(std::is_same_v<PairOfModels::element, int &>);
+static_assert(std::is_same_v<PairOfModels::templates, Models<Deferred, Pending>>);
+static_assert(Uniform<Deferred<int>, Pending<long>>::count == -1);
+static_assert(Uniform<Deferred<int &>, Deferred<int &&>>::count == -1);
+static_assert(Uniform<Deferred<int>, const Pending<int>>::count == -1);
+static_assert(Uniform<ByPointer<int>, Pending<int>>::count == 2);
+static_assert(Uniform<Deferred<const int>, Pending<int>>::count == -1);
+static_assert(Uniform<Pending<int>, Pending<int>>::count == 2);
+Pending<long> *before_specialization;
+const Deferred<long> *early;
+template<class T> struct Deferred { T value; };
+Deferred<long> complete{42};
+static_assert(sizeof(*early) == sizeof(long));
+template<> struct Pending<long> { long n; };
+static_assert(sizeof(Pending<long>) == sizeof(long));
+static_assert(sizeof(*before_specialization) == sizeof(long));
+
 int main() {
+    early = &complete;
+    if (early->value != 42) return 14;
     if (Applied::count() != 2 || Apply<int>::count() != 0) return 13;
     if (Measure<Tags<int, long>>::bytes() != 12 || Measure<Tags<>>::bytes() != 0) return 12;
     Tags<int, char, long> tags;

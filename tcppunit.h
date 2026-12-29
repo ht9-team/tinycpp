@@ -13,6 +13,7 @@ struct MemberAlias;
 struct MemberUsing;
 struct Generic;
 struct ClassArguments;
+struct QualifiedRecord;
 struct ConstantObject;
 struct DefaultExpression;
 
@@ -105,6 +106,7 @@ struct Unit {
     MemberUsing *member_usings;
     Generic *member_templates, *member_type_templates;
     ClassArguments *class_arguments;
+    QualifiedRecord *incomplete;
     Closure *closures;
     unsigned closure_count, unnamed_count, initializer_count, finalizer_count;
     Relocation *relocs;

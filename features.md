@@ -168,7 +168,9 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　支持从 M<T>... 推导公共类型与模板序列，前置声明实例可用作模板实参和指针目标。tests/cxx17/class-packs.cpp 与 GCC variadic19.C 检验。
 - 2026-12-30　新增类模板和别名模板的一元模板模板参数包、包计数、转发及依赖类型展开。tests/cxx17/class-packs.cpp、GCC variadic18、variadic-sizeof1 验证。
+- 2026-12-30　[函数地址偏特化验收](https://github.com/ht9-team/tinycpp/actions/runs/52638362658) 七项通过。两代 TinyCPP 均通过 108 份 GCC 运行用例，105 份四方通过。
 - 2026-12-30　增加从单个函数地址推导类偏特化的返回类型、参数包和目标符号。tests/cxx17/template-addresses.cpp、GCC nontype-auto13 验证调用与身份。
 - 2026-12-30　[函数类型偏特化](https://github.com/ht9-team/tinycpp/actions/runs/52636813196) 和 [构建预载头文件](https://github.com/ht9-team/tinycpp/actions/runs/52636239764) 各通过七项检查。前者每个编译器执行 6,152 条类型断言。
 - 2026-12-30　支持函数类型、函数指针和函数引用的类模板偏特化。tests/external/traits.py 增加 480 条选择及类型重建断言，GCC ref-qual13 加入编译执行检查。

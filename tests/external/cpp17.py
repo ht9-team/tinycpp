@@ -300,7 +300,7 @@ variadic_rows = survey("cpp0x", variadic_cases, "variadic.json")
 for row in variadic_rows:
     name = row["name"]
     if name in {"constexpr-variadic.C", "variadic1.C", "variadic3.C", "variadic4.C", "variadic5.C", "variadic6.C", "variadic7.C", "variadic8.C",
-                "variadic18.C", "variadic-sizeof1.C", "variadic12.C", "variadic13.C", "variadic14.C", "variadic15.C", "variadic16.C", "variadic17.C", "variadic-sizeof4.C", "variadic-sizeof4a.C", "variadic11.C", "variadic-sizeof2.C", "variadic-sizeof3.C", "variadic-explicit2.C"} and row["status"] != "accepted":
+                "variadic18.C", "variadic19.C", "variadic-sizeof1.C", "variadic12.C", "variadic13.C", "variadic14.C", "variadic15.C", "variadic16.C", "variadic17.C", "variadic-sizeof4.C", "variadic-sizeof4a.C", "variadic11.C", "variadic-sizeof2.C", "variadic-sizeof3.C", "variadic-explicit2.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost variadic coverage for {name}: {row['diagnostics']}")
     if name == "variadic2.C" and row["status"] != "all-rejected":
         raise SystemExit(f"expected rejection of invalid pack declarations in {name}")
@@ -313,6 +313,7 @@ print("GCC cpp0x runtime OK constexpr-variadic.C", flush=True)
 for number, driver in {
     12: "int main(){return sizeof(a0)+sizeof(a1)+sizeof(a2)+sizeof(a3)!=4*sizeof(int);}",
     18: "int main(){return sizeof(a0)+sizeof(a1)+sizeof(a2)+sizeof(a3)!=4*sizeof(int);}",
+    19: "int main(){return sizeof(a0)+sizeof(a1)+sizeof(a2)+sizeof(a3)+sizeof(a4)!=5*sizeof(int);}",
     "-sizeof1": "int main(){return test!=1 || Foo<>::value!=0 || Foo<Bar,Bar>::value!=2;}",
     13: "int main(){return sizeof(same0)+sizeof(same1)+sizeof(same2)+sizeof(diff0)+sizeof(diff1)!=5*sizeof(int);}",
 }.items():
@@ -639,7 +640,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 110 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 111 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

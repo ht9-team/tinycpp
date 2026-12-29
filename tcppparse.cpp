@@ -242,6 +242,7 @@ struct ClassArguments {
     Token primary;
     Generic *source;
     bool has_pack;
+    Type *pending_type;
     Type *value_type;
     int64_t value;
     Symbol *address;
@@ -308,7 +309,7 @@ struct Generic {
     Generic *overload, *enclosing, *imported_type;
     Generic *value_cases, *next_case;
     Generic *deduced_cases, *single_value, *address_cases;
-    Generic *nested_cases, *left_pack, *right_pack, *signature_cases;
+    Generic *nested_cases, *left_pack, *right_pack, *signature_cases, *applied_case;
     int auto_pointers;
     Token wrapper;
     Type *array_element, *exception_type;
@@ -396,7 +397,6 @@ struct Parser {
     Token area, instance_name;
     ScopeName *names;
     Import *imports;
-    QualifiedRecord *incomplete;
     Generic *generics, *instantiating, *lexical;
     ExplicitClass *explicit_classes;
     Token pack_type, pack_argument;
@@ -447,6 +447,8 @@ struct Parser {
     bool signature_pack(Symbol *signature, PackItem **items, int *count, bool bound);
     Generic *pack_container(Generic *g);
     ClassArguments *pack_arguments(Type *type, bool reference);
+    ClassArguments *applied_argument(PackItem *item);
+    bool applied_pack(PackItem *items, FunctionBinding *args);
     bool template_condition(Generic *g, Lexer start);
     bool template_constant(Generic *g);
     bool explicit_instantiation(bool external);
@@ -1587,9 +1589,18 @@ bool Parser::generic_definition(Type *owner, int access) {
         !prior->automatic_value || prior->auto_pointers > 1 || prior->pack.length || prior->second.length))
         return fail("expected unary auto primary for callback specialization");
     if (take("<")) {
-        if (g->model_pack || (prior && prior->model_pack)) return fail("unsupported template pack specialization");
+        if (prior && prior->model_pack) return fail("unsupported template pack specialization");
         if (g->first_default || g->second_default) return fail("default on partial specialization");
-        if (g->callback_parameter.length) {
+        if (g->model_pack) {
+            if (!prior || !prior->first_pack || prior->value_parameter || g->first_pack ||
+                !same(tok, g->pack) || prior->applied_case)
+                return fail("invalid or duplicate applied template pack specialization");
+            next();
+            if (!take("<") || !same(tok, g->parameter)) return fail("expected shared type argument");
+            next();
+            if (!take(">") || !take("...")) return fail("expected applied template pack expansion");
+            prior->applied_case = g;
+        } else if (g->callback_parameter.length) {
             if (!signature_specialization(prior, g)) return false;
         } else if (prior && !prior->value_parameter && !prior->extent && !prior->pack.length &&
             !g->value_parameter && !g->extent && g->pack.length) {
@@ -1712,6 +1723,7 @@ bool Parser::generic_definition(Type *owner, int access) {
             g->deduced_cases = prior->deduced_cases;
             g->nested_cases = prior->nested_cases;
             g->signature_cases = prior->signature_cases;
+            g->applied_case = prior->applied_case;
             g->address_cases = prior->address_cases;
             g->single_value = prior->single_value;
             g->nonempty = prior->nonempty;
@@ -3784,6 +3796,34 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object) {
     return finish_call(sym, object, raw);
 }
 
+// Match List<F<T>...>. An empty list cannot supply the common T.
+// A forward-declared class still has its primary and type arguments.
+ClassArguments *Parser::applied_argument(PackItem *item) {
+    Type *type = item->type;
+    if (!type || item->reference || type->kind != RECORD || type->read_only) return nullptr;
+    for (ClassArguments *a = unit->class_arguments; a; a = a->next)
+        if (!a->values && !a->has_pack && a->first && !a->source->second.length &&
+            same(a->key, *type->name)) return a;
+    return nullptr;
+}
+
+bool Parser::applied_pack(PackItem *items, FunctionBinding *args) {
+    PackItem **tail = &args->items;
+    for (PackItem *item = items; item; item = item->next) {
+        ClassArguments *a = applied_argument(item);
+        if (!a || (args->type && (args->ref != a->reference || args->rv != a->rvalue ||
+            !same_type(args->type, a->first)))) return false;
+        args->type = a->first;
+        args->ref = a->reference;
+        args->rv = a->rvalue;
+        *tail = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
+        if (!*tail) return fail("out of memory");
+        (*tail)->model = a->source;
+        tail = &(*tail)->next;
+    }
+    return args->type != nullptr;
+}
+
 // Reparse one saved class definition in a fresh function arena. Only the
 // unit-level symbols and types survive the temporary parser.
 Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool *rvalue, Type *deduced, FunctionBinding *binding) {
@@ -3877,18 +3917,32 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         return nullptr;
     }
     Type *known = record(unique);
-    if (!known && !g->alias_template) {
-        ClassArguments *list = (ClassArguments *)unit->persistent.alloc(sizeof(ClassArguments));
+    ClassArguments *list = nullptr;
+    if (known && !known->size) {
+        // A placeholder may now have a definition. A class currently
+        // parsing its own body must instead reuse its unfinished record.
+        for (list = unit->class_arguments; list; list = list->next)
+            if (list->pending_type == known) break;
+        if (list) {
+            list->source = g;
+            known = nullptr;
+        }
+    }
+    if (!known && !list && !g->alias_template) {
+        list = (ClassArguments *)unit->persistent.alloc(sizeof(ClassArguments));
         if (!list) {
             fail("out of memory");
             return nullptr;
         }
         *list = {unique, arg, ref, rv, g->value_parameter || g->extent, items, unit->class_arguments,
-                 g->name, g, g->pack.length != 0, value_type, bound, address};
+                 g->name, g, g->pack.length != 0, nullptr, value_type, bound, address};
         unit->class_arguments = list;
     }
     // Keep the full argument in the key, but bind T to the type left
     // after matching a single pointer, reference or top-level const.
+    FunctionBinding applied = {};
+    bool use_applied = !known && !definition && g->applied_case && applied_pack(items, &applied);
+    if (state->error.message) return nullptr;
     Generic *unary_case = nullptr;
     Type *subject = g->first_pack && count == 1 ? items->type : arg;
     if (subject) {
@@ -3994,7 +4048,13 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         second = nullptr;
         value_type = nullptr;
     } else if (known) return known;
-    else if (signature_case) {
+    else if (use_applied) {
+        g = g->applied_case;
+        arg = applied.type;
+        ref = applied.ref;
+        rv = applied.rv;
+        items = applied.items;
+    } else if (signature_case) {
         if (matched) {
             fail("ambiguous function type specialization");
             return nullptr;
@@ -4066,9 +4126,21 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         second = nullptr;
     }
     if (g->forward) {
-        fail("incomplete class template");
-        return nullptr;
+        if (!list) {
+            fail("missing class template arguments");
+            return nullptr;
+        }
+        if (list->pending_type) return list->pending_type;
+        Type *pending = (Type *)unit->persistent.alloc(sizeof(Type));
+        if (!pending) {
+            fail("out of memory");
+            return nullptr;
+        }
+        *pending = {RECORD, 0, 1, nullptr, &list->key, nullptr, unit->records, false, nullptr, nullptr};
+        unit->records = list->pending_type = pending;
+        return pending;
     }
+    if (list) list->pending_type = nullptr;
     Parser child = {};
     child.state = state;
     child.unit = unit;
@@ -4611,8 +4683,8 @@ Type *Parser::qualified_type(Type *type, bool read_only) {
             fail("out of memory");
             return nullptr;
         }
-        *entry = {qualified, incomplete};
-        incomplete = entry;
+        *entry = {qualified, unit->incomplete};
+        unit->incomplete = entry;
     }
     return qualified;
 }
@@ -5621,7 +5693,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         t->fields = first;
         // const references in an earlier method declaration were formed
         // before the class had its final size and declaration-order fields.
-        for (QualifiedRecord *q = incomplete; q; q = q->next) {
+        for (QualifiedRecord *q = unit->incomplete; q; q = q->next) {
             if (q->view->name == t->name) {
                 *q->view = *t;
                 q->view->read_only = true;
