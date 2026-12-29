@@ -31,6 +31,19 @@ echo "$?"
 
 本地仓库仅用于编辑和版本管理。构建、运行、内存检查和交叉编译统一由 GitHub Actions 执行。Windows x64 和 Android arm64 交付物为宿主静态内核库，当前输出目标与 Linux 版一致。图形应用尚在规划中。
 
+## 多文件示例
+
+[totals](examples/totals/) 将样本存入结构体，用数组遍历求和，并通过宿主 libc 的 puts 输出结果。使用示例目录里的两个源文件和同目录头文件。
+
+```sh
+./plain/tcpp -c examples/totals/main.cpp -o main.o
+./plain/tcpp -c examples/totals/totals.cpp -o totals.o
+cc main.o totals.o -o totals
+./totals
+```
+
+预期输出两行 `Total: 42` 和 `Done`。支持定长数组与命名结构体嵌套初始化、字符与字符串字面量、const int 和 const char。全局标量初值限于可求值的整数常量和空指针。
+
 ## 嵌入和设计
 
 各平台制品包含 `libtcpp.h` 和 `libtcpp.a`。使用 `tcpp_compile_buffer` 从内存编译，调用方负责输入与输出缓冲区。详见 [C 调用示例](tests/embed.c) 和 [架构与接口](docs/architecture.md)。自举、WebDAV、配置导入导出和 GUI 仍在规划中。

@@ -7,7 +7,7 @@ static void put(unsigned char *p, uint64_t value, unsigned width) {
         p[i] = (unsigned char)(value >> (8 * i));
 }
 
-enum SectionIndex { ZERO, TEXT, SYMTAB, STRTAB, GNU_STACK, DATA, RELA_TEXT, SECTION_COUNT };
+enum SectionIndex { ZERO, TEXT, SYMTAB, STRTAB, GNU_STACK, DATA, RELA_TEXT, RODATA, SECTION_COUNT };
 enum { EH_SIZE = 64, SH_SIZE = 64, SYM_SIZE = 24 };
 
 static void section(unsigned char *p, unsigned name, unsigned type,
@@ -26,19 +26,25 @@ static size_t align8(size_t pos) {
 
 bool write_elf64(ObjectImage *out, Unit *unit) {
     // Section and symbol names share one string table.
-    static const char names[] = "\0.text\0.symtab\0.strtab\0.note.GNU-stack\0.data\0.rela.text";
+    static const char names[] = "\0.text\0.symtab\0.strtab\0.note.GNU-stack\0.data\0.rela.text\0.rodata";
     size_t strings = sizeof(names);
     size_t count = 1;
     for (Symbol *s = unit->symbols; s; s = s->next) {
-        s->index = count++;
+        if (s->literal)
+            s->index = count++;
         strings += strlen(s->link_name) + 1;
     }
+    size_t first_global = count;
+    for (Symbol *s = unit->symbols; s; s = s->next)
+        if (!s->literal)
+            s->index = count++;
     size_t relsize = 0;
     for (Relocation *r = unit->relocs; r; r = r->next)
         relsize += 24;
     const size_t text = EH_SIZE;
     const size_t data = align8(text + unit->text.size);
-    const size_t rela = align8(data + unit->data.size);
+    const size_t rodata = data + unit->data.size;
+    const size_t rela = align8(rodata + unit->rodata.size);
     const size_t sym = rela + relsize;
     const size_t str = sym + count * SYM_SIZE;
     const size_t sh = align8(str + strings);
@@ -61,6 +67,8 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
         memcpy(h + text, unit->text.data, unit->text.size);
     if (unit->data.size)
         memcpy(h + data, unit->data.data, unit->data.size);
+    if (unit->rodata.size)
+        memcpy(h + rodata, unit->rodata.data, unit->rodata.size);
     memcpy(h + str, names, sizeof(names));
     size_t pos = sizeof(names);
     for (Symbol *s = unit->symbols; s; s = s->next) {
@@ -69,9 +77,9 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
         unsigned char *entry = h + sym + SYM_SIZE * s->index;
         put(entry, pos, 4);
         pos += length;
-        entry[4] = s->arity >= 0 ? 0x12 : 0x11; // STB_GLOBAL, FUNC/OBJECT
+        entry[4] = s->literal ? 0x01 : s->arity >= 0 ? 0x12 : 0x11;
         if (s->defined)
-            put(entry + 6, s->arity >= 0 ? TEXT : DATA, 2);
+            put(entry + 6, s->literal ? RODATA : s->arity >= 0 ? TEXT : DATA, 2);
         put(entry + 8, s->offset, 8);
         put(entry + 16, s->size, 8);
     }
@@ -88,11 +96,12 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
     unsigned char *symbols = table + SYMTAB * SH_SIZE;
     section(symbols, 7, 2, 0, sym, count * SYM_SIZE, 8);
     put(symbols + 40, STRTAB, 4);
-    put(symbols + 44, 1, 4);
+    put(symbols + 44, first_global, 4);
     put(symbols + 56, SYM_SIZE, 8);
     section(table + STRTAB * SH_SIZE, 15, 3, 0, str, strings, 1);
     section(table + GNU_STACK * SH_SIZE, 23, 1, 0, sh, 0, 1);
     section(table + DATA * SH_SIZE, 39, 1, 3, data, unit->data.size, 8);
+    section(table + RODATA * SH_SIZE, 56, 1, 2, rodata, unit->rodata.size, 1);
     unsigned char *rel = table + RELA_TEXT * SH_SIZE;
     section(rel, 45, 4, 0, rela, relsize, 8);
     put(rel + 40, SYMTAB, 4);

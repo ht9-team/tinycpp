@@ -74,3 +74,28 @@ for input in 'int main(){int a[0];}' 'int main(){int *p=42;}' \
     test ! -e invalid.o
 done
 echo 'Record layout, pointer arithmetic, byte and stack parameters OK'
+
+for name in totals main; do
+    src="$root/examples/totals/$name.cpp"
+    "$tcpp" -c "$src" -o "$name.o"
+    c++ -std=c++17 -c "$src" -o "host-$name.o"
+done
+readelf -SW main.o | grep -F '.rodata'
+readelf -sW main.o | grep -E 'OBJECT +LOCAL.*[.]Lstring'
+printf 'Total: 42\nDone\n' >expected
+for main in main.o host-main.o; do
+    for lib in totals.o host-totals.o; do
+        c++ "$main" "$lib" -o totals
+        timeout 5 ./totals >actual
+        cmp expected actual
+    done
+done
+for input in 'int values[2]={1,2,3};' 'int main(){const int a=3; a=1;}' \
+    'char s[2]="xx";' 'int main(){const char *p="abc"; p[0]=0;}' \
+    'int main(){int a={1,2};}' 'int x=1/0;' 'int main(){char c=5;return c+"ab";}'; do
+    echo "$input" >invalid.cpp
+    if "$tcpp" -c invalid.cpp -o invalid.o 2>log; then exit 1; fi
+    grep -qF '[ERROR]' log
+    test ! -e invalid.o
+done
+echo 'Global/local aggregate initialization, immutable strings and real stdout OK'

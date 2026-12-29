@@ -28,8 +28,9 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 - **实现**　用受限 C++ 编写 `tcpp.cpp`、`tcpp.h`、`tcpplex.cpp`、`tcppparse.cpp`、`x86_64-gen.cpp` 和 `tcppelf.cpp`。手写词法和递归下降解析，直接输出 ELF64 可重定位目标文件，首版借用宿主启动代码和链接器。
 - **验收**　`Makefile` 和 `tests/smoke/check.sh` 由 Actions 调用。检查 ELF 类型、架构、全局符号 `main` 和退出码。更换返回值仍然正确，非法输入报告文件、行、列并以非零状态退出。
 
-### F02 前端、预处理和调用约定 · in progress
+### F02 前端、预处理和调用约定 · implemented
 
+- **验证**　[类型与 ABI 检查](https://github.com/ht9-team/tinycpp/actions/runs/52465814118) 通过，覆盖整数与指针、参数跨栈传递、结构体布局和双向混合链接。此阶段仅支持标量传参和返回，后续自举还需扩展类型。
 - **结果**　可编译包含头文件、结构体、指针、数组、控制流、递归和外部函数调用的多文件程序，支持 `-E`、`-c`。
 - **实现**　逐步加入 `tcpppp.cpp`、`tcpptype.cpp`、`tcppsym.cpp`、`tcppgen.cpp`。按 System V AMD64 ABI 处理整数和指针传参、栈对齐、返回值与寄存器保存。按实际需求补充聚合类型、可变参数和浮点。
 - **验收**　在 `tests/abi/` 中双向混合链接宿主编译器和 TinyCPP 生成的目标文件。覆盖超过六个整数参数、跨文件全局变量、外部重定位和错误诊断。优先维护小型自带头文件，避免早期依赖复杂系统头文件。
@@ -139,6 +140,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 
 ## 变更记录
 
+- 2026-12-29　F02 基础验收通过。加入全局和局部聚合初始化、只读字符串、字符常量与 examples/totals 多文件示例。
 - 2026-12-29　[预处理 CI](https://github.com/ht9-team/tinycpp/actions/runs/52465082507) 通过。加入 char、指针、一维数组和自引用结构体，扩展双向混合链接用例。
 - 2026-12-29　新增 -E、-D、-I，支持基础宏、条件编译和嵌套包含。tests/pp/ 对照宿主和两条预处理路径。
 - 2026-12-29　F02 首批整数前端与后端接入，新增 tests/abi 双向混合链接、递归和控制流用例。

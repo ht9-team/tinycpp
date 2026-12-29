@@ -328,6 +328,15 @@ void Generator::statement(Node *n) {
         expr(n->left);
         pair(0xc9, 0xc3); // leave, ret
         break;
+    case ZERO_FILL:
+        address(n->left);
+        pair(0x48, 0x89);
+        emit(0xc7); // mov rdi, rax
+        emit(0xb9);
+        word(n->left->type->size);
+        pair(0x31, 0xc0);
+        pair(0xf3, 0xaa); // rep stosb
+        break;
     case EXPR:
         expr(n->left);
         break;

@@ -1,7 +1,10 @@
 #include "tcpp.h"
 
-Type int_type = {INT_TYPE, 4, 4, nullptr, {}, nullptr, nullptr};
-Type char_type = {CHAR_TYPE, 1, 1, nullptr, {}, nullptr, nullptr};
+Type int_type = {INT_TYPE, 4, 4, nullptr, {}, nullptr, nullptr, false};
+Type char_type = {CHAR_TYPE, 1, 1, nullptr, {}, nullptr, nullptr, false};
+
+Type const_int_type = {INT_TYPE, 4, 4, nullptr, {}, nullptr, nullptr, true};
+Type const_char_type = {CHAR_TYPE, 1, 1, nullptr, {}, nullptr, nullptr, true};
 
 bool same_type(Type *a, Type *b) {
     while (a != b) {
@@ -21,7 +24,8 @@ bool compatible(Type *dst, Type *src) {
     if (dst->kind == RECORD || src->kind == RECORD || dst->kind == ARRAY)
         return false;
     if (dst->kind == POINTER)
-        return pointer_like(src) && same_type(dst->base, src->base);
+        return pointer_like(src) && (same_type(dst->base, src->base) ||
+            (dst->base->read_only && dst->base->kind == src->base->kind));
     return !pointer_like(src);
 }
 

@@ -43,6 +43,19 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list) {
     }
     if (t->kind == POINTER) {
         *p++ = 'P';
+        if (t->base->read_only) {
+            *p++ = 'K';
+            Substitution *known = *list;
+            while (known && known->type != t->base)
+                known = known->next;
+            if (!known) {
+                Substitution *q = (Substitution *)a->alloc(sizeof(Substitution));
+                if (!q)
+                    return nullptr;
+                *q = {t->base, *list ? (*list)->index + 1 : 0, *list};
+                *list = q;
+            }
+        }
         p = write_type(a, p, t->base, list);
         if (!p)
             return nullptr;

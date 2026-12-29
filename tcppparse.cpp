@@ -156,6 +156,9 @@ struct Parser {
     Node *block();
     Node *scoped_statement();
     Node *declaration(Type *base);
+    Node *quoted();
+    Node *initializer(Type *type, int slot, Symbol *global, int offset, int level);
+    Node *init_value(Type *type, int slot, Symbol *global, int offset, Node *n);
     bool top_level();
 };
 
@@ -167,7 +170,7 @@ Type *Parser::record(Token name) {
 }
 
 bool Parser::starts_type() {
-    return is("int") || is("char") || is("struct") || record(tok);
+    return is("const") || is("int") || is("char") || is("struct") || record(tok);
 }
 
 Type *Parser::pointer(Type *base) {
@@ -178,7 +181,7 @@ Type *Parser::pointer(Type *base) {
         fail("out of memory");
         return nullptr;
     }
-    *type = {POINTER, 8, 8, base, {}, nullptr, nullptr};
+    *type = {POINTER, 8, 8, base, {}, nullptr, nullptr, false};
     return type;
 }
 
@@ -209,11 +212,19 @@ Type *Parser::array(Type *base) {
         fail("out of memory");
         return nullptr;
     }
-    *type = {ARRAY, count * base->size, base->align, base, {}, nullptr, nullptr};
+    *type = {ARRAY, count * base->size, base->align, base, {}, nullptr, nullptr, false};
     return type;
 }
 
 Type *Parser::base_type() {
+    if (take("const")) {
+        if (take("int"))
+            return &const_int_type;
+        if (take("char"))
+            return &const_char_type;
+        fail("expected int or char after const");
+        return nullptr;
+    }
     if (take("int"))
         return &int_type;
     if (take("char"))
@@ -226,7 +237,7 @@ Type *Parser::base_type() {
             fail("out of memory");
             return nullptr;
         }
-        *t = {RECORD, 0, 1, nullptr, tok, nullptr, unit->records};
+        *t = {RECORD, 0, 1, nullptr, tok, nullptr, unit->records, false};
         unit->records = t;
     }
     if (!t) {
@@ -279,6 +290,15 @@ Type *Parser::base_type() {
         }
         --depth;
         t->size = size ? align_to(size, t->align) : 1;
+        // Aggregate initialization follows declaration order.
+        Field *first = nullptr;
+        while (t->fields) {
+            Field *field = t->fields;
+            t->fields = field->next;
+            field->next = first;
+            first = field;
+        }
+        t->fields = first;
     }
     return t;
 }
@@ -288,7 +308,7 @@ static bool lvalue(Node *n) {
 }
 
 static bool writable(Node *n) {
-    return lvalue(n) && n->type->kind != RECORD && n->type->kind != ARRAY;
+    return lvalue(n) && !n->type->read_only && n->type->kind != RECORD && n->type->kind != ARRAY;
 }
 
 static bool accepts(Type *to, Node *n) {
@@ -391,7 +411,11 @@ Node *Parser::unary() {
         n = expr();
         if (!n || !close())
             return nullptr;
-    } else if (tok.kind == TK_DECIMAL || is("true") || is("false")) {
+    } else if (tok.kind == TK_QUOTED) {
+        n = quoted();
+        if (!n)
+            return nullptr;
+    } else if (tok.kind == TK_DECIMAL || is("true") || is("false") || is("nullptr")) {
         n = node(NUM);
         if (!n)
             return nullptr;
@@ -566,19 +590,13 @@ Node *Parser::declaration(Type *base) {
         type = array(type);
         if (!type || !add_local(name, type))
             return nullptr;
-        if (take("=")) {
-            Node *var = node(VAR);
-            if (!var)
-                return nullptr;
-            var->value = locals->slot;
-            var->type = type;
-            Node *value = expr();
-            if (!value)
-                return nullptr;
-            *tail = node(EXPR, binary(ASSIGN, var, value));
+        if (take("=") || is("{")) {
+            *tail = initializer(type, locals->slot, nullptr, 0, 0);
             if (!*tail)
                 return nullptr;
             tail = &(*tail)->next;
+        } else if (type->read_only) {
+            return bad("const variable requires an initializer");
         }
     } while (take(","));
     return semi() ? group : nullptr;
@@ -790,29 +808,19 @@ bool Parser::top_level() {
         return fail("duplicate definition");
     sym->defined = true;
     if (arity < 0) {
-        int32_t value = 0;
         if (!type->size)
             return fail("incomplete global type");
-        if (take("=")) {
-            if (type->kind == ARRAY || type->kind == RECORD)
-                return fail("aggregate global initializer unsupported");
-            bool negative = take("-");
-            if (!number(&value))
-                return false;
-            if (negative)
-                value = -value;
-        }
-        if (!semi())
-            return false;
-        if (type->kind == POINTER && value)
-            return fail("expected null pointer initializer");
         sym->offset = (unit->data.size + type->align - 1) & ~(size_t)(type->align - 1);
         sym->size = type->size;
         if (!unit->data.resize(sym->offset + sym->size))
             return fail("data section too large");
-        for (size_t i = 0; i < sym->size && i < 4; ++i)
-            unit->data.data[sym->offset + i] = (unsigned char)((uint32_t)value >> (8 * i));
-        return true;
+        if (take("=") || is("{")) {
+            if (!initializer(type, 0, sym, 0, 0))
+                return false;
+        } else if (type->read_only) {
+            return fail("const variable requires an initializer");
+        }
+        return semi();
     }
     if (unnamed)
         return fail("parameter name required in definition");
@@ -922,4 +930,173 @@ bool condition_value(Source source, bool *value) {
         return false;
     *value = result != 0;
     return true;
+}
+
+static bool decode(Token token, ObjectImage *bytes) {
+    if (token.length < 2 || !bytes->resize(token.length))
+        return false;
+    size_t length = 0;
+    for (size_t i = 1; i + 1 < token.length; ++i) {
+        unsigned char ch = (unsigned char)token.text[i];
+        if (ch == '\\') {
+            if (++i + 1 >= token.length)
+                return false;
+            switch (token.text[i]) {
+            case 'n': ch = '\n'; break;
+            case 't': ch = '\t'; break;
+            case 'r': ch = '\r'; break;
+            case '0': ch = 0; break;
+            case '"': ch = '"'; break;
+            case '\'': ch = '\''; break;
+            case '\\': ch = '\\'; break;
+            default: return false;
+            }
+        }
+        bytes->data[length++] = ch;
+    }
+    bytes->data[length] = 0;
+    bytes->size = length + 1;
+    return true;
+}
+
+Node *Parser::quoted() {
+    ObjectImage bytes = {};
+    if (!decode(tok, &bytes))
+        return bad("unsupported escape sequence");
+    if (tok.text[0] == '\'') {
+        if (bytes.size != 2)
+            return bad("expected a single character");
+        Node *n = node(NUM);
+        if (n) {
+            n->value = (int8_t)bytes.data[0];
+            n->type = &char_type;
+        }
+        next();
+        return n;
+    }
+    Symbol *s = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+    Type *type = (Type *)unit->persistent.alloc(sizeof(Type));
+    size_t offset = unit->rodata.size;
+    if (!s || !type || !unit->rodata.resize(offset + bytes.size))
+        return bad("cannot store string literal");
+    memcpy(unit->rodata.data + offset, bytes.data, bytes.size);
+    *type = {ARRAY, (int)bytes.size, 1, &const_char_type, {}, nullptr, nullptr, true};
+    s->name = tok;
+    s->link_name = ".Lstring";
+    s->arity = -1;
+    s->literal = true;
+    s->defined = true;
+    s->type = type;
+    s->size = bytes.size;
+    s->offset = offset;
+    s->next = unit->symbols;
+    unit->symbols = s;
+    next();
+    Node *n = node(VAR);
+    if (n) {
+        n->symbol = s;
+        n->type = type;
+    }
+    return n;
+}
+
+Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node *n) {
+    if (!n || !accepts(type, n))
+        return bad("invalid initializer type");
+    if (global) {
+        int32_t value;
+        if (!constant(n, &value) || (type->kind == POINTER && value))
+            return bad("global initializer must be a constant integer or null");
+        for (int i = 0; i < type->size && i < 4; ++i)
+            unit->data.data[global->offset + offset + i] =
+                (unsigned char)((uint32_t)value >> (i * 8));
+        return node(BLOCK);
+    }
+    Node *dest = node(VAR);
+    if (!dest)
+        return nullptr;
+    dest->type = type;
+    dest->value = slot - offset;
+    Node *assign = node(ASSIGN, dest, n);
+    if (!assign)
+        return nullptr;
+    assign->type = type;
+    return node(EXPR, assign);
+}
+
+Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int level) {
+    if (level > 64)
+        return bad("initializer nesting limit exceeded");
+    bool aggregate = type->kind == RECORD || type->kind == ARRAY;
+    bool string = type->kind == ARRAY && type->base->kind == CHAR_TYPE &&
+                  tok.kind == TK_QUOTED && tok.text[0] == '"';
+    if (!aggregate && !is("{"))
+        return init_value(type, slot, global, offset, expr());
+    if (!string && !expect("{", "expected initializer list"))
+        return nullptr;
+    Node *group = node(BLOCK);
+    if (!group)
+        return nullptr;
+    Node **tail = &group->left;
+    // Static storage was already zeroed by section allocation.
+    if (!global && !level) {
+        Node *dest = node(VAR);
+        if (!dest)
+            return nullptr;
+        dest->type = type;
+        dest->value = slot;
+        *tail = node(ZERO_FILL, dest);
+        if (!*tail)
+            return nullptr;
+        tail = &(*tail)->next;
+    }
+    if (string) {
+        ObjectImage bytes = {};
+        if (!decode(tok, &bytes) || bytes.size > (size_t)type->size)
+            return bad("invalid or oversized character array initializer");
+        for (size_t i = 0; i < bytes.size; ++i) {
+            Node *value = node(NUM);
+            if (!value)
+                return nullptr;
+            value->value = (int8_t)bytes.data[i];
+            *tail = init_value(type->base, slot, global, offset + (int)i, value);
+            if (!*tail)
+                return nullptr;
+            tail = &(*tail)->next;
+        }
+        next();
+        return group;
+    }
+
+    Field *field = type->fields;
+    int index = 0;
+    while (!take("}")) {
+        Type *element = type;
+        int pos = offset;
+        if (type->kind == RECORD) {
+            if (!field)
+                return bad("too many record initializers");
+            element = field->type;
+            pos += field->offset;
+            field = field->next;
+        } else if (type->kind == ARRAY) {
+            element = type->base;
+            if (index >= type->size / element->size)
+                return bad("too many array initializers");
+            pos += index * element->size;
+        } else if (index) {
+            return bad("too many scalar initializers");
+        }
+        *tail = initializer(element, slot, global, pos, level + 1);
+        if (!*tail)
+            return nullptr;
+        tail = &(*tail)->next;
+        ++index;
+        if (!take(",")) {
+            if (!expect("}", "expected '}' after initializer"))
+                return nullptr;
+            break;
+        }
+    }
+    return group;
 }

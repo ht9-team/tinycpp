@@ -69,6 +69,7 @@ struct Type {
     Token name;
     Field *fields;
     Type *next;
+    bool read_only;
 };
 
 struct Parameter {
@@ -76,7 +77,7 @@ struct Parameter {
     Parameter *next;
 };
 
-extern Type int_type, char_type;
+extern Type int_type, char_type, const_int_type, const_char_type;
 bool same_type(Type *a, Type *b);
 bool pointer_like(Type *type);
 bool compatible(Type *dst, Type *src);
@@ -88,7 +89,7 @@ struct Symbol {
     Type *type;
     Parameter *params;
     int arity; // -1 for objects
-    bool defined;
+    bool defined, literal;
     size_t offset, size, index;
     Symbol *next;
 };
@@ -105,14 +106,14 @@ struct Unit {
     Symbol *symbols;
     Type *records;
     Relocation *relocs;
-    ObjectImage text, data;
+    ObjectImage text, data, rodata;
 };
 
 enum Kind {
     NUM, VAR, ADDR, DEREF, MEMBER, CALL, NEG, NOT, INV, PREINC, POSTINC,
     MUL, DIVIDE, MOD, ADD, SUB, SHL, SHR, LT, LE, GT, GE, EQ, NE,
     BAND, BXOR, BOR, LAND, LOR, CHOOSE, ASSIGN, COMPOUND,
-    BLOCK, RETURN, IF, LOOP, BREAK, CONTINUE, EXPR
+    BLOCK, RETURN, IF, LOOP, BREAK, CONTINUE, EXPR, ZERO_FILL
 };
 
 struct Node {
