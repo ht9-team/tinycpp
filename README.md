@@ -105,7 +105,7 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 
 ## 开发
 
-本地仓库仅用于编辑和版本管理。构建、运行、内存检查和交叉编译统一由 GitHub Actions 执行。Windows 和 Android 应用通过 C 接口编译单份源码，暂不读取外部头文件。macOS 仅预留 C 接口。
+本地仓库仅用于编辑和版本管理。构建、运行、内存检查和交叉编译统一由 GitHub Actions 执行。Windows 静态内核使用 Windows 运行器预装的 MinGW-w64 编译，CI 还会运行 [C 接口示例](tests/embed.c) 并检查输出的 ELF 类型和目标架构。Windows 和 Android 应用通过 C 接口编译单份源码，暂不读取外部头文件。macOS 仅预留 C 接口。
 
 ## 多文件示例
 

@@ -90,7 +90,7 @@ int example(void) {
 | 宿主 | 当前交付与验证 | 上层应用 |
 |---|---|---|
 | Linux x86-64 | 纯静态 CLI、静态内核、链接和执行测试 | tcpp-config 与 --config |
-| Windows x64 | MinGW-w64 交叉编译静态库 | `apps/win32/` 采用 Win32 API 与 C++，原生控件、系统字体、DPI 缩放 |
+| Windows x64 | Windows 运行器以 MinGW-w64 编译静态库并执行 C 接口测试 | `apps/win32/` 采用 Win32 API 与 C++，原生控件、系统字体、DPI 缩放 |
 | Android arm64 | NDK API 24 交叉编译静态库 | `apps/android/` 通过窄 JNI 接口复用内核，文件访问由应用处理 |
 | macOS | 预留公共 C 接口 | 暂不开发、无构建产物 |
 
@@ -615,3 +615,7 @@ Closure 保存定义时的枚举常量、模板值参数以及包展开位置。
 Closure 保存声明所在的类和可选的对象字段。调用运算符的 ABI 接收者仍是闭包本身，lexical_object 从闭包字段恢复源程序的对象。`[this]` 保存引用，`[*this]` 复制平凡对象。`[=]` 和 `[&]` 隐式使用成员时都访问原对象。嵌套闭包从最近一层已捕获的对象取址或复制，缺少中间层捕获时报告错误。const 对象视图保存在翻译单元内，供返回后才实例化的泛型调用使用。
 
 局部变量和捕获名优先于外层类成员。成员访问按 Lambda 的定义位置检查私有权限，复制对象沿用闭包调用方法的 const 或 mutable 限定。默认捕获依据词法扫描，非平凡复制构造和默认成员初值中的 Lambda 仍未覆盖。tests/cxx17/lambda-this.cpp 验证原对象地址、副本独立性、嵌套捕获和闭包返回。GCC lambda-this1.C 至 lambda-this8.C 单列语法调查，其中第七份使用额外驱动执行。
+
+### Windows 静态内核验收
+
+portable-core 的 Windows 分支复用 windows-2025 预装的 MinGW-w64，通过 Makefile 的 core 目标生成 libtcpp.a。CI 核对宿主三元组，使用 C11 静态链接 tests/embed.c，检查非系统运行库依赖并实际运行程序。示例将标准输出切换到二进制模式，避免 CRT 的换行转换损坏目标文件。运行器检查输出魔数、位宽、字节序、ET_REL 和 EM_X86_64。Android 仍使用 Linux 运行器上的 NDK 交叉编译。

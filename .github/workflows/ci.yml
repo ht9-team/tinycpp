@@ -138,7 +138,7 @@ jobs:
           cd build/config-cycles
           ../repeat-config
   portable-core:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.host == 'windows-x86_64' && 'windows-2025' || 'ubuntu-24.04' }}
     timeout-minutes: 12
     strategy:
       fail-fast: false
@@ -149,19 +149,28 @@ jobs:
         with:
           persist-credentials: false
       - name: Build static core for the host
+        shell: bash
         run: |
           set -eu
+          builder=make
           if [ "${{ matrix.host }}" = windows-x86_64 ]; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64-posix
-            export CC=x86_64-w64-mingw32-gcc-posix CXX=x86_64-w64-mingw32-g++-posix AR=x86_64-w64-mingw32-ar
+            export PATH=/c/msys64/mingw64/bin:$PATH
+            export CC=gcc CXX=g++ AR=ar
+            if command -v mingw32-make >/dev/null; then builder=mingw32-make; fi
+            "$CXX" -dumpmachine | tr -d '\r' | grep -Fx x86_64-w64-mingw32
           else
             bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
             export CC="$bin/aarch64-linux-android24-clang" CXX="$bin/aarch64-linux-android24-clang++" AR="$bin/llvm-ar"
           fi
-          make -j2 core CXXFLAGS="-Os -Werror"
+          "$builder" -j2 core SHELL=sh CXXFLAGS="-Os -Werror"
           "$AR" t build/plain/libtcpp.a
           "$CC" -std=c11 -static -I. tests/embed.c build/plain/libtcpp.a -o build/embed-host
+          if [ "${{ matrix.host }}" = windows-x86_64 ]; then
+            objdump -p build/embed-host.exe | grep 'DLL Name' | tee imports.txt
+            if grep -Ei 'libstdc|libgcc|winpthread' imports.txt; then exit 1; fi
+            ./build/embed-host.exe > build/embed.o
+            python -c 'import pathlib, struct; b = pathlib.Path("build/embed.o").read_bytes(); assert b[:6] == b"\x7fELF\x02\x01" and struct.unpack_from("<HH", b, 16) == (1, 62); print("Windows C API emitted x86-64 ELF", len(b), "bytes")'
+          fi
           mkdir dist
           cp libtcpp.h build/plain/libtcpp.a dist/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

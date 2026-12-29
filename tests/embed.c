@@ -1,5 +1,9 @@
 #include "libtcpp.h"
 #include <stdio.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 int main(void) {
     const char source[] = "int main(){return 42;}";
@@ -33,5 +37,9 @@ int main(void) {
     if (tcpp_compile_buffer(source, len, data, required, &result) != TCPP_OK ||
         result.size != required || result.message)
         return 4;
+#ifdef _WIN32
+    if (_setmode(_fileno(stdout), _O_BINARY) == -1)
+        return 9;
+#endif
     return fwrite(data, 1, result.size, stdout) == result.size ? 0 : 5;
 }
