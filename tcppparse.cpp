@@ -167,6 +167,7 @@ struct Parser {
     Generic *generic(Token name, bool function = false);
     bool generic_definition();
     bool function_template(Generic *g);
+    bool template_condition(Generic *g, Lexer start);
     Node *template_call(Generic *g);
     bool capture(Closure *closure, Token name, bool reference, bool automatic);
     Node *lambda();
@@ -644,6 +645,32 @@ bool Parser::generic_definition() {
     return semi();
 }
 
+// A bare overloaded name has no target type in a boolean context. Diagnose
+// unambiguously nondependent uses even when the template is never called.
+// If an earlier declaration could hide the name, leave lookup to substitution.
+bool Parser::template_condition(Generic *g, Lexer start) {
+    Lexer look = lexer;
+    Token name, end;
+    if (!next_token(&look, &name, &state->error)) return false;
+    if (matches(name, "constexpr") && !next_token(&look, &name, &state->error)) return false;
+    if (!matches(name, "(")) return true;
+    if (!next_token(&look, &name, &state->error)) return false;
+    while (matches(name, "!"))
+        if (!next_token(&look, &name, &state->error)) return false;
+    if (name.kind != TK_WORD || same(name, g->parameter) || same(name, g->second)) return true;
+    if (!next_token(&look, &end, &state->error)) return false;
+    if (!matches(end, ")") && !matches(end, "&&") && !matches(end, "||")) return true;
+    Symbol *sym = lookup(name);
+    if (!sym || !sym->overload) return true;
+    while (start.offset < lexer.offset) {
+        Token prior;
+        if (!next_token(&start, &prior, &state->error)) return false;
+        if (prior.kind == TK_END || same(prior, name)) return true;
+    }
+    tok = name;
+    return fail("overloaded function used as a condition");
+}
+
 // Save patterns for deduction. Parse each body on first use of its specialization.
 bool Parser::function_template(Generic *g) {
     g->function = true;
@@ -660,6 +687,7 @@ bool Parser::function_template(Generic *g) {
     g->name = tok;
     g->name_end = lexer.offset;
     next();
+    Lexer start = lexer;
     if (!expect("(", "expected function template parameters")) return false;
     Pattern **tail = &g->parameters;
     if (!take(")")) {
@@ -704,6 +732,8 @@ bool Parser::function_template(Generic *g) {
     int nesting = 1;
     while (nesting) {
         if (tok.kind == TK_END || state->error.message) return fail("unterminated function template");
+        if ((is("if") || is("while") || is("static_assert")) && !template_condition(g, start))
+            return false;
         if (is("{")) ++nesting;
         if (is("}")) --nesting;
         next();
@@ -2548,13 +2578,16 @@ Node *Parser::unary() {
                 if (same(f->name, name))
                     implicit = true;
         }
-        Symbol *sym = local || implicit ? nullptr : lookup(name);
+        bool template_value = instantiating &&
+            ((instantiating->value_parameter && same(name, instantiating->parameter)) ||
+             (instantiating->extent && same(name, instantiating->second)));
+        Symbol *sym = local || implicit || template_value ? nullptr : lookup(name);
         if (sym && sym->block_only)
             sym = nullptr;
         if (local && local->prototype)
             sym = local->prototype;
         if (!local && !sym && !implicit) {
-            Generic *g = generic(name, true);
+            Generic *g = template_value ? nullptr : generic(name, true);
             if (g) return postfix(template_call(g));
             Enumerator *e = enumerator(name);
             if (!e)

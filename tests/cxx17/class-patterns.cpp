@@ -25,7 +25,19 @@ static_assert(Number<-3>::value == -3);
 static_assert(Constant<true>::width == sizeof(bool) && Constant<true>::flag);
 static_assert(Constant<1L>::width == 8 && Constant<1>::width == 4);
 static_assert(Shift<char, -4>::step == -4);
+int predicate();
+int predicate(int);
+template<bool predicate> int param_shadow() {
+    if constexpr (predicate) return 1;
+    return 2;
+}
+template<class> int local_shadow() {
+    constexpr bool predicate = false;
+    if constexpr (predicate) return 3;
+    return 4;
+}
 int main() {
+    if (param_shadow<true>() != 1 || local_shadow<int>() != 4) return 3;
     Number<1 + 1> n;
     Number<2> &ref = n;
     if (ref.add(40) != 42 || anonymous<char>() != 42) return 1;

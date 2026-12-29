@@ -105,6 +105,9 @@ for row in rows:
     name = row["name"]
     if name in required and row["status"] != "accepted":
         raise SystemExit(f"lost syntax coverage for {name}")
+    if name == "constexpr-if15.C" and (row["status"] != "all-rejected" or
+                                      not all("overloaded function used as a condition" in d for d in row["diagnostics"][2:])):
+        raise SystemExit("missing overloaded function diagnostic")
     if name == "decomp52.C" and (row["status"] != "all-rejected" or
                                   not all("structured binding conflicts with type" in d for d in row["diagnostics"][2:])):
         raise SystemExit("missing structured binding conflict diagnostic")

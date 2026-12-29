@@ -584,6 +584,8 @@ for compiler in "$tcpp" g++ clang++; do
 done
 for code in 'template<class,class> struct S; template<class T> struct S<T,T>{}; S<int,long> x;' \
     'template<class> struct S; template<int> struct S{};' \
+    'int g(); int g(int); template<class> void f(){if constexpr(g){}}' \
+    'int g(); int g(int); template<class T> void f(){while(!g){}}' \
     'template<bool> struct Flag{}; Flag<2> value;' \
     'template<int N> struct Box{}; int n; Box<n> value;' \
     'template<class T> struct S{}; template<class U> struct S{};'; do
