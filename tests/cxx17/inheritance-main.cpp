@@ -18,6 +18,26 @@ static_assert(sizeof(Both) == 16 && sizeof(More) == 24 && alignof(More) == 8);
 static_assert(Both::unit == 2 && sizeof(Both::Index) == sizeof(int));
 constexpr Both original = {{1.5}, {40}, 1};
 static_assert(original.weight == 1.5 && original.value == 40 && original.extra == 1);
+struct Secret : private Right {
+    Secret(int n) : Right{n} {}
+    friend int bump(Secret &s) {
+        auto &[n] = s;
+        return ++n;
+    }
+    int via_lambda() { return [this] { return value; }(); }
+    int via_pointer() { int Right::*p = &Secret::value; return this->*p; }
+};
+template<class... T> class HiddenPack : private T... {
+public:
+    int sum() { return (int)this->weight + this->value; }
+    void init() { this->weight = 19.; this->value = 23; }
+};
+struct Visible : Right {};
+struct Shared : Secret, Visible {
+    Shared() : Secret(5), Visible{} {}
+};
+static_assert(__is_base_of(Right, Enclosed) && __is_base_of(Right, Last));
+static_assert(sizeof(Enclosed) == 16 && Shared::unit == 2);
 int main() {
     Both b{{1.5}, {40}, 1};
     if (b.total() != 42 || b.read() != 40 || b.Right::value != 40) return 1;
@@ -50,5 +70,18 @@ int main() {
     if (static_cast<Empty *>(a) == static_cast<Empty *>(other)) return 13;
     Right *choice = b.extra ? &b : p;
     if (choice != p) return 14;
+    Enclosed e(40);
+    Right *rp = e.address();
+    if ((char *)rp - (char *)&e != 8 || e.weight != 1.5) return 15;
+    if (Enclosed::recover(rp) != &e || Enclosed::recover(nullptr)) return 16;
+    if (edit(e) != 41 || e.inspect() != 42 || rp->read() != 41) return 17;
+    Last last(20);
+    last.expose().add(1);
+    if (last.read_twice() != 42) return 18;
+    Secret s(41);
+    if (bump(s) != 42 || s.via_lambda() != 42 || s.via_pointer() != 42) return 19;
+    HiddenPack<Left, Right> pack;
+    pack.init();
+    if (pack.sum() != 42) return 20;
     return 0;
 }

@@ -111,7 +111,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 - **验证**　tests/cxx17、各代自举、539 组差分以及 [125 份 GCC cpp1z 专项输入](https://github.com/ht9-team/tinycpp/actions/runs/52496917330/job/162408772973)。[修复跳转限制](https://github.com/ht9-team/tinycpp/actions/runs/52497858906/job/162411928187) 后消除四个误接受。逐例要求共同接受与指定错误诊断，其余兼容性差距单列。
 - **函数类型**　函数别名、全局回调表、函数引用、参数包、引用与 noexcept 进入模板类型匹配和 Itanium 参数编码。tests/cxx17/function-types-main.cpp 验证跨编译器调用。
 - **类内默认值**　标量常量默认值及绑定同一对象较早字段的引用支持局部、全局、动态分配、聚合与构造初始化。mutable 保留字段的可写性。
-- **继承**　公开非虚基类按声明顺序布局，支持多重继承、基类和初始化列表参数包展开、平凡对象切片、基类显式与默认构造、逆序析构和双入口符号。虚调用、非公开继承与一般成员生命周期待实现。
+- **继承**　非虚基类按声明顺序布局，支持多重继承、基类和初始化列表参数包展开、平凡对象切片、基类显式与默认构造、逆序析构和双入口符号。已接入非公开继承路径检查，虚调用与一般成员生命周期待实现。
 - **待办**　持续补齐类型推导、引用、表达式、重载、模板、常量表达式、浮点、类与继承、异常和 RTTI、预处理、标准库及链接能力。分别检查语法、诊断、ABI、运行行为和项目构建。
 
 ## 技术原则
@@ -165,6 +165,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　[全局静态成员与动态数组](https://github.com/ht9-team/tinycpp/actions/runs/52609168978) 通过。新增 class 默认私有继承、protected 与 private 路径检查，扩展 inheritance 跨编译器回归和 GCC decomp38.C 语法验收。
 - 2026-12-30　扩展全局静态成员的动态初始化，以及带括号的分配类型、const 对象和平凡多维数组。tests/cxx17/allocation.cpp 增加跨类同名指针、运行期行数与错误边界检查。GCC init 增加 21 份语法对照和两份运行驱动。
 - 2026-12-30　[受保护成员和 64 份上游运行用例](https://github.com/ht9-team/tinycpp/actions/runs/52607017888) 通过。新增无需包含头文件的普通动态分配、按需链接的静态分配器与 tests/cxx17/allocation.cpp。加入 GCC constexpr-initlist5.C 及宿主链接泄漏检查。
 - 2026-12-30　新增 protected 成员访问、同类单元素列表初始化与 tests/cxx17/protected.cpp。加入 GCC constexpr-initlist4.C 和 constexpr-variadic.C 运行检查，保留 eval-order11.C 的求值顺序回归。当前继承仍限公开非虚基类。

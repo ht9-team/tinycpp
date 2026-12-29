@@ -10,7 +10,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [非类型模板实参](tests/cxx17/nontype-auto.cpp) 支持从形如 `Extract<Number<N>>` 和 `Extract<int[N]>` 的类偏特化中推导 `T` 和 `N`。前者取内层模板转换后的参数类型，后者取目标平台的 `size_t`。支持单元素值包偏特化、定长数组及其引用的类型别名和函数模板返回类型 `decltype(V)`。还可用 `static constexpr auto value = V;` 或 `inline static auto x = 1;` 声明标量成员。同一声明中多个成员的 auto 推导结果须一致，CI 单列参考编译器的处理差异。
 
-[数据成员指针](tests/cxx17/data-members-main.cpp) 支持 `int Point::*p = &Point::x;`、`obj.*p`、`ptr->*p`、空成员指针及折叠表达式。支持在公开非虚派生对象上访问基类字段。可用 `constexpr` 成员指针读取常量聚合对象的标量字段。精简 <type_traits> 提供 `is_member_pointer` 和 `is_member_object_pointer` 及其 `_v` 形式。暂不支持成员函数指针和一般成员指针类型转换。
+[数据成员指针](tests/cxx17/data-members-main.cpp) 支持 `int Point::*p = &Point::x;`、`obj.*p`、`ptr->*p`、空成员指针及折叠表达式。支持通过可访问的非虚继承路径访问基类字段。可用 `constexpr` 成员指针读取常量聚合对象的标量字段。精简 <type_traits> 提供 `is_member_pointer` 和 `is_member_object_pointer` 及其 `_v` 形式。暂不支持成员函数指针和一般成员指针类型转换。
 
 [嵌套模板示例](tests/cxx17/nested-templates.cpp) 支持类内类模板与别名模板、外层实参捕获、默认类型、继承查找和 `typename O::template Rebind<long>`。不同外层实例各自拥有独立的成员类型。支持 `template<auto *P>` 和多级指针值偏特化，匹配时优先选择指针层数更多的可用定义。尚未支持一般类外成员模板定义。
 
@@ -22,7 +22,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [默认成员初值示例](tests/cxx17/member-defaults.cpp) 覆盖标量常量初值、指向前面字段的引用成员、`mutable`、构造函数覆盖、嵌套数组和静态存储。支持类类型字段的默认构造和构造函数初始化列表。暂不支持任意运行时默认表达式。
 
-[继承示例](tests/cxx17/inheritance-main.cpp) 使用公开、非虚的单继承与多重继承。支持[基类构造与析构](tests/cxx17/base-life-main.cpp)、模板基类、空基类布局、继承成员、按值切片、指针与引用转换、显式向下转换，以及所有数据成员来自同一类时的结构化绑定。精简 type_traits 提供 `is_base_of` 和 `is_base_of_v`。基类按声明顺序构造、逆序析构。[受保护成员示例](tests/cxx17/protected.cpp) 展示派生类通过自身和下级派生对象访问 protected 成员，包含基类限定调用、友元、Lambda 和数据成员指针。[基类参数包示例](tests/cxx17/base-packs.cpp) 展示 `T...`、`Box<T>...`、`Index<N>...` 及构造函数初始化列表中的 `Box<T>(values)...`。暂不支持非公开继承、虚基类、虚函数及非平凡派生对象按值传递。
+[继承示例](tests/cxx17/inheritance-main.cpp) 使用 public、protected 和 private 非虚单继承与多重继承。class 默认私有继承，struct 默认公开继承。基类路径的可访问性不会改变 is_base_of 的结果。支持[基类构造与析构](tests/cxx17/base-life-main.cpp)、模板基类、空基类布局、继承成员、按值切片、指针与引用转换、显式向下转换，以及所有数据成员来自同一类时的结构化绑定。精简 type_traits 提供 `is_base_of` 和 `is_base_of_v`。基类按声明顺序构造、逆序析构。[受保护成员示例](tests/cxx17/protected.cpp) 展示派生类通过自身和下级派生对象访问 protected 成员，包含基类限定调用、友元、Lambda 和数据成员指针。[基类参数包示例](tests/cxx17/base-packs.cpp) 展示 `T...`、`Box<T>...`、`Index<N>...` 及构造函数初始化列表中的 `Box<T>(values)...`。暂不支持虚基类、虚函数及非平凡派生对象按值传递。
 
 ## 下载与选择
 
@@ -133,7 +133,7 @@ echo "$?"
 
 ## C++ 成员函数
 
-支持简单 class 和 struct、public/private、this、类内定义、类外定义及 const 方法。[Counter 示例](tests/cpp/counter.h) 展示了如何声明成员与默认参数。支持跨文件传递重复的 const 结构体指针，支持公开非虚继承，暂不支持虚函数。
+支持简单 class 和 struct、public/protected/private、this、类内定义、类外定义及 const 方法。[Counter 示例](tests/cpp/counter.h) 展示了如何声明成员与默认参数。支持跨文件传递重复的 const 结构体指针，支持非虚继承，暂不支持虚函数。
 
 ## 最小目标头文件
 

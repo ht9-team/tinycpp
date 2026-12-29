@@ -500,7 +500,7 @@ tests/external/traits.py 在 CI 按八种基础类型、零至两层指针、每
 
 member_owner 先查本类声明，再沿基类查找。不同来源的同名声明产生歧义。base_offset 区分未找到、唯一路径与重复路径。非静态字段与方法先调整对象地址，静态成员允许多条路径指向同一声明。指针转换由 CONVERT 记录有符号字节偏移，x86-64 生成器在空指针时跳过加法。引用与切片按基类子对象生成 MEMBER。结构化绑定只允许一个声明类提供所有数据成员。__is_base_of 独立检查关系，歧义基类仍属于基类。
 
-tests/cxx17/inheritance-main.cpp 与 inheritance-lib.cpp 分别由 TinyCPP、G++ 和 Clang++ 编译，再交叉链接运行，另经自研链接器验收。覆盖不同寄存器类别的基类、非零偏移、大对象返回、同名隐藏、可变地址与空指针、重复空基类、常量对象和模板实例。GCC variadic6.C 至 variadic8.C 检验依赖基类和静态成员。当前只接受已完整定义的公开非虚基类，未实现虚表。
+tests/cxx17/inheritance-main.cpp 与 inheritance-lib.cpp 分别由 TinyCPP、G++ 和 Clang++ 编译，再交叉链接运行，另经自研链接器验收。覆盖不同寄存器类别的基类、非零偏移、大对象返回、同名隐藏、可变地址与空指针、重复空基类、常量对象和模板实例。GCC variadic6.C 至 variadic8.C 检验依赖基类和静态成员。当前要求完整定义的非虚基类，未实现虚表。
 
 ### 基类构造与析构
 
@@ -778,7 +778,7 @@ tests/cxx17/constant-constructors.cpp 交叉检查静态断言、临时对象、
 
 ### 受保护成员和列表初始化
 
-Field、Symbol、MemberAlias 和 Generic 记录三种成员访问级别。查找得到声明类，重载选择后再检查访问。对 protected 非静态成员，grants_access 同时检查派生上下文和对象的静态类型。access_object 只回溯编译器插入的基类子对象节点。取数据成员指针时用源码中的限定类检查权限，指针类型仍使用实际声明类。静态成员与类型别名无需接收对象。tests/cxx17/protected.cpp 配合 check.sh 的反例检查兄弟类、基类引用及类外访问。仍只支持公开非虚继承。
+Field、Symbol、MemberAlias 和 Generic 记录三种成员访问级别。查找得到声明类，重载选择后再检查访问。对 protected 非静态成员，grants_access 同时检查派生上下文和对象的静态类型。access_object 只回溯编译器插入的基类子对象节点。取数据成员指针时用源码中的限定类检查权限，指针类型仍使用实际声明类。静态成员与类型别名无需接收对象。tests/cxx17/protected.cpp 配合 check.sh 的反例检查兄弟类、基类引用及类外访问。非公开继承的检查见下文。
 
 列表首项为同类或派生类表达式时，单元素列表直接初始化整个对象。否则复用已解析的首项初始化首字段，避免重复求值。GCC eval-order11.C 检查传值后用花括号初始化两个同类成员时的递增次序，constexpr-initlist4.C 的独立驱动检查空基类初始化与显式整数初值。
 
@@ -793,3 +793,9 @@ Field、Symbol、MemberAlias 和 Generic 记录三种成员访问级别。查找
 带括号的分配类型使用 type_id 解析，常量数组类型拆分为长度与元素。不带括号时只允许第一维是运行期表达式，余下维度复用固定大小数组的检查，返回行指针。构造过程用可写存储，new 表达式保留声明中的 const 限定。编译期负长度报错。多维非平凡对象的构造、析构仍待支持。
 
 普通类外静态数据成员定义可以使用动态标量初值。用 same_type 匹配声明与定义的指针类型，初始化函数名包含所属类，以便两个类各自定义同名成员。tests/cxx17/allocation.cpp 检查读写、行跨度、外层长度只求值一次、静态初始化和释放。tests/external/cpp17.py 对照 GCC init 目录下 new1 至 new16 及 delete1 至 delete5 的四方语法结果，并单独运行 new3 和 new4 的驱动。
+
+### 非公开非虚继承
+
+base_list 按 class 或 struct 的默认值分别处理每一个基类说明符。每个无名基类 Field 保存路径上的访问级别，展开的基类包沿用同一说明符。base_offset 只计算继承关系与唯一偏移，供 is_base_of、重载排序和布局使用。check_base 独立检查当前成员、友元或 Lambda 上下文是否有权沿该路径访问。静态声明允许多条路径中任意一条可见，非静态对象转换还要求子对象唯一。
+
+指针调整、引用绑定、按值切片、静态地址重定位、显式 static_cast 和结构化绑定均检查继承路径。对非公开基类不能直接提供聚合元素。tests/cxx17/inheritance-main.cpp 与 inheritance-lib.cpp 在三种编译器间交叉链接，检查第二基类的非零偏移、空指针、友元解构与多级访问。GCC decomp38.C 原例包含对未初始化整数的按值解构，只做语法验收，运行用例先构造有效值。虚继承与基类成员 using 声明仍未支持。

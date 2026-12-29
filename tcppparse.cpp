@@ -633,7 +633,10 @@ struct Parser {
     Node *object_expression(Node *object, Node *setup, Node *result);
     bool definition(Symbol *sym);
     bool finish_pending();
+    bool permitted(Type *owner, int access, Type *object);
     bool accessible(Type *owner, int access, Type *object = nullptr);
+    bool base_path(Type *derived, Type *base, Type *object);
+    bool check_base(Type *derived, Type *base, Type *object = nullptr);
     Node *receiver();
     Node *static_member(Symbol *sym, Node *object = nullptr);
     Node *member(Node *object, Token name, bool invoke = true);
@@ -642,9 +645,9 @@ struct Parser {
     Node *base_object(Node *object, Type *base);
     Node *pointer_adjust(Type *target, Node *value, int offset);
     bool base_pattern(bool initializer, Lexer *end, bool *expand);
-    bool add_base(Type *type, int *size, int *extent);
+    bool add_base(Type *type, int access, int *size, int *extent);
     Node *member_initializer(Node *group);
-    bool base_list(Type *type, bool private_default, int *size, int *extent);
+    bool base_list(Type *type, int default_access, int *size, int *extent);
     Node *call(Symbol *sym, Node *object, bool implicit = false);
     Symbol *special(Type *owner, bool constructor);
     Node *cleanup(Node *stop);
@@ -3371,6 +3374,16 @@ MemberAlias *Parser::visible_member_alias(Token name) {
     while (owner && !m) {
         m = member_alias(owner, name);
         if (m) break;
+        // Only probe inherited names when a type with this spelling exists.
+        // A local variable can hide otherwise ambiguous base data members.
+        for (MemberAlias *candidate = unit->member_aliases; candidate; candidate = candidate->next) {
+            if (!same(candidate->info.name, name) || base_offset(owner, candidate->owner) == -1) continue;
+            Type *declaring = member_owner(owner, name);
+            m = member_alias(declaring, name);
+            if (m && (!check_base(owner, declaring) || !accessible(declaring, m->access))) return nullptr;
+            break;
+        }
+        if (m) break;
         MemberAlias *outer = unit->member_aliases;
         while (outer && (!outer->nested_class || outer->info.type->name != owner->name))
             outer = outer->next;
@@ -3428,6 +3441,7 @@ Type *Parser::base_type(bool *reference, bool *rvalue) {
         Type *declaring = member_owner(type, tok);
         Generic *inner = member_type_template(declaring, tok);
         if (inner) {
+            if (!check_base(type, declaring)) return nullptr;
             if (reference && *reference) {
                 fail("cannot qualify a reference type");
                 return nullptr;
@@ -3442,7 +3456,7 @@ Type *Parser::base_type(bool *reference, bool *rvalue) {
             tok = sep;
             break;
         }
-        if (!accessible(m->owner, m->access)) return nullptr;
+        if (!check_base(type, declaring) || !accessible(m->owner, m->access)) return nullptr;
         if ((reference && *reference) || (m->info.reference && !reference)) {
             fail("invalid reference in qualified type");
             return nullptr;
@@ -3555,7 +3569,7 @@ bool Parser::base_pattern(bool initializer, Lexer *end, bool *expand) {
     }
 }
 
-bool Parser::add_base(Type *type, int *size, int *extent) {
+bool Parser::add_base(Type *type, int access, int *size, int *extent) {
     Type *base = base_type();
     if (!base || base->kind != RECORD || !base->size || base->read_only)
         return fail("expected a complete base class");
@@ -3566,7 +3580,7 @@ bool Parser::add_base(Type *type, int *size, int *extent) {
     if (offset > 16777216 - base->size) return fail("base class layout too large");
     Field *part = (Field *)unit->persistent.alloc(sizeof(Field));
     if (!part) return fail("out of memory");
-    *part = {{}, base, offset, type->fields, false, false, false, false, false, 0, nullptr};
+    *part = {{}, base, offset, type->fields, access, false, false, false, false, 0, nullptr};
     type->fields = part;
     if (base->align > type->align) type->align = base->align;
     if (bytes) *size = offset + bytes;
@@ -3574,17 +3588,19 @@ bool Parser::add_base(Type *type, int *size, int *extent) {
     return true;
 }
 
-bool Parser::base_list(Type *type, bool private_default, int *size, int *extent) {
+bool Parser::base_list(Type *type, int default_access, int *size, int *extent) {
     do {
-        if (!take("public") && (private_default || is("private") || is("protected")))
-            return fail("non-public inheritance is unsupported");
+        int access = default_access;
+        if (take("public")) access = MEMBER_PUBLIC;
+        else if (take("private")) access = MEMBER_PRIVATE;
+        else if (take("protected")) access = MEMBER_PROTECTED;
         if (is("virtual")) return fail("virtual inheritance is unsupported");
         Lexer start = lexer, end = lexer;
         Token first = tok;
         bool expand = false;
         if (pack_type.length && !base_pattern(false, &end, &expand)) return false;
         if (!expand) {
-            if (!add_base(type, size, extent)) return false;
+            if (!add_base(type, access, size, extent)) return false;
             continue;
         }
         for (PackItem *item = pack; item; item = item->next) {
@@ -3592,7 +3608,7 @@ bool Parser::base_list(Type *type, bool private_default, int *size, int *extent)
             lexer = start;
             tok = first;
             if (same(first, pack_type)) tok = item->type_name;
-            if (!add_base(type, size, extent)) return false;
+            if (!add_base(type, access, size, extent)) return false;
             if (!is("...") || lexer.offset != end.offset) return fail("invalid base pack pattern");
         }
         expanding = nullptr;
@@ -4262,6 +4278,7 @@ Node *Parser::base_object(Node *object, Type *base) {
     if (object->type->name == base->name) return object;
     int offset = base_offset(object->type, base);
     if (offset < 0) return bad("ambiguous or unrelated base class");
+    if (!check_base(object->type, base)) return nullptr;
     Node *part = node(MEMBER, object);
     if (!part) return nullptr;
     part->type = object->type->read_only ? qualified_type(base, true) : base;
@@ -4289,7 +4306,10 @@ Node *Parser::convert(Type *to, Node *value) {
         to->base->kind == RECORD && value->type->base->kind == RECORD &&
         to->base->name != value->type->base->name) {
         int offset = base_offset(value->type->base, to->base);
-        if (offset >= 0) return pointer_adjust(to, value, offset);
+        if (offset >= 0) {
+            if (!check_base(value->type->base, to->base)) return nullptr;
+            return pointer_adjust(to, value, offset);
+        }
     }
     if (!value || value->type == to || (!wide_integer(to) && !floating(to) &&
         to->kind != INT_TYPE && to->kind != BOOL_TYPE && to->kind != UINT_TYPE && to->kind != UCHAR_TYPE && to->kind != USHORT_TYPE &&
@@ -4408,7 +4428,7 @@ static bool grants_access(Type *scope, Type *owner, int access, Type *object) {
            (!object || base_offset(object, scope) >= 0);
 }
 
-bool Parser::accessible(Type *owner, int access, Type *object) {
+bool Parser::permitted(Type *owner, int access, Type *object) {
     if (!access) return true;
     if (fn.symbol) {
         for (FriendAccess *f = fn.symbol->friends; f; f = f->next)
@@ -4418,8 +4438,28 @@ bool Parser::accessible(Type *owner, int access, Type *object) {
     for (Generic *g = lexical; g; g = g->enclosing)
         if (grants_access(g->owner, owner, access, object)) return true;
     if (active_lambda && grants_access(active_lambda->context, owner, access, object)) return true;
-    if (grants_access(class_scope, owner, access, object)) return true;
-    return fail(access == MEMBER_PROTECTED ? "member is protected" : "member is private");
+    return grants_access(class_scope, owner, access, object);
+}
+
+bool Parser::accessible(Type *owner, int access, Type *object) {
+    return permitted(owner, access, object) ||
+           fail(access == MEMBER_PROTECTED ? "member is protected" : "member is private");
+}
+
+// Lookup and overload ranking use the structural inheritance graph. Only
+// after selection check each edge from the naming class to the declaration.
+// Repeated static members need one accessible path, not a unique subobject.
+bool Parser::base_path(Type *derived, Type *base, Type *object) {
+    if (derived->name == base->name) return true;
+    for (Field *f = derived->fields; f; f = f->next) {
+        if (f->name.length || !permitted(derived, f->access, object)) continue;
+        if (base_path(f->type, base, object)) return true;
+    }
+    return false;
+}
+
+bool Parser::check_base(Type *derived, Type *base, Type *object) {
+    return base_path(derived, base, object) || fail("inaccessible base class");
 }
 
 Node *Parser::receiver() {
@@ -4565,6 +4605,7 @@ Node *Parser::member(Node *object, Token name, bool invoke) {
         return bad("expected record");
     Type *owner = member_owner(object->type, name);
     if (!owner) return bad("unknown member");
+    if (!check_base(object->type, owner)) return nullptr;
     Generic *g = member_template(owner, name);
     if (g) return member_template_call(g, object);
     Symbol *method = lookup(name, owner);
@@ -4579,7 +4620,8 @@ Node *Parser::member(Node *object, Token name, bool invoke) {
     Field *f = owner->fields;
     while (f && !same(f->name, name))
         f = f->next;
-    if (!f || !accessible(owner, f->access, access_object(object)))
+    if (!f || !check_base(access_object(object), owner, access_object(object)) ||
+        !accessible(owner, f->access, access_object(object)))
         return bad("unknown member");
     Node *n = node(MEMBER, object);
     if (!n)
@@ -4998,6 +5040,8 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
         object = base_object(object, sym->owner);
         if (!object) return nullptr;
         if (!param || object->type->kind != RECORD ||
+            (!sym->constructor && !sym->destructor &&
+             !check_base(access_object(object), sym->owner, access_object(object))) ||
             !accessible(sym->owner, sym->access, access_object(object)))
             return bad("invalid member object");
         if (!accepts_object(sym, object))
@@ -5903,6 +5947,7 @@ Node *Parser::member_address(Type *owner, Token name) {
     Type *qualifier = owner;
     owner = member_owner(owner, name);
     if (!owner) return bad("expected non-static data member");
+    if (!check_base(qualifier, owner, qualifier)) return nullptr;
     for (Field *f = owner->fields; f; f = f->next) {
         if (!same(f->name, name)) continue;
         if (f->reference || !accessible(owner, f->access, qualifier))
@@ -6136,6 +6181,7 @@ Node *Parser::unary() {
             if (!ptr || !source) return nullptr;
             Node *address = nullptr;
             int down = base_offset(target, value->type);
+            if (down >= 0 && !check_base(target, value->type)) return nullptr;
             if ((lvalue(value) || (rv && value->xvalue)) &&
                 (compatible(ptr, source) || (down >= 0 && (!value->type->read_only || target->read_only)))) {
                 address = node(ADDR, value);
@@ -6160,6 +6206,8 @@ Node *Parser::unary() {
             (target->base->read_only || !operand->type->base->read_only)) {
             int up = base_offset(operand->type->base, target->base);
             int down = base_offset(target->base, operand->type->base);
+            if (up >= 0 && !check_base(operand->type->base, target->base)) return nullptr;
+            if (down >= 0 && !check_base(target->base, operand->type->base)) return nullptr;
             if (up >= 0 || down >= 0)
                 return postfix(pointer_adjust(target, operand, up >= 0 ? up : -down));
         }
@@ -6368,6 +6416,7 @@ Node *Parser::unary() {
             if (type->kind != RECORD || !identifier()) return bad("expected static member name");
             Token member_name = tok;
             Type *declaring = member_owner(type, tok);
+            if (declaring && !check_base(type, declaring)) return nullptr;
             Generic *g = member_template(declaring, tok);
             Symbol *member_sym = declaring ? lookup(tok, declaring) : nullptr;
             next();
@@ -6468,6 +6517,7 @@ Node *Parser::unary() {
             }
         } else if (implicit) {
             Type *declaring = member_owner(owner, name);
+            if (declaring && !check_base(owner, declaring)) return nullptr;
             Generic *g = member_template(declaring, name);
             Symbol *found = declaring ? lookup(name, declaring) : nullptr;
             if (g) n = member_template_call(g, enclosing && !g->is_static ? lexical_object() : nullptr);
@@ -7605,7 +7655,8 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
     }
     for (Local *l = names_list; l; l = l->next) {
         if (array ? offset >= type->size : !field) return bad("too many structured binding names");
-        if (!array && !accessible(declaring, field->access, type)) return nullptr;
+        if (!array && (!check_base(type, declaring, type) ||
+                       !accessible(declaring, field->access, type))) return nullptr;
         Node *part = node(MEMBER, object);
         if (!part) return nullptr;
         part->type = array ? type->base : field->type;
@@ -10327,6 +10378,7 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
             if (type->base->kind == RECORD && source->type->kind == RECORD) {
                 addend = base_offset(source->type, type->base);
                 if (addend < 0) return bad("invalid static base conversion");
+                if (!check_base(source->type, type->base)) return nullptr;
             }
             while (source->kind == MEMBER) {
                 addend += source->value;
@@ -10462,7 +10514,10 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         if (type->kind == RECORD) {
             if (!field)
                 return bad("too many record initializers");
-            if (field->access) return bad("non-public field in aggregate initializer");
+            if (!index) {
+                for (Field *f = field; f; f = f->next)
+                    if (f->access) return bad("non-public subobject in aggregate initializer");
+            }
             element = field->type;
             pos += field->offset;
             field = field->next;

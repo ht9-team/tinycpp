@@ -1352,7 +1352,7 @@ for file in inheritance-main inheritance-lib; do
 done
 for app in inheritance-main.o gcc-inheritance-main.o clang-inheritance-main.o; do
     for lib in inheritance-lib.o gcc-inheritance-lib.o clang-inheritance-lib.o; do
-        echo "Checking public inheritance ABI $app $lib"
+        echo "Checking inheritance ABI $app $lib"
         g++ "$app" "$lib" -o derived
         timeout 5 ./derived
     done
@@ -1373,7 +1373,31 @@ for code in 'struct X; struct Y:X{};' 'struct X:X{};' \
     echo "$code" >bad.cpp
     reject_source "$code"
 done
-echo 'Base subobjects, pointer adjustment, inherited members, decomposition and slicing OK'
+for code in 'struct B{int n;}; class D:B{}; int f(D &d){return d.n;}' \
+    'struct B{int n;}; struct D:protected B{}; int f(D &d){return d.B::n;}' \
+    'struct B{int n;}; struct D:private B{}; struct E:D{int f(){return n;}};' \
+    'struct B{int n;}; struct D:private B{}; void f(D &d){auto &[x]=d;}' \
+    'struct B{int n;}; struct D:private B{}; auto p=&D::n;' \
+    'struct B{int n;}; struct D:private B{}; int f(D &d){return d.*&B::n;}' \
+    'struct B{int f(){return 2;}}; class D:B{}; int f(D &d){return d.f();}' \
+    'struct B{using T=int;}; class D:B{}; D::T x;' \
+    'struct B{static constexpr int x=2;}; class D:B{}; int v=D::x;' \
+    'struct B{static int f();}; class D:B{}; int f(D &d){return d.f();}' \
+    'struct B{}; struct D:private B{}; B *f(D *d){return d;}' \
+    'struct B{}; class D:B{}; D d; B *p=&d;' \
+    'struct B{}; class D:B{}; B &f(D &d){return d;}' \
+    'struct B{}; class D:B{}; B f(D &d){return d;}' \
+    'struct B{}; class D:B{}; D *f(B *p){return static_cast<D *>(p);}' \
+    'struct B{}; class D:B{}; D &f(B &b){return static_cast<D &>(b);}' \
+    'struct B{}; class D:B{}; B *f(D *p){return static_cast<B *>(p);}' \
+    'struct B{}; class D:B{}; int f(B *); int f(void *); int g(D *p){return f(p);}' \
+    'struct B{}; class D:B{}; bool f(B *p,D *q){return p==q;}' \
+    'struct A{int n;}; struct B{}; struct D:A,private B{}; D d{{1}};' \
+    'struct B{int n;}; struct D:private B{}; D d{{1}};'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Base access, pointer adjustment, inherited members, decomposition and slicing OK'
 
 cp "$root"/tests/cxx17/allocation.cpp .
 for compiler in g++ clang++; do
