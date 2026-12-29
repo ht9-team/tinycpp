@@ -1,6 +1,6 @@
 # TinyCPP
 
-TinyCPP 是一个参考 TCC 设计的 C++ 编译器项目。当前内核从整数 C++ 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 int、unsigned int、unsigned short、long、unsigned long、char、unsigned char、bool、非限定枚举、typedef 和 using 别名、指针、一维定长数组、命名结构体、sizeof、alignof、多函数、递归、函数声明、逗号分隔的全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、分支、32 位整数 switch、while、do…while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。int 为 32 位，long 为 64 位，十进制与十六进制字面量上限 2147483647，不支持多位前导零。内置 Linux x86-64 静态链接器，可直接输出可执行文件。尚不支持通用 C++ 或完整自举。
+TinyCPP 是一个参考 TCC 设计的 C++ 编译器项目。当前内核从整数 C++ 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 int、unsigned int、unsigned short、long、unsigned long、char、unsigned char、bool、非限定枚举、typedef 和 using 别名、指针、一维定长数组、命名结构体、sizeof、alignof、多函数、递归、函数声明、逗号分隔的全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、分支、32 位整数 switch、while、do…while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。int 为 32 位，long 为 64 位，十进制与十六进制字面量上限 2147483647，不支持多位前导零。内置 Linux x86-64 静态链接器，可直接输出可执行文件。已通过独立自举，语言范围仍是受限 C++ 子集。
 
 示例见 [控制流](tests/abi/flow.cpp) 和 [多文件调用](tests/abi/caller.cpp)。[结构体与指针](tests/abi/record-main.cpp) 展示自引用类型、数组参数和字段访问。支持仅含整数和指针的平凡结构体按值传参，暂不支持聚合返回。可以传入多个源文件或先用 `-c` 分别生成目标文件。
 
@@ -35,15 +35,15 @@ echo "$?"
 
 ## 最小目标头文件
 
-通过 `-I include` 可使用项目提供的 stddef.h、stdint.h、stdlib.h、string.h 子集。[内存示例](tests/abi/storage.cpp) 展示指针转换、无符号整数和缓冲区操作。当前 malloc、calloc、memcpy 等仍需使用宿主 libc 链接，头文件只提供声明。
+通过 `-I include` 可使用项目提供的 stddef.h、stdint.h、stdlib.h、string.h 子集。[内存示例](tests/abi/storage.cpp) 展示指针转换、无符号整数和缓冲区操作。可链接自研 libc/linux.cpp 或选择宿主 libc，头文件只提供声明。
 
 ## 自举进度
 
-Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`、`tcpplex.cpp`、`tcppmem.cpp`、`tcppmangle.cpp`、`tcppelf.cpp`、`x86_64-gen.cpp`、`tcpppp.cpp`、`libtcpp.cpp`、`tcppparse.cpp` 和 `tcpplink.cpp`，替换宿主生成的同名目标文件，再用混合编译器重编这些模块并逐字节比较，随后复跑语言与 ABI 测试。CLI 驱动和编译器本身的最终链接仍使用宿主工具链。
+Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`、`tcpplex.cpp`、`tcppmem.cpp`、`tcppmangle.cpp`、`tcppelf.cpp`、`x86_64-gen.cpp`、`tcpppp.cpp`、`libtcpp.cpp`、`tcppparse.cpp` 和 `tcpplink.cpp`，替换宿主生成的同名目标文件，再用混合编译器重编这些模块并逐字节比较，随后复跑语言与 ABI 测试。后续三代自举与独立自举再替换 CLI 驱动和最终链接。
 
 ## 开发
 
-本地仓库仅用于编辑和版本管理。构建、运行、内存检查和交叉编译统一由 GitHub Actions 执行。Windows x64 和 Android arm64 交付物为宿主静态内核库，当前输出目标与 Linux 版一致。图形应用尚在规划中。
+本地仓库仅用于编辑和版本管理。构建、运行、内存检查和交叉编译统一由 GitHub Actions 执行。Windows x64 和 Android arm64 交付物为宿主静态内核库，当前输出目标与 Linux 版一致。另有 Win32 和 Android 应用制品。
 
 ## 多文件示例
 
@@ -61,7 +61,7 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 
 ## 嵌入和设计
 
-各平台制品包含 `libtcpp.h` 和 `libtcpp.a`。使用 `tcpp_compile_buffer` 从内存编译，调用方负责输入与输出缓冲区。详见 [C 调用示例](tests/embed.c) 和 [架构与接口](docs/architecture.md)。自举、WebDAV、配置导入导出和 GUI 仍在规划中。
+各平台制品包含 `libtcpp.h` 和 `libtcpp.a`。使用 `tcpp_compile_buffer` 从内存编译，调用方负责输入与输出缓冲区。详见 [C 调用示例](tests/embed.c) 和 [架构与接口](docs/architecture.md)。各平台使用相同的编译目标与配置模型。
 
 详见 [功能进度](features.md) 和 [CI 工作流](.github/workflows/ci.yml)。
 
@@ -73,7 +73,7 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 
 ### 三代自举
 
-Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、stage2 和 stage3，宿主 cc 仅负责链接启动对象和静态 libc。`make bootstrap-check` 比较后两代的每个目标文件与编译器本身，再分别运行五组回归。制品中的 `tcpp-stage3` 是自举版本，`include/` 包含目标头文件。可变参数支持整数和指针，暂不支持浮点。
+Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、stage2 和 stage3，宿主 cc 仅负责链接启动对象和静态 libc。`make bootstrap-check` 比较后两代的每个目标文件与编译器本身，再分别运行六组回归。制品中的 `tcpp-stage3` 是自举版本，`include/` 包含目标头文件。可变参数支持整数和指针，暂不支持浮点。
 
 ### 独立运行时
 

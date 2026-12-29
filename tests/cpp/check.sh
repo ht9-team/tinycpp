@@ -69,3 +69,12 @@ for code in 'template<class T> struct Bad { T value; }; Bad<void> x;' \
     if "$tcpp" -c bad.cpp -o bad.o 2>log; then exit 1; fi
     grep -qF '[ERROR]' log
 done
+cat >const-self.cpp <<'EOF_SELF'
+struct Data {
+    int x;
+    int total(const Data &other) { return other.x + other.y + sizeof(other); }
+    int y;
+};
+int main(){Data v = {10, 24}; return v.total(v) != 42;}
+EOF_SELF
+"$tcpp" -run const-self.cpp

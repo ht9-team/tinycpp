@@ -72,6 +72,11 @@ struct ScopeName {
     ScopeName *next;
 };
 
+struct QualifiedRecord {
+    Type *view;
+    QualifiedRecord *next;
+};
+
 struct Generic {
     Token name, parameter, first, area;
     Lexer cursor;
@@ -94,6 +99,7 @@ struct Parser {
     int switches;
     Token area, instance_name;
     ScopeName *names;
+    QualifiedRecord *incomplete;
     Generic *generics, *instantiating;
     int template_depth;
 
@@ -575,6 +581,15 @@ Type *Parser::base_type() {
         }
         *qualified = *type;
         qualified->read_only = true;
+        if (type->kind == RECORD && !type->size) {
+            QualifiedRecord *entry = (QualifiedRecord *)unit->persistent.alloc(sizeof(QualifiedRecord));
+            if (!entry) {
+                fail("out of memory");
+                return nullptr;
+            }
+            *entry = {qualified, incomplete};
+            incomplete = entry;
+        }
         return qualified;
     }
     if (take("void"))
@@ -745,6 +760,14 @@ Type *Parser::base_type() {
             first = field;
         }
         t->fields = first;
+        // const references in an earlier method declaration were formed
+        // before the class had its final size and declaration-order fields.
+        for (QualifiedRecord *q = incomplete; q; q = q->next) {
+            if (q->view->name == t->name) {
+                *q->view = *t;
+                q->view->read_only = true;
+            }
+        }
     }
     return t;
 }
