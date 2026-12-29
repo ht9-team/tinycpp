@@ -12,3 +12,10 @@ Apache httpd 和 openssl 命令仅在 Actions 中搭建本机临时测试服务�
 Windows 应用只调用系统提供的 Win32、GDI、文件选择器和 WinHTTP，不随程序分发系统 DLL。编译工具采用公开源码的 [MinGW-w64](https://www.mingw-w64.org/) 与 GCC，工作流检查导入表以排除额外的编译器运行库 DLL。
 
 Android 界面只使用系统 SDK 控件、系统文件选择器和 HTTPS API。NDK 以静态方式链接 [LLVM libc++](https://libcxx.llvm.org/)，采用 SDK 自带工具完成封装，不引入第三方 Gradle 插件或应用框架。测试签名只用于 Actions 测试 APK。
+
+## 仅供测试的外部源码
+
+- [Writing a C Compiler Test Suite](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d) 采用 MIT 许可。Actions 按提交检出，读取前九章用例和 Linux x86-64 栈对齐检查。保留上游仓库许可文件。
+- [GCC 14.2 testsuite](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 属 GCC 源码树，许可见上游 COPYING3 及各文件声明。按提交只取明确列出的六个 dg-do run 源文件。这里验证运行语义，未执行 GCC 专属警告和优化选项检查。
+
+不执行上游驱动或安装脚本。原始程序与其目标文件留在 Actions 临时目录，不进入 TinyCPP 可执行文件、静态库或发布包。报告只包含路径、结果及简短诊断。

@@ -282,7 +282,7 @@ struct Parser {
     bool can_enter(Local *from, Local *to);
     Node *prototype(Type *type, Token name);
     Node *block();
-    Node *scoped_statement();
+    Node *scoped_statement(bool for_body = false);
     Node *declaration(Type *base);
     Node *quoted();
     bool strings(ObjectImage *out);
@@ -1686,12 +1686,14 @@ Node *Parser::block() {
     return list;
 }
 
-Node *Parser::scoped_statement() {
+Node *Parser::scoped_statement(bool for_body) {
     Node *stop = cleanups;
     Local *saved = locals;
-    ++scope;
-    Node *n = statement();
-    --scope;
+    // A for-init variable cannot be redeclared by the outermost body.
+    // Destruction of body objects still happens once per iteration.
+    if (!for_body) ++scope;
+    Node *n = for_body && take("{") ? block() : statement();
+    if (!for_body) --scope;
     locals = saved;
     return leave_scope(n, stop);
 }
@@ -1911,7 +1913,7 @@ Node *Parser::statement() {
         Node *saved_break = break_base;
         break_base = cleanups;
         loop_base = cleanups;
-        n->fourth = scoped_statement();
+        n->fourth = scoped_statement(is_for);
         loop_base = outer;
         break_base = saved_break;
         n = leave_scope(n, stop);

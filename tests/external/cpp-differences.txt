@@ -1,0 +1,22 @@
+# C accepts these jumps or redeclarations. Both C++17 compilers diagnose them.
+cpp-negative chapter_6/valid/extra_credit/goto_after_declaration.c
+cpp-negative chapter_7/valid/extra_credit/goto_inner_scope.c
+cpp-negative chapter_7/valid/extra_credit/goto_sibling_scope.c
+cpp-negative chapter_8/valid/extra_credit/switch_decl.c
+cpp-negative chapter_8/valid/extra_credit/switch_nested_cases.c
+cpp-negative chapter_8/valid/for_nested_shadow.c
+# No comparable C++17 execution. A non-void function falls off its end.
+reference-reject chapter_9/valid/no_arguments/no_return_value.c
+# C negative tests accepted by both C++ frontends. No C run-time oracle.
+reference-accept chapter_5/invalid_semantics/extra_credit/compound_invalid_lvalue_2.c
+reference-accept chapter_5/invalid_semantics/extra_credit/postfix_incr_non_lvalue.c
+reference-accept chapter_6/invalid_parse/declaration_as_statement.c
+reference-accept chapter_6/invalid_parse/extra_credit/label_declaration.c
+reference-accept chapter_6/invalid_semantics/ternary_assign.c
+reference-accept chapter_8/invalid_parse/decl_as_loop_body.c
+reference-accept chapter_8/invalid_parse/extra_credit/switch_case_declaration.c
+reference-accept chapter_8/invalid_parse/invalid_for_declaration.c
+reference-accept chapter_9/invalid_parse/fun_decl_for_loop.c
+reference-accept chapter_9/invalid_parse/var_init_in_param_list.c
+reference-accept chapter_9/invalid_types/conflicting_function_declarations.c
+reference-accept chapter_9/invalid_types/conflicting_local_function_declaration.c

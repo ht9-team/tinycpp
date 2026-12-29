@@ -92,3 +92,8 @@ for code in 'int main(){goto absent;}' 'int main(){x: ; x: ;}' \
     grep -qF '[ERROR]' log
     test ! -e bad.o
 done
+echo 'int main(){for(int i=0;i<2;i++){int i=1;}return 0;}' >bad.cpp
+if "$tcpp" -c bad.cpp -o bad.o 2>log; then exit 1; fi
+grep -Fq 'duplicate local declaration' log
+echo 'int main(){int n=0;for(int i=0;i<2;i++){{int i=3;n+=i;}}return n!=6;}' >scopes.cpp
+"$tcpp" -run scopes.cpp

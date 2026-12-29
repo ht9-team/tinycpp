@@ -9,6 +9,8 @@ import tempfile
 import time
 import urllib.request
 
+from cpp_cases import generate
+
 ROOT = Path.cwd()
 BUILD = ROOT / "build"
 OUT = BUILD / "comparison"
@@ -17,7 +19,13 @@ SANDLER = BUILD / "writing-tests" / "tests"
 GCC = "04696df09633baf97cdbbdd6e9929b9d472161d3"
 CASES = ["expr/compound-asn1.C", "expr/comma1.C", "torture/pr34235.C",
          "torture/pr40335.C", "torture/pr56837.C", "torture/pushpop_macro.C"]
-COMPILERS = [BUILD / "plain/tcpp", BUILD / "standalone/tcpp2"]
+COMPILERS = [(BUILD / "plain/tcpp", []), (BUILD / "standalone/tcpp2", []),
+             (BUILD / "passes/tcpp", ["-fpass=layout", "-fseed=1"])]
+DIFFERENCES = {}
+for line in Path(__file__).with_name("cpp-differences.txt").read_text().splitlines():
+    if line and not line.startswith("#"):
+        outcome, path = line.split()
+        DIFFERENCES[path] = outcome
 
 
 def fixtures():
@@ -48,6 +56,7 @@ def fixtures():
                     raise
                 time.sleep(2)
         yield "gcc/" + name, [target]
+    yield from generate(BUILD / "cpp-cases")
 
 
 def run(args, cwd):
@@ -68,7 +77,8 @@ def diagnostic(p):
 
 
 def compare(name, sources, cwd):
-    negative = "/invalid" in name
+    cpp_negative = DIFFERENCES.get(name) == "cpp-negative"
+    negative = "/invalid" in name or cpp_negative
     gcc = name.startswith("gcc/")
     extra = []
     if not negative and (name.endswith("/stack_alignment.c") or
@@ -85,6 +95,8 @@ def compare(name, sources, cwd):
     oracle = []
     for host in ("g++", "clang++"):
         args = [host, "-x", "c++", "-std=c++17", "-pedantic-errors", "-fwrapv", "-Werror=return-type"]
+        if name.startswith("generated/") and host == "clang++":
+            args += ["-O2", "-fsanitize=undefined", "-fno-sanitize-recover=all"]
         args += ["-fsyntax-only"] if negative else ["-o", "reference"]
         p = run(args + sources + (["-x", "none", *extra] if extra else []), cwd)
         if p.returncode not in (0, 1) or b"undefined reference" in p.stderr:
@@ -99,11 +111,11 @@ def compare(name, sources, cwd):
     if gcc and oracle[0][0] != 0:
         raise RuntimeError(f"GCC dg-do run expected zero, got {oracle}")
     results = []
-    for index, compiler in enumerate(COMPILERS):
+    for index, (compiler, options) in enumerate(COMPILERS):
         objects = []
         for part, src in enumerate(sources):
             obj = cwd / f"{index}-{part}.o"
-            args = [compiler, "-c", src, "-o", obj]
+            args = [compiler, *options, "-c", src, "-o", obj]
             if gcc:
                 args.append("-D__SIZE_TYPE__=unsigned long")
             p = run(args, cwd)
@@ -114,7 +126,7 @@ def compare(name, sources, cwd):
                 break
             if not obj.is_file():
                 raise RuntimeError("successful compile without object")
-            if index and obj.read_bytes() != (cwd / f"0-{part}.o").read_bytes():
+            if index == 1 and obj.read_bytes() != (cwd / f"0-{part}.o").read_bytes():
                 raise RuntimeError("standalone and ordinary object bytes differ")
             objects.append(obj)
         else:
@@ -129,8 +141,10 @@ def compare(name, sources, cwd):
             actual = execute("./program", cwd)
             results.append(("positive", str(actual[0])) if actual == oracle[0] else
                            ("wrong-result", f"expected {oracle[0]}, got {actual}"))
-    if results[0][0] != results[1][0]:
+    if any(status != results[0][0] for status, _ in results[1:]):
         raise RuntimeError(f"compiler disagreement: {results}")
+    if cpp_negative and results[0][0] == "negative":
+        return "cpp-negative", results[0][1]
     return results[0]
 
 
@@ -141,7 +155,8 @@ def check(item):
             status, detail = compare(name, sources, Path(directory))
         except (RuntimeError, subprocess.TimeoutExpired, OSError) as error:
             status, detail = "error", str(error)
-    return dict(name=name, status=status, detail=detail)
+    expected = DIFFERENCES.get(name, "negative" if "/invalid" in name else "positive")
+    return dict(name=name, status=status, expected=expected, detail=detail)
 
 
 items = list(fixtures())
@@ -150,7 +165,7 @@ with ThreadPoolExecutor(max_workers=3) as workers:
 counts = Counter(row["status"] for row in rows)
 print("TOTAL", len(rows), dict(counts))
 for row in rows:
-    if row["status"] not in ("positive", "negative"):
+    if row["status"] != row["expected"] or row["status"] not in ("positive", "negative"):
         print(row["status"], row["name"], row["detail"])
 (OUT / "results.json").write_text(json.dumps(rows, indent=2) + "\n")
 with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
@@ -158,5 +173,14 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for status, count in sorted(counts.items()):
         print(f"| {status} | {count} |", file=summary)
     print(f"| Total | {len(rows)} |", file=summary)
-if set(counts) - {"positive", "negative", "reference-reject", "reference-accept"}:
+    print("\n| Suite | Cases | Matched runs | Expected diagnostics | Outside comparison |",
+          "\n|---|---:|---:|---:|---:|", file=summary)
+    for prefix in ["chapter_" + str(i) + "/" for i in range(1, 10)] + ["gcc/", "generated/"]:
+        group = Counter(r["status"] for r in rows if r["name"].startswith(prefix))
+        print(f"| {prefix[:-1]} | {sum(group.values())} | {group['positive']} | "
+              f"{group['negative'] + group['cpp-negative']} | "
+              f"{group['reference-accept'] + group['reference-reject']} |", file=summary)
+names = {row["name"] for row in rows}
+if (len(rows) != 539 or len(names) != len(rows) or not DIFFERENCES.keys() <= names or
+        any(row["status"] != row["expected"] for row in rows)):
     raise SystemExit("Review external test differences in results.json")
