@@ -98,6 +98,7 @@ for code in \
     'int a[2]; int x; auto &[x,y]=a;' \
     'int a[2]; auto &[x,y]=a; int y;' \
     'int a[2]; auto [x]=a;' \
+    'struct A{int i;}; A a; const auto &&[x]=a;' \
     'struct A{int i;}; auto &[x]=A{};' \
     'struct A{int i;}; A a; const auto &[x]=a; void f(){++x;}' \
     'int x; long &bad=x;' \
@@ -922,7 +923,12 @@ done
 timeout 5 ./qualified
 for code in 'namespace n {int f();} int g(){return f();}' \
     'namespace n {int f();} int g(){{using n::f;} return f();}' \
-    'namespace n {using T = int;} T x;' 'namespace n {int a;} int x=n::b;'; do
+    'namespace n::m {int x;} int y=n::x;' \
+    'namespace n::m {int x;} int y=m::x;' \
+    'namespace n {int m;} namespace n::m {}' \
+    'namespace n::m {} namespace n {int m;}' \
+    'namespace n::m {} using n::m;' \
+    'namespace n:: {}' 'namespace n {using T = int;} T x;' 'namespace n {int a;} int x=n::b;'; do
     echo "$code" >bad.cpp
     reject_source "$code"
 done

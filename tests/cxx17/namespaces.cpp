@@ -6,6 +6,16 @@ namespace calc {
     int merge(int *, int *);
 }
 namespace other { int add(int); }
+namespace calc {
+    namespace detail {
+        extern int bias;
+        Wide total(int *, int *);
+    }
+}
+namespace calc::detail::nested {
+    int scaled(int);
+    int total(int);
+}
 using calc::Wide;
 int main() {
     Wide n = 39;
@@ -17,5 +27,10 @@ int main() {
     }
     if (other::add(39) != 40) return 2;
     if (calc::merge(&a, &b) != 42) return 3;
+    using calc::detail::total;
+    if (total(&a, &b) != 47 || calc::detail::bias != 2) return 4;
+    calc::detail::bias = 3;
+    if (calc::detail::nested::scaled(13) != 42) return 5;
+    if (calc::detail::nested::total(13) != 43) return 6;
     return 0;
 }

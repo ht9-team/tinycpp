@@ -173,6 +173,7 @@ struct PendingBody {
 struct ScopeName {
     Token area, spelling, qualified;
     ScopeName *next;
+    bool is_namespace;
 };
 
 struct Import {
@@ -487,23 +488,34 @@ struct Parser {
             }
         }
         if (area.length) {
-            for (ScopeName *s = names; s; s = s->next)
-                if (same(s->area, area) && same(s->spelling, tok)) {
-                    tok = s->qualified;
-                    break;
-                }
+            // Prefer the innermost enclosing namespace, irrespective of
+            // the order in which the different namespaces were reopened.
+            ScopeName *nearest = nullptr;
+            for (ScopeName *s = names; s; s = s->next) {
+                size_t len = s->area.length;
+                if (!len || len > area.length || (nearest && len <= nearest->area.length) ||
+                    (len != area.length && area.text[len] != '$') || !same(s->spelling, tok)) continue;
+                if (!memcmp(area.text, s->area.text, len)) nearest = s;
+            }
+            if (nearest) tok = nearest->qualified;
         }
-        for (ScopeName *s = names; s; s = s->next) {
-            if (!same(s->area, tok))
-                continue;
-            Lexer ahead = lexer;
-            Token sep, name;
-            if (next_token(&ahead, &sep, &state->error) && matches(sep, "::") &&
-                next_token(&ahead, &name, &state->error) && same(s->spelling, name)) {
+        // Commit each :: only when its right-hand side names a known
+        // declaration. Leave class/member qualification for base_type.
+        for (;;) {
+            ScopeName *part = nullptr;
+            for (ScopeName *s = names; s; s = s->next) {
+                if (!same(s->area, tok)) continue;
+                Lexer ahead = lexer;
+                Token sep, name;
+                if (!next_token(&ahead, &sep, &state->error) || !matches(sep, "::") ||
+                    !next_token(&ahead, &name, &state->error)) break;
+                if (!same(s->spelling, name)) continue;
                 tok = s->qualified;
                 lexer = ahead;
+                part = s;
                 break;
             }
+            if (!part || !part->is_namespace) break;
         }
         for (Import *u = imports; u; u = u->next) {
             if (!same(u->target->spelling, tok)) continue;
@@ -897,9 +909,23 @@ bool Parser::combine(Token *out, Token prefix, Token suffix) {
 }
 
 bool Parser::qualify() {
-    if (!area.length || instantiating) return true;
-    for (ScopeName *s = names; s; s = s->next)
-        if (same(s->qualified, tok)) return true;
+    if (instantiating) return true;
+    if (!area.length) {
+        for (ScopeName *s = names; s; s = s->next)
+            if (s->is_namespace && !s->area.length && same(s->qualified, tok))
+                return fail("name already denotes a namespace");
+        return true;
+    }
+    for (ScopeName *s = names; s; s = s->next) {
+        if (!s->area.length || !same(s->qualified, tok)) continue;
+        if (same(s->area, area)) return !s->is_namespace || fail("name already denotes a namespace");
+        if (s->area.length && s->area.length < area.length && area.text[s->area.length] == '$' &&
+            !memcmp(s->area.text, area.text, s->area.length)) {
+            tok = s->spelling;
+            break;
+        }
+        return true;
+    }
     ScopeName *s = (ScopeName *)unit->persistent.alloc(sizeof(ScopeName));
     if (!s) return fail("out of memory");
     s->area = area;
@@ -912,10 +938,38 @@ bool Parser::qualify() {
 }
 
 bool Parser::namespace_body() {
-    if (area.length || !identifier()) return fail("expected a non-nested namespace");
-    area = tok;
+    Token parent = area;
     Import *outer = imports;
-    next();
+    // Read declaration components without resolving an existing prefix
+    // as an expression. Both forms of namespace definition share one key.
+    for (;;) {
+        if (!next_token(&lexer, &tok, &state->error) || !identifier())
+            return fail("expected namespace name");
+        ScopeName *found = nullptr;
+        for (ScopeName *s = names; s; s = s->next) {
+            if (s->area.length != area.length || (area.length && !same(s->area, area)) ||
+                !same(s->spelling, tok)) continue;
+            if (!s->is_namespace) return fail("namespace conflicts with declaration");
+            found = s;
+            break;
+        }
+        if (!found) {
+            if (!area.length && (lookup(tok) || alias(tok) || record(tok) || generic(tok)))
+                return fail("namespace conflicts with declaration");
+            found = (ScopeName *)unit->persistent.alloc(sizeof(ScopeName));
+            if (!found) return fail("out of memory");
+            found->is_namespace = true;
+            found->area = area;
+            found->spelling = tok;
+            found->qualified = tok;
+            if (area.length && !combine(&found->qualified, area, tok)) return false;
+            found->next = names;
+            names = found;
+        }
+        area = found->qualified;
+        if (!next_token(&lexer, &tok, &state->error)) return false;
+        if (!is("::")) break;
+    }
     if (!expect("{", "expected namespace body")) return false;
     while (!is("}")) {
         if (tok.kind == TK_END) return fail("unterminated namespace");
@@ -925,7 +979,7 @@ bool Parser::namespace_body() {
         locals = nullptr;
         temporary.clear();
     }
-    area = {};
+    area = parent;
     imports = outer;
     next();
     return true;
@@ -8637,6 +8691,8 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
         return bad("expected array or record object");
     if (!lvalue(source) && reference && !read_only && !forwarding)
         return bad("cannot bind mutable lvalue reference to temporary");
+    if (forwarding && read_only && lvalue(source))
+        return bad("cannot bind const rvalue reference to lvalue");
     Type *type = source->type;
     bool array = type->kind == ARRAY;
     if (!array && type->kind != RECORD) return bad("cannot decompose scalar");
@@ -8941,7 +8997,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
         if (exact && (reference || is("["))) return bad("invalid decltype(auto) declarator");
         if (persistent && (rvalue || is("["))) return bad("unsupported static local declarator");
         if (inferred && !star && !required && !group->left && take("["))
-            return decompose(loop, reference, read_only, forwarding, iteration_stop);
+            return decompose(loop, reference, read_only, two, iteration_stop);
         if ((!inferred && !type) || !identifier())
             return bad("expected local variable name");
         Token name = tok;
@@ -9690,7 +9746,7 @@ bool Parser::top_level() {
     if (!attributes()) return false;
     if (take("static_assert")) return assertion();
     if (take(";")) return true;
-    if (take("namespace")) return namespace_body();
+    if (is("namespace")) return namespace_body();
     if (take("template")) return is("<") ? generic_definition() : explicit_instantiation(false);
     if (is("extern")) {
         Lexer look = lexer;
@@ -9723,6 +9779,7 @@ bool Parser::top_level() {
             return fail("expected alias name");
         for (ScopeName *s = names; s; s = s->next) {
             if (!same(tok, s->qualified)) continue;
+            if (s->is_namespace) return fail("using declaration cannot name a namespace");
             Import *entry = (Import *)unit->persistent.alloc(sizeof(Import));
             if (!entry) return fail("out of memory");
             for (Import *u = imports; u; u = u->next)
@@ -10269,7 +10326,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         if (!parameter_slots(sym)) return false;
         if (!owner && !local_decl) {
             for (ScopeName *s = names; s; s = s->next) {
-                if (!same(name, s->qualified)) continue;
+                if (s->is_namespace || !same(name, s->qualified)) continue;
                 sym->namespace_name = s->area;
                 sym->spelling = s->spelling;
                 break;

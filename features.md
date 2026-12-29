@@ -168,6 +168,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　支持嵌套命名空间与 C++17 连续限定定义。tests/cxx17/namespaces.cpp 和 namespaces-lib.cpp 验证跨编译器链接与多级限定查找。补充 GCC decomp34.C 的读写驱动，拒绝将 const auto&& 结构化绑定到左值。
 - 2026-12-30　增加命名空间的数组与平凡对象结构化绑定、全局子对象引用与块内静态左值引用。tests/cxx17/global-bindings.cpp 核对地址与写回，GCC decomp31.C 和 decomp57.C 进入运行对照。
 - 2026-12-30　[一元封装类型推导验收](https://github.com/ht9-team/tinycpp/actions/runs/52623864774) 完成，两个 TinyCPP 版本均运行通过 88 份 GCC 原例。
 - 2026-12-30　扩展自由函数形参中一元类模板的引用推导和重载排序。tests/cxx17/template-overload.cpp 验证闭包写回，GCC lambda-init12.C 增加运行检查，lambda-init13.C 增加语法检查。

@@ -160,7 +160,8 @@ static char *write_function_name(char *p, Token *name, int arity) {
 
 char *linkage_name(Arena *a, Symbol *symbol, bool mangle, bool subobject) {
     Token name = symbol->name;
-    size_t cap = name.length + 24;
+    // Each namespace component may need its own decimal length prefix.
+    size_t cap = name.length + symbol->namespace_name.length + 24;
     Parameter *explicit_params = symbol->owner && !symbol->is_static ? symbol->params->next : symbol->params;
     if (symbol->owner)
         cap += symbol->owner->name->length + 32;
@@ -207,12 +208,22 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle, bool subobject) {
         list->type = symbol->owner;
     } else if (symbol->namespace_name.length) {
         *p++ = 'N';
-        p = write_name(p, &symbol->namespace_name);
+        Token prefix = symbol->namespace_name;
+        size_t start = 0;
+        unsigned depth = 0;
+        for (size_t i = 0; i <= prefix.length; ++i) {
+            if (i < prefix.length && prefix.text[i] != '$') continue;
+            Token part = {TK_WORD, prefix.at, prefix.text + start, i - start};
+            p = write_name(p, &part);
+            start = i + 1;
+            ++depth;
+        }
         p = write_function_name(p, &symbol->spelling, symbol->arity);
         *p++ = 'E';
-        // A namespace prefix occupies the first substitution index.
+        // Each enclosing namespace occupies one prefix substitution.
         list = (Substitution *)a->alloc(sizeof(Substitution));
         if (!list) return nullptr;
+        list->index = depth - 1;
     } else {
         p = write_function_name(p, &name, symbol->arity);
     }
