@@ -160,7 +160,7 @@ def survey(suite, cases, report):
 allocation_cases = [f"new{i}" for i in range(1, 17)] + [f"delete{i}" for i in range(1, 6)]
 allocation_rows = survey("init", allocation_cases, "allocation.json")
 for row in allocation_rows:
-    if row["name"] in {"new3.C", "new4.C", "new12.C", "new14.C"} and row["status"] != "accepted":
+    if row["name"] in {"new3.C", "new4.C", "new12.C", "new14.C", "new15.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost new-expression coverage: {row}")
     if row["name"] in {"new7.C", "delete3.C", "delete5.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid allocation declaration not rejected: {row}")

@@ -7060,6 +7060,7 @@ Node *Parser::runtime_call(const char *name, Node *a, Node *b) {
 Node *Parser::storage(bool create) {
     bool array = false;
     Type *element = nullptr, *result_type = nullptr;
+    int per_row = 1;
     Node *value = nullptr;
     if (create) {
         bool grouped = take("("), ref = false, rv = false;
@@ -7068,7 +7069,7 @@ Node *Parser::storage(bool create) {
         Node *length = node(NUM);
         if (!length) return nullptr;
         length->value = 1;
-        if (element->kind == ARRAY) {
+        if (element->kind == ARRAY && (grouped || !is("["))) {
             array = true;
             length->value = element->size / element->base->size;
             element = element->base;
@@ -7082,13 +7083,17 @@ Node *Parser::storage(bool create) {
                 return bad("negative array element count");
             element = this->array(element, 1);
         }
-        if (!element || !element->size || element->kind == FUNCTION_TYPE ||
-            (reference_fields(element) && !special(element, true) && !constructor_template(element) && !has_defaults(element)))
+        if (!element || !element->size || element->kind == FUNCTION_TYPE)
             return bad("expected complete object type after new");
-        if (element->kind == ARRAY && (nontrivial(element, 0) || has_defaults(element)))
-            return bad("unsupported multidimensional dynamic lifetime");
+        // The public result and allocation cookie describe rows. Only the
+        // lifetime loop walks the individual objects in contiguous storage.
         result_type = pointer(element);
         if (!result_type) return nullptr;
+        while (element->kind == ARRAY) element = element->base;
+        per_row = result_type->base->size / element->size;
+        if (reference_fields(element) && !special(element, true) &&
+            !constructor_template(element) && !has_defaults(element))
+            return bad("expected complete object type after new");
         if (element->read_only) {
             if (!is("(") && !is("{") && !special(element, true) && !constructor_template(element))
                 return bad("const allocation requires an initializer");
@@ -7102,15 +7107,17 @@ Node *Parser::storage(bool create) {
             return nullptr;
         Node *width = node(NUM);
         if (!width) return nullptr;
-        width->value = element->size;
+        width->value = result_type->base->size;
         value = runtime_call("__tcpp_allocate", length, width);
-        if (value) value->type = pointer(element);
+        if (value) value->type = result_type->base->kind == ARRAY ? result_type : pointer(element);
     } else {
         if (take("[") && !expect("]", "expected ']'")) return nullptr;
         value = expr(14);
         if (!value || value->type->kind != POINTER || !value->type->base->size)
             return bad("delete requires a typed pointer");
         element = value->type->base;
+        while (element->kind == ARRAY) element = element->base;
+        per_row = value->type->base->size / element->size;
     }
     if (!value || !value->type || fn.frame > 16777184) return nullptr;
     for (Field *f = element->fields; f; f = f->next)
@@ -7150,6 +7157,17 @@ Node *Parser::storage(bool create) {
         Node *zero = node(NUM);
         Node *loop = node(LOOP);
         if (!limit || !zero || !loop) return nullptr;
+        Node *first = ptr;
+        if (ptr->type->base->kind == ARRAY) {
+            first = node(CONVERT, ptr);
+            Node *width = node(NUM);
+            if (!first || !width) return nullptr;
+            first->type = pointer(element);
+            width->value = per_row;
+            // The allocation checked count * sizeof(row) for overflow.
+            limit = binary(MUL, limit, width);
+            if (!first->type || !limit) return nullptr;
+        }
         body->left->next = loop;
         loop->left = node(EXPR, binary(ASSIGN, idx, create ? zero : limit));
         loop->right = create ? binary(LT, idx, limit) : binary(GT, idx, zero);
@@ -7158,7 +7176,7 @@ Node *Parser::storage(bool create) {
         step->type = idx->type;
         step->value = create ? 1 : -1;
         if (create) loop->third = step;
-        Node *object = node(DEREF, binary(ADD, ptr, create ? idx : step));
+        Node *object = node(DEREF, binary(ADD, first, create ? idx : step));
         if (!object) return nullptr;
         object->type = element;
         if (has_template) loop->fourth = constructor_args(method, object, false, false, nullptr, false, false);

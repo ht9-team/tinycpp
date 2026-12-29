@@ -1789,6 +1789,10 @@ for code in 'int main(){auto p=new int[-2];}' \
     'int main(){auto p=new const int;}' \
     'int main(){auto p=new const int{1}; *p=2;}' \
     'int main(){int n=2; auto p=new (int[n]);}' \
+    'struct X{X(int){}}; int main(){auto p=new X[2][3];}' \
+    'struct X{X()=delete;}; int main(){auto p=new X[1][1];}' \
+    'int main(){auto p=new const int[2][3];}' \
+    'int main(){int n=2; auto p=new int[2][n];}' \
     'int main(){auto p=new int[2][0];}' \
     'int main(){int *x=new int{1.5};}' \
     'int main(){int *x=new int{1,2};}' \

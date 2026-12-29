@@ -6,6 +6,8 @@ struct Ticket {
     explicit Ticket(int x) : n(x) { ++count; }
     ~Ticket() { destroyed = destroyed * 10 + n; }
 };
+using TicketRow = Ticket[2];
+struct Defaults { int value = 42; };
 struct Pair { int left, right; };
 struct A { static int *data; };
 struct B { static int *data; };
@@ -49,6 +51,31 @@ int main() {
     Ticket *none = nullptr;
     delete none;
     if (destroyed != 327) return 4;
+    count = destroyed = 0;
+    rows = 1;
+    auto grid = new Ticket[++rows][3];
+    if (rows != 2 || count != 6 || sizeof(*grid) != 3 * sizeof(Ticket) ||
+        grid[0][2].n != 3 || grid[1][0].n != 4 || grid[1][2].n != 6) return 10;
+    delete[] grid;
+    if (destroyed != 654321) return 11;
+    count = destroyed = 0;
+    auto cube = new (Ticket[2][1][2]){};
+    if (count != 4 || cube[1][0][1].n != 4) return 12;
+    delete[] cube;
+    if (destroyed != 4321) return 13;
+    count = destroyed = 0;
+    auto empty = new TicketRow[0];
+    delete[] empty;
+    TicketRow *nil = nullptr;
+    delete[] nil;
+    if (count || destroyed) return 14;
+    auto batch = new TicketRow[2];
+    if (batch[1][1].n != 4) return 15;
+    delete[] batch;
+    if (destroyed != 4321) return 16;
+    auto defaults = new Defaults[2][3];
+    if (defaults[0][0].value != 42 || defaults[1][2].value != 42) return 17;
+    delete[] defaults;
     for (int i = 0; i < 256; ++i) {
         int *items = new int[i + 1]();
         if (!items || items[i]) return 5;
