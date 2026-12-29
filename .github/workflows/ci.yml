@@ -121,3 +121,26 @@ jobs:
           name: tinycpp-core-${{ matrix.host }}
           path: dist/
           if-no-files-found: error
+  settings:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install patched TLS development files and isolated WebDAV server
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev apache2 apache2-utils
+          dpkg-query -W libssl-dev
+      - name: Build and inspect static HTTPS settings tool
+        run: bash tests/config/build-linux.sh
+      - name: Validate offline settings and real WebDAV synchronization
+        run: |
+          bash tests/config/check.sh
+          bash tests/config/dav.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tinycpp-settings-linux-x86_64
+          path: build/config/
+          if-no-files-found: error

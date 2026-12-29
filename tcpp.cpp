@@ -1,5 +1,6 @@
 #include "tcpp.h"
 #include "version.h"
+#include "shared/config/settings.h"
 #include "tcpplink.h"
 #include <errno.h>
 #include <stdarg.h>
@@ -41,6 +42,7 @@ static void help() {
          "  -h, --help           show this help\n"
          "  --version, --verison show build version\n"
          "  -d                   detailed logging (default: off)\n"
+         "  --config FILE        read validated JSON diagnostics (default: no file)\n"
          "  -color               color on supported terminals (default: off)\n"
          "  -fpass=stats         function and code sizes (default: off, requires WITH_PASSES=1)\n"
          "Examples:\n"
@@ -232,6 +234,8 @@ int main(int argc, char **argv) {
     Options opt = {};
     char **run_args = nullptr;
     bool compile = false, pp_only = false, explicit_link = false;
+    Settings settings = {};
+    bool configured = false;
     for (int i = 1; i < argc; ++i) {
         const char *arg = argv[i];
         if (!strcmp(arg, "-h") || !strcmp(arg, "--help")) {
@@ -240,6 +244,18 @@ int main(int argc, char **argv) {
         } else if (!strcmp(arg, "--version") || !strcmp(arg, "--verison")) {
             puts("TinyCPP " TCPP_VERSION);
             return 0;
+        } else if (!strcmp(arg, "--config") && i + 1 < argc && !configured) {
+            FILE *config = fopen(argv[++i], "rb");
+            char data[4097];
+            size_t size = config ? fread(data, 1, sizeof(data), config) : 0;
+            if (config) fclose(config);
+            SettingsReader reader = {data, size};
+            if (!reader.parse(&settings)) {
+                log_line(&opt, "ERROR", "invalid settings file");
+                return 2;
+            }
+            configured = true;
+            opt.debug = opt.debug || settings.debug;
         } else if (!strcmp(arg, "-d")) {
             opt.debug = true;
         } else if (!strcmp(arg, "-color")) {
@@ -283,6 +299,7 @@ int main(int argc, char **argv) {
             return 2;
         }
     }
+    if (configured && !settings.color) opt.color = false;
     opt.link = !compile && !pp_only;
     if (!opt.output && !pp_only)
         opt.output = opt.link ? "a.out" : "a.o";

@@ -71,3 +71,9 @@ done
 printf 'int main(){return 0;}\000ignored' >bad.cpp
 reject "$plain" -c bad.cpp
 echo "ELF, diagnostics, execution and pass isolation OK"
+echo '{"diagnostics":{"debug":true,"color":false},"theme":"midnight","schemaVersion":1}' >settings.json
+"$plain" --config settings.json -c main.cpp -o configured.o 2>cfg.log
+grep -qF '[DEBUG]' cfg.log
+cmp configured.o stats.o
+echo '{"schemaVersion":2}' >future.json
+reject "$plain" --config future.json -c main.cpp

@@ -8,6 +8,8 @@ build/stage3/tcpp -I include -D__cplusplus=201703 -DTCPP_FREESTANDING "$@" libc/
 "$base/seed" --version
 # There is no /bin, toolchain, system header, dynamic loader or libc here.
 for file in "$@" *.h; do cp "$file" "$base/"; done
+mkdir -p "$base/shared"
+cp -R shared/config "$base/shared/"
 cp -R include lib libc "$base/"
 for gen in 1 2; do
     previous=seed

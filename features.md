@@ -16,7 +16,7 @@ TinyCPP（命令名 `tcpp`）是一个参考 TCC 风格的小型自举 C++ 编�
 
 ## 当前能力
 
-M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/52462321646)。[M1 首轮 CI](https://github.com/ht9-team/tinycpp/actions/runs/52464464562) 已验证整数表达式、局部与全局变量、控制流、递归、跨文件函数调用和 ELF64 重定位。Windows x64、Android arm64 静态内核已交叉编译并链接 C 调用程序。已验证类型、词法模块局部自举，完整 C++ 前端、自举和 GUI 尚未完成。
+M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/52462321646)。[M1 首轮 CI](https://github.com/ht9-team/tinycpp/actions/runs/52464464562) 已验证整数表达式、局部与全局变量、控制流、递归、跨文件函数调用和 ELF64 重定位。Windows x64、Android arm64 静态内核已交叉编译并链接 C 调用程序。已验证完整编译器的三代重建和隔离环境独立自举。完整 C++ 前端和 GUI 尚未完成。
 
 [架构设计](docs/architecture.md) 描述数据所有权、扩展接口、配置同步和平台边界。所有构建和测试只在 GitHub Actions 运行。
 
@@ -47,7 +47,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 - **实现**　宿主 C++ 编译器构建 stage0，stage0 编译同一份源码得到 stage1，依次生成 stage2 和 stage3。可先使用单翻译单元构建，保留多文件回归测试。
 - **验收**　固定源码、编译选项、输入顺序、路径处理和工具版本，关闭可选模块。stage2 与 stage3 逐字节比较，分别运行同一套测试。失败时保留产物和首个差异所在的 ELF 节。二进制一致性与程序正确性分开检查。
 
-### F05 静态链接器和最小运行时 · in progress
+### F05 静态链接器和最小运行时 · implemented
 
 - **结果**　先让无外部依赖的小程序脱离宿主链接器，再让编译器脱离宿主 libc、启动对象和编译器辅助库。
 - **实现**　`tcpplink.cpp`、`tcppelf.cpp` 先支持 ELF64 静态链接、符号解析和所需重定位。`lib/crt0.S` 负责进程入口，`lib/libtcpp1.cpp` 提供实际用到的运算辅助函数。按未解析符号清单补齐 `libc/` 下的系统调用、内存、字符串、文件和格式化函数。
@@ -76,7 +76,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 - **结果**　已提供 Linux 子进程 `-run`、`libtcpp.h` 和 `tcpp_compile_buffer`，通过 `tests/embed.c` 检查输出容量、诊断和目标字节。Windows 和 Android 是宿主库构建，目标仍为 x86-64 ELF。符号绑定、内存执行、ARM64 代码生成和 PE 输出暂缓。
 - **依赖与风险**　等 F05 的符号和重定位测试稳定后再复用到 `tcpprun.cpp`。测试多实例隔离和内存权限转换。内存执行只用于受信任代码。
 
-### F10 多端应用与配置 · planned
+### F10 多端应用与配置 · in progress
 
 - **结果**　Linux 采用现有 CLI。Windows 规划原生 Win32 C++ 界面，Android 规划 NDK 接入，macOS 暂仅预留接口。GUI 顶部显示版本并提供 16 套可切换配色。
 - **实现**　同仓库的 `apps/` 使用公共 C 接口。规划 `shared/config/` 支持版本化导入导出，`shared/sync/` 负责可选 WebDAV 同步。配置不包含凭据和源码。
@@ -136,9 +136,10 @@ make WITH_PASSES=1
 
 F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10 独立于编译内核，F11 贯穿各阶段。每个阶段均保留 `make check` 作为统一测试入口。
 
-**下一步**　进入 F02。完善初始化、字面量和自举所需的类型声明，按实际用例扩展 ABI。
+**下一步**　完善多端应用、WebDAV 配置同步和精简标准库。
 
 ## 变更记录
+- 2026-12-29　[M3 独立自举](https://github.com/ht9-team/tinycpp/actions/runs/52474549642) 全部通过，隔离重建三份产物均为 258048 字节且字节一致。新增共享配置、Linux 静态工具、真实 HTTPS WebDAV 回归和依赖评审。
 - 2026-12-29　[M2 三代自举](https://github.com/ht9-team/tinycpp/actions/runs/52473977196) 全部通过，stage2、stage3 的对象和整机一致。接入独立 Linux 单线程运行时与无工具链 chroot 验收。
 - 2026-12-29　[自产链接器](https://github.com/ht9-team/tinycpp/actions/runs/52473544738) 的 Linux 检查通过。接入 Linux 驱动、可变参数、三代重建与 stage2/3 比较。
 - 2026-12-29　[全部九个共享内核源文件](https://github.com/ht9-team/tinycpp/actions/runs/52473213615) 通过重编比较。加入 unsigned short、相邻字符串拼接及 ELF 链接器重编。

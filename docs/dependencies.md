@@ -1,0 +1,10 @@
+# 应用依赖评审
+
+2026-12-29，Codex 核对上游源码仓库、公告和分发条件。编译内核、独立运行时、设置解析、存储与条件同步算法均自研。网络依赖只链接到 Linux 的 tcpp-config。没有为项目源码指定许可证。
+
+| 上游 | 核对与选择 | 构建边界 |
+|---|---|---|
+| [curl](https://github.com/curl/curl) | GitHub 43,916 星，查询当日活跃。采用 [8.24.0](https://github.com/curl/curl/releases/tag/curl-8_24_0)，核对 [curl 许可](https://curl.se/docs/copyright.html) 与[该版本公告](https://curl.se/docs/vuln-8.24.0.html)。检索时上游该版本表列为 0 项，后续发布仍须复核 | tests/config/build-linux.sh 校验上游发布的 SHA-256，从源代码静态构建。关闭压缩、IDN、PSL、HTTP/2、HTTP/3、SSH 等可选依赖。应用只允许 HTTPS，关闭跳转，不启用 Cookie。制品附原始 COPYING |
+| [OpenSSL](https://github.com/openssl/openssl) | GitHub 31,814 星，查询当日活跃。Apache-2.0。核对 [3.0 系列公告](https://openssl-library.org/news/vulnerabilities-3.0/) 和 [Ubuntu 修复跟踪](https://ubuntu.com/security/notices?package=openssl) | 采用 Ubuntu 24.04 安全仓库维护的 libssl-dev 3.0 系列，CI 每次更新并记录包修订号。静态链接 ssl、crypto 与系统 C/C++ 运行时，证书信任来自系统 CA 文件或指定测试 CA。附发行包版权说明与 Apache 许可文本 |
+
+Apache httpd 和 openssl 命令仅在 Actions 中搭建本机临时测试服务。条件请求依据 [RFC 9110 第 13 节](https://www.rfc-editor.org/rfc/rfc9110.html#section-13) 和 [RFC 4918](https://www.rfc-editor.org/rfc/rfc4918.html)。第三方公告会变动，更新版本时应重新核对版本、校验值、依赖和公告。

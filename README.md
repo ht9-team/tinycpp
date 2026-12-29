@@ -82,3 +82,21 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 ```sh
 ./tcpp-standalone -I include -DTCPP_FREESTANDING libc/linux.cpp -run tests/abi/storage.cpp
 ```
+
+## Linux 配置与同步
+
+从 Actions 下载独立的 `tinycpp-settings-linux-x86_64`。配置工具用静态 libcurl 和 OpenSSL，编译器不会隐式联网。[依赖评审](docs/dependencies.md)
+
+```sh
+./tcpp-config settings.json --themes
+./tcpp-config settings.json --theme midnight
+./tcpp-config settings.json --debug-log on
+./tcpp-config settings.json --export backup.json
+./tcpp-config settings.json --import backup.json
+./plain/tcpp --config settings.json -c main.cpp
+./tcpp-config settings.json --push https://example.org/dav/tinycpp.json
+./tcpp-config settings.json --pull https://example.org/dav/tinycpp.json
+./tcpp-config settings.json --rollback
+```
+
+使用 TCPP_DAV_USER、TCPP_DAV_PASSWORD 环境变量提供临时凭据，TCPP_DAV_CA 可指定受信任的 CA 文件。URL 必须是 HTTPS 文件地址，不能含账号、查询串或片段。推送发生冲突时退出 3 并保存 .remote。主动拉取会替换当前值并保留 .bak。只导出主题和两项诊断配置，配置上限 4096 字节。CLI 默认不读配置，着色仍需显式 -color、配置允许且终端支持。
