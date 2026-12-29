@@ -4,22 +4,7 @@
 #include "tcpplex.h"
 #include <stdint.h>
 
-// Zero-filled blocks. No pointer into the function arena may outlive codegen.
-struct Block;
-struct Arena {
-    Block *head;
-    void *alloc(size_t bytes);
-    void clear();
-    ~Arena() { clear(); }
-};
-
-struct ObjectImage {
-    unsigned char *data;
-    size_t size, capacity;
-    bool resize(size_t length);
-    ~ObjectImage();
-};
-
+#include "tcppmem.h"
 #include "tcpptype.h"
 
 struct Field {
@@ -27,6 +12,7 @@ struct Field {
     Type *type;
     int offset;
     Field *next;
+    bool restricted;
 };
 
 struct Parameter {
@@ -34,6 +20,7 @@ struct Parameter {
     Parameter *next;
     bool has_default;
     int32_t default_value;
+    Token name;
 };
 
 struct Symbol {
@@ -43,6 +30,8 @@ struct Symbol {
     Parameter *params;
     int arity; // -1 for objects
     bool defined, literal, internal;
+    Type *owner;
+    bool restricted, is_const, constructor, destructor;
     size_t offset, size, index;
     Symbol *next;
 };

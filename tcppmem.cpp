@@ -1,4 +1,4 @@
-#include "tcpp.h"
+#include "tcppmem.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -23,6 +23,10 @@ void *Arena::alloc(size_t bytes) {
     unsigned char *result = (unsigned char *)(head + 1) + head->used;
     head->used += bytes;
     return result;
+}
+
+Arena::~Arena() {
+    clear();
 }
 
 void Arena::clear() {

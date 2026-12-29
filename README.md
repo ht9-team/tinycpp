@@ -29,13 +29,17 @@ echo "$?"
 - `-fpass=stats` 在扩展版中输出函数数量和代码字节数，默认关闭。普通版明确拒绝此选项。
 - 编译成功返回 0，源文件或输出失败返回 1，参数错误返回 2。运行模式返回子程序退出码，被信号终止时返回 128 加信号编号。
 
+## C++ 成员函数
+
+支持简单 class 和 struct、public/private、this、类内定义、类外定义及 const 方法。[Counter 示例](tests/cpp/counter.h) 展示了如何声明成员与默认参数。暂不支持继承和虚函数。
+
 ## 最小目标头文件
 
 通过 `-I include` 可使用项目提供的 stddef.h、stdint.h、stdlib.h、string.h 子集。[内存示例](tests/abi/storage.cpp) 展示指针转换、无符号整数和缓冲区操作。当前 malloc、calloc、memcpy 等仍需使用宿主 libc 链接，头文件只提供声明。
 
 ## 自举进度
 
-Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp` 和 `tcpplex.cpp`，替换宿主生成的同名目标文件，再用混合编译器重编这两个模块并逐字节比较，随后复跑语言与 ABI 测试。其余模块和链接仍使用宿主工具链。
+Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp` 、`tcpplex.cpp` 和 `tcppmem.cpp`，替换宿主生成的同名目标文件，再用混合编译器重编这些模块并逐字节比较，随后复跑语言与 ABI 测试。其余模块和链接仍使用宿主工具链。
 
 ## 开发
 

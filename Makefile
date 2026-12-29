@@ -49,25 +49,30 @@ build/embed: tests/embed.c libtcpp.h build/plain/libtcpp.a
 check: tcpp build/plain/tcpp build/passes/tcpp build/repeat build/embed
 	CC="$(CC)" sh tests/smoke/check.sh
 	sh tests/abi/check.sh
+	sh tests/cpp/check.sh
 	sh tests/pp/check.sh
 	sh tests/link/check.sh
 	./build/repeat
 
-# Link a real TinyCPP-built module into the compiler. This is a partial
-# bootstrap check, not a replacement for the future whole-compiler stages.
-bootstrap-probe: build/plain/tcpp build/passes/tcpp build/embed
-	mkdir -p build/probe
-	build/plain/tcpp -c tcpptype.cpp -o build/probe/tcpptype.o
-	build/plain/tcpp -I include -c tcpplex.cpp -o build/probe/tcpplex.o
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) build/plain/tcpp.o build/plain/tcpplink.o build/probe/tcpptype.o build/probe/tcpplex.o $(filter-out build/plain/tcpptype.o build/plain/tcpplex.o,$(PLAIN)) $(LDLIBS) -o build/probe/tcpp
-	build/probe/tcpp -c tcpptype.cpp -o build/probe/second.o
-	cmp build/probe/tcpptype.o build/probe/second.o
-	build/probe/tcpp -I include -c tcpplex.cpp -o build/probe/second-lex.o
-	cmp build/probe/tcpplex.o build/probe/second-lex.o
-	CC="$(CC)" TCPP_PLAIN="$(CURDIR)/build/probe/tcpp" sh tests/smoke/check.sh
-	TCPP_PLAIN="$(CURDIR)/build/probe/tcpp" sh tests/abi/check.sh
-	TCPP_PLAIN="$(CURDIR)/build/probe/tcpp" sh tests/pp/check.sh
-	TCPP_PLAIN="$(CURDIR)/build/probe/tcpp" sh tests/link/check.sh
+# Replace complete production modules, with no host fallbacks for their symbols.
+PROBE_SOURCES := tcpptype.cpp tcpplex.cpp tcppmem.cpp
+PROBE_OBJECTS := $(PROBE_SOURCES:%.cpp=build/probe/%.o)
+HOST_REMAINDER := $(filter-out $(PROBE_SOURCES:%.cpp=build/plain/%.o),$(PLAIN))
+
+build/probe/%.o: %.cpp build/plain/tcpp
+	@mkdir -p $(@D)
+	build/plain/tcpp -I include -c $< -o $@
+
+bootstrap-probe: build/plain/tcpp build/passes/tcpp build/embed $(PROBE_OBJECTS)
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) build/plain/tcpp.o build/plain/tcpplink.o $(PROBE_OBJECTS) $(HOST_REMAINDER) $(LDLIBS) -o build/probe/tcpp
+	set -e; for file in $(PROBE_SOURCES); do \
+	    echo "Verifying $$file with hybrid compiler"; \
+	    build/probe/tcpp -I include -c $$file -o build/probe/second.o; \
+	    cmp build/probe/$${file%.cpp}.o build/probe/second.o; \
+	done
+	set -e; for suite in smoke abi cpp pp link; do \
+	    CC="$(CC)" TCPP_PLAIN="$(CURDIR)/build/probe/tcpp" sh tests/$$suite/check.sh; \
+	done
 
 clean:
 	rm -rf build tcpp

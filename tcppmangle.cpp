@@ -81,8 +81,11 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list) {
 char *linkage_name(Arena *a, Symbol *symbol, bool mangle) {
     Token name = symbol->name;
     size_t cap = name.length + 24;
+    Parameter *explicit_params = symbol->owner ? symbol->params->next : symbol->params;
+    if (symbol->owner)
+        cap += symbol->owner->name->length + 32;
     if (mangle) {
-        for (Parameter *p = symbol->params; p; p = p->next) {
+        for (Parameter *p = explicit_params; p; p = p->next) {
             Type *t = p->type;
             while (t->kind == POINTER) {
                 ++cap;
@@ -100,11 +103,30 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle) {
     }
     text[0] = '_';
     text[1] = 'Z';
-    char *p = write_name(text + 2, name);
-    if (!symbol->params)
-        *p++ = 'v';
+    char *p = text + 2;
     Substitution *list = nullptr;
-    for (Parameter *param = symbol->params; param; param = param->next) {
+    if (symbol->owner) {
+        *p++ = 'N';
+        if (symbol->is_const)
+            *p++ = 'K';
+        p = write_name(p, *symbol->owner->name);
+        if (symbol->constructor || symbol->destructor) {
+            *p++ = symbol->constructor ? 'C' : 'D';
+            *p++ = '1';
+        } else {
+            p = write_name(p, name);
+        }
+        *p++ = 'E';
+        list = (Substitution *)a->alloc(sizeof(Substitution));
+        if (!list)
+            return nullptr;
+        list->type = symbol->owner;
+    } else {
+        p = write_name(p, name);
+    }
+    if (!explicit_params)
+        *p++ = 'v';
+    for (Parameter *param = explicit_params; param; param = param->next) {
         p = write_type(a, p, param->type, &list);
         if (!p)
             return nullptr;

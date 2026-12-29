@@ -114,9 +114,13 @@ int example(void) {
 
 整数转换根据源类型选择符号扩展或零扩展。unsigned char 加载和截断后零扩展。基本 C 风格显式转换支持整数、指针与 void，拒绝聚合类型的强转。通过 -I include 提供最小目标端声明，静态链接器暂未实现全部 libc 符号。
 
+## 成员函数
+
+成员函数登记所属类型、访问权限和 const 标记。类内定义保存词法游标，到类定义完成后再生成函数体。调用时通过隐藏的第一个参数传入 this，外部方法按 Itanium 嵌套名称规则编码。当前类内定义在本翻译单元中生成局部符号。主机互操作用例在 tests/cpp/ 中。
+
 ## 局部自举验证
 
-将类型与字段、词法标记的定义分离，`tcpptype.h` 仅前置声明字段和标记，保留指向元数据的指针。`tcpptype.cpp` 与宿主编译时使用相同源码和头文件。CI 的 `bootstrap-probe` 显式排除宿主构建的 tcpptype.o 与 tcpplex.o，链接 TinyCPP 自己产生的对象，并将混合编译器传入回归脚本。词法模块使用 include/stddef.h 中的目标端类型声明。这个检查覆盖类型和词法模块的 ABI 与可复现性，完整 stage2/stage3 验收独立进行。
+将类型与字段、词法标记的定义分离，`tcpptype.h` 仅前置声明字段和标记，保留指向元数据的指针。`tcpptype.cpp` 与宿主编译时使用相同源码和头文件。CI 的 `bootstrap-probe` 显式排除宿主构建的 tcpptype.o、tcpplex.o 与 tcppmem.o，链接 TinyCPP 自己产生的对象，并将混合编译器传入回归脚本。词法模块使用 include/stddef.h 中的目标端类型声明。这个检查覆盖类型、词法和内存模块的 ABI 与可复现性，完整 stage2/stage3 验收独立进行。
 
 ## 构建、依赖与自举
 

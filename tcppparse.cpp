@@ -46,6 +46,13 @@ static const Operator operators[] = {
     {"*", MUL, 12}, {"/", DIVIDE, 12}, {"%", MOD, 12}
 };
 
+struct PendingBody {
+    Lexer lexer;
+    Token first;
+    Symbol *symbol;
+    PendingBody *next;
+};
+
 struct Parser {
     Lexer lexer;
     Token tok;
@@ -57,6 +64,7 @@ struct Parser {
     Alias *aliases;
     Enumerator *enumerators;
     int scope, loops, depth;
+    PendingBody *pending;
 
     bool fail(const char *msg) {
         if (!state->error.message)
@@ -120,9 +128,10 @@ struct Parser {
         return n;
     }
 
-    Symbol *lookup(Token name) {
+    Symbol *lookup(Token name, Type *owner = nullptr) {
         for (Symbol *s = unit->symbols; s; s = s->next)
-            if (same(name, s->name))
+            if ((!owner ? !s->owner : s->owner && s->owner->name == owner->name) &&
+                same(name, s->name))
                 return s;
         return nullptr;
     }
@@ -181,6 +190,14 @@ struct Parser {
     Node *initializer(Type *type, int slot, Symbol *global, int offset, int level);
     Node *init_value(Type *type, int slot, Symbol *global, int offset, Node *n);
     bool top_level();
+    bool declarator(Type *type, Token name, Type *owner, bool in_class,
+                    bool restricted, bool internal, bool external, bool c_linkage);
+    bool definition(Symbol *sym);
+    bool finish_pending();
+    bool accessible(Type *owner, bool restricted);
+    Node *receiver();
+    Node *member(Node *object, Token name);
+    Node *call(Symbol *sym, Node *object);
 };
 
 Type *Parser::record(Token name) {
@@ -191,7 +208,7 @@ Type *Parser::record(Token name) {
 }
 
 bool Parser::starts_type() {
-    return is("long") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("struct") || record(tok) || alias(tok);
+    return is("long") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("struct") || is("class") || record(tok) || alias(tok);
 }
 
 Type *Parser::pointer(Type *base) {
@@ -282,7 +299,8 @@ Type *Parser::base_type() {
         next();
         return named;
     }
-    bool tag = take("struct");
+    bool restricted = is("class");
+    bool tag = take("struct") || take("class");
     Type *t = record(tok);
     if (tag && identifier() && !t) {
         t = (Type *)unit->persistent.alloc(sizeof(Type));
@@ -311,9 +329,37 @@ Type *Parser::base_type() {
         }
         int size = 0;
         while (!take("}")) {
+            if (is("public") || is("private")) {
+                restricted = is("private");
+                next();
+                if (!expect(":", "expected ':' after access specifier"))
+                    return nullptr;
+                continue;
+            }
+            if (is("~") || same(tok, *t->name)) {
+                Token name = tok;
+                Lexer save = lexer;
+                next();
+                bool dtor = matches(name, "~");
+                if (dtor) {
+                    if (!same(tok, *t->name)) {
+                        fail("expected destructor name");
+                        return nullptr;
+                    }
+                    next();
+                }
+                if (dtor || is("(")) {
+                    if (!declarator(&void_type, name, t, true, restricted, false, false, false))
+                        return nullptr;
+                    continue;
+                }
+                tok = name;
+                lexer = save;
+            }
             Type *base = base_type();
             if (!base)
                 return nullptr;
+            bool method = false;
             do {
                 Type *field = stars(base);
                 if (!field || !identifier()) {
@@ -322,6 +368,12 @@ Type *Parser::base_type() {
                 }
                 Token name = tok;
                 next();
+                if (is("(")) {
+                    if (!declarator(field, name, t, true, restricted, false, false, false))
+                        return nullptr;
+                    method = true;
+                    break;
+                }
                 field = array(field);
                 if (!field || !field->size || field->size > 16777216 - size) {
                     fail("invalid or incomplete field");
@@ -338,13 +390,13 @@ Type *Parser::base_type() {
                     return nullptr;
                 }
                 size = align_to(size, field->align);
-                *f = {name, field, size, t->fields};
+                *f = {name, field, size, t->fields, restricted};
                 t->fields = f;
                 size += field->size;
                 if (field->align > t->align)
                     t->align = field->align;
             } while (take(","));
-            if (!semi())
+            if (!method && !semi())
                 return nullptr;
         }
         --depth;
@@ -442,6 +494,119 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
         if (!(kind >= LT && kind <= NE) && kind != LAND && kind != LOR &&
             ((kind != SHL && kind != SHR) || a->type->kind == UINT_TYPE))
             n->type = &uint_type;
+    }
+    return n;
+}
+
+bool Parser::accessible(Type *owner, bool restricted) {
+    return !restricted || (fn.symbol && fn.symbol->owner && fn.symbol->owner->name == owner->name) ||
+           fail("member is private");
+}
+
+Node *Parser::receiver() {
+    Node *self = node(VAR);
+    if (!self || !fn.symbol || !fn.symbol->owner)
+        return bad("no implicit object");
+    self->type = fn.symbol->params->type;
+    self->value = 8;
+    Node *object = node(DEREF, self);
+    if (!object)
+        return nullptr;
+    object->type = fn.symbol->owner;
+    if (fn.symbol->is_const) {
+        Type *t = (Type *)temporary.alloc(sizeof(Type));
+        if (!t)
+            return bad("out of memory");
+        *t = *object->type;
+        t->read_only = true;
+        object->type = t;
+    }
+    return object;
+}
+
+Node *Parser::member(Node *object, Token name) {
+    if (!object || object->type->kind != RECORD || !lvalue(object))
+        return bad("expected record");
+    Type *owner = object->type;
+    Symbol *method = lookup(name, owner);
+    if (method) {
+        if (method->constructor || method->destructor || !accessible(method->owner, method->restricted))
+            return bad("invalid member call");
+        return call(method, object);
+    }
+    Field *f = owner->fields;
+    while (f && !same(f->name, name))
+        f = f->next;
+    if (!f || !accessible(owner, f->restricted))
+        return bad("unknown member");
+    Node *n = node(MEMBER, object);
+    if (!n)
+        return nullptr;
+    n->type = f->type;
+    n->value = f->offset;
+    return n;
+}
+
+Node *Parser::call(Symbol *sym, Node *object) {
+    if (!expect("(", "expected '(' after function name"))
+        return nullptr;
+    Node *args = nullptr;
+    int count = 0;
+    Parameter *param = sym->params;
+    if (object) {
+        if (!param || !lvalue(object))
+            return bad("invalid member object");
+        if (object->type->read_only && !sym->is_const)
+            return bad("non-const method on const object");
+        args = node(ADDR, object);
+        if (!args)
+            return nullptr;
+        args->type = param->type;
+        param = param->next;
+        ++count;
+    }
+    if (!take(")")) {
+        do {
+            Node *arg = expr();
+            if (!arg)
+                return nullptr;
+            if (!param || !accepts(param->type, arg))
+                return bad("argument type or count mismatch");
+            if (param->type == &bool_type && arg->type != &bool_type) {
+                arg = node(NOT, node(NOT, arg));
+                if (!arg)
+                    return nullptr;
+            }
+            arg = convert(param->type, arg);
+            if (!arg)
+                return nullptr;
+            param = param->next;
+            arg->next = args; // evaluate arguments right to left
+            args = arg;
+            ++count;
+        } while (take(","));
+        if (!close())
+            return nullptr;
+    }
+    while (param && param->has_default) {
+        Node *arg = node(NUM);
+        if (!arg)
+            return nullptr;
+        arg->value = param->default_value;
+        arg = convert(param->type, arg);
+        if (!arg)
+            return nullptr;
+        arg->next = args;
+        args = arg;
+        ++count;
+        param = param->next;
+    }
+    if (count != sym->arity)
+        return bad("argument count mismatch");
+    Node *n = node(CALL, args);
+    if (n) {
+        n->symbol = sym;
+        n->type = sym->type;
     }
     return n;
 }
@@ -544,8 +709,16 @@ Node *Parser::unary() {
         Local *local = locals;
         while (local && !same(local->name, name))
             local = local->next;
-        Symbol *sym = local ? nullptr : lookup(name);
-        if (!local && !sym) {
+        Type *owner = fn.symbol ? fn.symbol->owner : nullptr;
+        bool implicit = false;
+        if (!local && owner) {
+            implicit = lookup(name, owner) != nullptr;
+            for (Field *f = owner->fields; f; f = f->next)
+                if (same(f->name, name))
+                    implicit = true;
+        }
+        Symbol *sym = local || implicit ? nullptr : lookup(name);
+        if (!local && !sym && !implicit) {
             Enumerator *e = enumerator(name);
             if (!e)
                 return bad("undeclared identifier");
@@ -557,59 +730,20 @@ Node *Parser::unary() {
         }
         next();
         if (sym && sym->arity >= 0) {
-            if (!expect("(", "expected '(' after function name"))
-                return nullptr;
-            Node *args = nullptr;
-            int count = 0;
-            Parameter *param = sym->params;
-            if (!take(")")) {
-                do {
-                    Node *arg = expr();
-                    if (!arg)
-                        return nullptr;
-                    if (!param || !accepts(param->type, arg))
-                        return bad("argument type or count mismatch");
-                    if (param->type == &bool_type && arg->type != &bool_type) {
-                        arg = node(NOT, node(NOT, arg));
-                        if (!arg)
-                            return nullptr;
-                    }
-                    arg = convert(param->type, arg);
-                    if (!arg)
-                        return nullptr;
-                    param = param->next;
-                    arg->next = args; // evaluate arguments right to left
-                    args = arg;
-                    ++count;
-                } while (take(","));
-                if (!close())
-                    return nullptr;
-            }
-            while (param && param->has_default) {
-                Node *arg = node(NUM);
-                if (!arg)
-                    return nullptr;
-                arg->value = param->default_value;
-                arg = convert(param->type, arg);
-                if (!arg)
-                    return nullptr;
-                arg->next = args;
-                args = arg;
-                ++count;
-                param = param->next;
-            }
-            if (count != sym->arity)
-                return bad("argument count mismatch");
-            n = node(CALL, args);
+            n = call(sym, nullptr);
+        } else if (implicit) {
+            n = member(receiver(), name);
         } else {
             n = node(VAR);
+            if (!n)
+                return nullptr;
+            n->symbol = sym;
+            n->type = local ? local->type : sym->type;
+            if (local)
+                n->value = local->slot;
         }
         if (!n)
             return nullptr;
-        n->symbol = sym;
-        n->type = local ? local->type : sym->type;
-        if (local)
-            n->value = local->slot;
     } else {
         return bad("expected expression");
     }
@@ -636,19 +770,11 @@ Node *Parser::unary() {
                     return nullptr;
                 n->type = n->left->type->base;
             }
-            if (n->type->kind != RECORD || !lvalue(n))
-                return bad("expected record");
-            Field *f = n->type->fields;
-            while (f && !same(f->name, tok))
-                f = f->next;
-            if (!f)
-                return bad("unknown member");
+            Token name = tok;
             next();
-            n = node(MEMBER, n);
+            n = member(n, name);
             if (!n)
                 return nullptr;
-            n->type = f->type;
-            n->value = f->offset;
         }
     }
     if (is("++") || is("--")) {
@@ -970,19 +1096,47 @@ bool Parser::top_level() {
     if (base->kind == RECORD && take(";"))
         return true;
     Type *type = stars(base);
-    if (!type || !identifier())
-        return fail("expected identifier");
-    Token name = tok;
-    next();
-    type = array(type);
     if (!type)
         return false;
+    Type *owner = nullptr;
+    Token name = tok;
+    if (type->kind == RECORD && take("::")) {
+        owner = type;
+        type = &void_type;
+        name = tok;
+        if (take("~")) {
+            if (!same(tok, *owner->name))
+                return fail("expected destructor name");
+        } else if (!same(tok, *owner->name)) {
+            return fail("expected constructor name");
+        }
+        next();
+    } else {
+        if (!identifier())
+            return fail("expected identifier");
+        next();
+        if (take("::")) {
+            owner = record(name);
+            if (!owner || !identifier())
+                return fail("expected member function name");
+            name = tok;
+            next();
+        }
+    }
+    type = array(type);
+    return type && declarator(type, name, owner, false, false, internal, external, c_linkage);
+}
+
+bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
+                        bool restricted, bool internal, bool external, bool c_linkage) {
+    bool constructor = owner && same(*owner->name, name);
+    bool destructor = owner && matches(name, "~");
+    if (owner && !is("("))
+        return fail("expected member function parameters");
     Parameter *params = nullptr;
     Parameter **tail = &params;
     int arity = -1;
     bool unnamed = false, saw_default = false;
-    fn = {};
-    locals = nullptr;
     if (take("(")) {
         if (type->kind == ARRAY || type->kind == RECORD)
             return fail("aggregate return by value is unsupported");
@@ -1015,12 +1169,12 @@ bool Parser::top_level() {
                         if (!pt)
                             return false;
                     }
-                    if (named && !add_local(param_name, pt))
-                        return false;
                     *tail = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
                     if (!*tail)
                         return fail("out of memory");
                     (*tail)->type = pt;
+                    if (named)
+                        (*tail)->name = param_name;
                     if (take("=")) {
                         if (!constant(expr(), &(*tail)->default_value))
                             return fail("expected constant default argument");
@@ -1038,7 +1192,24 @@ bool Parser::top_level() {
                 return false;
         }
     }
-    if (matches(name, "main")) {
+    bool is_const = owner && take("const");
+    if (owner) {
+        if ((constructor || destructor) && is_const)
+            return fail("invalid const qualifier");
+        if (destructor && arity)
+            return fail("destructor cannot take parameters");
+        Parameter *self = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
+        if (!self)
+            return fail("out of memory");
+        self->type = pointer(owner);
+        if (!self->type)
+            return false;
+        self->name = {TK_WORD, name.at, "this", 4};
+        self->next = params;
+        params = self;
+        ++arity;
+    }
+    if (!owner && matches(name, "main")) {
         bool argv = arity == 2 && params->type == &int_type &&
                     params->next->type->kind == POINTER &&
                     params->next->type->base->kind == POINTER &&
@@ -1046,14 +1217,22 @@ bool Parser::top_level() {
         if (type != &int_type || (arity != 0 && !argv))
             return fail("expected int main() or int main(int, char **)");
     }
-    Symbol *sym = lookup(name);
+    Symbol *sym = lookup(name, owner);
+    if (owner && !in_class && !sym)
+        return fail("undeclared member function");
     if (sym) {
-        if (sym->arity != arity || !same_type(sym->type, type))
+        if (is_const != sym->is_const || sym->arity != arity || !same_type(sym->type, type))
             return fail("conflicting declaration");
         Parameter *old = sym->params;
         for (Parameter *param = params; param; param = param->next) {
             if (!same_type(param->type, old->type))
                 return fail("conflicting parameter type");
+            if (param->name.text)
+                old->name = param->name;
+            if (param->has_default) {
+                old->has_default = true;
+                old->default_value = param->default_value;
+            }
             old = old->next;
         }
         if (c_linkage && strlen(sym->link_name) != name.length)
@@ -1064,10 +1243,15 @@ bool Parser::top_level() {
             return fail("out of memory");
         sym->name = name;
         sym->arity = arity;
+        sym->owner = owner;
+        sym->is_const = is_const;
+        sym->constructor = constructor;
+        sym->destructor = destructor;
+        sym->restricted = restricted;
         sym->internal = internal;
         sym->type = type;
         sym->params = params;
-        bool mangle = arity >= 0 && !c_linkage && !matches(name, "main");
+        bool mangle = arity >= 0 && !c_linkage && (owner || !matches(name, "main"));
         sym->link_name = linkage_name(&unit->persistent, sym, mangle);
         if (!sym->link_name)
             return fail("out of memory");
@@ -1096,8 +1280,55 @@ bool Parser::top_level() {
     }
     if (unnamed)
         return fail("parameter name required in definition");
+    if (!in_class)
+        return definition(sym);
+    // Save a cursor into the translation unit. Later members must be visible.
+    PendingBody *body = (PendingBody *)unit->persistent.alloc(sizeof(PendingBody));
+    if (!body)
+        return fail("out of memory");
+    *body = {lexer, tok, sym, pending};
+    pending = body;
+    sym->internal = true;
+    if (!expect("{", "expected member body"))
+        return false;
+    int braces = 1;
+    while (braces) {
+        if (tok.kind == TK_END || state->error.message)
+            return fail("unterminated member function");
+        if (is("{"))
+            ++braces;
+        else if (is("}"))
+            --braces;
+        next();
+    }
+    return true;
+}
+
+bool Parser::finish_pending() {
+    Lexer save = lexer;
+    Token resume = tok;
+    while (pending) {
+        PendingBody *body = pending;
+        pending = pending->next;
+        lexer = body->lexer;
+        tok = body->first;
+        if (!definition(body->symbol))
+            return false;
+    }
+    lexer = save;
+    tok = resume;
+    return true;
+}
+
+bool Parser::definition(Symbol *sym) {
+    fn = {};
+    locals = nullptr;
     if (!expect("{", "expected '{' or ';'"))
         return false;
+    for (Parameter *p = sym->params; p; p = p->next) {
+        if (!add_local(p->name, p->type))
+            return false;
+    }
     fn.symbol = sym;
     fn.body = block();
     if (!fn.body || state->error.message)
@@ -1127,8 +1358,10 @@ bool parse_unit(TCPPState *state, Source source, Unit *unit) {
     if (p.tok.kind == TK_END)
         return p.fail("expected declaration");
     while (p.tok.kind != TK_END) {
-        if (!p.top_level())
+        if (!p.top_level() || !p.finish_pending())
             return false;
+        p.fn = {};
+        p.locals = nullptr;
         p.temporary.clear();
     }
     return !state->error.message;

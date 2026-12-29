@@ -81,7 +81,7 @@ bool next_token(Lexer *l, Token *token, Diagnostic *error) {
         char first = peek(l);
         advance(l);
         char second = peek(l);
-        if ((first == '-' && second == '>') ||
+        if ((first == ':' && second == ':') || (first == '-' && second == '>') ||
             (first == second && (first == '+' || first == '-' || first == '&' ||
                                  first == '|' || first == '<' || first == '>')) ||
             (second == '=' && (first == '<' || first == '>' || first == '!' ||
