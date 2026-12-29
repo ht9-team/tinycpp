@@ -51,3 +51,26 @@ for input in 'int main(){break;}' 'int main(){continue;}' \
     test ! -e invalid.o
 done
 echo 'System V ABI, mixed C++ objects, scopes and control flow OK'
+
+for name in record record-main; do
+    src="$root/tests/abi/$name.cpp"
+    "$tcpp" -c "$src" -o "$name.o"
+    c++ -std=c++17 -c "$src" -o "host-$name.o"
+done
+for main in record-main.o host-record-main.o; do
+    for lib in record.o host-record.o; do
+        c++ "$main" "$lib" -o exercise
+        timeout 5 ./exercise
+    done
+done
+for input in 'int main(){int a[0];}' 'int main(){int *p=42;}' \
+    'int main(){int x;return *x;}' 'struct S { int x; int x; };' \
+    'struct S { S s; };' 'struct S{int x;}; int main(){ S s; return s.y; }' \
+    'int main(){int x[2];x=0;}' 'int main(){int *p; char *q; p=q;}' \
+    'int main(){int x; return x[1];}'; do
+    echo "$input" >invalid.cpp
+    if "$tcpp" -c invalid.cpp -o invalid.o 2>log; then exit 1; fi
+    grep -qF '[ERROR]' log
+    test ! -e invalid.o
+done
+echo 'Record layout, pointer arithmetic, byte and stack parameters OK'

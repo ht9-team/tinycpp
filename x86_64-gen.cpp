@@ -67,16 +67,58 @@ struct Generator {
         word(0);
     }
 
-    void variable(Node *n, bool store) {
-        emit(store ? 0x89 : 0x8b);
-        if (n->symbol) {
-            emit(0x05); // [rip + disp32]
-            relocate(n->symbol, 2); // R_X86_64_PC32
+    void address(Node *n) {
+        if (n->kind == DEREF) {
+            expr(n->left);
+        } else if (n->kind == MEMBER) {
+            address(n->left);
+            pair(0x48, 0x05);
+            word(n->value);
+        } else if (n->kind == VAR) {
+            pair(0x48, 0x8d);
+            if (n->symbol) {
+                emit(0x05);
+                relocate(n->symbol, 2); // R_X86_64_PC32
+            } else {
+                emit(0x85);
+                word(-n->value);
+            }
         } else {
-            emit(0x85); // [rbp - slot * 4]
-            word(-4 * n->value);
+            failed = true;
         }
     }
+
+    void load(Type *t) {
+        if (t->kind == ARRAY || t->kind == RECORD)
+            return;
+        if (t->kind == CHAR_TYPE) {
+            pair(0x0f, 0xbe);
+            emit(0x00); // movsx eax, byte [rax]
+        } else {
+            if (t->kind == POINTER)
+                emit(0x48);
+            pair(0x8b, 0x00);
+        }
+    }
+
+    void store(Type *t) {
+        // RCX holds the address, RAX the value of the assignment expression.
+        if (t->kind == POINTER)
+            emit(0x48);
+        pair(t->kind == CHAR_TYPE ? 0x88 : 0x89, 0x01);
+        if (t->kind == CHAR_TYPE) {
+            pair(0x0f, 0xbe);
+            emit(0xc0);
+        }
+    }
+
+    void test(Type *t) {
+        if (pointer_like(t))
+            emit(0x48);
+        pair(0x85, 0xc0);
+    }
+
+    void calculate(Kind kind, Type *left, Type *right);
 
     void boolean(unsigned cc) {
         pair(0x0f, cc);
@@ -129,30 +171,60 @@ void Generator::expr(Node *n) {
         emit(0xb8);
         word(n->value);
         return;
-    case VAR:
-        variable(n, false);
+    case ADDR:
+        address(n->left);
+        return;
+    case VAR: case DEREF: case MEMBER:
+        address(n);
+        load(n->type);
         return;
     case CALL:
         call(n);
+        if (n->type->kind == CHAR_TYPE) {
+            pair(0x0f, 0xbe);
+            emit(0xc0);
+        }
         return;
-    case ASSIGN:
+    case ASSIGN: case COMPOUND:
         expr(n->right);
-        variable(n->left, true);
+        emit(0x50);
+        ++depth;
+        address(n->left);
+        --depth;
+        emit(0x59); // pop rcx
+        if (n->kind == ASSIGN) {
+            pair(0x48, 0x91); // xchg rax, rcx
+        } else {
+            emit(0x50); // evaluate lvalue only once
+            load(n->type);
+            calculate((Kind)n->value, n->type, n->right->type);
+            emit(0x59);
+        }
+        store(n->type);
         return;
     case PREINC: case POSTINC:
-        variable(n->left, false);
-        if (n->kind == POSTINC)
-            pair(0x89, 0xc1);
-        pair(0x83, 0xc0);
-        emit(n->value);
-        variable(n->left, true);
-        if (n->kind == POSTINC)
-            pair(0x89, 0xc8);
+        address(n->left);
+        emit(0x50);
+        load(n->type);
+        if (n->kind == POSTINC) {
+            pair(0x48, 0x89);
+            emit(0xc2); // save old value in rdx
+        }
+        if (n->type->kind == POINTER)
+            emit(0x48);
+        emit(0x05);
+        word(n->value * (n->type->kind == POINTER ? n->type->base->size : 1));
+        emit(0x59);
+        store(n->type);
+        if (n->kind == POSTINC) {
+            pair(0x48, 0x89);
+            emit(0xd0);
+        }
         return;
     case NEG: case INV: case NOT:
         expr(n->left);
         if (n->kind == NOT) {
-            pair(0x85, 0xc0);
+            test(n->left->type);
             boolean(0x94);
         } else {
             pair(0xf7, n->kind == NEG ? 0xd8 : 0xd0);
@@ -161,18 +233,18 @@ void Generator::expr(Node *n) {
     case LAND: case LOR: {
         Label end = {};
         expr(n->left);
-        pair(0x85, 0xc0);
+        test(n->left->type);
         jump(&end, n->kind == LAND ? 0x84 : 0x85);
         expr(n->right);
+        test(n->right->type);
         bind(&end);
-        pair(0x85, 0xc0);
         boolean(0x95);
         return;
     }
     case CHOOSE: {
         Label no = {}, end = {};
         expr(n->left);
-        pair(0x85, 0xc0);
+        test(n->left->type);
         jump(&no, 0x84);
         expr(n->right);
         jump(&end);
@@ -188,16 +260,41 @@ void Generator::expr(Node *n) {
     ++depth;
     expr(n->right);
     --depth;
-    pair(0x89, 0xc1); // mov ecx, eax
-    emit(0x58);       // pop rax
-    switch (n->kind) {
+    pair(0x48, 0x89);
+    emit(0xc1); // mov rcx, rax
+    emit(0x58);
+    calculate(n->kind, n->left->type, n->right->type);
+}
+
+void Generator::calculate(Kind kind, Type *left, Type *right) {
+    if (pointer_like(left) && (kind == ADD || kind == SUB)) {
+        if (pointer_like(right)) {
+            pair(0x48, 0x29);
+            emit(0xc8); // sub rax, rcx
+            pair(0x48, 0x99); // cqo
+            emit(0xb9);
+            word(left->base->size);
+            pair(0x48, 0xf7);
+            emit(0xf9); // idiv rcx
+        } else {
+            pair(0x48, 0x63);
+            emit(0xc9); // sign extend index
+            pair(0x48, 0x69);
+            emit(0xc9);
+            word(left->base->size);
+            pair(0x48, kind == ADD ? 0x01 : 0x29);
+            emit(0xc8);
+        }
+        return;
+    }
+    switch (kind) {
     case ADD: pair(0x01, 0xc8); break;
     case SUB: pair(0x29, 0xc8); break;
     case MUL: pair(0x0f, 0xaf); emit(0xc1); break;
     case DIVIDE: case MOD:
         emit(0x99); // cdq
         pair(0xf7, 0xf9); // idiv ecx
-        if (n->kind == MOD)
+        if (kind == MOD)
             pair(0x89, 0xd0);
         break;
     case BAND: pair(0x21, 0xc8); break;
@@ -207,8 +304,12 @@ void Generator::expr(Node *n) {
     case SHR: pair(0xd3, 0xf8); break;
     case LT: case LE: case GT: case GE: case EQ: case NE: {
         static const unsigned cc[] = {0x9c, 0x9e, 0x9f, 0x9d, 0x94, 0x95};
+        static const unsigned ptr_cc[] = {0x92, 0x96, 0x97, 0x93, 0x94, 0x95};
+        bool wide = pointer_like(left) || pointer_like(right);
+        if (wide)
+            emit(0x48);
         pair(0x39, 0xc8);
-        boolean(cc[n->kind - LT]);
+        boolean((wide ? ptr_cc : cc)[kind - LT]);
         break;
     }
     default: failed = true;
@@ -233,7 +334,7 @@ void Generator::statement(Node *n) {
     case IF: {
         Label no = {}, end = {};
         expr(n->left);
-        pair(0x85, 0xc0);
+        test(n->left->type);
         jump(&no, 0x84);
         statement(n->right);
         if (n->third)
@@ -250,7 +351,7 @@ void Generator::statement(Node *n) {
         size_t start = text->size;
         if (n->right) {
             expr(n->right);
-            pair(0x85, 0xc0);
+            test(n->right->type);
             jump(&inner.stop, 0x84);
         }
         statement(n->fourth);
@@ -281,24 +382,36 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
         g.emit(0x55);
         g.pair(0x48, 0x89);
         g.emit(0xe5); // mov rbp, rsp
-        if (fn->slots) {
+        if (fn->frame) {
             g.pair(0x48, 0x81);
             g.emit(0xec);
-            g.word((fn->slots * 4 + 15) & ~15);
+            g.word((fn->frame + 15) & ~15);
         }
         static const unsigned char regs[] = {7, 6, 2, 1, 0, 1};
+        int offset = 0;
+        Parameter *param = symbol->params;
         for (int i = 0; i < symbol->arity; ++i) {
+            Type *type = param->type;
+            offset = align_to(offset + type->size, type->align);
             unsigned reg = 0;
             if (i >= 6) {
+                if (type->kind == POINTER)
+                    g.emit(0x48);
                 g.pair(0x8b, 0x85);
                 g.word(16 + 8 * (i - 6));
             } else {
-                if (i >= 4)
-                    g.emit(0x44);
                 reg = regs[i];
             }
-            g.pair(0x89, 0x85 + reg * 8);
-            g.word(-4 * (i + 1));
+            unsigned rex = 0x40;
+            if (type->kind == POINTER)
+                rex |= 8;
+            if (i >= 4 && i < 6)
+                rex |= 4;
+            if (rex != 0x40 || (type->kind == CHAR_TYPE && reg >= 4))
+                g.emit(rex);
+            g.pair(type->kind == CHAR_TYPE ? 0x88 : 0x89, 0x85 + reg * 8);
+            g.word(-offset);
+            param = param->next;
         }
         g.statement(fn->body);
         g.pair(0x31, 0xc0); // implicit return 0 for main

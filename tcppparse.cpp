@@ -11,6 +11,7 @@ static bool matches(Token a, const char *text) {
 
 struct Local {
     Token name;
+    Type *type;
     int slot, scope;
     Local *next;
 };
@@ -92,6 +93,7 @@ struct Parser {
         if (!n)
             return bad("out of memory");
         n->kind = kind;
+        n->type = &int_type;
         n->left = left;
         n->right = right;
         n->height = left ? left->height : 0;
@@ -109,16 +111,17 @@ struct Parser {
         return nullptr;
     }
 
-    bool add_local(Token name) {
+    bool add_local(Token name, Type *type) {
         for (Local *l = locals; l && l->scope == scope; l = l->next)
             if (same(l->name, name))
                 return fail("duplicate local declaration");
-        if (fn.slots >= 1000000)
-            return fail("too many local variables");
+        if (!type->size || type->size > 16777216 - fn.frame)
+            return fail("invalid size or excessive stack frame");
+        fn.frame = align_to(fn.frame + type->size, type->align);
         Local *l = (Local *)temporary.alloc(sizeof(Local));
         if (!l)
             return fail("out of memory");
-        *l = {name, ++fn.slots, scope, locals};
+        *l = {name, type, fn.frame, scope, locals};
         locals = l;
         return true;
     }
@@ -140,16 +143,229 @@ struct Parser {
         return true;
     }
 
+    Type *base_type();
+    Type *record(Token name);
+    Type *pointer(Type *base);
+    Type *stars(Type *base);
+    Type *array(Type *base);
+    bool starts_type();
+    Node *binary(Kind kind, Node *a, Node *b);
     Node *expr(int minimum = 1);
     Node *unary();
     Node *statement();
     Node *block();
     Node *scoped_statement();
-    Node *declaration();
+    Node *declaration(Type *base);
     bool top_level();
 };
 
+Type *Parser::record(Token name) {
+    for (Type *t = unit->records; t; t = t->next)
+        if (same(name, t->name))
+            return t;
+    return nullptr;
+}
+
+bool Parser::starts_type() {
+    return is("int") || is("char") || is("struct") || record(tok);
+}
+
+Type *Parser::pointer(Type *base) {
+    if (!base)
+        return nullptr;
+    Type *type = (Type *)unit->persistent.alloc(sizeof(Type));
+    if (!type) {
+        fail("out of memory");
+        return nullptr;
+    }
+    *type = {POINTER, 8, 8, base, {}, nullptr, nullptr};
+    return type;
+}
+
+Type *Parser::stars(Type *base) {
+    int count = 0;
+    while (base && take("*")) {
+        if (++count > 64) {
+            fail("too many pointer levels");
+            return nullptr;
+        }
+        base = pointer(base);
+    }
+    return base;
+}
+
+Type *Parser::array(Type *base) {
+    if (!base || !take("["))
+        return base;
+    int32_t count;
+    if (!number(&count) || !expect("]", "expected ']'"))
+        return nullptr;
+    if (!count || !base->size || count > 16777216 / base->size) {
+        fail("invalid array length");
+        return nullptr;
+    }
+    Type *type = (Type *)unit->persistent.alloc(sizeof(Type));
+    if (!type) {
+        fail("out of memory");
+        return nullptr;
+    }
+    *type = {ARRAY, count * base->size, base->align, base, {}, nullptr, nullptr};
+    return type;
+}
+
+Type *Parser::base_type() {
+    if (take("int"))
+        return &int_type;
+    if (take("char"))
+        return &char_type;
+    bool tag = take("struct");
+    Type *t = record(tok);
+    if (tag && identifier() && !t) {
+        t = (Type *)unit->persistent.alloc(sizeof(Type));
+        if (!t) {
+            fail("out of memory");
+            return nullptr;
+        }
+        *t = {RECORD, 0, 1, nullptr, tok, nullptr, unit->records};
+        unit->records = t;
+    }
+    if (!t) {
+        fail("expected type");
+        return nullptr;
+    }
+    next();
+    if (tag && take("{")) {
+        if (t->size || t->fields || ++depth > 64) {
+            fail("repeated or nested record definition");
+            return nullptr;
+        }
+        int size = 0;
+        while (!take("}")) {
+            Type *base = base_type();
+            if (!base)
+                return nullptr;
+            do {
+                Type *field = stars(base);
+                if (!field || !identifier()) {
+                    fail("expected member name");
+                    return nullptr;
+                }
+                Token name = tok;
+                next();
+                field = array(field);
+                if (!field || !field->size || field->size > 16777216 - size) {
+                    fail("invalid or incomplete field");
+                    return nullptr;
+                }
+                for (Field *f = t->fields; f; f = f->next)
+                    if (same(f->name, name)) {
+                        fail("duplicate member");
+                        return nullptr;
+                    }
+                Field *f = (Field *)unit->persistent.alloc(sizeof(Field));
+                if (!f) {
+                    fail("out of memory");
+                    return nullptr;
+                }
+                size = align_to(size, field->align);
+                *f = {name, field, size, t->fields};
+                t->fields = f;
+                size += field->size;
+                if (field->align > t->align)
+                    t->align = field->align;
+            } while (take(","));
+            if (!semi())
+                return nullptr;
+        }
+        --depth;
+        t->size = size ? align_to(size, t->align) : 1;
+    }
+    return t;
+}
+
+static bool lvalue(Node *n) {
+    return n && (n->kind == VAR || n->kind == DEREF || n->kind == MEMBER);
+}
+
+static bool writable(Node *n) {
+    return lvalue(n) && n->type->kind != RECORD && n->type->kind != ARRAY;
+}
+
+static bool accepts(Type *to, Node *n) {
+    return compatible(to, n->type) ||
+           (to->kind == POINTER && n->kind == NUM && n->value == 0);
+}
+
+Node *Parser::binary(Kind kind, Node *a, Node *b) {
+    if (!a || !b)
+        return nullptr;
+    bool p = pointer_like(a->type), q = pointer_like(b->type);
+    if (a->type->kind == RECORD || b->type->kind == RECORD)
+        return bad("record values are not supported here");
+    Node *n = node(kind, a, b);
+    if (!n)
+        return nullptr;
+    if (kind == ASSIGN) {
+        if (!writable(a) || !accepts(a->type, b))
+            return bad("incompatible assignment");
+        n->type = a->type;
+    } else if (p || q) {
+        if (kind == ADD && !p && q)
+            return binary(ADD, b, a);
+        if ((kind == ADD || kind == SUB) && p && !q && a->type->base->size) {
+            n->type = a->type->kind == ARRAY ? pointer(a->type->base) : a->type;
+            if (!n->type)
+                return nullptr;
+        } else if (kind == SUB && p && q && same_type(a->type->base, b->type->base) &&
+                   a->type->base->size) {
+            n->type = &int_type;
+        } else if (kind != LAND && kind != LOR &&
+                   !(kind >= LT && kind <= NE &&
+                     ((p && q && same_type(a->type->base, b->type->base)) ||
+                      (p && b->kind == NUM && !b->value) ||
+                      (q && a->kind == NUM && !a->value)))) {
+            return bad("invalid pointer operation");
+        }
+    }
+    return n;
+}
+
 Node *Parser::unary() {
+    if (is("sizeof") || is("alignof")) {
+        bool align = is("alignof");
+        next();
+        bool paren = take("(");
+        Type *type = nullptr;
+        if (paren && starts_type())
+            type = array(stars(base_type()));
+        else {
+            Node *operand = expr(paren ? 1 : 13);
+            if (operand)
+                type = operand->type;
+        }
+        if (!type || !type->size || (paren && !close()))
+            return bad("invalid size query");
+        Node *size = node(NUM);
+        if (size)
+            size->value = align ? type->align : type->size;
+        return size;
+    }
+    if (is("&") || is("*")) {
+        bool address = is("&");
+        next();
+        Node *operand = expr(13);
+        if (!operand)
+            return nullptr;
+        if (address ? !lvalue(operand) : !pointer_like(operand->type))
+            return bad("invalid address or dereference");
+        Node *n = node(address ? ADDR : DEREF, operand);
+        if (!n)
+            return nullptr;
+        n->type = address ? pointer(operand->type) : operand->type->base;
+        if (!n->type || !n->type->size)
+            return bad("incomplete type");
+        return n;
+    }
     if (take("+"))
         return expr(13);
     if (is("-") || is("!") || is("~") || is("++") || is("--")) {
@@ -159,9 +375,13 @@ Node *Parser::unary() {
         Node *operand = expr(13);
         if (!operand)
             return nullptr;
-        if (kind == PREINC && operand->kind != VAR)
+        if (kind == PREINC && !writable(operand))
             return bad("increment requires a variable");
+        if ((kind == INV || kind == NEG) && pointer_like(operand->type))
+            return bad("invalid unary operator for pointer");
         Node *n = node(kind, operand);
+        if (n && kind == PREINC)
+            n->type = operand->type;
         if (n)
             n->value = delta;
         return n;
@@ -196,11 +416,15 @@ Node *Parser::unary() {
                 return nullptr;
             Node *args = nullptr;
             int count = 0;
+            Parameter *param = sym->params;
             if (!take(")")) {
                 do {
                     Node *arg = expr();
                     if (!arg)
                         return nullptr;
+                    if (!param || !accepts(param->type, arg))
+                        return bad("argument type or count mismatch");
+                    param = param->next;
                     arg->next = args; // evaluate arguments right to left
                     args = arg;
                     ++count;
@@ -217,17 +441,58 @@ Node *Parser::unary() {
         if (!n)
             return nullptr;
         n->symbol = sym;
+        n->type = local ? local->type : sym->type;
         if (local)
             n->value = local->slot;
     } else {
         return bad("expected expression");
     }
+    while (is("[") || is(".") || is("->")) {
+        if (take("[")) {
+            Node *index = expr();
+            if (!index || !expect("]", "expected ']'"))
+                return nullptr;
+            Node *sum = binary(ADD, n, index);
+            if (!sum || !pointer_like(sum->type))
+                return bad("invalid subscript");
+            n = node(DEREF, sum);
+            if (!n)
+                return nullptr;
+            n->type = sum->type->base;
+        } else {
+            bool arrow = is("->");
+            next();
+            if (arrow) {
+                if (!pointer_like(n->type))
+                    return bad("expected pointer to record");
+                n = node(DEREF, n);
+                if (!n)
+                    return nullptr;
+                n->type = n->left->type->base;
+            }
+            if (n->type->kind != RECORD || !lvalue(n))
+                return bad("expected record");
+            Field *f = n->type->fields;
+            while (f && !same(f->name, tok))
+                f = f->next;
+            if (!f)
+                return bad("unknown member");
+            next();
+            n = node(MEMBER, n);
+            if (!n)
+                return nullptr;
+            n->type = f->type;
+            n->value = f->offset;
+        }
+    }
     if (is("++") || is("--")) {
-        if (n->kind != VAR)
+        if (!writable(n))
             return bad("increment requires a variable");
         int delta = is("--") ? -1 : 1;
         next();
         n = node(POSTINC, n);
+        if (n)
+            n->type = n->left->type;
         if (n)
             n->value = delta;
     }
@@ -248,7 +513,7 @@ Node *Parser::expr(int minimum) {
         if (!op || op->precedence < minimum)
             break;
         bool assignment = op->precedence == 1;
-        if (assignment && lhs->kind != VAR)
+        if (assignment && !writable(lhs))
             return bad("assignment requires a variable");
         next();
         if (op->kind == CHOOSE) {
@@ -259,39 +524,58 @@ Node *Parser::expr(int minimum) {
             if (!no)
                 return nullptr;
             lhs = node(CHOOSE, lhs, yes);
-            if (lhs)
+            if (lhs) {
+                if (!compatible(yes->type, no->type))
+                    return bad("incompatible conditional operands");
+                lhs->type = yes->type;
                 lhs->third = no;
+            }
         } else {
             Node *rhs = expr(op->precedence + !assignment);
             if (!rhs)
                 return nullptr;
-            if (assignment && op->kind != ASSIGN)
-                rhs = node(op->kind, lhs, rhs);
-            lhs = node(assignment ? ASSIGN : op->kind, lhs, rhs);
+            if (assignment && op->kind != ASSIGN) {
+                Node *opnode = binary(op->kind, lhs, rhs);
+                if (!opnode || !accepts(lhs->type, opnode) || opnode->left != lhs)
+                    return bad("invalid compound assignment");
+                lhs = node(COMPOUND, lhs, rhs);
+                if (lhs) {
+                    lhs->type = lhs->left->type;
+                    lhs->value = op->kind;
+                }
+            } else {
+                lhs = binary(op->kind, lhs, rhs);
+            }
         }
     }
     --depth;
     return lhs;
 }
 
-Node *Parser::declaration() {
+Node *Parser::declaration(Type *base) {
     Node *group = node(BLOCK);
     if (!group)
         return nullptr;
     Node **tail = &group->left;
     do {
-        if (!identifier() || !add_local(tok))
+        Type *type = stars(base);
+        if (!type || !identifier())
             return bad("expected local variable name");
+        Token name = tok;
         next();
+        type = array(type);
+        if (!type || !add_local(name, type))
+            return nullptr;
         if (take("=")) {
             Node *var = node(VAR);
             if (!var)
                 return nullptr;
             var->value = locals->slot;
+            var->type = type;
             Node *value = expr();
             if (!value)
                 return nullptr;
-            *tail = node(EXPR, node(ASSIGN, var, value));
+            *tail = node(EXPR, binary(ASSIGN, var, value));
             if (!*tail)
                 return nullptr;
             tail = &(*tail)->next;
@@ -335,10 +619,12 @@ Node *Parser::statement() {
         n = block();
         --scope;
         locals = saved;
-    } else if (take("int")) {
-        n = declaration();
+    } else if (starts_type()) {
+        n = declaration(base_type());
     } else if (take("return")) {
         Node *value = expr();
+        if (value && !accepts(fn.symbol->type, value))
+            return bad("incompatible return type");
         if (value && semi())
             n = node(RETURN, value);
     } else if (take("if")) {
@@ -364,8 +650,8 @@ Node *Parser::statement() {
         if (!n)
             return nullptr;
         if (is_for) {
-            if (take("int"))
-                n->left = declaration();
+            if (starts_type())
+                n->left = declaration(base_type());
             else if (!take(";")) {
                 n->left = node(EXPR, expr());
                 if (!semi())
@@ -406,75 +692,81 @@ Node *Parser::statement() {
     return state->error.message ? nullptr : n;
 }
 
-// Only int parameters are supported at this stage of Itanium name encoding.
-static char *linkage_name(Arena *a, Token name, int arity, bool c_linkage) {
-    bool mangle = arity >= 0 && !c_linkage && !matches(name, "main");
-    char *text = (char *)a->alloc(name.length + 24 + (mangle ? arity : 0));
-    if (!text)
-        return nullptr;
-    char *p = text;
-    if (mangle) {
-        *p++ = '_';
-        *p++ = 'Z';
-        size_t power = 1;
-        while (power <= name.length / 10)
-            power *= 10;
-        while (power) {
-            *p++ = (char)('0' + name.length / power % 10);
-            power /= 10;
-        }
-    }
-    memcpy(p, name.text, name.length);
-    p += name.length;
-    if (mangle) {
-        if (!arity)
-            *p++ = 'v';
-        for (int i = 0; i < arity; ++i)
-            *p++ = 'i';
-    }
-    *p = 0;
-    return text;
-}
-
 bool Parser::top_level() {
     bool external = take("extern");
     bool c_linkage = external && take("\"C\"");
-    if (!expect("int", "expected 'int'") || !identifier())
+    Type *base = base_type();
+    if (!base)
+        return false;
+    if (base->kind == RECORD && take(";"))
+        return true;
+    Type *type = stars(base);
+    if (!type || !identifier())
         return fail("expected identifier");
     Token name = tok;
     next();
+    type = array(type);
+    if (!type)
+        return false;
+    Parameter *params = nullptr;
+    Parameter **tail = &params;
     int arity = -1;
     bool unnamed = false;
     fn = {};
     locals = nullptr;
     if (take("(")) {
+        if (type->kind == ARRAY || type->kind == RECORD)
+            return fail("aggregate return by value is unsupported");
         arity = 0;
         if (!take(")")) {
             if (!take("void")) {
                 do {
-                    if (!expect("int", "expected 'int' parameter"))
-                        return false;
+                    Type *pt = stars(base_type());
+                    if (!pt || pt->kind == RECORD)
+                        return fail("expected scalar parameter");
                     if (++arity > 1024)
                         return fail("too many parameters");
-                    if (identifier()) {
-                        if (!add_local(tok))
-                            return false;
+                    Token param_name = tok;
+                    bool named = identifier();
+                    if (named)
                         next();
-                    } else {
+                    else
                         unnamed = true;
+                    if (take("[")) {
+                        int32_t ignored;
+                        if (!is("]") && !number(&ignored))
+                            return false;
+                        if (!expect("]", "expected ']'"))
+                            return false;
+                        pt = pointer(pt);
+                        if (!pt)
+                            return false;
                     }
+                    if (named && !add_local(param_name, pt))
+                        return false;
+                    *tail = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
+                    if (!*tail)
+                        return fail("out of memory");
+                    (*tail)->type = pt;
+                    tail = &(*tail)->next;
                 } while (take(","));
             }
             if (!close())
                 return false;
         }
     }
-    if (matches(name, "main") && arity != 0)
+    if (matches(name, "main") && (arity != 0 || type != &int_type))
         return fail("expected int main()");
     Symbol *sym = lookup(name);
     if (sym) {
-        if (sym->arity != arity)
+        if (sym->arity != arity || !same_type(sym->type, type))
             return fail("conflicting declaration");
+        Parameter *old = sym->params;
+        for (Parameter *param = params; param; param = param->next) {
+            if (!same_type(param->type, old->type))
+                return fail("conflicting parameter type");
+            old = old->next;
+        }
         if (c_linkage && strlen(sym->link_name) != name.length)
             return fail("conflicting language linkage");
     } else {
@@ -483,7 +775,10 @@ bool Parser::top_level() {
             return fail("out of memory");
         sym->name = name;
         sym->arity = arity;
-        sym->link_name = linkage_name(&unit->persistent, name, arity, c_linkage);
+        sym->type = type;
+        sym->params = params;
+        bool mangle = arity >= 0 && !c_linkage && !matches(name, "main");
+        sym->link_name = linkage_name(&unit->persistent, sym, mangle);
         if (!sym->link_name)
             return fail("out of memory");
         sym->next = unit->symbols;
@@ -496,7 +791,11 @@ bool Parser::top_level() {
     sym->defined = true;
     if (arity < 0) {
         int32_t value = 0;
+        if (!type->size)
+            return fail("incomplete global type");
         if (take("=")) {
+            if (type->kind == ARRAY || type->kind == RECORD)
+                return fail("aggregate global initializer unsupported");
             bool negative = take("-");
             if (!number(&value))
                 return false;
@@ -505,11 +804,13 @@ bool Parser::top_level() {
         }
         if (!semi())
             return false;
-        sym->offset = unit->data.size;
-        sym->size = 4;
-        if (!unit->data.resize(sym->offset + 4))
+        if (type->kind == POINTER && value)
+            return fail("expected null pointer initializer");
+        sym->offset = (unit->data.size + type->align - 1) & ~(size_t)(type->align - 1);
+        sym->size = type->size;
+        if (!unit->data.resize(sym->offset + sym->size))
             return fail("data section too large");
-        for (int i = 0; i < 4; ++i)
+        for (size_t i = 0; i < sym->size && i < 4; ++i)
             unit->data.data[sym->offset + i] = (unsigned char)((uint32_t)value >> (8 * i));
         return true;
     }

@@ -92,7 +92,7 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
     put(symbols + 56, SYM_SIZE, 8);
     section(table + STRTAB * SH_SIZE, 15, 3, 0, str, strings, 1);
     section(table + GNU_STACK * SH_SIZE, 23, 1, 0, sh, 0, 1);
-    section(table + DATA * SH_SIZE, 39, 1, 3, data, unit->data.size, 4);
+    section(table + DATA * SH_SIZE, 39, 1, 3, data, unit->data.size, 8);
     unsigned char *rel = table + RELA_TEXT * SH_SIZE;
     section(rel, 45, 4, 0, rela, relsize, 8);
     put(rel + 40, SYMTAB, 4);

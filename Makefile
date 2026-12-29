@@ -2,7 +2,7 @@ CXX ?= c++
 CXXFLAGS ?= -O2 -g
 WITH_PASSES ?= 0
 COMMON := -std=c++17 -Wall -Wextra -Wpedantic -fno-exceptions -fno-rtti -I.
-CORE := libtcpp.cpp tcppmem.cpp tcpplex.cpp tcpppp.cpp tcppparse.cpp x86_64-gen.cpp tcppelf.cpp
+CORE := libtcpp.cpp tcppmem.cpp tcpptype.cpp tcppmangle.cpp tcpplex.cpp tcpppp.cpp tcppparse.cpp x86_64-gen.cpp tcppelf.cpp
 PLAIN := $(CORE:%.cpp=build/plain/%.o)
 PASSES := $(CORE:%.cpp=build/passes/%.o) build/passes/passes/stats.o
 LINUX := build/plain/tcpp.o build/passes/tcpp.o

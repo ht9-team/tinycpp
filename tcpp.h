@@ -52,9 +52,41 @@ struct ObjectImage {
     ~ObjectImage();
 };
 
+enum TypeKind { INT_TYPE, CHAR_TYPE, POINTER, ARRAY, RECORD };
+
+struct Type;
+struct Field {
+    Token name;
+    Type *type;
+    int offset;
+    Field *next;
+};
+
+struct Type {
+    TypeKind kind;
+    int size, align;
+    Type *base;
+    Token name;
+    Field *fields;
+    Type *next;
+};
+
+struct Parameter {
+    Type *type;
+    Parameter *next;
+};
+
+extern Type int_type, char_type;
+bool same_type(Type *a, Type *b);
+bool pointer_like(Type *type);
+bool compatible(Type *dst, Type *src);
+int align_to(int bytes, int alignment);
+
 struct Symbol {
     Token name;
     const char *link_name;
+    Type *type;
+    Parameter *params;
     int arity; // -1 for objects
     bool defined;
     size_t offset, size, index;
@@ -71,19 +103,21 @@ struct Relocation {
 struct Unit {
     Arena persistent;
     Symbol *symbols;
+    Type *records;
     Relocation *relocs;
     ObjectImage text, data;
 };
 
 enum Kind {
-    NUM, VAR, CALL, NEG, NOT, INV, PREINC, POSTINC,
+    NUM, VAR, ADDR, DEREF, MEMBER, CALL, NEG, NOT, INV, PREINC, POSTINC,
     MUL, DIVIDE, MOD, ADD, SUB, SHL, SHR, LT, LE, GT, GE, EQ, NE,
-    BAND, BXOR, BOR, LAND, LOR, CHOOSE, ASSIGN,
+    BAND, BXOR, BOR, LAND, LOR, CHOOSE, ASSIGN, COMPOUND,
     BLOCK, RETURN, IF, LOOP, BREAK, CONTINUE, EXPR
 };
 
 struct Node {
     Kind kind;
+    Type *type;
     int32_t value; // immediate, local slot or increment
     Symbol *symbol;
     Node *left, *right, *third, *fourth, *next;
@@ -93,7 +127,7 @@ struct Node {
 struct Function {
     Symbol *symbol;
     Node *body;
-    int slots;
+    int frame;
 };
 
 struct FunctionCode {
@@ -132,6 +166,7 @@ struct TCPPState {
 bool next_token(Lexer *lexer, Token *token, Diagnostic *error);
 bool preprocess(TCPPState *state, Source source, ObjectImage *out);
 bool condition_value(Source source, bool *value);
+char *linkage_name(Arena *a, Symbol *symbol, bool mangle);
 bool parse_unit(TCPPState *state, Source source, Unit *unit);
 bool x86_64_generate(Unit *unit, const Function *fn);
 bool tcpp_compile(TCPPState *state, Source source, ObjectImage *out);
