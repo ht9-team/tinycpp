@@ -21,6 +21,7 @@ template<auto V> constexpr decltype(V) read_value() { return V; }
 template<int N> decltype(42) read_fixed() { return N; }
 constexpr int answer = 42;
 template<decltype(auto) V> decltype(V)& access();
+struct Options { inline static auto flag = 3u; };
 using Row = int[3];
 using RowRef = int (&)[3];
 static_assert(std::is_same_v<Extract<Number<2>>::type, long>);
@@ -35,6 +36,8 @@ static_assert(Extract<Row>::value == 3 && Extract<int[42]>::value == 42);
 static_assert(Extract<Number<-2>>::value == -2);
 static_assert(One<42u>::value == 42 && One<'a'>::value == 'a');
 int main() {
+    Options::flag += 1;
+    if (Options::flag != 4u) return 1;
     Row data = {3, 4, 5};
     RowRef row = data;
     row[1] = read_value<21>() + read_fixed<21>();

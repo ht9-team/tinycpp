@@ -658,6 +658,6 @@ tests/cxx17/template-overload.cpp 覆盖未选函数体、默认实参替换、�
 
 对于 `template<class T, T N> struct Extract<Number<N>>`，解析器保留内层模板的身份，并在实例表 ClassArguments 中记录经转换的值、类型和静态地址。匹配时先查具体的内层实例，再用其类型和数值重放偏特化。值包另有标志，避免把单个非类型实参当作空包。单值包偏特化仅在恰有一个元素时参与选择。
 
-数组类型标识沿用声明的常量维度检查。`Extract<int[N]>` 匹配元素类型后取外层元素数，并按目标 LP64 的 unsigned long 绑定 T。类型键保留每一维的长度。函数模板返回类型识别单个非类型形参的 decltype，其余 decltype 仍交给类型解析器。暂未实现任意嵌套表达式的反向推导和一般偏特化排序。
+数组类型标识沿用声明的常量维度检查。`Extract<int[N]>` 匹配元素类型后取外层元素数，并按目标 LP64 的 unsigned long 绑定 T。类型键保留每一维的长度。函数模板返回类型识别单个非类型形参的 decltype，其余 decltype 仍交给类型解析器。暂未实现任意嵌套表达式的反向推导和一般偏特化排序。类内 constexpr 或 inline 静态 auto 数据成员先从等号后的表达式推导标量类型，再复用静态数据定义和初始化逻辑。同一声明中的多个成员必须推导为相同类型。
 
 tests/cxx17/nontype-auto.cpp 核对转换后类型、引用写回及值。tests/external/cpp17.py 固定下载 GCC cpp1z/nontype-auto1.C 至 24.C，逐份记录四套编译器的诊断，并为 1、2、8、12、15、19 添加运行驱动。

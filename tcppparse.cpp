@@ -3634,6 +3634,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
             if (!base)
                 return nullptr;
             bool method = false;
+            Type *inferred_member = nullptr;
             do {
                 Type *field = stars(base);
                 bool rvalue = take("&&");
@@ -3685,8 +3686,22 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue) {
                     break;
                 }
                 if (infer) {
-                    fail("auto data member is unsupported");
-                    return nullptr;
+                    if (!is_static || (!required && !shared) || field != &void_type || !is("=")) {
+                        fail("auto data member requires inline or constexpr static initializer");
+                        return nullptr;
+                    }
+                    Lexer saved = lexer;
+                    Token mark = tok;
+                    next();
+                    field = deduce(expr(), required, false, false);
+                    if (!field || field->kind >= VOID_TYPE ||
+                        (inferred_member && !same_type(inferred_member, field))) {
+                        fail("invalid or inconsistent static auto initializer");
+                        return nullptr;
+                    }
+                    inferred_member = field;
+                    lexer = saved;
+                    tok = mark;
                 }
                 if (reference && (rvalue || is_static || is("[") || !field->base || field->base->kind == VOID_TYPE)) {
                     fail("invalid or unsupported reference member");

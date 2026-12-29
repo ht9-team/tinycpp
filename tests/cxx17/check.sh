@@ -635,6 +635,8 @@ for code in \
     'template<int> struct A{}; template<int> struct B{}; template<class> struct E; template<class T,T N> struct E<A<N>>{}; E<B<1>> e;' \
     'template<auto...> struct E; template<auto V> struct E<V>{}; E<> e;' \
     'template<auto...> struct E; template<auto V> struct E<V>{}; E<1,2> e;' \
+    'struct X { auto a=1; };' 'struct X { static constexpr auto a; };' \
+    'struct X { inline static auto a=1,b=2L; };' \
     'using Row=int[0];' 'using Row=int[-1];' 'using Row=int&[2];'
 do
     echo "$code" >bad.cpp

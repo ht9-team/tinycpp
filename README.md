@@ -6,7 +6,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [类模板参数包示例](tests/cxx17/class-packs.cpp) 展示类型包、整型包、`auto...`、`template<class T, T... N>` 和成员函数形参展开。可把一个包转发给另一个可变参数模板，例如 `Layout<T...>::bytes`。精简 `<utility>` 提供 `std::integer_sequence<T, N...>::size()`、`value_type`、`std::index_sequence`、`make_integer_sequence`、`make_index_sequence` 和 `index_sequence_for`。序列生成上限是 256 项。可从形如 `List<Head, Rest...>` 和 `std::index_sequence<I...>` 的函数实参推导尾部包。暂不支持多包同步展开。
 
-[非类型模板实参](tests/cxx17/nontype-auto.cpp) 支持从形如 `Extract<Number<N>>` 和 `Extract<int[N]>` 的类偏特化中推导 `T` 和 `N`。前者取内层模板转换后的参数类型，后者取目标平台的 `size_t`。支持单元素值包偏特化、定长数组及其引用的类型别名和函数模板返回类型 `decltype(V)`。
+[非类型模板实参](tests/cxx17/nontype-auto.cpp) 支持从形如 `Extract<Number<N>>` 和 `Extract<int[N]>` 的类偏特化中推导 `T` 和 `N`。前者取内层模板转换后的参数类型，后者取目标平台的 `size_t`。支持单元素值包偏特化、定长数组及其引用的类型别名和函数模板返回类型 `decltype(V)`。还可用 `static constexpr auto value = V;` 或 `inline static auto x = 1;` 声明标量成员。
 
 [数据成员指针](tests/cxx17/data-members-main.cpp) 支持 `int Point::*p = &Point::x;`、`obj.*p`、`ptr->*p`、空成员指针及折叠表达式。支持在公开非虚派生对象上访问基类字段。可用 `constexpr` 成员指针读取常量聚合对象的标量字段。精简 <type_traits> 提供 `is_member_pointer` 和 `is_member_object_pointer` 及其 `_v` 形式。暂不支持成员函数指针和一般成员指针类型转换。
 
