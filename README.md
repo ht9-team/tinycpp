@@ -57,7 +57,9 @@ chmod +x tcpp-standalone
 
 [按值传递类对象](tests/cxx17/value-abi-main.cpp) 支持在调用者的栈上构造具有非平凡复制、移动或析构操作的参数。使用普通函数、函数指针和 Lambda 时保留源码中的值类型。用 `tcpp tests/cxx17/value-abi-main.cpp tests/cxx17/value-abi-lib.cpp -o demo` 构建示例。跨编译器验证限 Linux x86-64。
 
-[非平凡类返回值](tests/cxx17/result-abi-main.cpp) 支持由被调函数在调用方提供的存储中直接构造对象，适用于普通函数、成员函数、函数指针和 Lambda。即使复制与移动构造都被删除，仍可使用 `Anchor a = build(42);`。支持返回同类型纯右值、按值参数隐式移动和从常量引用复制。尚未实现可选的具名返回值优化、异常展开和任意嵌套表达式中所有临时对象的精确生存期。
+[引用成员](tests/cxx17/reference-fields.cpp) 支持局部聚合对象的 `T&&` 字段和花括号绑定的临时对象延寿。访问该成员得到左值，`decltype(obj.member)` 保留声明的引用类型。暂不支持静态聚合内引用临时量的存储。
+
+[非平凡类返回值](tests/cxx17/result-abi-main.cpp) 支持由被调函数在调用方提供的存储中直接构造对象，适用于普通函数、成员函数、函数指针和 Lambda。即使复制与移动构造都被删除，仍可使用 `Anchor a = build(42);`。支持返回同类型纯右值、按值参数隐式移动和从常量引用复制。内置逗号表达式及通过对象访问静态成员函数时也可保留纯右值的最终存储。尚未实现可选的具名返回值优化、异常展开和任意嵌套表达式中所有临时对象的精确生存期。
 
 [特殊成员函数](tests/cxx17/special-members.cpp) 支持显式默认的构造、析构、复制和移动操作。删除函数保留在重载集中，调用或取址时诊断。局部 Lambda 可以按值捕获有复制构造或析构函数的对象，也可复制闭包。用 `tcpp -run tests/cxx17/special-members.cpp` 查看运行结果，成功退出码为 0。暂未完整实现隐式删除、聚合资格、异常说明推导和复杂表达式中临时对象的生存期。
 
@@ -240,7 +242,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 ## 外部测试
 
-下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。已接入 56 个运行用例，部分需要附加驱动。
+下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。已接入 59 个运行用例，部分需要附加驱动。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
@@ -256,7 +258,7 @@ GCC cpp0x 目录下的 30 份变参模板原始样例按 C++17 模式单独统�
 
 另有 22 份 GCC cpp1y 的 `lambda-init` 原始样例按 C++17 模式调查，逐例结果保存在 `captures.json`。其中 11 份由四种编译器配置分别运行，包括用 lambda-init8.C 检查两次复制和四次析构，以及用独立驱动核对嵌套 Lambda 对外部函数的两次调用。另对 lambda-init20.C 单列参考编译器的 decltype 差异，两代 TinyCPP 都必须编译并运行原例。
 
-另有 24 份 GCC cpp1z 的 `nontype-auto` 用例，结果存放在 `nontype-auto.json`。对其中 9 份无 main 的原例另写驱动，并为第 4 例补齐三个模板定义，分别编译、链接和运行。全部 GCC 专项调查共 266 份，互有分歧的参考结果单列。
+另有 24 份 GCC cpp1z 的 `nontype-auto` 用例，结果存放在 `nontype-auto.json`。对其中 9 份无 main 的原例另写驱动，并为第 4 例补齐三个模板定义，分别编译、链接和运行。另有 8 份复制消除原例，语法结果见 `elision.json`。其中 `elide2.C` 直接运行，`elide5.C` 和 `elide8.C` 用独立驱动检查带基类的聚合初始化与不可移动对象的返回。全部 GCC 专项调查共 274 份，互有分歧的参考结果单列。
 
 [类型特征对照](tests/external/traits.py) 枚举 336 个对象类型组合、160 个函数相关组合和 36 个成员指针相关组合。每个编译器分别核对 5,672 条静态断言，预期值和类型清单写入 `traits.json`。
 

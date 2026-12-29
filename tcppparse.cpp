@@ -324,6 +324,7 @@ struct Parser {
     Node *member_template_call(Generic *g, Node *object);
     bool member_instance(Generic *g);
     Node *sequence_receiver(Node *object, Node *result);
+    Node *sequence_before(Node *before, Node *result);
     bool save_default(TemplateDefault **out, Generic *g);
     bool value_parameter_type(Generic *g, Token *name);
     bool value_key(Token *key, int64_t value, Symbol *address);
@@ -3532,7 +3533,7 @@ bool Parser::add_base(Type *type, int *size, int *extent) {
     if (offset > 16777216 - base->size) return fail("base class layout too large");
     Field *part = (Field *)unit->persistent.alloc(sizeof(Field));
     if (!part) return fail("out of memory");
-    *part = {{}, base, offset, type->fields, false, false, false, false, 0, nullptr};
+    *part = {{}, base, offset, type->fields, false, false, false, false, false, 0, nullptr};
     type->fields = part;
     if (base->align > type->align) type->align = base->align;
     if (bytes) *size = offset + bytes;
@@ -4019,7 +4020,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, bool
                     lexer = saved;
                     tok = mark;
                 }
-                if (reference && (rvalue || is_static || is("[") || !field->base || field->base->kind == VOID_TYPE)) {
+                if (reference && (is_static || is("[") || !field->base || field->base->kind == VOID_TYPE)) {
                     fail("invalid or unsupported reference member");
                     return nullptr;
                 }
@@ -4059,7 +4060,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, bool
                     fail("class layout too large");
                     return nullptr;
                 }
-                *f = {name, field, size, t->fields, restricted, reference, mutable_field, false, 0, nullptr};
+                *f = {name, field, size, t->fields, restricted, reference, rvalue, mutable_field, false, 0, nullptr};
                 if ((is("=") || is("{")) && !member_default(f)) return nullptr;
                 t->fields = f;
                 size += field->size;
@@ -4125,13 +4126,21 @@ static bool lvalue(Node *n) {
            n->kind == PREINC || n->kind == ASSIGN || n->kind == COMPOUND;
 }
 
-static bool reference_fields(Type *t, int level = 0) {
+static bool reference_fields(Type *t, int level = 0, bool rvalue_only = false) {
     if (level > 64) return true;
-    if (t->kind == ARRAY) return reference_fields(t->base, level + 1);
+    if (t->kind == ARRAY) return reference_fields(t->base, level + 1, rvalue_only);
     if (t->kind != RECORD) return false;
     for (Field *f = t->fields; f; f = f->next)
-        if (f->reference || reference_fields(f->type, level + 1)) return true;
+        if ((rvalue_only ? f->rvalue : f->reference) ||
+            reference_fields(f->type, level + 1, rvalue_only)) return true;
     return false;
+}
+
+// The ABI can pass a class with a T&& field in registers. Check its
+// implicitly deleted copy before selecting the trivial transfer path.
+static bool copies_reference(Type *type, Node *value) {
+    return (lvalue(value) || (value->xvalue && value->type->read_only)) &&
+           reference_fields(type, 0, true);
 }
 
 // A null member pointer needs nonzero storage, but remains a trivial scalar.
@@ -4414,10 +4423,25 @@ Node *Parser::sequence_receiver(Node *object, Node *result) {
     // same name can denote a capture through the implicit closure object.
     if (object->kind == VAR || object->captured_name) return result;
     // Evaluate the object expression once, before the explicit arguments.
-    Node *sequence = node(SEQUENCE, node(EXPR, object), result);
+    Node *sequence = sequence_before(object, result);
+    if (sequence) sequence->declared_type = result->declared_type;
+    return sequence;
+}
+
+Node *Parser::sequence_before(Node *before, Node *result) {
+    Node *action = node(EXPR, before);
+    if (!action) return nullptr;
+    // The result still designates the same destination. Keep its cleanup
+    // on the outside so binding or returning it can take ownership.
+    if (result->kind == SEQUENCE && result->result_slot) {
+        action->next = result->left;
+        result->left = node(BLOCK, action);
+        return result->left ? result : nullptr;
+    }
+    Node *sequence = node(SEQUENCE, action, result);
     if (sequence) {
         sequence->type = result->type;
-        sequence->declared_type = result->declared_type;
+        sequence->xvalue = result->xvalue;
     }
     return sequence;
 }
@@ -4522,6 +4546,7 @@ Node *Parser::member(Node *object, Token name, bool invoke) {
             n->type = f->type->base;
             n->declared_type = n->type;
             n->declared_reference = true;
+            n->declared_rvalue = f->rvalue;
         }
         return n;
     }
@@ -4823,6 +4848,16 @@ Node *Parser::call(Symbol *sym, Node *object, bool implicit) {
     return finish_call(sym, object, raw, braces);
 }
 
+// In C++17 a deleted or in-class defaulted constructor need not prevent
+// aggregate initialization. An explicit constructor always prevents it.
+static bool aggregate_constructors(Symbol *ctor) {
+    for (Symbol *s = ctor; s; s = s->overload)
+        if (s->direct_only || (!s->deleted && !s->defaulted) || s->defaulted_late) return false;
+    for (Field *f = ctor->owner->fields; f; f = f->next)
+        if (f->restricted) return false;
+    return true;
+}
+
 // Copy-initialization from an expression excludes explicit candidates.
 // Copy-list-initialization selects first and then rejects an explicit winner.
 Node *Parser::construct(Symbol *ctor, Node *object, bool copy, bool base) {
@@ -4838,6 +4873,13 @@ Node *Parser::construct(Symbol *ctor, Node *object, bool copy, bool base) {
     }
     if (raw && !raw->next && same_unqualified_type(object->type, raw->type))
         return copy_part(object, raw, false, base, 0, implicit);
+    if (braces && !raw && aggregate_constructors(ctor)) {
+        Node *defaults = fill_defaults(object->type, object, node(BLOCK), 0, nullptr, 0, 0, 0, true);
+        Node *zero = node(ZERO_FILL, object);
+        if (!defaults || !zero) return nullptr;
+        zero->next = defaults;
+        return node(BLOCK, zero);
+    }
     bool empty = !raw && (parens || braces);
     Node *invoke = finish_call(ctor, object, raw, braces, implicit);
     if (!invoke) return nullptr;
@@ -4941,6 +4983,9 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
             if (param && !param->reference) arg = scalar(arg, param->type);
             if (!param || !arg || !accepts(param->type, arg))
                 return bad("argument type or count mismatch");
+            if (!param->reference && !param->abi_pointer && param->type->kind == RECORD &&
+                copies_reference(param->type, arg))
+                return bad("copy deleted for rvalue reference member");
             if (braces && param->type->kind < SCOPED_ENUM && !list_integer(param->type, arg))
                 return bad("narrowing constructor argument");
             arg = param->abi_pointer ? argument_object(param, arg) : convert(param->type, arg);
@@ -5181,7 +5226,7 @@ bool Parser::capture(Closure *closure, Token name, bool reference, bool automati
     if (type->size > 16777216 - offset) return fail("excessive closure size");
     Field *f = (Field *)unit->persistent.alloc(sizeof(Field));
     if (!f) return fail("out of memory");
-    *f = {name, type, offset, owner->fields, true, reference, false, false, 0, nullptr};
+    *f = {name, type, offset, owner->fields, true, reference, false, false, false, 0, nullptr};
     owner->fields = f;
     owner->size = offset + type->size;
     if (owner->align < type->align) owner->align = type->align;
@@ -5616,6 +5661,7 @@ bool Parser::member_default(Field *field) {
     Type *type = field->type;
     if (type->kind == ARRAY || type->kind == RECORD) return fail("expected scalar default member");
     if (field->reference) {
+        if (field->rvalue) return fail("rvalue reference cannot bind to an earlier member");
         Field *source = field->next;
         while (source && !same(source->name, tok)) source = source->next;
         if (!source || source->reference || (!same_type(source->type, type->base) &&
@@ -5785,14 +5831,7 @@ Node *Parser::apply_operator(const Operator *op, Node *lhs, Node *rhs) {
         if (result || state->error.message) return result;
     }
     if (op->kind == MEMBER) return member_access(lhs, rhs, op->text[0] == '-');
-    if (op->kind == SEQUENCE) {
-        Node *seq = node(SEQUENCE, node(EXPR, lhs), rhs);
-        if (seq) {
-            seq->type = rhs->type;
-            seq->xvalue = rhs->xvalue;
-        }
-        return seq;
-    }
+    if (op->kind == SEQUENCE) return sequence_before(lhs, rhs);
     if (op->precedence != 1 || op->kind == ASSIGN) return binary(op->kind, lhs, rhs);
     if (!writable(lhs) || lhs->type->kind == RECORD) return bad("assignment requires a variable");
     Node *operation = binary(op->kind, lhs, rhs);
@@ -6717,6 +6756,8 @@ Node *Parser::copy_fields(Node *dest, Node *source, bool assign, int level) {
         }
         if (assign && (field->reference || field->type->read_only))
             return bad("assignment deleted for reference or const member");
+        if (field->rvalue && (!source->xvalue || source->type->read_only))
+            return bad("copy deleted for rvalue reference member");
         Node *to = direct_base(dest, field);
         Node *from = direct_base(source, field);
         if (!to || !from) return nullptr;
@@ -7386,6 +7427,7 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
             *tail = copy_part(object, source, false, false, 0);
             if (!*tail || !schedule(object, 0)) return nullptr;
         } else {
+            if (copies_reference(type, source)) return bad("copy deleted for rvalue reference member");
             Node *copy = node(ASSIGN, object, source);
             if (!copy) return nullptr;
             copy->type = type;
@@ -7434,6 +7476,7 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
         if (!*tail) return nullptr;
         locals->structured = true;
         locals->structured_reference = ref_member;
+        locals->rvalue = ref_member && field->rvalue;
         tail = &(*tail)->next;
         if (array) offset += part->type->size;
         else field = field->next;
@@ -9071,8 +9114,9 @@ Node *Parser::member_initializer(Node *group) {
         const char *end = braces ? "}" : ")";
         Node *value = is(end) ? node(NUM) : expr();
         if (ref_member) {
-            if (!value || !lvalue(value) || !(value = reference_address(dest->type, value)) ||
-                value->kind != ADDR) return bad("reference member requires a compatible lvalue");
+            if (!value || (!lvalue(value) && !value->xvalue) || temporary_owner(value) ||
+                !(value = reference_address(dest->type, value, field->rvalue)) ||
+                value->kind != ADDR) return bad("reference member requires a compatible glvalue");
         }
         if (!value || !accepts(dest->type, value) || !expect(end, "invalid field initializer"))
             return bad("invalid field initializer");
@@ -9875,6 +9919,8 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
         if (global) return bad("unsupported static memberwise copy");
         return copy_part(stored_part(type, slot, nullptr, offset), n, false, false, 0);
     }
+    if (type->kind == RECORD && copies_reference(type, n))
+        return bad("copy deleted for rvalue reference member");
     if (floating(type) || floating(n->type)) {
         n = convert(type, n);
         if (!n) return nullptr;
@@ -10015,6 +10061,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
     while (elided ? !is("}") : !take("}")) {
         Type *element = type;
         bool bind_reference = field && field->reference;
+        bool rvalue = bind_reference && field->rvalue;
         bool base = field && !field->name.length;
         int pos = offset;
         if (type->kind == RECORD) {
@@ -10038,10 +10085,27 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
             *tail = construct(ctor, part, true, base);
         } else if (bind_reference) {
             if (global) return bad("static reference member storage is unsupported");
-            bool braces = take("{");
-            Node *referent = expr();
-            if (!referent || (braces && !expect("}", "expected '}'"))) return nullptr;
-            Node *address = reference_address(element, referent);
+            Node *referent = nullptr;
+            if (is("{") && element->base->kind == RECORD) {
+                referent = temporary_record(element->base, true);
+            } else {
+                bool braces = take("{");
+                referent = braces && is("}") ? node(NUM) : expr();
+                if (braces) {
+                    take(",");
+                    if (!expect("}", "expected '}'")) return nullptr;
+                }
+            }
+            if (!referent) return nullptr;
+            Node *address = reference_address(element, referent, rvalue);
+            if (!address) return nullptr;
+            // A temporary bound by aggregate list-initialization lives
+            // with the aggregate, even through guaranteed copy elision.
+            Node *owner = temporary_owner(referent);
+            if (owner && owner->third) {
+                if (!schedule(owner->right, 0)) return nullptr;
+                owner->third = nullptr;
+            }
             *tail = init_value(element, slot, nullptr, pos, address);
         } else {
             *tail = initializer(element, slot, global, pos, level + 1);

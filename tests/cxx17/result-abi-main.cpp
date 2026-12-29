@@ -1,6 +1,13 @@
 #include "result-abi.h"
 auto inferred_anchor(int n) { return relay(2, n); }
 struct Callback { Anchor (*run)(int); };
+int steps;
+struct Carrier {
+    static Anchor make() { return build(40 + steps); }
+};
+Carrier carrier;
+Carrier *get_carrier() { ++steps; return &carrier; }
+Anchor sequenced() { return (++steps, Carrier().make()); }
 int main() {
     {
         Anchor one = build(40);
@@ -41,5 +48,13 @@ int main() {
         Number d = fraction(42);
         if (d.n != 42.0) return 16;
     }
-    return 0;
+    {
+        Anchor a = (++steps, build(40 + steps));
+        Anchor b = sequenced();
+        Anchor c = get_carrier()->make();
+        if (a.read() != 41 || b.read() != 42 || c.read() != 43 || steps != 3) return 17;
+        const Anchor &d = (++steps, build(42));
+        if (steps != 4 || d.read() != 42 || alive != 4) return 18;
+    }
+    return alive || bad_address || made != 17 || lost != 17;
 }

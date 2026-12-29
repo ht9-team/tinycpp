@@ -2,6 +2,25 @@ struct View {
     int &value;
     const int &limit;
 };
+struct Link { int &&value; };
+struct Connect {
+    int &&value;
+    Connect(int &n) : value(static_cast<int &&>(n)) {}
+};
+int order;
+struct Trace {
+    int n;
+    Trace(int v) : n(v) {}
+    Trace(const Trace &) = delete;
+    ~Trace() { order = order * 10 + n; }
+};
+struct Pair { Trace &&first; const Trace &second; };
+int trace_lifetime() {
+    Pair p = Pair{{1}, Trace(2)};
+    if (order || p.first.n != 1 || p.second.n != 2) return 1;
+    p.first.n = 3;
+    return order;
+}
 struct Handle {
     int &data;
     Handle(int &x) : data(x) {}
@@ -39,5 +58,19 @@ int main() {
     if (x != 86 || y != 128) return 6;
     struct Item { long z; };
     Item other{1000};
-    return other.z != 1000;
+    if (other.z != 1000) return 7;
+    Link selected{static_cast<int &&>(x)};
+    Link moved = static_cast<Link &&>(selected);
+    auto &[alias] = moved;
+    decltype(alias) a1 = 7;
+    decltype(moved.value) a2 = 8;
+    decltype((moved.value)) a3 = x;
+    ++alias;
+    if (x != 87 || &a3 != &x || &moved.value != &x || a1 + a2 != 15) return 8;
+    Connect c(x);
+    ++c.value;
+    Link temporary{42};
+    if (x != 88 || temporary.value != 42) return 9;
+    if (trace_lifetime() || order != 23) return 10;
+    return 0;
 }

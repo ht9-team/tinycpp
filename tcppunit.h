@@ -19,7 +19,7 @@ struct Field {
     Type *type;
     int offset;
     Field *next;
-    bool restricted, reference, mutable_field, has_default;
+    bool restricted, reference, rvalue, mutable_field, has_default;
     int64_t initial;
     Field *referent;
 };

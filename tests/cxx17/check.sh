@@ -962,6 +962,13 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./references
 done
 for code in 'struct V{int &x;}; int f(){V a;return 0;}' \
+    'struct V{int &&x;}; void f(int &n){V v{n};}' \
+    'struct V{int &&x;}; void f(V &v){V other=v;}' \
+    'struct V{int &&x;}; void g(V); void f(V &v){g(v);}' \
+    'struct V{int &&x;}; void f(V &v){auto [x]=v;}' \
+    'struct V{int &&x;}; void f(V &v){decltype(v.x) value=v.x;}' \
+    'struct V{int &&x; V(int &n):x(n){} };' \
+    'struct V{int &&x;}; void f(){V v{};}' \
     'struct V{int &x;}; int f(){V a{};return 0;}' \
     'struct V{int &x;}; int f(){V a{2};return 0;}' \
     'struct V{int &x;}; int f(){const int n=2;V a{n};return 0;}' \

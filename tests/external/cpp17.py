@@ -119,7 +119,7 @@ def survey(suite, cases, report):
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
     label = {"initlists.json": "cpp0x constexpr initializer lists", "folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture",
-             "nontype-auto.json": "cpp1z nontype-auto"}.get(report, suite)
+             "nontype-auto.json": "cpp1z nontype-auto", "elision.json": "cpp1z copy elision"}.get(report, suite)
     print("GCC", label, len(rows), dict(counts))
     for status in sorted(counts):
         print(status, " ".join(r["name"] for r in rows if r["status"] == status))
@@ -370,7 +370,34 @@ for j, compiler in enumerate(compilers):
     exercise(j, "nontype-auto4.C", program, driver)
 print("GCC cpp1z runtime OK nontype-auto4.C", flush=True)
 
-if len(runtime) < 56 or any(set(row) != set(labels) for row in runtime.values()):
+elision_rows = survey("cpp1z", [f"elide{i}" for i in range(1, 9)], "elision.json")
+# Keep the regression sources intact. The two compile-only cases need
+# observers for conditional aggregate bases and calls through operator->.
+bases = checkout / "exercise-bases.cpp"
+bases.write_text('#include "elide5.C"\nstatic_assert(__cpp_aggregate_bases >= 201603L);\n'
+                 'int main() { return &c1 == &c2; }\n')
+immovable = checkout / "exercise-immovable.cpp"
+immovable.write_text("""#include "elide8.C"
+int arrows, calls;
+A instance;
+A *B::operator->() { ++arrows; return &instance; }
+immovable A::f() { ++calls; return {}; }
+int main() {
+    immovable first = f();
+    if (calls != 2 || arrows) return 1;
+    immovable second = g();
+    return calls != 4 || arrows != 2;
+}
+""")
+for number, source in [(2, checkout / "elide2.C"), (5, bases), (8, immovable)]:
+    row = elision_rows[number - 1]
+    if row["status"] != "accepted":
+        raise SystemExit(f"lost copy elision coverage: {row}")
+    for i, compiler in enumerate(compilers):
+        exercise(i, row["name"], checkout / f"elide-{number}-{i}", source)
+    print("GCC cpp1z runtime OK", row["name"], flush=True)
+
+if len(runtime) < 59 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())
