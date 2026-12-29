@@ -22,6 +22,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [求值顺序与引用返回](tests/cxx17/order.cpp) 展示函数和成员返回左值引用、匿名形参、局部函数指针别名与间接调用。暂不支持全局引用对象和聚合按值返回。
 
+[noexcept 示例](tests/cxx17/noexcept.cpp) 覆盖函数、成员、Lambda 和函数指针的异常说明，支持常量条件和不执行操作数的 noexcept 查询。目前没有 throw、try/catch 或异常展开运行时。
+
 [重载示例](tests/cxx17/overload-main.cpp) 覆盖普通函数、构造函数、const 成员、整数提升、指针与引用。尚不支持用户定义转换、重载集合取地址或重载调用中的无类型花括号实参。
 
 [内联与属性示例](tests/cxx17/inline-main.cpp) 展示多个翻译单元共享 inline 变量、函数与类内定义，支持检查紧邻 case/default 的 [[fallthrough]]，能解析 [[maybe_unused]] 等属性，当前没有完整的属性警告系统。
@@ -156,4 +158,4 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
-另有 125 个 GCC cpp1z 原始文件作为 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。
+另有 125 个 GCC cpp1z 原始文件作为 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。其中 7 份原始样例还会逐一编译和运行，覆盖选择初始化和表达式求值次序。

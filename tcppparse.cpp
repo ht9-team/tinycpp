@@ -71,7 +71,7 @@ static const Keyword reserved[] = {
     {"int"}, {"return"}, {"if"}, {"else"}, {"while"}, {"for"}, {"break"}, {"continue"},
     {"extern"}, {"void"}, {"true"}, {"false"}, {"class"}, {"struct"}, {"switch"}, {"do"},
     {"goto"}, {"case"}, {"default"}, {"char"}, {"long"}, {"short"}, {"signed"}, {"unsigned"}, {"const"},
-    {"inline"}, {"auto"}, {"constexpr"}, {"static_cast"}, {"bool"}, {"static_assert"}, {"static"}, {"double"}, {"float"}, {"enum"}, {"sizeof"}, {"nullptr"}
+    {"noexcept"}, {"inline"}, {"auto"}, {"constexpr"}, {"static_cast"}, {"bool"}, {"static_assert"}, {"static"}, {"double"}, {"float"}, {"enum"}, {"sizeof"}, {"nullptr"}
 };
 
 struct PendingBody {
@@ -118,7 +118,7 @@ struct Closure {
     Type *type, *result;
     Alias *aliases;
     LambdaParameter *params;
-    bool mutable_body, generic;
+    bool mutable_body, generic, nonthrowing;
     Symbol *method;
     Closure *next;
 };
@@ -280,6 +280,7 @@ struct Parser {
         return true;
     }
     bool assertion();
+    bool exception_spec(bool *nonthrowing);
     bool attributes(bool *fall = nullptr);
 
     Type *base_type();
@@ -601,6 +602,16 @@ bool Parser::function_template(Generic *g) {
             tail = &p->next;
         } while (take(","));
         if (!close()) return false;
+    }
+    // A dependent exception specification is evaluated at instantiation.
+    if (take("noexcept") && take("(")) {
+        int parentheses = 1;
+        while (parentheses) {
+            if (tok.kind == TK_END || state->error.message) return fail("unterminated noexcept");
+            if (is("(")) ++parentheses;
+            if (is(")")) --parentheses;
+            next();
+        }
     }
     if (!expect("{", "expected function template definition")) return false;
     int nesting = 1;
@@ -926,6 +937,7 @@ Type *Parser::callback(Type *result, Token *name) {
         if (!close())
             return nullptr;
     }
+    if (!exception_spec(&sym->nonthrowing)) return nullptr;
     return type;
 }
 
@@ -1652,6 +1664,7 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
     method->infer_return = !closure->result;
     method->internal = method->defined = true;
     method->is_const = !closure->mutable_body;
+    method->nonthrowing = closure->nonthrowing;
     self->type = pointer(closure->type);
     if (!self->type) return nullptr;
     self->name = {TK_WORD, closure->name.at, "this", 4};
@@ -1794,6 +1807,7 @@ Node *Parser::lambda() {
             if (!close()) return nullptr;
         }
         c->mutable_body = take("mutable");
+        if (!exception_spec(&c->nonthrowing)) return nullptr;
         if (take("->")) {
             c->result = stars(base_type());
             if (!c->result || c->result->kind == RECORD) return bad("unsupported lambda result");
@@ -1850,7 +1864,42 @@ Node *Parser::lambda() {
     return sequence;
 }
 
+// Only explicit calls in the supported expression subset can throw.
+// Inspect every potentially evaluated operand, even a short-circuited one.
+static bool can_throw(Node *n) {
+    for (; n; n = n->next) {
+        if (n->kind == CALL && !n->symbol->nonthrowing) return true;
+        if (can_throw(n->left) || can_throw(n->right) ||
+            can_throw(n->third) || can_throw(n->fourth)) return true;
+    }
+    return false;
+}
+
+bool Parser::exception_spec(bool *nonthrowing) {
+    if (!take("noexcept")) return true;
+    *nonthrowing = true;
+    if (!take("(")) return true;
+    int64_t result;
+    Node *condition = expr(0);
+    if (!condition || condition->type->kind >= SCOPED_ENUM ||
+        !evaluate(condition, &result) || (result != 0 && result != 1))
+        return fail("expected constant boolean noexcept condition");
+    *nonthrowing = result != 0;
+    return close();
+}
+
 Node *Parser::unary() {
+    if (take("noexcept")) {
+        if (!expect("(", "expected '(' after noexcept")) return nullptr;
+        Node *operand = expr(0);
+        if (!operand || !close()) return nullptr;
+        Node *result = node(NUM);
+        if (result) {
+            result->type = &bool_type;
+            result->value = !can_throw(operand);
+        }
+        return result;
+    }
     if (take("[")) return lambda();
     if (is("__builtin_abort")) {
         Symbol *target = lookup(tok);
@@ -1859,6 +1908,7 @@ Node *Parser::unary() {
             if (!target) return bad("out of memory");
             target->name = tok;
             target->link_name = "abort";
+            target->nonthrowing = true;
             target->type = &void_type;
             target->next = unit->symbols;
             unit->symbols = target;
@@ -3384,6 +3434,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     if (local_decl && (!is(";") || saw_default))
         return fail("expected block-scope function prototype without defaults");
     bool is_const = owner && take("const");
+    bool nonthrowing = destructor;
+    if (arity >= 0 && !exception_spec(&nonthrowing)) return false;
     if (owner) {
         if ((constructor || destructor) && is_const)
             return fail("invalid const qualifier");
@@ -3435,7 +3487,9 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     if (owner && !in_class && !sym)
         return fail("undeclared member function");
     if (sym) {
-        if (sym->returns_reference != returns_reference || sym->infer_return != infer || sym->is_constexpr != compile_time || sym->variadic != variadic ||
+        if (sym->nonthrowing != nonthrowing) return fail("conflicting exception specification");
+        if (sym->returns_reference != returns_reference || sym->infer_return != infer ||
+            sym->is_constexpr != compile_time || sym->variadic != variadic ||
             is_const != sym->is_const || sym->arity != arity || !same_type(sym->type, type))
             return fail("conflicting declaration");
         Parameter *old = sym->params;
@@ -3461,6 +3515,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->is_constexpr = compile_time;
         sym->infer_return = infer;
         sym->returns_reference = returns_reference;
+        sym->nonthrowing = nonthrowing;
         sym->arity = arity;
         sym->variadic = variadic;
         sym->owner = owner;

@@ -42,7 +42,7 @@ struct Symbol {
     Symbol *next;
     int64_t *constant_value;
     Symbol *overload;
-    bool is_constexpr, is_inline, infer_return, return_known;
+    bool is_constexpr, is_inline, infer_return, return_known, nonthrowing;
     Node *constant_body;
 };
 

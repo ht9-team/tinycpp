@@ -32,11 +32,13 @@ bool same_type(Type *a, Type *b) {
             return false;
         if (a->signature || b->signature) {
             Symbol *x = a->signature, *y = b->signature;
-            if (!x || !y || x->arity != y->arity || !same_type(x->type, y->type))
+            if (!x || !y || x->arity != y->arity || x->variadic != y->variadic ||
+                x->returns_reference != y->returns_reference || x->nonthrowing != y->nonthrowing ||
+                !same_type(x->type, y->type))
                 return false;
             Parameter *q = y->params;
             for (Parameter *p = x->params; p; p = p->next) {
-                if (!same_type(p->type, q->type))
+                if (p->reference != q->reference || !same_type(p->type, q->type))
                     return false;
                 q = q->next;
             }
@@ -61,8 +63,18 @@ bool compatible(Type *dst, Type *src) {
         return dst->kind == src->kind && dst->name == src->name;
     if (dst->kind == RECORD || src->kind == RECORD)
         return dst->kind == RECORD && src->kind == RECORD && dst->name == src->name;
-    if (dst->signature || src->signature)
+    if (dst->signature || src->signature) {
+        // The C++17 function pointer conversion can only drop noexcept.
+        if (dst->signature && src->signature && !dst->signature->nonthrowing &&
+            src->signature->nonthrowing) {
+            Symbol relaxed = *src->signature;
+            relaxed.nonthrowing = false;
+            Type view = *src;
+            view.signature = &relaxed;
+            return same_type(dst, &view);
+        }
         return same_type(dst, src);
+    }
     if (dst->kind == POINTER) {
         if (!pointer_like(src))
             return false;

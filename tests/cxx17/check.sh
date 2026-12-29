@@ -5,6 +5,21 @@ tcpp=${TCPP_PLAIN:-$root/build/plain/tcpp}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
+reject_source() {
+    description=$1
+    for compiler in "$tcpp" g++ clang++; do
+        status=0
+        set -- -std=c++17 -fsyntax-only bad.cpp
+        if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
+        timeout 10 "$compiler" "$@" >out 2>log || status=$?
+        if test "$compiler" = "$tcpp"; then grep -Fq '[ERROR]' log; fi
+        if test "$status" -ne 1; then
+            cat log >&2
+            echo "unexpected exit $status from $compiler for $description" >&2
+            exit 1
+        fi
+    done
+}
 cp "$root"/examples/cxx17/* .
 "$tcpp" -h >help
 grep -Fq -- '-std=c++17' help
@@ -228,17 +243,7 @@ for code in 'constexpr int f(int x){return 3/x;} static_assert(f(0));' \
     'int f(int x){return x;} constexpr int n=f(1);' \
     'constexpr int f(int n); static_assert(f(1));'; do
     echo "$code" >bad.cpp
-    for compiler in "$tcpp" g++ clang++; do
-        status=0
-        set -- -std=c++17 -fsyntax-only bad.cpp
-        if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
-        timeout 10 "$compiler" "$@" >out 2>log || status=$?
-        if test "$status" -ne 1; then
-            cat log >&2
-            echo "unexpected exit $status from $compiler for $code" >&2
-            exit 1
-        fi
-    done
+    reject_source "$code"
 done
 echo 'constexpr int spin(int n){while(n){} return n;} static_assert(spin(1));' >bad.cpp
 status=0
@@ -322,16 +327,7 @@ for code in 'auto f(int n){if(n)return 1;return 1L;}' \
     'template<class T> int first(){return 1;} int g(){return first();}' \
     'template<class T> int field(T x){return x.bad;} int g(){return field(0);}'; do
     echo "$code" >bad.cpp
-    for compiler in "$tcpp" g++ clang++; do
-        status=0
-        set -- -std=c++17 -fsyntax-only bad.cpp
-        if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
-        timeout 5 "$compiler" "$@" >out 2>log || status=$?
-        if test "$status" -ne 1; then
-            echo "unexpected exit $status by $compiler of $code" >&2
-            exit 1
-        fi
-    done
+    reject_source "$code"
 done
 echo 'Function template deduction, explicit instantiation, recursion and auto return OK'
 
@@ -345,16 +341,7 @@ for body in 'auto f=[n]{n++;};' 'auto f=[]{return n;};' \
     'auto f=[&,&n]{};' 'const auto f=[n]() mutable {return ++n;}; f();' \
     'auto f=[](auto &x){++x;}; f(1);'; do
     echo "int main(){ int n=1; $body }" >bad.cpp
-    for compiler in "$tcpp" g++ clang++; do
-        status=0
-        set -- -std=c++17 -fsyntax-only bad.cpp
-        if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
-        timeout 5 "$compiler" "$@" >out 2>log || status=$?
-        if test "$status" -ne 1; then
-            echo "unexpected exit $status by $compiler of $body" >&2
-            exit 1
-        fi
-    done
+    reject_source "$body"
 done
 echo 'Lambda capture, mutable copies, generic and immediate calls OK'
 
@@ -377,15 +364,21 @@ for code in 'int &f(); int *f();' 'int &f(){return 42;}' \
     'int f(int x){ (true ? x : 0) = 2; return x; }' \
     'void f(){typedef int (*F)(int); F f=0; f();}'; do
     echo "$code" >bad.cpp
-    for compiler in "$tcpp" g++ clang++; do
-        status=0
-        set -- -std=c++17 -fsyntax-only bad.cpp
-        if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
-        timeout 5 "$compiler" "$@" >out 2>log || status=$?
-        if test "$status" -ne 1; then
-            echo "unexpected exit $status by $compiler of $code" >&2
-            exit 1
-        fi
-    done
+    reject_source "$code"
 done
 echo 'Reference returns, expression sequencing, indirect calls and unnamed parameters OK'
+
+cp "$root/tests/cxx17/noexcept.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 noexcept.cpp -o exception-spec
+    timeout 5 ./exception-spec
+done
+for code in 'int f() noexcept; int f();' 'int f(); int f() noexcept;' \
+    'int n; int f() noexcept(n);' 'int f() noexcept(2);' \
+    'int f(); static_assert(noexcept(f()));' \
+    'int f(int); typedef int (*P)(int) noexcept; int main(){P p=f;}' \
+    'static_assert(noexcept(unknown()));' 'int f() noexcept();'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Noexcept declarations, unevaluated operands and function pointer conversions OK'
