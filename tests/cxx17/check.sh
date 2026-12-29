@@ -192,3 +192,24 @@ for code in 'int f(int); long f(int);' \
     done
 done
 echo 'Overload resolution, references, constructors, member cv and mixed ABI OK'
+
+cp "$root/tests/cxx17/conditions.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 conditions.cpp -o conditions
+    timeout 5 ./conditions
+done
+for body in 'goto a; if constexpr(true){a:;}' \
+    'if constexpr(false){goto a;}else{a:;}' \
+    'switch(1) if constexpr(true){case 1:;}' \
+    'switch(1) if constexpr(false){default:;}' \
+    'while(int n=1){int n=2;}' 'if(int n){}' \
+    'if(int n=1, k=2){}' 'if(int n=1){} return n;'; do
+    echo "int main(){ $body }" >bad.cpp
+    for compiler in "$tcpp" g++ clang++; do
+        if "$compiler" -std=c++17 -fsyntax-only bad.cpp >out 2>log; then
+            echo "unexpected acceptance by $compiler of $body" >&2
+            exit 1
+        fi
+    done
+done
+echo 'Condition declarations and constexpr control-flow boundaries OK'

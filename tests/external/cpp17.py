@@ -88,3 +88,16 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     print(f"| Total | {len(rows)} |", file=summary)
 if counts["error"] or counts["self-host-disagreement"]:
     raise SystemExit("Incomplete or inconsistent C++17 survey, see cpp17.json")
+
+# Keep verified C++17 milestones as per-file regressions, independent of the
+# exploratory counts and of changes in acceptance elsewhere in the corpus.
+required = {"cplusplus.C", "cplusplus_1z.C", "decomp18.C", "decomp33.C",
+            "constexpr-if3.C", "constexpr-if6.C", "constexpr-if7.C", "init-statement1.C"}
+limited = {f"constexpr-if{i}.C" for i in (4, 5, 8, 9)}
+for row in rows:
+    name = row["name"]
+    if name in required and row["status"] != "accepted":
+        raise SystemExit(f"lost syntax coverage for {name}")
+    if name in limited and (row["status"] != "all-rejected" or
+                            not all("jump enters constexpr if" in d for d in row["diagnostics"][2:])):
+        raise SystemExit(f"missing control-flow diagnostic for {name}")

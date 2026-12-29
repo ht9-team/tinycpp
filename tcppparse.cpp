@@ -271,7 +271,7 @@ struct Parser {
     bool can_enter(Local *from, Local *to);
     Node *prototype(Type *type, Token name);
     Node *block();
-    Node *scoped_statement(bool for_body = false);
+    Node *scoped_statement(bool for_body = false, bool fixed = false);
     bool placeholder(bool *read_only);
     Type *deduce(Node *value, bool read_only, bool reference, bool star);
     Node *reference_address(Type *target, Node *value);
@@ -279,7 +279,7 @@ struct Parser {
     Node *hidden(Type *type);
     Node *range_element(Node *loop, Node *range, Node *group);
     Node *decompose(Node *loop, bool reference, bool read_only);
-    Node *declaration(Node *loop = nullptr);
+    Node *declaration(Node *loop = nullptr, Node **decision = nullptr);
     Node *selection_head(Node **init);
     Node *quoted();
     bool strings(ObjectImage *out);
@@ -1993,7 +1993,8 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only) {
     return group;
 }
 
-Node *Parser::declaration(Node *loop) {
+Node *Parser::declaration(Node *loop, Node **decision) {
+    Local *before = locals;
     bool required = take("constexpr"), read_only = false;
     bool inferred = placeholder(&read_only);
     Type *base = inferred ? nullptr : base_type();
@@ -2092,6 +2093,25 @@ Node *Parser::declaration(Node *loop) {
         if (!schedule(object, 0))
             return nullptr;
     } while (take(","));
+    if (decision && is(")")) {
+        if (!locals || locals == before || locals->next != before || !locals->barrier ||
+            locals->prototype || locals->type->kind == ARRAY || locals->type->kind == RECORD)
+            return bad("expected one initialized condition variable");
+        Node *test = node(VAR);
+        if (!test) return nullptr;
+        test->type = locals->type;
+        test->value = locals->slot;
+        test->constant_value = locals->constant_value;
+        if (locals->reference) {
+            test = node(DEREF, test);
+            if (!test) return nullptr;
+            test->type = locals->type->base;
+        }
+        if (test->type->kind == RECORD || test->type->kind == ARRAY)
+            return bad("expected scalar condition");
+        *decision = test;
+        return group;
+    }
     return semi() ? group : nullptr;
 }
 
@@ -2114,9 +2134,19 @@ Node *Parser::block() {
     return list;
 }
 
-Node *Parser::scoped_statement(bool for_body) {
+Node *Parser::scoped_statement(bool for_body, bool fixed) {
     Node *stop = cleanups;
     Local *saved = locals;
+    // A constexpr substatement is control-flow-limited. Both arms need
+    // distinct markers, including the arm that will not be emitted.
+    if (fixed) {
+        Local *marker = (Local *)temporary.alloc(sizeof(Local));
+        if (!marker) return bad("out of memory");
+        marker->scope = scope;
+        marker->next = locals;
+        marker->barrier = true;
+        locals = marker;
+    }
     // A for-init variable cannot be redeclared by the outermost body.
     // Destruction of body objects still happens once per iteration.
     if (!for_body) ++scope;
@@ -2131,7 +2161,7 @@ bool Parser::can_enter(Local *from, Local *to) {
         for (Local *p = from; p; p = p->next)
             if (p == l) return true;
         if (l->barrier)
-            return fail("jump crosses variable initialization");
+            return fail(l->name.length ? "jump crosses variable initialization" : "jump enters constexpr if");
     }
     return true;
 }
@@ -2217,9 +2247,10 @@ Node *Parser::case_label() {
 
 Node *Parser::selection_head(Node **init) {
     if (!expect("(", "expected '('")) return nullptr;
+    Node *decision = nullptr;
     if (starts_type()) {
-        *init = declaration();
-        if (!*init) return nullptr;
+        *init = declaration(nullptr, &decision);
+        if (!*init || decision) return decision;
     } else if (!take(";")) {
         Node *first = expr(0);
         if (!first) return nullptr;
@@ -2227,7 +2258,16 @@ Node *Parser::selection_head(Node **init) {
         *init = node(EXPR, first);
         if (!*init) return nullptr;
     }
-    return expr(0);
+    if (!starts_type()) return expr(0);
+    Node *second = declaration(nullptr, &decision);
+    if (!second || !decision) return bad("expected condition declaration");
+    if (*init) {
+        (*init)->next = second;
+        *init = node(BLOCK, *init);
+    } else {
+        *init = second;
+    }
+    return decision;
 }
 
 Node *Parser::selection() {
@@ -2318,11 +2358,11 @@ Node *Parser::statement() {
         int64_t choice = 0;
         if (fixed && !evaluate(cond, &choice))
             return bad("if constexpr requires a constant expression");
-        Node *yes = scoped_statement(true);
+        Node *yes = scoped_statement(true, fixed);
         if (!yes) return nullptr;
         Node *no = nullptr;
         if (take("else")) {
-            no = scoped_statement(true);
+            no = scoped_statement(true, fixed);
             if (!no) return nullptr;
         }
         if (fixed) {
@@ -2386,6 +2426,13 @@ Node *Parser::statement() {
             }
             if (!n->fourth && !is(")"))
                 n->third = expr(0);
+        } else if (starts_type()) {
+            Node *test = nullptr;
+            Node *init = declaration(nullptr, &test);
+            if (!init || !test) return bad("expected while condition declaration");
+            n->right = node(SEQUENCE, init, test);
+            if (!n->right) return nullptr;
+            n->right->type = test->type;
         } else {
             n->right = expr(0);
         }
@@ -2397,7 +2444,7 @@ Node *Parser::statement() {
         break_base = cleanups;
         loop_base = cleanups;
         Node *iteration = n->fourth;
-        n->fourth = scoped_statement(is_for);
+        n->fourth = scoped_statement(is_for || locals != saved);
         if (!n->fourth) return nullptr;
         if (iteration) {
             iteration->next = n->fourth;
@@ -2962,8 +3009,6 @@ bool parse_unit(TCPPState *state, Source source, Unit *unit) {
     p.state = state;
     p.unit = unit;
     p.next();
-    if (p.tok.kind == TK_END)
-        return p.fail("expected declaration");
     while (p.tok.kind != TK_END) {
         if (!p.top_level() || !p.finish_pending())
             return false;
