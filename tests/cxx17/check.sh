@@ -576,3 +576,18 @@ for code in 'struct V{int &x;}; int f(){V a;return 0;}' \
     reject_source "$code"
 done
 echo 'Reference fields, constructor binding, structured aliases and local record scopes OK'
+
+cp "$root/tests/cxx17/class-patterns.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 class-patterns.cpp -o patterns
+    timeout 5 ./patterns
+done
+for code in 'template<class,class> struct S; template<class T> struct S<T,T>{}; S<int,long> x;' \
+    'template<class> struct S; template<int> struct S{};' \
+    'template<bool> struct Flag{}; Flag<2> value;' \
+    'template<int N> struct Box{}; int n; Box<n> value;' \
+    'template<class T> struct S{}; template<class U> struct S{};'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Class forward declarations, repeated-type specialization and integral class arguments OK'

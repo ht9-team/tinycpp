@@ -1,0 +1,22 @@
+#ifndef TCPP_TYPE_TRAITS
+#define TCPP_TYPE_TRAITS
+namespace std {
+template<bool B> struct bool_constant {
+    static constexpr bool value = B;
+};
+using true_type = bool_constant<true>;
+using false_type = bool_constant<false>;
+template<class, class> struct is_same {
+    static constexpr bool value = false;
+};
+template<class T> struct is_same<T, T> {
+    static constexpr bool value = true;
+};
+template<class T> struct is_class {
+    static constexpr bool value = __is_class(T);
+};
+template<class T> struct is_trivial {
+    static constexpr bool value = __is_trivial(T);
+};
+}
+#endif

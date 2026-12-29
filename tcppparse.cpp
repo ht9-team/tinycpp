@@ -106,8 +106,10 @@ struct Pattern {
 
 struct Generic {
     Token name, parameter, second, first, area;
-    bool extent, function, value_parameter, automatic_value;
+    bool extent, function, value_parameter, automatic_value, forward;
     Type *value_type;
+    Generic *equal_types;
+    Lexer after_pattern;
     size_t name_end;
     Pattern *parameters;
     Alias *captured;
@@ -217,8 +219,11 @@ struct Parser {
             break;
         }
         if (instantiating && same(tok, instantiating->name) &&
-            (!instantiating->function || lexer.offset == instantiating->name_end))
+            (!instantiating->function || lexer.offset == instantiating->name_end)) {
+            if (instantiating->after_pattern.offset && lexer.offset == instantiating->name_end)
+                lexer = instantiating->after_pattern;
             tok = instance_name;
+        }
     }
 
     bool is(const char *s) const { return matches(tok, s); }
@@ -322,6 +327,7 @@ struct Parser {
     Node *binary(Kind kind, Node *a, Node *b);
     Node *expr(int minimum = 1);
     Node *unary();
+    Node *postfix(Node *n);
     Node *storage(bool create);
     Node *runtime_call(const char *name, Node *a, Node *b = nullptr);
     Node *statement();
@@ -568,16 +574,21 @@ bool Parser::generic_definition() {
                 return fail("expected integral template parameter");
         }
     }
-    if (!identifier()) return fail("expected template parameter name");
     Token param = tok;
-    next();
+    if (identifier()) next();
+    else if (is(">") || is(",")) param = {TK_WORD, tok.at, "$first", 6};
+    else return fail("expected template parameter name");
     if (take(",")) {
         if (g->value_parameter) return fail("expected a single integral parameter");
         g->extent = take("int");
-        if ((!g->extent && !take("class") && !take("typename")) || !identifier() || same(tok, param))
+        if (!g->extent && !take("class") && !take("typename"))
             return fail("expected a second type or integer parameter");
-        g->second = tok;
-        next();
+        if (identifier() && !same(tok, param)) {
+            g->second = tok;
+            next();
+        } else if (is(">")) {
+            g->second = {TK_WORD, tok.at, "$second", 7};
+        } else return fail("invalid second template parameter");
     }
     if (!expect(">", "expected '>' after template parameters")) return false;
     g->parameter = param;
@@ -587,12 +598,40 @@ bool Parser::generic_definition() {
     g->area = area;
     g->cursor = lexer;
     if (!is("struct") && !is("class")) return function_template(g);
-    if (g->value_parameter) return fail("expected a class type parameter");
     next();
-    if (!identifier() || !qualify() || generic(tok) || record(tok))
-        return fail("invalid or duplicate template name");
+    if (!identifier() || !qualify() || record(tok))
+        return fail("invalid class template name");
     g->name = tok;
+    g->name_end = lexer.offset;
+    Generic *prior = generic(tok);
     next();
+    if (take("<")) {
+        // A repeated parameter is a single deduction constraint, e.g. X<T,T>.
+        if (!prior || !prior->second.length || prior->extent || prior->equal_types ||
+            g->value_parameter || g->second.length || !same(tok, param))
+            return fail("unsupported class template specialization");
+        next();
+        if (!take(",") || !same(tok, param)) return fail("expected repeated template parameter");
+        next();
+        if (!is(">")) return fail("expected end of specialization");
+        g->after_pattern = lexer;
+        next();
+        prior->equal_types = g;
+    } else {
+        if (prior) {
+            if (!prior->forward || prior->value_parameter != g->value_parameter ||
+                prior->automatic_value != g->automatic_value || prior->value_type != g->value_type ||
+                prior->extent != g->extent || !prior->second.length != !g->second.length)
+                return fail("conflicting class template declaration");
+            g->equal_types = prior->equal_types;
+        }
+        g->next = generics;
+        generics = g;
+        if (take(";")) {
+            g->forward = true;
+            return true;
+        }
+    }
     if (!expect("{", "expected class template body")) return false;
     int nesting = 1;
     while (nesting) {
@@ -602,10 +641,7 @@ bool Parser::generic_definition() {
         if (is("}")) --nesting;
         next();
     }
-    if (!semi()) return false;
-    g->next = generics;
-    generics = g;
-    return true;
+    return semi();
 }
 
 // Save patterns for deduction. Parse each body on first use of its specialization.
@@ -678,7 +714,7 @@ bool Parser::function_template(Generic *g) {
 }
 
 bool Parser::type_key(Type *type, Token *key) {
-    if (!type || type->signature || type->kind == VOID_TYPE)
+    if (!type || type->signature)
         return fail("unsupported template type");
     Token part = {TK_WORD, tok.at, "P", 1};
     if (type->read_only) {
@@ -698,8 +734,18 @@ bool Parser::type_key(Type *type, Token *key) {
     }
     if (type->kind == POINTER)
         return combine(key, *key, part) && type_key(type->base, key);
-    if (type->name) return combine(key, *key, *type->name);
-    part.text = &"0123456789ABC"[(int)type->kind];
+    if (type->name) {
+        // Length-prefix nominal types so names such as P cannot alias the
+        // pointer marker at a boundary between two template arguments.
+        char length[9];
+        length[0] = 'N';
+        for (int i = 0; i < 8; ++i)
+            length[i+1] = "0123456789abcdef"[(type->name->length >> (4*i)) & 15];
+        part.text = length;
+        part.length = 9;
+        return combine(key, *key, part) && combine(key, *key, *type->name);
+    }
+    part.text = &"0123456789ABCV"[(int)type->kind];
     return combine(key, *key, part);
 }
 
@@ -826,55 +872,43 @@ Type *Parser::instantiate(Generic *g) {
         fail("template nesting limit exceeded");
         return nullptr;
     }
-    Token name = tok;
-    ++template_depth;
-    Type *arg = base_type();
-    --template_depth;
-    if (!arg || !arg->size || arg->read_only || arg->kind == POINTER || arg->kind == ARRAY) {
-        fail("expected one complete unqualified value type");
-        return nullptr;
+    Token unique = g->name;
+    Type *arg = nullptr, *second = nullptr, *value_type = nullptr;
+    bool ref = false, second_ref = false;
+    int64_t bound = 0;
+    Token reference_tag = {TK_WORD, tok.at, "R", 1};
+    if (!g->value_parameter) {
+        ++template_depth;
+        arg = declaration_type(&ref);
+        --template_depth;
+        if (!arg || (ref && !combine(&unique, unique, reference_tag)) || !type_key(arg, &unique))
+            return nullptr;
     }
-    if (arg->name) name = *arg->name;
-    else {
-        name.text = &"0123456789ABC"[(int)arg->kind];
-        name.length = 1;
-    }
-    Token unique;
-    if (!combine(&unique, g->name, name)) return nullptr;
-    Type *second = nullptr;
-    int32_t bound = 0;
-    if (g->second.length) {
-        if (!expect(",", "missing second template argument")) return nullptr;
-        Token suffix = tok;
-        if (g->extent) {
-            if (!constant(expr(11), &bound) || bound <= 0) {
-                fail("expected positive array extent");
-                return nullptr;
-            }
-            char *digits = (char *)unit->persistent.alloc(16);
-            if (!digits) {
-                fail("out of memory");
-                return nullptr;
-            }
-            integer_key(bound, digits);
-            suffix.text = digits;
-            suffix.length = 16;
-        } else {
-            ++template_depth;
-            second = base_type();
-            --template_depth;
-            if (!second || !second->size || second->read_only ||
-                second->kind == POINTER || second->kind == ARRAY) {
-                fail("expected second complete value type");
-                return nullptr;
-            }
-            if (second->name) suffix = *second->name;
-            else {
-                suffix.text = &"0123456789ABC"[(int)second->kind];
-                suffix.length = 1;
-            }
+    if (g->second.length && !expect(",", "missing second template argument")) return nullptr;
+    if (g->value_parameter || g->extent) {
+        Node *value = expr(11);
+        if (!value || value->type->kind >= SCOPED_ENUM || !evaluate(value, &bound)) {
+            fail("expected integral template argument");
+            return nullptr;
         }
-        if (!combine(&unique, unique, suffix)) return nullptr;
+        value_type = g->extent ? &int_type : g->automatic_value ?
+                     qualified_type(value->type, false) : g->value_type;
+        if (!value_type || narrowed(value_type, bound) != bound ||
+            (value_type->size == 8 && unsigned_integer(value_type) != unsigned_integer(value->type) &&
+             bound < 0)) {
+            fail("class template argument out of range");
+            return nullptr;
+        }
+        char digits[16];
+        integer_key(bound, digits);
+        Token suffix = {TK_WORD, tok.at, digits, 16};
+        if (!type_key(value_type, &unique) || !combine(&unique, unique, suffix)) return nullptr;
+    } else if (g->second.length) {
+        ++template_depth;
+        second = declaration_type(&second_ref);
+        --template_depth;
+        if (!second || (second_ref && !combine(&unique, unique, reference_tag)) ||
+            !type_key(second, &unique)) return nullptr;
     }
     if (is(">>")) {
         ++tok.text;
@@ -885,6 +919,14 @@ Type *Parser::instantiate(Generic *g) {
     }
     Type *known = record(unique);
     if (known) return known;
+    if (g->equal_types && second && ref == second_ref && same_type(arg, second)) {
+        g = g->equal_types;
+        second = nullptr;
+    }
+    if (g->forward) {
+        fail("incomplete class template");
+        return nullptr;
+    }
     Parser child = {};
     child.state = state;
     child.unit = unit;
@@ -898,11 +940,18 @@ Type *Parser::instantiate(Generic *g) {
     child.template_depth = template_depth + 1;
     child.lexer = g->cursor;
     child.tok = g->first;
-    Enumerator count = {g->second, bound, g->captured_values, &int_type};
-    if (g->extent) child.enumerators = &count;
-    if (second && !child.type_alias(g->second, second)) return nullptr;
-    if (!child.type_alias(g->parameter, arg) || !child.top_level() || !child.finish_pending())
-        return nullptr;
+    if (value_type) {
+        Enumerator *count = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
+        if (!count) {
+            fail("out of memory");
+            return nullptr;
+        }
+        *count = {g->extent ? g->second : g->parameter, bound, g->captured_values, value_type};
+        child.enumerators = count;
+    }
+    if (second && !child.type_alias(g->second, second, second_ref)) return nullptr;
+    if (arg && !child.type_alias(g->parameter, arg, ref)) return nullptr;
+    if (!child.top_level() || !child.finish_pending()) return nullptr;
     known = record(unique);
     if (!known) fail("missing template specialization");
     return known;
@@ -2506,7 +2555,7 @@ Node *Parser::unary() {
             sym = local->prototype;
         if (!local && !sym && !implicit) {
             Generic *g = generic(name, true);
-            if (g) return template_call(g);
+            if (g) return postfix(template_call(g));
             Enumerator *e = enumerator(name);
             if (!e)
                 return bad("undeclared identifier");
@@ -2565,6 +2614,11 @@ Node *Parser::unary() {
     } else {
         return bad("expected expression");
     }
+    return postfix(n);
+}
+
+Node *Parser::postfix(Node *n) {
+    if (!n) return nullptr;
     if (is("(") && n->type->signature) {
         Node *indirect = call(n->type->signature, nullptr);
         if (!indirect) return nullptr;

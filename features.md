@@ -30,7 +30,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F02 前端、预处理和调用约定 · implemented
 
-- **验证**　[类型与 ABI 检查](https://github.com/ht9-team/tinycpp/actions/runs/52465814118) 通过，覆盖整数与指针、参数跨栈传递、结构体布局和双向混合链接。后续加入整数类聚合参数、引用与可变参数。[平凡结构体的寄存器与隐藏指针返回](https://github.com/ht9-team/tinycpp/actions/runs/52511410292) 已覆盖三种编译器的九种组合。引用成员、局部聚合和结构化绑定别名见 tests/cxx17/reference-fields.cpp 与 GCC decomp19.C。GCC decomp52.C 暴露的局部类型名冲突已加入双向声明回归。
+- **验证**　[类型与 ABI 检查](https://github.com/ht9-team/tinycpp/actions/runs/52465814118) 通过，覆盖整数与指针、参数跨栈传递、结构体布局和双向混合链接。后续加入整数类聚合参数、引用与可变参数。[平凡结构体的寄存器与隐藏指针返回](https://github.com/ht9-team/tinycpp/actions/runs/52511410292) 已覆盖三种编译器的九种组合。引用成员、局部聚合和结构化绑定别名见 tests/cxx17/reference-fields.cpp 与 GCC decomp19.C。GCC decomp52.C 暴露的局部类型名冲突已加入双向声明回归。类模板前置声明、同类型偏特化及整数形参见 tests/cxx17/class-patterns.cpp。
 - **结果**　可编译包含头文件、结构体、指针、数组、控制流、递归和外部函数调用的多文件程序，支持 `-E`、`-c`。
 - **实现**　预处理、类型、符号和生成分别由 tcpppp.cpp、tcpptype.cpp、tcppparse.cpp 和 x86_64-gen.cpp 负责。按 System V AMD64 ABI 处理整数和指针传参、栈对齐、返回值与寄存器保存。浮点暂缓。
 - **验收**　在 `tests/abi/` 中双向混合链接宿主编译器和 TinyCPP 生成的目标文件。覆盖超过六个整数参数、跨文件全局变量、外部重定位和错误诊断。优先维护小型自带头文件，避免早期依赖复杂系统头文件。
@@ -56,7 +56,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 ### F06 实用 C++ 和精简标准库 · implemented
 
 - **结果**　能编译并运行使用 `std::vector<std::string>` 的小程序。[通过 M4 验收](https://github.com/ht9-team/tinycpp/actions/runs/52479352951/job/162349802093)，范围见 README。
-- **实现**　include 提供基础类型和可变参数头，libcxx/include 提供六个 C 包装头、new、utility 的 pair 和 swap、array、vector、string、algorithm 和 numeric 子集。vector 区分平凡值和显式复制及移动的对象，array、vector 和 string 支持指针区间。
+- **实现**　include 提供基础类型和可变参数头，libcxx/include 提供六个 C 包装头、new、type_traits 的基础 value 查询、utility 的 pair、make_pair 和 swap、array、vector、string、algorithm 和 numeric 子集。vector 区分平凡值和显式复制及移动的对象，array、vector 和 string 支持指针区间。
 - **风险与验收**　容器测试覆盖扩容、拷贝、移动、析构次数和分配失败。异常、RTTI、完整 iostream 和系统 libstdc++ 兼容暂缓，避免扩大自举依赖。
 
 ### F07 可选代码生成扩展 · implemented
