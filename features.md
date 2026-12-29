@@ -101,6 +101,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 - **浮点**　支持 float、double 字面量、标量运算、数值转换、常量求值、局部函数指针直接声明及 x86-64 SysV 标量传参返回。增加自然对齐聚合体和混合可变参数 ABI。独立运行时支持十进制浮点格式化，待完善 long double、十六进制输出和浮点环境。
 - **数据成员指针**　支持非类型模板实参、常量字段读取、类型特征、成员取址、判空、引用写回、公开基类和折叠。tests/cxx17/data-members-main.cpp 与 data-members-lib.cpp 验证按值传参和返回的跨编译器 ABI。
 - **类模板实参推导**　从普通构造函数、同型初始化列表、默认类型、同模板对象及推导指引选择实例，复用已有模板推导和初始化。tests/cxx17/class-deduction.cpp 及 GCC deduction.json 记录进展。
+- **局部类**　支持类内方法定义和同一函数不同块内的同名类，跨翻译单元身份与完整外层常量查找待完善。
 - **成员函数模板**　支持普通类与类模板内的静态和非静态成员模板、限定对象选择、参数包及依赖调用。测试见 tests/cxx17/member-templates.cpp。
 - **嵌套 Lambda**　内层闭包可按值或引用再捕获外层的字段，保留外层副本的只读性与原始引用的写回语义。
 - **可写变量模板与值包**　按实例分配全局存储，支持跨文件修改和同址检查。固定非类型参数和尾部参数包分别校验转换。
@@ -166,6 +167,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　新增局部类方法、构造、析构和作用域隔离，见 tests/cxx17/local-classes.cpp。GCC class-deduction20.C 加入语法和运行检查。
 - 2026-12-30　[元组与结构化绑定](https://github.com/ht9-team/tinycpp/actions/runs/52617903854) 通过。扩展类模板推导的默认类型与列表优先选择，增加 class-deduction17.C 语法检查和三编译器正反例。
 - 2026-12-30　[类模板实参推导](https://github.com/ht9-team/tinycpp/actions/runs/52616850821) 通过。增加递归 tuple、下标访问、别名字段引用折叠和元组解构，自研用例见 tests/cxx17/tuple.cpp，接入四份上游运行检查。
 - 2026-12-30　[成员模板类外定义](https://github.com/ht9-team/tinycpp/actions/runs/52614688232) 通过。接入构造函数、复制候选与用户推导指引，扩展 utility 的 pair 和 GCC class-deduction1 至 20。

@@ -74,7 +74,9 @@ chmod +x tcpp-standalone
 
 [用户定义转换](tests/cxx17/conversions.cpp) 支持类内定义的 operator int 和 operator bool。explicit operator bool 可用于条件、逻辑运算和显式转换，普通拷贝初始化会检查 explicit。暂不支持通用转换目标和完整的重载决议。
 
-[引用成员示例](tests/cxx17/reference-fields.cpp) 演示聚合与构造函数中的左值引用绑定、按值复制后的引用关系、结构化绑定与仅包含数据的局部类。同一块内结构化绑定与类名冲突时报告错误。尚不支持引用字段的静态存储初始化及局部类方法。
+[引用成员示例](tests/cxx17/reference-fields.cpp) 演示聚合与构造函数中的左值引用绑定、按值复制后的引用关系、结构化绑定与仅包含数据的局部类。同一块内结构化绑定与类名冲突时报告错误。尚不支持引用字段的静态存储初始化。
+
+[局部类示例](tests/cxx17/local-classes.cpp) 在函数体中定义构造函数、析构函数、普通方法、静态方法和调用运算符。局部类可用外层类型别名、局部静态变量和部分整型常量。需要访问外层自动对象时，可显式传入引用。局部类类型的跨编译器名称编码尚未实现。
 
 [静态成员示例](tests/cxx17/static-main.cpp) 演示 static constexpr 整数与静态函数、inline static 数据、类外定义及跨文件共享。静态函数可用类名或对象调用。暂不支持静态与非静态同名重载或类静态数据成员的动态初始化。
 

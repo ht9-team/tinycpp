@@ -71,7 +71,7 @@ cmake --build ninja --verbose
 ctest --test-dir ninja --output-on-failure
 ./ninja/demo >reference
 cmp actual reference
-cp "$root/tests/cxx17/class-deduction.cpp" "$root/tests/cxx17/tuple.cpp" .
+cp "$root/tests/cxx17/local-classes.cpp" "$root/tests/cxx17/class-deduction.cpp" "$root/tests/cxx17/tuple.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     set -- -pedantic-errors
     if test "$compiler" = "$tcpp"; then set -- -I "$root/libcxx/include"; fi
@@ -79,7 +79,18 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./class-deduction
     "$compiler" -std=c++17 "$@" tuple.cpp -o tuple
     timeout 5 ./tuple
+    "$compiler" -std=c++17 "$@" local-classes.cpp -o local-classes
+    timeout 5 ./local-classes
 done
+for code in \
+    'int n; void f(int n){struct X{int get(){return n;}};}' \
+    'void f(){struct X{static int value;};}' \
+    'void f(){struct X{template<class T> int get(T t){return t;}};}'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Local class methods, lifetime, scope isolation and distinct specializations OK'
 echo 'Tuple construction, indexing, references and structured bindings OK'
 for code in \
     'using Ref=int&; struct D{Ref *p;};' \

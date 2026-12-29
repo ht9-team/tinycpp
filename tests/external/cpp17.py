@@ -197,14 +197,17 @@ for name, body in [
 
 deduction = survey("cpp1z", [f"class-deduction{i}" for i in range(1, 21)], "deduction.json")
 for i, row in enumerate(deduction, 1):
-    if i in {1, 5, 6, 15, 16, 17, 18, 19} and row["status"] != "accepted":
+    if i in {1, 5, 6, 15, 16, 17, 18, 19, 20} and row["status"] != "accepted":
         raise SystemExit(f"lost class template deduction: {row}")
     if i in {7, 8, 10, 11} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid deduction guide accepted: {row}")
 checkout = sources / "cpp1z"
-for number in (5, 6, 15, 16, 18, 19):
+for number in (5, 6, 15, 16, 18, 19, 20):
     name = f"class-deduction{number}.C"
     source = checkout / name
+    if number == 20:
+        source = checkout / f"execute-{name}"
+        source.write_text(f'#include "{name}"\nint main(){{ f(); g(); }}\n')
     if number in (5, 6):
         source = checkout / f"execute-{name}"
         original = "a1" if number == 5 else "b"
@@ -523,7 +526,7 @@ for number, source in [(2, checkout / "elide2.C"), (5, bases), (6, constructed),
         exercise(i, row["name"], checkout / f"elide-{number}-{i}", source, skip=gcc_rejects and i == 0)
     print("GCC cpp1z runtime", row["name"], runtime["cpp1z/" + row["name"]], flush=True)
 
-if len(runtime) < 83 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 84 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

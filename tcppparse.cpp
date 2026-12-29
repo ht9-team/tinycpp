@@ -346,10 +346,10 @@ struct Parser {
     Unit *unit;
     Arena temporary;
     Function fn;
-    Local *locals;
+    Local *locals, *enclosing_locals;
     Alias *aliases;
     Enumerator *enumerators;
-    int scope, loops, depth, static_index;
+    int scope, loops, depth, static_index, local_index;
     PendingBody *pending;
     Type *class_scope;
     Closure *active_lambda;
@@ -676,6 +676,7 @@ struct Parser {
     Node *object_expression(Node *object, Node *setup, Node *result);
     bool definition(Symbol *sym);
     bool finish_pending();
+    bool local_methods(PendingBody *before);
     bool permitted(Type *owner, int access, Type *object);
     bool accessible(Type *owner, int access, Type *object = nullptr);
     bool base_path(Type *derived, Type *base, Type *object);
@@ -4391,9 +4392,14 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             Token serial = {TK_WORD, tok.at, digits, 16};
             if (!combine(name, prefix, serial)) return nullptr;
         } else if (local_tag) {
-            // The block restores aliases on exit. Keep local tags out of
-            // the translation-unit record table and template cache.
-            if (!type_alias(tok, t)) return nullptr;
+            // Keep the spelling in the block, but give methods and template
+            // specializations distinct identities even in sibling scopes.
+            char digits[16];
+            integer_key(++local_index, digits);
+            Token serial = {TK_WORD, tok.at, digits, 16};
+            Token owner = {TK_WORD, tok.at, fn.symbol->link_name, strlen(fn.symbol->link_name)};
+            if (!combine(name, owner, tok) || !combine(name, *name, serial) || !type_alias(tok, t))
+                return nullptr;
         } else {
             unit->records = t;
         }
@@ -4425,6 +4431,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         if (take(":") && !base_list(t, access, &size, &extent)) return nullptr;
         if (!expect("{", "expected class definition")) return nullptr;
         Type *enclosing = class_scope;
+        PendingBody *outer_bodies = pending;
         class_scope = t;
         while (!take("}")) {
             if (!attributes()) return nullptr;
@@ -4488,35 +4495,36 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             }
             if (take("operator")) {
                 Type *target = base_type();
-                if (local_tag || is_static || (target != &bool_type && target != &int_type) || !is("(")) {
+                if (is_static || (target != &bool_type && target != &int_type) || !is("(")) {
                     fail("expected non-static int or bool conversion");
                     return nullptr;
                 }
                 Token key = {TK_WORD, tok.at, target == &bool_type ? "$cvb" : "$cvi", 4};
-                if (!declarator(target, key, t, true, access, false, false, false,
+                if (!declarator(target, key, t, true, access, local_tag, false, false,
                                 false, required, shared || required, false, false, false, false, direct_only))
                     return nullptr;
                 continue;
             }
-            if (is("~") || same(tok, *t->name) || (parent && same(tok, short_name))) {
+            bool short_tag = parent || (local_tag && !unnamed);
+            if (is("~") || same(tok, *t->name) || (short_tag && same(tok, short_name))) {
                 Token name = tok;
-                if (parent && same(name, short_name)) name = *t->name;
                 Lexer save = lexer;
                 next();
                 bool dtor = matches(name, "~");
                 if (dtor) {
-                    if (!same(tok, *t->name) && !(parent && same(tok, short_name))) {
+                    if (!same(tok, *t->name) && !(short_tag && same(tok, short_name))) {
                         fail("expected destructor name");
                         return nullptr;
                     }
                     next();
                 }
                 if (dtor || is("(")) {
-                    if (is_static || local_tag || (dtor && (direct_only || required))) {
+                    if (is_static || (dtor && (direct_only || required))) {
                         fail("invalid or unsupported special member specifier");
                         return nullptr;
                     }
-                    if (!declarator(&void_type, name, t, true, access, false, false, false,
+                    if (!dtor) name = *t->name;
+                    if (!declarator(&void_type, name, t, true, access, local_tag, false, false,
                                     false, required, shared || required, false, false, false, false, direct_only))
                         return nullptr;
                     continue;
@@ -4578,12 +4586,12 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     fail("invalid mutable member");
                     return nullptr;
                 }
-                if (local_tag && (is_static || is("("))) {
-                    fail("local classes currently support data fields only");
+                if (local_tag && is_static && !is("(")) {
+                    fail("static data member in local class");
                     return nullptr;
                 }
                 if (is("(")) {
-                    if (!declarator(field, name, t, true, access, false, false, false,
+                    if (!declarator(field, name, t, true, access, local_tag, false, false,
                                     false, required, shared || required, infer, reference, false, is_static, false, rvalue))
                         return nullptr;
                     method = true;
@@ -4694,6 +4702,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             }
             if (!parameter_slots(s)) return nullptr;
         }
+        if (local_tag && !local_methods(outer_bodies)) return nullptr;
     }
     if (unnamed && is(";")) {
         fail("unnamed class requires a declarator");
@@ -7140,6 +7149,23 @@ Node *Parser::unary() {
             if (!implicit && active_lambda && member_owner(active_lambda->context, name)) {
                 owner = active_lambda->context;
                 implicit = enclosing = true;
+            }
+        }
+        if (!local && !implicit) {
+            for (Local *outer = enclosing_locals; outer; outer = outer->next) {
+                if (!same(name, outer->name)) continue;
+                if (!outer->linkage) {
+                    if (!outer->constant_value || !outer->type->read_only || outer->type->kind >= FLOAT_TYPE)
+                        return bad("use of automatic variable in local class method");
+                    Node *value = node(NUM);
+                    if (!value) return nullptr;
+                    value->type = outer->type;
+                    value->value = *outer->constant_value;
+                    next();
+                    return postfix(value);
+                }
+                local = outer;
+                break;
             }
         }
         bool template_value = instantiating &&
@@ -10016,6 +10042,30 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     return true;
 }
 
+// Compile only the bodies collected by this class. The outer function
+// keeps its own stack slots, control flow, temporaries and cleanup list.
+bool Parser::local_methods(PendingBody *before) {
+    if (pending == before) return true;
+    if (template_depth >= 64) return fail("excessive local class nesting");
+    Parser child = {};
+    child.unit = unit;
+    child.state = state;
+    child.names = names;
+    child.imports = imports;
+    child.area = area;
+    child.aliases = aliases;
+    child.enumerators = enumerators;
+    child.generics = generics;
+    child.enclosing_locals = locals;
+    child.template_depth = template_depth + 1;
+    child.pending = pending;
+    PendingBody *last = pending;
+    while (last->next != before) last = last->next;
+    last->next = nullptr;
+    pending = before;
+    return child.finish_pending();
+}
+
 bool Parser::finish_pending() {
     Lexer save = lexer;
     Token resume = tok;
@@ -10173,6 +10223,7 @@ bool Parser::definition(Symbol *sym) {
     labels = nullptr;
     branches = nullptr;
     static_index = 0;
+    local_index = 0;
     locals = active_lambda ? active_lambda->statics : nullptr;
     cleanups = nullptr;
     loop_base = nullptr;
