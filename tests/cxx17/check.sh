@@ -697,7 +697,7 @@ for code in 'int &f(); int *f();' 'int &f(){return 42;}' \
 done
 echo 'Reference returns, expression sequencing, indirect calls and unnamed parameters OK'
 
-cp "$root/tests/cxx17/noexcept.cpp" "$root/tests/cxx17/type-queries.cpp" "$root/tests/cxx17/lambda-signatures.cpp" .
+cp "$root/tests/cxx17/noexcept.cpp" "$root/tests/cxx17/type-queries.cpp" "$root/tests/cxx17/lambda-signatures.cpp" "$root/tests/cxx17/exception-deduction.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 noexcept.cpp -o exception-spec
     timeout 5 ./exception-spec
@@ -713,6 +713,11 @@ for compiler in "$tcpp" g++ clang++; do
         exit 1
     fi
     timeout 5 ./lambda-signatures
+    if ! "$compiler" -std=c++17 "$@" exception-deduction.cpp -o exception-deduction; then
+        nl -ba exception-deduction.cpp
+        exit 1
+    fi
+    timeout 5 ./exception-deduction
 done
 for code in \
     'struct S{int n;}; int f(){return S::n;}' \
@@ -731,6 +736,21 @@ do
     reject_source "$code"
 done
 echo 'Unevaluated fields, named prototypes and reference-returning callbacks OK'
+
+for code in \
+    'void a(); template<bool B> void f(void (*)() noexcept(B)){} void test(){f<true>(a);}' \
+    'void a(); void b() noexcept; template<bool B> void f(void (*)() noexcept(B),void (*)() noexcept(B)){} void test(){f(a,b);}' \
+    'void a(int); template<bool B> void f(void (*)() noexcept(B)){} void test(){f(a);}' \
+    'template<bool B> void f(void (*)() noexcept(B)){} void test(){f(nullptr);}' \
+    'template<class> struct X; template<bool B> struct X<int() noexcept(B)>{}; template<bool V> struct X<int() noexcept(V)>{};' \
+    'int a(); constexpr int f(int (*p)()){return p();} static_assert(f(a)==1);' \
+    'constexpr int f(int (*p)()){return p();} static_assert(f(nullptr)==0);' \
+    'constexpr int a(){return 1;} auto p=a; constexpr int f(int (*cb)()){return cb();} static_assert(f(p)==1);'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Exception specification deduction, partial specialization and constexpr callbacks OK'
 
 for code in 'int f() throw(int);' 'int f() throw(); int f();' \
     'void f(){auto a=[](int x) noexcept(x){};}' \

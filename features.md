@@ -168,6 +168,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　新增从函数签名推导 noexcept(B)、类模板偏特化和常量求值中的回调传参。用 tests/cxx17/exception-deduction.cpp 及 GCC noexcept-type15、18、25 验证。
+- 2026-12-30　[常量函数指针验收](https://github.com/ht9-team/tinycpp/actions/runs/52632132127) 通过七项检查，两代 TinyCPP 均通过 100 份 GCC 运行用例。
 - 2026-12-30　支持全局、局部和静态局部常量函数指针，扩展 tests/cxx17/template-addresses.cpp 及 GCC noexcept-type2、5、13 的执行检查。
 - 2026-12-30　[依赖扫描与响应文件验收](https://github.com/ht9-team/tinycpp/actions/runs/52631281470) 和 [泛型 Lambda 签名验收](https://github.com/ht9-team/tinycpp/actions/runs/52630580082) 均通过七项检查。
 - 2026-12-30　修复响应文件把选项参数误当作嵌套文件名的问题。测试覆盖以 @ 开头且含空格的 Make 目标。

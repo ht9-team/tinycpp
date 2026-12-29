@@ -74,6 +74,7 @@ struct ConstantCell {
     ConstantCell *next;
     ConstantCell *target;
     bool immutable;
+    Symbol *callback;
 };
 
 struct ConstantObject {
@@ -85,7 +86,7 @@ struct ConstantObject {
     bool store(Arena *storage, int offset, int64_t value) {
         ConstantCell *field = (ConstantCell *)storage->alloc(sizeof(ConstantCell));
         if (!field) return false;
-        *field = {offset, value, fields, nullptr, true};
+        *field = {offset, value, fields, nullptr, true, nullptr};
         fields = field;
         return true;
     }
@@ -204,9 +205,15 @@ struct QualifiedRecord {
     QualifiedRecord *next;
 };
 
+// Bind only a direct noexcept(B) at the outermost function type.
+struct ExceptionPattern {
+    Token parameter;
+    bool matched;
+};
+
 struct Pattern {
     bool dependent, reference, pointer, read_only, second, forwarding, expansion, has_default;
-    bool nested_pack, deduce_head, skip_head, array_bound;
+    bool nested_pack, deduce_head, skip_head, array_bound, exception_bound;
     Type *fixed;
     Token name;
     Pattern *next;
@@ -301,7 +308,7 @@ struct Generic {
     Generic *deduced_cases, *single_value, *address_cases;
     int auto_pointers;
     Token wrapper;
-    Type *array_element;
+    Type *array_element, *exception_type;
     Token value_alias, alias_pattern;
     Lexer alias_cursor;
     int64_t case_value;
@@ -417,6 +424,7 @@ struct Parser {
                            Type *first_value = nullptr, int64_t number = 0, Symbol *target = nullptr);
     bool function_template(Generic *g);
     bool template_parameters(Generic *g);
+    bool template_callback(Generic *g, Pattern *p);
     bool written_guide(Generic *primary, Generic *model, bool direct);
     Generic *class_placeholder(bool *read_only);
     Type *deduce_class(Generic *g, ClassInit *init, Token *name);
@@ -655,10 +663,10 @@ struct Parser {
     Type *callback(Type *result, Token *name, bool global = false, bool result_ref = false, bool result_rv = false);
     Type *typedef_declarator(Type *type, Token *name, bool *reference, bool *rvalue, bool global);
     Type *callback_signature(Type *result, bool bare = false, bool method = false,
-                             bool result_ref = false, bool result_rv = false);
+                             bool result_ref = false, bool result_rv = false, ExceptionPattern *condition = nullptr);
     Type *instance_signature(Instantiation *request, bool method);
     Type *function_type(Symbol *signature);
-    Type *type_id(bool *reference, bool *rvalue);
+    Type *type_id(bool *reference, bool *rvalue, ExceptionPattern *condition = nullptr);
     bool parameter_pattern(Pattern *pattern, Token *name);
     bool expand_parameters(Pattern *pattern, Parameter **tail, int *arity);
     Type *record(Token name);
@@ -1451,6 +1459,19 @@ bool Parser::generic_definition(Type *owner, int access) {
                     return fail("duplicate dependent value specialization");
             g->next_case = prior->deduced_cases;
             prior->deduced_cases = g;
+        } else if (prior && !prior->value_parameter && !prior->pack.length && !prior->second.length &&
+                   g->value_parameter && !g->second.length && !g->pack.length &&
+                   (g->value_type == &bool_type || (g->automatic_value && !g->auto_pointers))) {
+            bool ref = false, rv = false;
+            ExceptionPattern condition = {param, false};
+            g->exception_type = type_id(&ref, &rv, &condition);
+            if (!g->exception_type || ref || !condition.matched)
+                return fail("expected a function type with a deducible noexcept parameter");
+            for (Generic *c = prior->deduced_cases; c; c = c->next_case)
+                if (c->exception_type && same_type(c->exception_type, g->exception_type))
+                    return fail("duplicate exception specification specialization");
+            g->next_case = prior->deduced_cases;
+            prior->deduced_cases = g;
         } else if (prior && prior->value_parameter && prior->second.length) {
             // A fixed integral value followed by the specialization's type
             // parameter, e.g. Gate<true, T>. Normalize to the primary type.
@@ -1771,11 +1792,42 @@ static bool matching_pattern(Pattern *a, Pattern *b) {
             a->reference != b->reference || a->forwarding != b->forwarding ||
             a->pointer != b->pointer || ((a->pointer || a->reference) && a->read_only != b->read_only) ||
             a->expansion != b->expansion || a->nested_pack != b->nested_pack || a->array_bound != b->array_bound ||
+            a->exception_bound != b->exception_bound ||
             (!a->fixed != !b->fixed) || (a->fixed && !same_type(a->fixed, b->fixed))) return false;
         a = a->next;
         b = b->next;
     }
     return !a && !b;
+}
+
+// A grouped pointer or reference followed by a parameter list is a
+// callback. Leave (&name)[N] to array-bound deduction.
+bool Parser::template_callback(Generic *g, Pattern *p) {
+    if (!p->fixed || !is("(")) return false;
+    Lexer look = lexer;
+    Token op, part;
+    if (!next_token(&look, &op, &state->error) || (!matches(op, "*") && !matches(op, "&")) ||
+        !next_token(&look, &part, &state->error)) return false;
+    Token name = {};
+    if (part.kind == TK_WORD) {
+        name = part;
+        if (!next_token(&look, &part, &state->error)) return false;
+    }
+    if (!matches(part, ")") || !next_token(&look, &part, &state->error) || !matches(part, "("))
+        return false;
+    lexer = look;
+    tok = part;
+    p->name = name;
+    p->reference = matches(op, "&");
+    ExceptionPattern condition = {};
+    if ((g->value_parameter || g->extent) && !g->pack.length &&
+        (g->value_type == &bool_type || (g->automatic_value && !g->auto_pointers)))
+        condition.parameter = g->extent ? g->second : g->parameter;
+    Type *result = p->read_only ? qualified_type(p->fixed, true) : p->fixed;
+    p->read_only = false;
+    p->fixed = callback_signature(result, p->reference, false, false, false, &condition);
+    p->exception_bound = condition.matched;
+    return true;
 }
 
 bool Parser::template_parameters(Generic *g) {
@@ -1800,11 +1852,16 @@ bool Parser::template_parameters(Generic *g) {
                 if (!p->fixed) return false;
             }
             if (!p->read_only) p->read_only = take("const");
-            p->array_bound = (g->value_parameter || g->extent) && !g->pack.length &&
-                             !g->dependent_pointer && !g->dependent_member && take("(");
-            p->pointer = !p->array_bound && take("*");
-            p->forwarding = !p->array_bound && take("&&");
-            p->reference = p->forwarding || take("&");
+            bool callback = template_callback(g, p);
+            if (callback) {
+                if (!p->fixed) return false;
+            } else {
+                p->array_bound = (g->value_parameter || g->extent) && !g->pack.length &&
+                                 !g->dependent_pointer && !g->dependent_member && take("(");
+                p->pointer = !p->array_bound && take("*");
+                p->forwarding = !p->array_bound && take("&&");
+                p->reference = p->forwarding || take("&");
+            }
             if (p->expansion) {
                 if (!expect("...", "unexpanded type parameter pack")) return false;
                 if (identifier()) {
@@ -1814,7 +1871,7 @@ bool Parser::template_parameters(Generic *g) {
                 }
                 if (!is(")")) return fail("expected trailing function parameter pack");
             } else {
-                if (identifier()) {
+                if (!callback && identifier()) {
                     p->name = tok;
                     next();
                 }
@@ -2604,7 +2661,7 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
     for (Pattern *p = g->parameters; p; p = p->next) {
         head[0] = p->fixed ? 'F' : p->nested_pack ? 'N' : p->wrapper ? (p->second ? 'W' : 'C') :
                   p->second ? 'U' : 'T';
-        head[1] = p->array_bound ? 'A' : p->pointer ? 'P' : '_';
+        head[1] = p->exception_bound ? 'E' : p->array_bound ? 'A' : p->pointer ? 'P' : '_';
         head[2] = p->forwarding ? 'O' : p->reference ? 'R' : '_';
         head[3] = p->read_only && (p->pointer || p->reference) ? 'K' : '_';
         head[4] = p->expansion ? 'Z' : '_';
@@ -2615,6 +2672,17 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
     part.text = g->ellipsis ? "Z" : "E";
     part.length = 1;
     return combine(key, *key, part);
+}
+
+// Compare the entire function pattern except for the one deduced bit.
+// The adjusted signature is a temporary view, never a mutation of a type.
+static bool matches_exception_pattern(Type *pattern, Type *actual) {
+    if (!actual->signature || pattern->kind != actual->kind) return false;
+    Type view = *actual;
+    Symbol signature = *actual->signature;
+    signature.nonthrowing = false;
+    view.signature = &signature;
+    return same_type(pattern, &view);
 }
 
 bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter *declared, bool taking_address) {
@@ -2646,6 +2714,17 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
             argument = arg->type;
             lval = lvalue(arg);
             arg = arg->next;
+        }
+        if (p->exception_bound && !args->value_type) {
+            if (p->reference && argument->kind == POINTER) argument = argument->base;
+            if (!p->reference) argument = qualified_type(argument, false);
+            if (!argument || !matches_exception_pattern(p->fixed, argument))
+                return fail("incompatible callback in noexcept deduction");
+            bool flag = argument->signature->nonthrowing;
+            if ((value_type && value != flag) || (array_length && array_length != flag))
+                return fail("inconsistent noexcept deduction");
+            value_type = &bool_type;
+            value = flag;
         }
         if (p->array_bound) {
             if (!lval || argument->kind != ARRAY) return fail("expected array lvalue");
@@ -2848,6 +2927,15 @@ bool Parser::candidate_signature(CallCandidate *choice) {
             rv = p->second ? args->second_rv : args->rv;
         }
         if (!type || (ref && p->pointer)) return false;
+        if (p->exception_bound && args->value) {
+            Symbol *sig = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+            if (!sig) return fail("out of memory");
+            *sig = *type->signature;
+            sig->nonthrowing = true;
+            type = function_type(sig);
+            if (!p->reference) type = pointer(type);
+            if (!type) return false;
+        }
         if (p->read_only && !ref) type = qualified_type(type, true);
         if (p->pointer) type = pointer(type);
         if (p->array_bound) {
@@ -3468,6 +3556,12 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         if (arg->kind == RECORD)
             while (inner && !same(*arg->name, inner->key)) inner = inner->next;
         for (Generic *c = g->deduced_cases; c; c = c->next_case) {
+            if (c->exception_type && matches_exception_pattern(c->exception_type, arg)) {
+                value_type = &bool_type;
+                bound = arg->signature->nonthrowing;
+                matched = c;
+                break;
+            }
             if (c->wrapper.length && arg->kind == RECORD && !arg->read_only &&
                 inner && inner->value_type && same(inner->primary, c->wrapper)) {
                 value_type = inner->value_type;
@@ -3496,7 +3590,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
     } else if (known) return known;
     else if (matched) {
         g = matched;
-        arg = value_type;
+        arg = g->exception_type ? nullptr : value_type;
     } else if (g->address_cases && value_type) {
         // All viable auto*... cases form a chain ordered by pointer depth.
         int levels = pointer_depth(value_type);
@@ -3911,7 +4005,7 @@ Type *Parser::function_type(Symbol *signature) {
 }
 
 // A type-id has no declarator name. Keep R(Args...) distinct from R(*)(Args...).
-Type *Parser::type_id(bool *reference, bool *rvalue) {
+Type *Parser::type_id(bool *reference, bool *rvalue, ExceptionPattern *condition) {
     Type *result = declaration_type(reference, rvalue);
     if (result && is("[")) {
         if (*reference) {
@@ -3930,7 +4024,7 @@ Type *Parser::type_id(bool *reference, bool *rvalue) {
     if (take("*")) {
         bool read_only = take("const");
         if (!close()) return nullptr;
-        return qualified_type(callback_signature(result, false, false, result_ref, result_rv), read_only);
+        return qualified_type(callback_signature(result, false, false, result_ref, result_rv, condition), read_only);
     }
     if (is("&") || is("&&")) {
         *reference = true;
@@ -3944,11 +4038,11 @@ Type *Parser::type_id(bool *reference, bool *rvalue) {
             }
             return array(result, 1);
         }
-        return callback_signature(result, true, false, result_ref, result_rv);
+        return callback_signature(result, true, false, result_ref, result_rv, condition);
     }
     tok = first;
     lexer = save;
-    return callback_signature(result, true, true, result_ref, result_rv);
+    return callback_signature(result, true, true, result_ref, result_rv, condition);
 }
 
 // A prototype has a name scope but never allocates real stack slots.
@@ -3966,7 +4060,7 @@ bool Parser::signature_parameter(Parameter *param) {
     return true;
 }
 
-Type *Parser::callback_signature(Type *result, bool bare, bool method, bool result_ref, bool result_rv) {
+Type *Parser::callback_signature(Type *result, bool bare, bool method, bool result_ref, bool result_rv, ExceptionPattern *condition) {
     if (!expect("(", "expected callback parameters")) return nullptr;
     if (result_ref) result = pointer(result);
     if (!result) return nullptr;
@@ -4060,7 +4154,19 @@ Type *Parser::callback_signature(Type *result, bool bare, bool method, bool resu
             next();
         }
     }
-    if (!parameter_slots(sym) || !exception_spec(&sym->nonthrowing)) return nullptr;
+    if (condition && condition->parameter.length && is("noexcept")) {
+        Lexer look = lexer;
+        Token open, name, end;
+        if (next_token(&look, &open, &state->error) && matches(open, "(") &&
+            next_token(&look, &name, &state->error) && same(name, condition->parameter) &&
+            next_token(&look, &end, &state->error) && matches(end, ")")) {
+            condition->matched = true;
+            lexer = look;
+            next();
+        }
+    }
+    if (!parameter_slots(sym) || (!(condition && condition->matched) &&
+        !exception_spec(&sym->nonthrowing))) return nullptr;
     locals = saved;
     Type *type = function_type(sym);
     return bare ? type : pointer(type);
@@ -10516,7 +10622,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         for (Parameter *p = owner && !is_static ? params->next : params; p; p = p->next) {
             Type *t = p->type;
             if (t->kind == POINTER && !t->signature) t = t->base;
-            if (t->kind >= VOID_TYPE && t->kind != MEMBER_POINTER && !(p->reference && t->kind == ARRAY) &&
+            if (t->kind >= VOID_TYPE && t->kind != MEMBER_POINTER && !t->signature && !(p->reference && t->kind == ARRAY) &&
                 !literal_record(t))
                 return fail("unsupported constexpr parameter");
         }
@@ -11122,7 +11228,7 @@ struct ConstantFrame {
         if (!create) return nullptr;
         ConstantCell *c = (ConstantCell *)storage.alloc(sizeof(ConstantCell));
         if (!c) return nullptr;
-        *c = {slot, 0, cells, nullptr, false};
+        *c = {slot, 0, cells, nullptr, false, nullptr};
         cells = c;
         return c;
     }
@@ -11134,6 +11240,7 @@ struct ConstantEvaluation {
     ConstantFrame *frame;
     int budget, depth;
     bool expression(Node *n, int64_t *result);
+    bool resolve_address(Node *n, Symbol **address);
     bool bind_address(Node *n, ConstantCell *cell, Arena *storage);
     ConstantCell *dereference(Node *n);
     bool invoke(Node *n, int64_t *result, ConstantObject *target = nullptr, Arena *storage = nullptr);
@@ -11291,6 +11398,17 @@ ConstantCell *ConstantEvaluation::dereference(Node *n) {
     return address ? address->target : nullptr;
 }
 
+// Function symbols are independent of evaluator frame storage. Forward
+// them across constexpr calls without creating integer or host addresses.
+bool ConstantEvaluation::resolve_address(Node *n, Symbol **address) {
+    if (static_address(n, address)) return true;
+    if (!frame || n->kind != VAR || n->symbol || !n->type->signature) return false;
+    ConstantCell *source = frame->cell(n->value, false);
+    if (!source) return false;
+    *address = source->callback;
+    return true;
+}
+
 bool ConstantEvaluation::bind_address(Node *n, ConstantCell *cell, Arena *storage) {
     if (--budget < 0) return false;
     if (n->kind == NUM && !n->value) return true;
@@ -11329,7 +11447,7 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
     Symbol *sym = n->symbol;
     // An indirect call carries the pointer's signature for ABI and
     // noexcept, but only the proven target supplies a constexpr body.
-    if (n->right && !static_address(n->right, &sym)) return false;
+    if (n->right && !resolve_address(n->right, &sym)) return false;
     if (!sym || !sym->constant_body || depth >= 64) return false;
     if ((sym->constructor || sym->type->kind == RECORD) != (target != nullptr)) return false;
     ConstantFrame callee = {};
@@ -11370,7 +11488,9 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
         ConstantCell *cell = callee.cell(p->local_slot, true);
         if (!cell) return false;
         if (p->type->kind == POINTER) {
-            if (!bind_address(arg, cell, &callee.storage)) return false;
+            if (p->type->signature) {
+                if (!resolve_address(arg, &cell->callback)) return false;
+            } else if (!bind_address(arg, cell, &callee.storage)) return false;
             continue;
         }
         if (!expression(arg, &cell->value)) return false;
@@ -11469,8 +11589,17 @@ int ConstantEvaluation::execute(Node *n, int64_t *result) {
 
 bool ConstantEvaluation::update(Node *n, int64_t *result) {
     Node *dest = n->left;
-    if (!frame || dest->symbol || dest->type->kind >= VOID_TYPE)
-        return false;
+    if (!frame || dest->symbol) return false;
+    if (n->kind == ASSIGN && dest->kind == VAR && dest->type->signature) {
+        Symbol *target = nullptr;
+        if (!resolve_address(n->right, &target)) return false;
+        ConstantCell *c = frame->cell(dest->value, true);
+        if (!c) return false;
+        c->callback = target;
+        *result = target != nullptr;
+        return true;
+    }
+    if (dest->type->kind >= VOID_TYPE) return false;
     bool field = dest->kind == MEMBER && frame->construction &&
                  object(dest->left, &frame->storage) == frame->receiver;
     if (!field && dest->kind != VAR && dest->kind != DEREF) return false;
@@ -11521,10 +11650,16 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
 bool ConstantEvaluation::expression(Node *n, int64_t *result) {
     if (!n || --budget < 0) return false;
     if (n->kind == REINTERPRET) return false;
+    if (n->kind == CONVERT && n->type->kind == BOOL_TYPE && n->left->type->signature) {
+        Symbol *target = nullptr;
+        if (!resolve_address(n->left, &target)) return false;
+        *result = target != nullptr;
+        return true;
+    }
     if ((n->kind == EQ || n->kind == NE) &&
         (pointer_like(n->left->type) || pointer_like(n->right->type))) {
         Symbol *left = nullptr, *right = nullptr;
-        if (static_address(n->left, &left) && static_address(n->right, &right)) {
+        if (resolve_address(n->left, &left) && resolve_address(n->right, &right)) {
             *result = n->kind == EQ ? left == right : left != right;
             return true;
         }

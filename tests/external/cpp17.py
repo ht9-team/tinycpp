@@ -241,8 +241,8 @@ exception_cases.append("noexcept-type11a")
 exception_rows = survey("cpp1z", exception_cases, "noexcept.json")
 for row in exception_rows:
     if row["name"] in {"noexcept-type2.C", "noexcept-type5.C", "noexcept-type11.C", "noexcept-type11a.C",
-                       "noexcept-type13.C", "noexcept-type16.C",
-                       "noexcept-type17.C", "noexcept-type22.C"} and row["status"] != "accepted":
+                       "noexcept-type13.C", "noexcept-type15.C", "noexcept-type16.C", "noexcept-type18.C",
+                       "noexcept-type17.C", "noexcept-type22.C", "noexcept-type25.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost exception specification: {row}")
     if row["name"] in {"noexcept-type1.C", "noexcept-type3.C", "noexcept-type6.C",
                        "noexcept-type7.C"} and row["status"] != "all-rejected":
@@ -250,10 +250,12 @@ for row in exception_rows:
 exception_drivers = {
     2: 'int main(){ A<f> *x=&b; static_assert(p==&f); p(); return x!=&b; }',
     13: 'int main(){ static_assert(noexcept(foo())); baz(); decl(); }',
+    15: 'int main(){ return foo<int()>::value || !foo<int() noexcept>::value; }',
+    25: 'void f() noexcept {} void g() {} int main(){return !h(f) || h(g);}',
     22: 'int calls; void t() noexcept { ++calls; } '
         'int main(){static_assert(noexcept(t())); t(); return calls!=1;}',
 }
-for number in (2, 5, 13, 16, 17, 22):
+for number in (2, 5, 13, 15, 16, 17, 18, 22, 25):
     name = f"noexcept-type{number}.C"
     source = checkout / name
     if number in exception_drivers:
@@ -616,7 +618,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 100 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 103 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())
