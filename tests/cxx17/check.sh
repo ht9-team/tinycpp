@@ -438,7 +438,7 @@ for compiler in "$tcpp" g++ clang++; do
 done
 for code in \
     'template<class T> auto v;' \
-    'template<class T> constexpr int v;' \
+    'template<class T> constexpr int v; int f(){return v<int>;}' \
     'template<class T> int v = ;' \
     'template<int H, unsigned char... T> int v=H; int f(){return v<1,256>;}' \
     'template<int H, int... T> struct X {}; X<> x;' \
