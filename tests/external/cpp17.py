@@ -1176,9 +1176,9 @@ for row in addresses:
         exercise(i, name, checkout / f"address-{name}-{i}", driver)
     print("GCC constant address runtime OK", name, flush=True)
 
-utf8_cases = survey("cpp1z", ["utf8", "utf8-neg"], "utf8.json")
+utf8_cases = survey("cpp1z", ["utf8", "utf8-2", "utf8-neg"], "utf8.json")
 for row in utf8_cases:
-    expected = "accepted" if row["name"] == "utf8.C" else "all-rejected"
+    expected = "all-rejected" if row["name"] == "utf8-neg.C" else "accepted"
     if row["status"] != expected:
         raise SystemExit(f"UTF-8 literal regression: {row}")
 driver = sources / "cpp1z" / "exercise-utf8.cpp"
@@ -1187,13 +1187,13 @@ for i, compiler in enumerate(compilers):
     exercise(i, "utf8.C", driver.with_name(f"utf8-{i}"), driver)
 print("GCC UTF-8 runtime OK utf8.C")
 
-if len(syntax) != 627 or not runtime.keys() <= syntax.keys():
+if len(syntax) != 628 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 345 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 346 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)

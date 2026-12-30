@@ -19,6 +19,9 @@ bool floating(Type *type) {
 }
 
 Type void_type = {VOID_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type wchar_type = {WCHAR_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type char16_type = {CHAR16_TYPE, 2, 2, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type char32_type = {CHAR32_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
 Type char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
 
 Type const_int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, true, nullptr, nullptr, nullptr, 0, nullptr};
@@ -29,7 +32,11 @@ bool enum_type(Type *type) {
 }
 
 Type *representation(Type *t) {
-    return enum_type(t) ? t->base : t;
+    if (enum_type(t)) t = t->base;
+    if (t->kind == WCHAR_TYPE) return &int_type;
+    if (t->kind == CHAR16_TYPE) return &ushort_type;
+    if (t->kind == CHAR32_TYPE) return &uint_type;
+    return t;
 }
 
 bool unsigned_integer(Type *t) {

@@ -76,6 +76,7 @@ jobs:
           mkdir -p dist/tests/{abi,libcxx,cxx17}
           cp tests/cxx17/{allocation,protected,special-members,constant-constructors,range-lifetime,iterators,value-abi-main,value-abi-lib}.cpp tests/cxx17/value-abi.h dist/tests/cxx17/
           cp tests/cxx17/enum.h tests/cxx17/enum.cpp tests/cxx17/enum-main.cpp tests/cxx17/enum-local.cpp tests/cxx17/enum-member.cpp tests/cxx17/enum-inferred.cpp dist/tests/cxx17/
+          cp tests/cxx17/unicode-*.cpp tests/cxx17/unicode.h dist/tests/cxx17/
           cp tests/cxx17/lambda-pointer*.cpp tests/cxx17/constexpr-lambda.cpp tests/cxx17/constexpr-array.cpp tests/cxx17/utf8.cpp dist/tests/cxx17/
           cp tests/cxx17/{tuple,tuple-custom,tuple-global,indexed-specialization}.cpp dist/tests/cxx17/
           cp tests/cxx17/unions* tests/cxx17/bitfields* tests/cxx17/runtime-members.cpp tests/cxx17/typeid* tests/cxx17/dynamic* tests/cxx17/virtual* tests/cxx17/result-abi* tests/cxx17/alignment*.cpp tests/cxx17/alignment.h tests/cxx17/range.cpp dist/tests/cxx17/
@@ -94,6 +95,7 @@ jobs:
           for example in tuple tuple-custom tuple-global indexed-specialization; do
             timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -run "tests/cxx17/$example.cpp"
           done
+          timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/unicode-lib.cpp -run tests/cxx17/unicode-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -DVARIADIC_CALLBACK tests/cxx17/lambda-pointer-lib.cpp -run tests/cxx17/lambda-pointer.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/enum.cpp -run tests/cxx17/enum-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include tests/abi/va-arg.cpp -run tests/abi/va-arg-main.cpp

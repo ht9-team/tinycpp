@@ -664,6 +664,8 @@ bool preprocess(TCPPState *state, Source source, ObjectImage *out) {
     const char *builtins[] = {"__cplusplus=201703L", "__UINTPTR_TYPE__=unsigned long",
                               "__SIZE_TYPE__=unsigned long", "__PTRDIFF_TYPE__=long",
                               "__INTPTR_TYPE__=long", "__cpp_fold_expressions=201603L",
+                              "__cpp_unicode_characters=201411L", "__cpp_unicode_literals=200710L",
+                              "__WCHAR_TYPE__=int", "__CHAR16_TYPE__=unsigned short", "__CHAR32_TYPE__=unsigned int",
                               "__cpp_raw_strings=200710L", "__cpp_aggregate_bases=201603L", "__cpp_enumerator_attributes=201411L"};
     for (size_t i = 0; i < sizeof(builtins) / sizeof(*builtins); ++i) {
         const char *d = builtins[i];

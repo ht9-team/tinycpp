@@ -79,7 +79,7 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
     const size_t text = EH_SIZE;
     const size_t alignment = unit->data_alignment > 8 ? unit->data_alignment : 8;
     const size_t data = (text + unit->text.size + alignment - 1) & ~(alignment - 1);
-    const size_t rodata = data + unit->data.size;
+    const size_t rodata = align8(data + unit->data.size);
     const size_t rela = align8(rodata + unit->rodata.size);
     const size_t data_rela = rela + relsize;
     size_t data_relsize = 0;
@@ -167,7 +167,7 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
     section(table + STRTAB * SH_SIZE, 15, 3, 0, str, strings, 1);
     section(table + GNU_STACK * SH_SIZE, 23, 1, 0, sh, 0, 1);
     section(table + DATA * SH_SIZE, 39, 1, 3, data, unit->data.size, (unsigned)alignment);
-    section(table + RODATA * SH_SIZE, 56, 1, 2, rodata, unit->rodata.size, 1);
+    section(table + RODATA * SH_SIZE, 56, 1, 2, rodata, unit->rodata.size, 4);
     unsigned char *rel = table + RELA_TEXT * SH_SIZE;
     section(rel, 45, 4, 0, rela, relsize, 8);
     put(rel + 40, SYMTAB, 4);

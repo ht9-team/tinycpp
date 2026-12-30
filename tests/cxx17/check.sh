@@ -506,6 +506,33 @@ struct A { virtual int f(); int n; }; A a{42};
 INVALID
 echo 'Single inheritance dispatch, lifetime, virtual tables and invalid overrides OK'
 
+cp "$root"/tests/cxx17/unicode-*.cpp "$root"/tests/cxx17/unicode.h .
+for unit in unicode-main unicode-lib; do
+    if ! "$tcpp" -std=c++17 -I "$root/libcxx/include" -c "$unit.cpp" -o "$unit.o"; then
+        nl -ba "$unit.cpp"
+        exit 1
+    fi
+done
+"$tcpp" unicode-main.o unicode-lib.o -o unicode
+timeout 5 ./unicode
+for host in g++ clang++; do
+    "$host" -std=c++17 -pedantic-errors -c unicode-main.cpp -o host-unicode-main.o
+    "$host" -std=c++17 -pedantic-errors -c unicode-lib.cpp -o host-unicode-lib.o
+    for objects in 'host-unicode-main.o unicode-lib.o' 'unicode-main.o host-unicode-lib.o' \
+                   'host-unicode-main.o host-unicode-lib.o' 'unicode-main.o unicode-lib.o'; do
+        "$host" $objects -o unicode
+        timeout 5 ./unicode
+    done
+done
+for code in 'char16_t s[] = U"abc";' 'char32_t s[] = u"abc";' 'wchar_t s[] = "abc";' \
+            'char16_t s[2] = u"🙂";' 'auto p = u"a" U"b";' 'auto p = L"x" u8"y";' \
+            'auto p = u"\udf00";' 'const char32_t *p = L"x";' \
+            'static_assert(u"x"[2] == 0);' 'char16_t x{65536};' 'char32_t x{-1};'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Distinct Unicode character types, code units, promotions and mixed Itanium ABI OK'
+
 cp "$root"/tests/cxx17/alignment-*.cpp "$root"/tests/cxx17/alignment.h .
 "$tcpp" -std=c++17 -c alignment-lib.cpp -o aligned.o
 "$tcpp" -std=c++17 -c alignment-main.cpp -o observe.o

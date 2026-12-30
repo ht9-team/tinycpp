@@ -130,24 +130,22 @@ bool next_pp_token(Lexer *l, Token *token, Diagnostic *error, Splices *lines) {
     }
 
     size_t start = l->offset;
+    char first_byte = peek(l);
+    size_t prefix = first_byte == 'u' && peek(l, 1) == '8' ? 2 :
+                    first_byte == 'u' || first_byte == 'U' || first_byte == 'L' ? 1 : 0;
     token->at = l->at;
     token->text = l->source.data + start;
     if (lines) lines->start = token->text;
     if (start == l->source.size) {
         token->kind = TK_END;
-    } else if ((peek(l) == 'R' && peek(l, 1) == '"') ||
-               (peek(l) == 'u' && peek(l, 1) == '8' && peek(l, 2) == 'R' && peek(l, 3) == '"')) {
+    } else if (peek(l, prefix) == 'R' && peek(l, prefix + 1) == '"') {
         token->kind = TK_QUOTED;
         while (peek(l) != '"') advance(l);
         advance(l);
         return raw_string(l, token, error, lines);
-    } else if (peek(l) == '"' || peek(l) == 39 ||
-               (peek(l) == 'u' && peek(l, 1) == '8' && (peek(l, 2) == '"' || peek(l, 2) == 39))) {
+    } else if (peek(l, prefix) == '"' || peek(l, prefix) == 39) {
         token->kind = TK_QUOTED;
-        if (peek(l) == 'u') {
-            advance(l);
-            advance(l);
-        }
+        for (size_t i = 0; i < prefix; ++i) advance(l);
         char quote = peek(l);
         advance(l);
         while (peek(l) && peek(l) != quote && peek(l) != '\n' && peek(l) != '\r') {

@@ -332,7 +332,17 @@ static int64_t narrowed(Type *type, int64_t value);
 static bool evaluate(Node *n, int64_t *result);
 static bool constant(Node *n, int32_t *result);
 static bool list_integer(Type *target, Node *value);
-static bool decode(Token token, ObjectImage *bytes);
+static bool wide_character(Type *type) {
+    return type->kind == WCHAR_TYPE || type->kind == CHAR16_TYPE || type->kind == CHAR32_TYPE;
+}
+
+static bool character_type(Type *type) { return type->kind == CHAR_TYPE || wide_character(type); }
+
+static int64_t read_unit(Type *type, const unsigned char *data) {
+    unsigned int value = 0;
+    for (int j = 0; j < type->size; ++j) value |= (unsigned int)data[j] << (8 * j);
+    return narrowed(type, value);
+}
 
 struct Operator {
     char text[4];
@@ -358,6 +368,7 @@ struct Keyword {
 };
 
 static const Keyword reserved[] = {
+    {"char16_t"}, {"char32_t"}, {"wchar_t"},
     {"typeid"}, {"dynamic_cast"}, {"reinterpret_cast"}, {"const_cast"}, {"mutable"}, {"throw"}, {"alignas"}, {"alignof"},
     {"int"}, {"return"}, {"if"}, {"else"}, {"while"}, {"for"}, {"break"}, {"continue"},
     {"extern"}, {"void"}, {"true"}, {"false"}, {"class"}, {"struct"}, {"union"}, {"switch"}, {"do"},
@@ -1035,7 +1046,7 @@ struct Parser {
                       int alignment = 0);
     Node *selection_head(Node **init);
     Node *quoted();
-    bool strings(ObjectImage *out);
+    bool strings(ObjectImage *out, Type **element = nullptr);
     Node *record_operand(Node *object);
     Node *temporary_record(Type *type, bool copy_list = false);
     Node *initializer(Type *type, int slot, Symbol *global, int offset, int level, ClassInit *parsed = nullptr);
@@ -2325,6 +2336,7 @@ bool Parser::template_constant(Generic *g) {
     if (!next_token(&look, &t, &state->error)) return false;
     bool scalar_type = false;
     while (matches(t, "int") || matches(t, "char") || matches(t, "bool") ||
+           matches(t, "char16_t") || matches(t, "char32_t") || matches(t, "wchar_t") ||
            matches(t, "float") || matches(t, "double") || matches(t, "short") ||
            matches(t, "long") || matches(t, "unsigned") || matches(t, "signed") ||
            matches(t, "auto") || matches(t, "const")) {
@@ -2967,7 +2979,7 @@ bool Parser::type_key(Type *type, Token *key) {
         part.length = 9;
         return combine(key, *key, part) && combine(key, *key, *type->name);
     }
-    part.text = &"0123456789ABUFDCV"[(int)type->kind];
+    part.text = &"0123456789ABwsqUFDCV"[(int)type->kind];
     return combine(key, *key, part);
 }
 
@@ -4949,7 +4961,7 @@ bool Parser::starts_type() {
             if (same(l->name, tok)) return false;
         return true;
     }
-    return is("enum") || is("__builtin_va_list") || is("__underlying_type") || is("typename") || is("decltype") || is("auto") || is("constexpr") || is("float") || is("double") || is("long") || is("short") || is("signed") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("struct") || is("class") || is("union") || alias(tok) || generic(tok);
+    return is("enum") || is("__builtin_va_list") || is("__underlying_type") || is("typename") || is("decltype") || is("auto") || is("constexpr") || is("float") || is("double") || is("long") || is("short") || is("signed") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("wchar_t") || is("char16_t") || is("char32_t") || is("struct") || is("class") || is("union") || alias(tok) || generic(tok);
 }
 
 // Only a known nested type can turn a qualified name into a declaration.
@@ -5149,13 +5161,14 @@ Type *Parser::array(Type *base, int level, bool identity) {
         Token mark = tok;
         take("=");
         if (base->kind < VOID_TYPE) array_expansions(&count);
-        if (base->kind == CHAR_TYPE && tok.kind == TK_QUOTED && tok.text[tok.length - 1] == '"') {
+        if (character_type(base) && tok.kind == TK_QUOTED && tok.text[tok.length - 1] == '"') {
             ObjectImage bytes = {};
-            if (!strings(&bytes) || bytes.size > 16777216) {
+            Type *element = nullptr;
+            if (!strings(&bytes, &element) || element->kind != base->kind || bytes.size > 16777216) {
                 fail("invalid character array initializer");
                 return nullptr;
             }
-            count = (int)bytes.size;
+            count = (int)bytes.size / base->size;
         } else if (take("{")) {
             Type *scalar = base;
             while (scalar->kind == ARRAY) scalar = scalar->base;
@@ -5173,7 +5186,7 @@ Type *Parser::array(Type *base, int level, bool identity) {
                 } else if (start) {
                     if (!remaining) {
                         ++count;
-                        bool row_string = base->kind == ARRAY && base->base->kind == CHAR_TYPE &&
+                        bool row_string = base->kind == ARRAY && character_type(base->base) &&
                                           tok.kind == TK_QUOTED && tok.text[tok.length - 1] == '"';
                         remaining = is("{") || row_string ? 1 : width;
                     }
@@ -6301,8 +6314,10 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         return &bool_type;
     if (take("int"))
         return &int_type;
-    if (take("char"))
-        return &char_type;
+    if (take("char")) return &char_type;
+    if (take("wchar_t")) return &wchar_type;
+    if (take("char16_t")) return &char16_type;
+    if (take("char32_t")) return &char32_type;
     if (take("enum")) {
         if (record(tok)) {
             MemberAlias *m = qualified_enum();
@@ -7087,7 +7102,7 @@ Node *Parser::convert(Type *to, Node *value) {
     }
     if (!value || value->type == to || (!wide_integer(to) && !floating(to) &&
         to->kind != INT_TYPE && to->kind != BOOL_TYPE && to->kind != UINT_TYPE && to->kind != UCHAR_TYPE && to->kind != USHORT_TYPE &&
-        to->kind != SCHAR_TYPE && to->kind != SHORT_TYPE && to->kind != CHAR_TYPE))
+        to->kind != SCHAR_TYPE && to->kind != SHORT_TYPE && !character_type(to)))
         return value;
     Node *c = node(CONVERT, value);
     if (c)
@@ -7106,6 +7121,8 @@ static bool promote_bits(Node *value) {
 // Apply promotions only after overload lookup. An unscoped enumeration
 // with a fixed underlying type promotes exactly as that type would.
 Node *Parser::promote_enum(Node *value) {
+    if (value && wide_character(value->type))
+        return convert(value->type->kind == CHAR32_TYPE && !promote_bits(value) ? &uint_type : &int_type, value);
     if (!value || value->type->kind != UNSCOPED_ENUM) return value;
     Type *base = value->type->enum_promotion;
     if (!base) base = value->type->base;
@@ -7605,6 +7622,7 @@ static int conversion_rank(Parameter *param, Node *arg) {
         if (src->enum_promotion) return dst->kind == src->enum_promotion->kind ? 2 : 3;
         if (dst->kind == src->base->kind) return 1;
     }
+    if (wide_character(src) && dst->kind == (src->kind == CHAR32_TYPE ? UINT_TYPE : INT_TYPE)) return 2;
     if (src->kind == FLOAT_TYPE && dst->kind == DOUBLE_TYPE) return 2;
     if (src->size < 4 && src->kind < VOID_TYPE && dst->kind == INT_TYPE) return 2;
     return 3;
@@ -10101,6 +10119,8 @@ Node *Parser::unary() {
         if (!positive || positive->type->kind == MEMBER_POINTER || positive->type->kind == SCOPED_ENUM ||
             positive->type->kind == VOID_TYPE || positive->type->kind == RECORD)
             return bad("invalid unary plus");
+        positive = promote_enum(positive);
+        if (!positive) return nullptr;
         Node *result = node(CONVERT, positive);
         if (!result) return nullptr;
         Type *type = positive->type;
@@ -10684,7 +10704,7 @@ Node *Parser::expr(int minimum) {
                     lhs->right = convert(lhs->type, yes);
                     no = convert(lhs->type, no);
                 } else {
-                    if ((a->kind == UNSCOPED_ENUM || b->kind == UNSCOPED_ENUM) &&
+                    if ((a->kind == UNSCOPED_ENUM || b->kind == UNSCOPED_ENUM || wide_character(a) || wide_character(b)) &&
                         !same_unqualified_type(a, b)) {
                         yes = promote_enum(yes);
                         no = promote_enum(no);
@@ -15926,9 +15946,9 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
             ConstantObject *root = array->root_array();
             if (root->address_only) return false;
             if (root->literal_storage) {
-                size_t position = root->array_symbol->offset + (size_t)index;
-                if (position >= root->literal_storage->size) return false;
-                *result = (int8_t)root->literal_storage->data[position];
+                size_t position = root->array_symbol->offset + (size_t)index * n->type->size;
+                if (position + n->type->size > root->literal_storage->size) return false;
+                *result = read_unit(n->type, root->literal_storage->data + position);
                 return true;
             }
             for (ConstantCell *f = root->fields; f; f = f->next) {
@@ -16115,112 +16135,134 @@ static int escape_digit(char c) {
     return -1;
 }
 
-static bool decode(Token token, ObjectImage *bytes) {
-    if (token.length < 2 || !bytes->resize(token.length)) return false;
-    size_t prefix = token.text[0] == 'u' ? 2 : 0;
-    size_t length = 0;
-    if (token.text[prefix] == 'R') {
-        // The lexer already checked both delimiters. Normalize physical
-        // line endings without decoding any escapes in the payload.
-        size_t open = prefix + 2;
+static Type *literal_prefix(Token t) {
+    if (t.text[0] == 'L') return &wchar_type;
+    if (t.text[0] == 'U') return &char32_type;
+    if (t.text[0] == 'u') return t.text[1] == '8' ? &char_type : &char16_type;
+    return nullptr;
+}
+
+// Emit the target's little-endian code units on every host. Numeric
+// escapes specify one unit directly, unlike a universal character name.
+static void write_unit(unsigned char *data, size_t *length, int width, unsigned code) {
+    for (int j = 0; j < width; ++j) data[(*length)++] = (unsigned char)(code >> (8 * j));
+}
+
+static bool decode(Token token, ObjectImage *bytes, Type *element) {
+    int width = element->size;
+    if (token.length < 2 || token.length > 67108864 / (size_t)width ||
+        !bytes->resize(token.length * width)) return false;
+    Type *prefix = literal_prefix(token);
+    size_t start = !prefix ? 0 : prefix->kind == CHAR_TYPE ? 2 : 1;
+    size_t end = token.length - 1;
+    bool raw = token.text[start] == 'R';
+    if (raw) {
+        size_t open = start + 2;
         while (open < token.length && token.text[open] != '(') ++open;
-        if (open >= token.length || token.length < 2 * open + 1 - prefix)
-            return false;
-        size_t end = token.length - (open - prefix);
-        for (size_t i = open + 1; i < end; ++i) {
-            char c = token.text[i];
-            if (c == '\r') {
-                if (i + 1 < end && token.text[i + 1] == '\n') ++i;
-                c = '\n';
-            }
-            bytes->data[length++] = (unsigned char)c;
-        }
-        bytes->data[length] = 0;
-        bytes->size = length + 1;
-        return true;
-    }
-    for (size_t i = prefix + 1; i + 1 < token.length; ++i) {
-        unsigned char ch = (unsigned char)token.text[i];
-        if (ch == '\\') {
-            if (++i + 1 >= token.length)
-                return false;
+        if (open >= token.length || token.length < 2 * open + 1 - start) return false;
+        end = token.length - (open - start);
+        start = open + 1;
+    } else ++start;
+    size_t length = 0;
+    for (size_t i = start; i < end; ++i) {
+        unsigned code = (unsigned char)token.text[i];
+        bool unit = false;
+        if (raw && code == '\r') {
+            if (i + 1 < end && token.text[i + 1] == '\n') ++i;
+            code = '\n';
+        } else if (!raw && code == 92) {
+            if (++i >= end) return false;
             switch (token.text[i]) {
-            case 'a': ch = 7; break;
-            case 'b': ch = 8; break;
-            case 'f': ch = 12; break;
-            case 'v': ch = 11; break;
-            case '?': ch = '?'; break;
-            case 'x': {
-                int value = 0;
-                if (i + 2 >= token.length || escape_digit(token.text[i + 1]) < 0) return false;
-                while (i + 2 < token.length && escape_digit(token.text[i + 1]) >= 0) {
-                    value = 16 * value + escape_digit(token.text[++i]);
-                    if (value > 255) return false;
+            case 'a': code = 7; break;
+            case 'b': code = 8; break;
+            case 'f': code = 12; break;
+            case 'v': code = 11; break;
+            case '?': code = '?'; break;
+            case 'n': code = '\n'; break;
+            case 't': code = '\t'; break;
+            case 'r': code = '\r'; break;
+            case '"': code = '"'; break;
+            case '\'': code = 39; break;
+            case '\\': code = 92; break;
+            case 'x':
+                unit = true;
+                code = 0;
+                if (i + 1 >= end || escape_digit(token.text[i + 1]) < 0) return false;
+                while (i + 1 < end && escape_digit(token.text[i + 1]) >= 0) {
+                    if (code > 0x0fffffff) return false;
+                    code = 16 * code + escape_digit(token.text[++i]);
                 }
-                ch = (unsigned char)value;
                 break;
-            }
             case 'u': case 'U': {
                 int digits = token.text[i] == 'u' ? 4 : 8;
-                unsigned int code = 0;
+                code = 0;
                 for (int j = 0; j < digits; ++j) {
-                    if (++i + 1 >= token.length || escape_digit(token.text[i]) < 0) return false;
+                    if (++i >= end || escape_digit(token.text[i]) < 0) return false;
                     code = 16 * code + escape_digit(token.text[i]);
                 }
-                if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return false;
-                // The longest UTF-8 sequence occupies four bytes, fewer
-                // than the spelling of either universal character name.
-                if (code < 128) ch = (unsigned char)code;
-                else {
-                    if (code < 0x800) bytes->data[length++] = (unsigned char)(0xc0 | (code >> 6));
-                    else {
-                        if (code < 0x10000) bytes->data[length++] = (unsigned char)(0xe0 | (code >> 12));
-                        else {
-                            bytes->data[length++] = (unsigned char)(0xf0 | (code >> 18));
-                            bytes->data[length++] = (unsigned char)(0x80 | ((code >> 12) & 63));
-                        }
-                        bytes->data[length++] = (unsigned char)(0x80 | ((code >> 6) & 63));
-                    }
-                    ch = (unsigned char)(0x80 | (code & 63));
-                }
                 break;
             }
-            case 'n': ch = '\n'; break;
-            case 't': ch = '\t'; break;
-            case 'r': ch = '\r'; break;
-            case '0': case '1': case '2': case '3':
-            case '4': case '5': case '6': case '7': {
-                int octet = token.text[i] - '0';
-                for (int j = 1; j < 3 && i + 2 < token.length &&
+            default:
+                if (token.text[i] < '0' || token.text[i] > '7') return false;
+                unit = true;
+                code = token.text[i] - '0';
+                for (int j = 1; j < 3 && i + 1 < end &&
                      token.text[i + 1] >= '0' && token.text[i + 1] <= '7'; ++j)
-                    octet = octet * 8 + token.text[++i] - '0';
-                if (octet > 255)
-                    return false;
-                ch = (unsigned char)octet;
-                break;
+                    code = code * 8 + token.text[++i] - '0';
             }
-            case '"': ch = '"'; break;
-            case '\'': ch = '\''; break;
-            case '\\': ch = '\\'; break;
-            default: return false;
+        } else if (code >= 128 && width != 1) {
+            if (code < 0xc2 || code > 0xf4) return false;
+            int more = code < 0xe0 ? 1 : code < 0xf0 ? 2 : 3;
+            code &= 0x7f >> (more + 1);
+            for (int j = 0; j < more; ++j) {
+                if (++i >= end || (token.text[i] & 0xc0) != 0x80) return false;
+                code = (code << 6) | (token.text[i] & 63);
+            }
+            if ((more == 2 && code < 0x800) || (more == 3 && code < 0x10000)) return false;
+        } else unit = true;
+        if (unit) {
+            if ((width == 1 && code > 255) || (width == 2 && code > 65535)) return false;
+        } else {
+            if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return false;
+            if (width == 2 && code >= 0x10000) {
+                code -= 0x10000;
+                write_unit(bytes->data, &length, width, 0xd800 | (code >> 10));
+                code = 0xdc00 | (code & 1023);
+            } else if (width == 1 && code >= 128) {
+                int more = code < 0x800 ? 1 : code < 0x10000 ? 2 : 3;
+                unsigned lead = more == 1 ? 0xc0 : more == 2 ? 0xe0 : 0xf0;
+                bytes->data[length++] = (unsigned char)(lead | (code >> (6 * more)));
+                while (--more) bytes->data[length++] = (unsigned char)(0x80 | ((code >> (6 * more)) & 63));
+                code = 0x80 | (code & 63);
             }
         }
-        bytes->data[length++] = ch;
+        write_unit(bytes->data, &length, width, code);
     }
-    bytes->data[length] = 0;
-    bytes->size = length + 1;
+    write_unit(bytes->data, &length, width, 0);
+    bytes->size = length;
     return true;
 }
 
-bool Parser::strings(ObjectImage *out) {
+bool Parser::strings(ObjectImage *out, Type **element) {
+    // In a concatenation an ordinary fragment inherits the encoding of
+    // the prefixed fragment, even when that fragment appears last.
+    Lexer scan = lexer;
+    Token part = tok;
+    Type *type = nullptr;
+    while (part.kind == TK_QUOTED && part.text[part.length - 1] == '"') {
+        Type *prefix = literal_prefix(part);
+        if (prefix && type && prefix != type) return fail("incompatible string literal encodings");
+        if (prefix) type = prefix;
+        if (!next_token(&scan, &part, &state->error)) return false;
+    }
+    if (!type) type = &char_type;
+    if (element) *element = type;
     while (tok.kind == TK_QUOTED && tok.text[tok.length - 1] == '"') {
-        ObjectImage part = {};
-        if (!decode(tok, &part))
-            return fail("unsupported escape sequence");
-        size_t start = out->size ? out->size - 1 : 0;
-        if (!out->resize(start + part.size))
-            return fail("string literal too large");
-        memcpy(out->data + start, part.data, part.size);
+        ObjectImage bytes = {};
+        if (!decode(tok, &bytes, type)) return fail("invalid character or escape sequence");
+        size_t start = out->size ? out->size - type->size : 0;
+        if (!out->resize(start + bytes.size)) return fail("string literal too large");
+        memcpy(out->data + start, bytes.data, bytes.size);
         next();
     }
     return out->size != 0;
@@ -16228,29 +16270,30 @@ bool Parser::strings(ObjectImage *out) {
 
 Node *Parser::quoted() {
     ObjectImage bytes = {};
-    if (tok.text[tok.length - 1] == '\'') {
-        if (!decode(tok, &bytes))
-            return bad("unsupported escape sequence");
-        if (bytes.size != 2)
-            return bad("expected a single character");
+    Type *element = literal_prefix(tok);
+    if (tok.text[tok.length - 1] == 39) {
+        if (!element) element = &char_type;
+        if (!decode(tok, &bytes, element)) return bad("invalid character or escape sequence");
+        if (bytes.size != (size_t)element->size * 2) return bad("expected a single character");
         Node *n = node(NUM);
         if (n) {
-            n->value = (int8_t)bytes.data[0];
-            n->type = &char_type;
+            n->value = read_unit(element, bytes.data);
+            n->type = element;
         }
         next();
         return n;
     }
     Token first = tok;
-    if (!strings(&bytes))
-        return nullptr;
+    if (!strings(&bytes, &element)) return nullptr;
     Symbol *s = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
     Type *type = (Type *)unit->persistent.alloc(sizeof(Type));
-    size_t offset = unit->rodata.size;
-    if (!s || !type || !unit->rodata.resize(offset + bytes.size))
+    size_t offset = (unit->rodata.size + element->align - 1) & ~(size_t)(element->align - 1);
+    Type *base = qualified_type(element, true);
+    if (!s || !type || !base || !unit->rodata.resize(offset + bytes.size))
         return bad("cannot store string literal");
     memcpy(unit->rodata.data + offset, bytes.data, bytes.size);
-    *type = {ARRAY, (int)bytes.size, 1, &const_char_type, {}, nullptr, nullptr, true, nullptr, nullptr, nullptr, (int)bytes.size, nullptr};
+    *type = {ARRAY, (int)bytes.size, element->align, base, {}, nullptr, nullptr, true, nullptr, nullptr, nullptr,
+             (int)bytes.size / element->size, nullptr};
     s->name = first;
     s->link_name = ".Lstring";
     s->arity = -1;
@@ -16664,10 +16707,12 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         if (!value || !expect("}", "expected member pointer initializer")) return nullptr;
         return init_value(type, slot, global, offset, value);
     }
-    bool string = type->kind == ARRAY && type->base->kind == CHAR_TYPE &&
+    bool string = type->kind == ARRAY && character_type(type->base) &&
                   tok.kind == TK_QUOTED && tok.text[tok.length - 1] == '"';
     if (!parsed && (!aggregate || type->kind == RECORD) && !is("{")) {
         Node *value = expr();
+        if (level && value && wide_character(type) && !list_integer(type, value))
+            return bad("narrowing character initializer");
         if (level && value && (floating(type) || floating(value->type)) && !list_integer(type, value))
             return bad("narrowing floating-point initializer");
         return init_value(type, slot, global, offset, value);
@@ -16699,13 +16744,15 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
     }
     if (string) {
         ObjectImage bytes = {};
-        if (!strings(&bytes) || bytes.size > (size_t)type->size)
+        Type *element = nullptr;
+        if (!strings(&bytes, &element) || element->kind != type->base->kind || bytes.size > (size_t)type->size)
             return bad("invalid or oversized character array initializer");
-        for (size_t i = 0; i < bytes.size; ++i) {
+        for (size_t i = 0; i < bytes.size; i += element->size) {
             Node *value = node(NUM);
             if (!value)
                 return nullptr;
-            value->value = (int8_t)bytes.data[i];
+            value->type = element;
+            value->value = read_unit(element, bytes.data + i);
             *tail = init_value(type->base, slot, global, offset + (int)i, value);
             if (!*tail)
                 return nullptr;
@@ -16835,6 +16882,8 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
                 return bad("narrowing union initializer");
             *tail = init_value(element, slot, global, pos, input, variant);
         } else if (input) {
+            if (wide_character(element) && !list_integer(element, input))
+                return bad("narrowing character initializer");
             if (parsed == &expanded && !list_integer(element, input))
                 return bad("narrowing array pack initializer");
             if ((floating(element) || floating(input->type)) && !list_integer(element, input))
