@@ -206,7 +206,9 @@ struct ConstantObject {
         if (source->target) return false;
         if (source->array)
             return !source->key && store_position(storage, offset, source->array, source->value);
-        return store(storage, offset, source->value, source->key);
+        if (!store(storage, offset, source->value, source->key)) return false;
+        fields->callback = source->callback;
+        return true;
     }
 
     // Copy values into the caller's arena. A returned subobject must not
@@ -264,6 +266,8 @@ struct ConstantObject {
                 }
                 continue;
             }
+            // A method is emitted alongside relocations, not as a scalar.
+            if (method_pointer(f->type)) continue;
             if (f->type->kind >= VOID_TYPE && f->type->kind != POINTER) return false;
             ConstantCell *c = fields;
             while (c && (c->slot != pos || c->key != (f->bit_width || union_type(type) ? f : nullptr))) c = c->next;
@@ -320,7 +324,7 @@ static bool integer_record(Type *type, int depth = 0) {
     for (Field *f = type->fields; f; f = f->next) {
         // An inactive array has no elements to evaluate or serialize.
         Type *part = f->type;
-        if (scalar_array(part)) continue;
+        if (scalar_array(part) || (!union_type(type) && method_pointer(part))) continue;
         if (!union_type(type) && record_element(part)) {
             if (!integer_record(record_element(part), depth + 1)) return false;
             continue;
@@ -1045,6 +1049,8 @@ struct Parser {
     Node *null_member(Type *type, Node *source = nullptr);
     int expansion_source(Token part);
     bool array_expansions(int *extra);
+    int flat_fields(Type *type);
+    bool scalar_start();
     Type *array(Type *base, int level = 0, bool identity = false);
     Type *bounded_array(Type *base, int count, bool identity = false);
     bool starts_type();
@@ -1135,6 +1141,7 @@ struct Parser {
     Node *temporary_record(Type *type, bool copy_list = false);
     Node *initializer(Type *type, int slot, Symbol *global, int offset, int level, ClassInit *parsed = nullptr);
     bool data_address(Symbol *global, int offset, Symbol *target, int addend);
+    bool method_data(Symbol *global, int offset, Symbol *target, int64_t adjustment);
     Node *init_value(Type *type, int slot, Symbol *global, int offset, Node *n, Field *variant = nullptr);
     bool direct_global(Type *type);
     bool lifetime_function(Symbol *global, Node *action, bool finish);
@@ -5843,6 +5850,33 @@ bool Parser::array_expansions(int *extra) {
     return found;
 }
 
+// Brace elision for a row of public scalar fields. Nested aggregates
+// and constructors have their own initializer boundaries.
+int Parser::flat_fields(Type *type) {
+    if (type->kind != RECORD || union_type(type) || has_vptr(type) ||
+        special(type, true) || constructor_template(type)) return 0;
+    int count = 0;
+    for (Field *f = type->fields; f; f = f->next) {
+        if (!f->name.length || f->access || f->reference ||
+            f->type->kind == RECORD || f->type->kind == ARRAY) return 0;
+        ++count;
+    }
+    return count;
+}
+
+// The bound scan cannot evaluate an initializer twice. Use the same
+// conservative rule when consuming an unbraced row. Unknown expressions
+// still go through whole-object initialization.
+bool Parser::scalar_start() {
+    if (tok.kind == TK_QUOTED || tok.kind == TK_DECIMAL || is("true") || is("false") ||
+        is("nullptr") || is("&") || is("-") || is("+")) return true;
+    if (!identifier()) return false;
+    for (Local *local = locals; local; local = local->next)
+        if (same(local->name, tok)) return local->type->kind < VOID_TYPE;
+    Symbol *sym = lookup(tok);
+    return sym && sym->type && sym->type->kind < VOID_TYPE;
+}
+
 Type *Parser::array(Type *base, int level, bool identity) {
     if (!base) return nullptr;
     // Each definition completes its own array. Never overwrite the type
@@ -5893,6 +5927,7 @@ Type *Parser::array(Type *base, int level, bool identity) {
             Type *scalar = base;
             while (scalar->kind == ARRAY) scalar = scalar->base;
             int width = base->size / scalar->size;
+            int fields = flat_fields(base);
             int remaining = 0;
             int nesting = 0;
             bool start = true;
@@ -5909,6 +5944,7 @@ Type *Parser::array(Type *base, int level, bool identity) {
                         bool row_string = base->kind == ARRAY && character_type(base->base) &&
                                           tok.kind == TK_QUOTED && tok.text[tok.length - 1] == '"';
                         remaining = is("{") || row_string ? 1 : width;
+                        if (fields && scalar_start()) remaining = fields;
                     }
                     --remaining;
                     start = false;
@@ -7769,7 +7805,8 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 field = array(field);
                 if (is_static) {
                     if (!field || same(name, *t->name) ||
-                        (required && field->kind >= VOID_TYPE && !member_init && !scalar_array(field))) {
+                        (required && field->kind >= VOID_TYPE && !member_init && !scalar_array(field) &&
+                         !literal_record(field) && !literal_record(record_element(field)) && !method_pointer(field))) {
                         fail("invalid static data member");
                         return nullptr;
                     }
@@ -7781,7 +7818,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                         return nullptr;
                     }
                     if (!field || !declarator(field, name, t, true, access, false, !defined_here,
-                                              false, false, required && (floating(field) || field->kind == RECORD || scalar_array(field)),
+                                              false, false, required,
                                               defined_here, false, false, false, true, false, false, member_init,
                                               nullptr, member_align))
                         return nullptr;
@@ -13801,6 +13838,7 @@ bool Parser::constant_definition(Symbol *storage, Node *value, ClassInit *parsed
         !storage->constant_object->write_data(unit->data.data + storage->offset, type, 0))
         return fail("expected constant construction");
     for (ConstantCell *c = storage->constant_object->fields; c; c = c->next) {
+        if (c->callback && !method_data(storage, c->slot, c->callback, c->value)) return false;
         if (!c->array) continue;
         Symbol *source = c->array->root_array()->array_symbol;
         Type *range = c->array->array_type ? c->array->array_type : source->type;
@@ -15653,8 +15691,21 @@ bool Parser::top_level() {
                                   false, false, false, required, shared, false, false, false, false,
                                   false, false, nullptr, &init, alignment) && semi();
     }
+    // The declared type of C::data can itself be a private C::Nested.
+    // Grant access only when the declarator names that same class.
+    Type *outer_scope = class_scope;
+    if (required && record(tok)) {
+        Lexer look = lexer;
+        Token sep, nested, owner_name, scope;
+        if (next_token(&look, &sep, &state->error) && matches(sep, "::") &&
+            next_token(&look, &nested, &state->error) && nested.kind == TK_WORD &&
+            next_token(&look, &owner_name, &state->error) && same(owner_name, tok) &&
+            next_token(&look, &scope, &state->error) && matches(scope, "::"))
+            class_scope = record(tok);
+    }
     bool base_reference = false, base_rvalue = false;
     Type *base = base_type(&base_reference, &base_rvalue);
+    class_scope = outer_scope;
     if (!base)
         return false;
     if (base_reference && is("*")) return fail("invalid pointer to reference");
@@ -15717,6 +15768,22 @@ bool Parser::top_level() {
         }
     }
     if (no_inline && !is("(")) return fail("noinline requires a function");
+    // A redundant C++17 constexpr declaration does not allocate a second
+    // object. An omitted outer bound inherits the in-class definition.
+    if (owner && required && !is("(") && !reference && !internal && !external && !shared && !c_linkage) {
+        Symbol *member_sym = lookup(name, owner);
+        Type *written = qualified_type(array(type, 0, true), true);
+        if (!written || !member_sym || !member_sym->is_static || member_sym->arity >= 0 ||
+            !member_sym->defined || !member_sym->is_constexpr || member_sym->object_reference)
+            return fail("missing constexpr static member definition");
+        Type *defined = member_sym->type;
+        if (written->kind == ARRAY && !written->extent && defined->kind == ARRAY) {
+            written = written->base;
+            defined = defined->base;
+        }
+        if (!same_type(written, defined)) return fail("mismatched constexpr static member type");
+        return semi();
+    }
     type = array(type);
     if (!type) return false;
     if (specified && reference) return fail("unsupported alignment on reference");
@@ -16413,7 +16480,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                               !initializer_list_type(type);
         if (element && !is("=") && !is("{") && !special(element, true))
             return fail("expected constant array initializer");
-        if (lifetime && (owner || shared || (compile_time && !constant_class) || (deduced_init && !constant_class)))
+        if (lifetime && !constant_class && (owner || shared || compile_time || deduced_init))
             return fail("unsupported global object lifetime");
         if (!type->size)
             return fail("incomplete global type");
@@ -16870,7 +16937,7 @@ bool Parser::definition(Symbol *sym) {
             ++index;
             if (field->sharing < 0 || (field->sharing > 0 && abstract_object(sym->owner))) continue;
             bool required = sym->is_constexpr && (field->type->kind < VOID_TYPE || scalar_array(field->type) ||
-                            record_element(field->type) || anonymous_union(field));
+                            record_element(field->type) || method_pointer(field->type) || anonymous_union(field));
             if (!required && !field->reference && !reference_fields(field->type)) continue;
             Node *entry = initial->left;
             while (entry && entry->value != index) entry = entry->next;
@@ -17216,6 +17283,21 @@ bool ConstantEvaluation::initialize(ConstantObject *object, Arena *storage, Node
     }
     int64_t value;
     Node *input = assignment->right;
+    if (method_pointer(dest->type) && !dest->variant) {
+        Symbol *method = nullptr;
+        if (!resolve_method(input, &method, &value)) return false;
+        // A constructor can overwrite the initial callback. Only its last
+        // value may produce a relocation, even when that value is null.
+        ConstantCell *cell = object->fields;
+        while (cell && (cell->slot != offset || cell->key)) cell = cell->next;
+        if (!cell) {
+            if (!object->store(storage, offset, value)) return false;
+            cell = object->fields;
+        }
+        cell->callback = method;
+        cell->value = value;
+        return true;
+    }
     if (dest->type->kind >= VOID_TYPE && dest->type->kind != POINTER) return false;
     if (object_pointer(dest->type) && !dest->variant) {
         Arena scratch = {};
@@ -17559,6 +17641,21 @@ bool ConstantEvaluation::resolve_method(Node *n, Symbol **address, int64_t *adju
         *adjustment = 0;
         return true;
     }
+    if (n->kind == MEMBER && !n->mutable_member && !n->variant) {
+        Arena scratch = {};
+        ConstantObject *owner = object(n->left, &scratch);
+        if (!owner || owner->root_array()->expired || owner->address_only) return false;
+        for (ConstantCell *c = owner->fields; c; c = c->next) {
+            if (c->slot != n->value || c->key) continue;
+            *address = c->callback;
+            *adjustment = c->value;
+            return true;
+        }
+        if (owner->constructing) return false;
+        *address = nullptr;
+        *adjustment = 0;
+        return true;
+    }
     if (n->kind == VAR) {
         if (frame && !n->symbol) {
             ConstantCell *source = frame->cell(n->value, false);
@@ -17893,7 +17990,8 @@ int ConstantEvaluation::step(Node *n, int64_t *result) {
             // A base without a user constructor can contribute scalar
             // default member initializers directly to this constructor.
             if (lhs->type->kind == RECORD || (lhs->kind == MEMBER && (lhs->left->base_subobject ||
-                (object_pointer(lhs->type) && frame->construction && constant_offset(lhs, 0) >= 0))))
+                ((object_pointer(lhs->type) || method_pointer(lhs->type)) &&
+                 frame->construction && constant_offset(lhs, 0) >= 0))))
                 dest = lhs;
         }
         if (dest && dest->kind == DEREF && frame->construction && n->kind == EXPR &&
@@ -19114,6 +19212,19 @@ Node *Parser::dynamic_initializer(Symbol *global, Node *value) {
     return node(BLOCK);
 }
 
+// Itanium x86-64 member function pointer: function address or odd virtual
+// slot selector followed by the signed adjustment to the receiver.
+bool Parser::method_data(Symbol *global, int offset, Symbol *target, int64_t adjustment) {
+    if (offset < 0 || (size_t)offset + 16 > global->size) return fail("invalid member pointer offset");
+    unsigned char *bytes = unit->data.data + global->offset + offset;
+    for (int i = 0; i < 8; ++i) bytes[8 + i] = (unsigned char)((uint64_t)adjustment >> (i * 8));
+    if (!target) return true;
+    if (!target->virtual_slot) return data_address(global, offset, target, 0);
+    int selector = 1 + 8 * (target->virtual_slot - 1);
+    for (int i = 0; i < 4; ++i) bytes[i] = (unsigned char)(selector >> (i * 8));
+    return true;
+}
+
 Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node *n, Field *variant) {
     n = scalar(n, type);
     if (!n || !accepts(type, n))
@@ -19135,13 +19246,11 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
                 else locals->constant_address = address;
             }
             if (global) {
-                for (int i = 0; i < 8; ++i)
-                    unit->data.data[global->offset + offset + 8 + i] = (unsigned char)((uint64_t)adjustment >> (i * 8));
-                if (target && target->virtual_slot) {
-                    int slot_value = 1 + 8 * (target->virtual_slot - 1);
-                    for (int i = 0; i < 4; ++i)
-                        unit->data.data[global->offset + offset + i] = (unsigned char)(slot_value >> (i * 8));
-                } else if (target && !data_address(global, offset, target, 0)) return nullptr;
+                if (global->constant_object) {
+                    if (!global->constant_object->store(&unit->persistent, offset, adjustment)) return bad("out of memory");
+                    global->constant_object->fields->callback = target;
+                }
+                if (!method_data(global, offset, target, adjustment)) return nullptr;
                 return node(BLOCK);
             }
         } else if (global && global->is_constexpr) return bad("expected constant member function pointer");
@@ -19339,7 +19448,8 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
     }
     bool string = type->kind == ARRAY && character_type(type->base) &&
                   tok.kind == TK_QUOTED && tok.text[tok.length - 1] == '"';
-    if (!parsed && (!aggregate || type->kind == RECORD) && !is("{")) {
+    bool flat = !parsed && level && !is("{") && flat_fields(type) && scalar_start();
+    if (!parsed && !flat && (!aggregate || type->kind == RECORD) && !is("{")) {
         Node *value = expr(1, type);
         if (level && value && wide_character(type) && !list_integer(type, value))
             return bad("narrowing character initializer");
@@ -19353,7 +19463,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         if (!arguments(&expanded.args, "}", nullptr, nullptr)) return nullptr;
         parsed = &expanded;
     }
-    bool elided = !parsed && level && type->kind == ARRAY && !string && !is("{");
+    bool elided = flat || (!parsed && level && type->kind == ARRAY && !string && !is("{"));
     if (!parsed && !string && !elided && !expect("{", "expected initializer list"))
         return nullptr;
     Node *group = node(BLOCK);
@@ -19403,9 +19513,10 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
             parsed->args = input->next;
             input->next = nullptr;
         } else if (!index && type->kind == RECORD && !is("{") && (!field || field->type->kind != ARRAY)) {
-            input = expr();
+            input = expr(1, field && method_pointer(field->type) ? field->type : nullptr);
             if (!input) return nullptr;
             if (input->type->kind == RECORD && base_offset(input->type, type) >= 0) {
+                if (flat) return init_value(type, slot, global, offset, input);
                 take(",");
                 if (!expect("}", "expected a single class initializer")) return nullptr;
                 return init_value(type, slot, global, offset, input);
@@ -19539,7 +19650,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         ++index;
         if (parsed) continue;
         // The enclosing list owns its comma or closing brace.
-        if (elided && (index == type->size / type->base->size || is("}"))) break;
+        if (elided && (is("}") || (flat ? !field : index == type->size / type->base->size))) break;
         if (!take(",")) {
             if (!expect("}", "expected '}' after initializer"))
                 return nullptr;

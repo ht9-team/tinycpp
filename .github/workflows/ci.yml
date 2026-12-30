@@ -43,10 +43,12 @@ jobs:
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run "tests/libcxx/$sample.cpp"
             echo "libcxx/$sample status $?"
           done
-          for sample in allocation-failure allocation class-patterns; do
+          for sample in allocation-failure allocation class-patterns methods-constant; do
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_CHECK_SHORT_BOUND -run "tests/cxx17/$sample.cpp"
             echo "$sample status $?"
           done
+          timeout 15 build/plain/tcpp -std=c++17 -I libcxx/include tests/cxx17/methods-lib.cpp -run tests/cxx17/methods-main.cpp
+          echo "methods ABI status $?"
           for code in 'struct X{X(){} ~X(){}}; int main(){try{throw X();}catch(X&){return 0;}}' \
             'struct X{X() try {throw 1;}catch(int){}}; int main(){try{X x;}catch(int){return 0;}}' \
             'int main(){try{throw 42;}catch(int i){return i-42;}}' \
@@ -60,7 +62,7 @@ jobs:
           # Collect independent pinned probes in the same run even when
           # an earlier local fixture stopped the full comparison job.
           revision=04696df09633baf97cdbbdd6e9929b9d472161d3
-          for sample in cpp0x/nullptr{14,16,18,39}; do
+          for sample in cpp0x/nullptr{14,16,18,39} cpp0x/constexpr-ptrmem{2,3,4} cpp0x/constexpr-initlist; do
             url="https://raw.githubusercontent.com/gcc-mirror/gcc/$revision/gcc/testsuite/g++.dg/$sample.C"
             curl -fsSL --max-time 12 "$url" -o build/diagnostic.cpp &&
               timeout 15 build/plain/tcpp -std=c++17 -fsyntax-only build/diagnostic.cpp

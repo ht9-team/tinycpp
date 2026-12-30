@@ -237,6 +237,13 @@ static const char new_throw_ok[] = ALLOCATION_THROW_CASE;
 static const char new_throw_error[] = ALLOCATION_THROW_CASE "void bad(){new E[-2];}";
 #undef ALLOCATION_THROW_CASE
 
+#define METHOD_ROW "struct A{int f(){return 42;}};using P=int(A::*)();struct R{P p;};"
+static const char row_ok[] = METHOD_ROW
+    "struct S{static constexpr R r{&A::f};};int test(){A a;return (a.*S::r.p)();}";
+static const char row_error[] = METHOD_ROW
+    "struct S{static constexpr R r{&A::f};};constexpr R S::r{nullptr};";
+#undef METHOD_ROW
+
 #define RETURN_CASE "template<class T> typename T::value f(T*){return 42;}"
 static const char result_ok[] = RETURN_CASE
     "struct A{using value=int;};int test(){A a;return f(&a);}";
@@ -381,5 +388,9 @@ int main() {
                       {result_error, sizeof(result_error)-1}, 96);
     if (status) return status;
     puts("1000 dependent return failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {row_ok, sizeof(row_ok)-1},
+                      {row_error, sizeof(row_error)-1}, 99);
+    if (status) return status;
+    puts("1000 constexpr member table failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

@@ -51,5 +51,8 @@ int main() {
     if (adjusted_call(both, shifted) != 42 || (both.*adjusted_target)(22) != 42) return 14;
     if ((both.*plus_op)(22) != 42 || both.prefix != 99) return 15;
     if (apply_ref(c, &Counter::add) != 22) return 16;
+    const SavedOperations *saved_ops = saved_operations();
+    if (saved_ops->empty || (both.*saved_ops->shifted)(22) != 42 || both.prefix != 99) return 17;
+    if ((d.*saved_ops->slot)(40) != 42) return 18;
     return 0;
 }

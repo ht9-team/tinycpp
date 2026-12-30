@@ -26,11 +26,52 @@ struct Combined : Prefix, Reading {};
 using CombinedReader = int (Combined::*)(int) const;
 constexpr CombinedReader shifted = choose(true);
 static_assert(shifted == &Reading::plus);
+struct Action {
+    const char *name;
+    Reader fn;
+};
+struct Catalog {
+    static constexpr Action primary = {"add", &Reading::plus};
+    static constexpr Action rows[] = {"plus", &Reading::plus, "minus", &Reading::minus, "none", nullptr};
+    static constexpr Reader direct = &Reading::plus;
+};
+constexpr Action Catalog::rows[];
+constexpr Action Catalog::primary;
+constexpr Reader Catalog::direct;
+static_assert(sizeof(Catalog::rows) == 3 * sizeof(Action));
+static_assert(Catalog::rows[1].name[0] == 'm');
+static_assert(Catalog::primary.fn == Catalog::direct);
+static_assert(Catalog::rows[2].fn == nullptr);
+static_assert((data.*Catalog::rows[1].fn)(2) == 38);
+constexpr Action copy_action(Action a) { return a; }
+constexpr Action duplicate = copy_action(Catalog::primary);
+static_assert(duplicate.fn == add && (data.*duplicate.fn)(2) == 42);
+struct Selected {
+    Reader fn;
+    constexpr Selected(Reader p) : fn(&Reading::minus) { fn = p; }
+};
+struct Selection {
+    static constexpr Selected plus{&Reading::plus};
+    static constexpr Selected none{nullptr};
+};
+constexpr Selected Selection::plus;
+static_assert(Selection::none.fn == nullptr && Selection::plus.fn == add);
+class Closed {
+    struct PrivateRow { Reader fn; };
+    static constexpr PrivateRow row{&Reading::minus};
+public:
+    static Reader get() { return row.fn; }
+};
+constexpr Closed::PrivateRow Closed::row;
 int main() {
     Combined c;
     c.prefix = 1;
     c.n = 40;
     if ((c.*shifted)(2) != 42 || c.prefix != 1) return 1;
     if (apply(data, choose(true)) != 42 || read_pointer(&data, add) != 42) return 2;
+    if (Catalog::rows[0].name[0] != 'p' || (data.*Catalog::rows[1].fn)(2) != 38) return 3;
+    if (Catalog::rows[2].fn || (data.*duplicate.fn)(2) != 42) return 4;
+    if (Selection::none.fn || (data.*Selection::plus.fn)(2) != 42) return 5;
+    if ((data.*Closed::get())(2) != 38) return 6;
     return local(nullptr) != 42;
 }

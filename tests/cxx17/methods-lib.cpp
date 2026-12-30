@@ -14,3 +14,8 @@ int spill(int a, int b, int c, int d, int e, Operation op, int tail) {
 double apply_scale(const Counter &c, Scale op, double factor) { return (c.*op)(factor); }
 int dispatch(const Base *b, Dispatch op, int x) { return (b->*op)(x); }
 int adjusted_call(Composite &c, Adjusted op) { return (c.*op)(22); }
+struct Registry {
+    static constexpr SavedOperations saved = {&Counter::add, &Base::second, nullptr};
+};
+constexpr SavedOperations Registry::saved;
+const SavedOperations *saved_operations() { return &Registry::saved; }

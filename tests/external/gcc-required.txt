@@ -1,6 +1,7 @@
 cpp0x/alignas14.C
 cpp0x/alignas17.C
 cpp0x/alignas19.C
+cpp0x/alignas3.C
 cpp0x/alignas5.C
 cpp0x/alignof.C
 cpp0x/alignof4.C
@@ -36,6 +37,7 @@ cpp0x/constexpr-array9.C
 cpp0x/constexpr-delegating.C
 cpp0x/constexpr-delegating2.C
 cpp0x/constexpr-delegating3.C
+cpp0x/constexpr-initlist.C
 cpp0x/constexpr-initlist10.C
 cpp0x/constexpr-initlist11.C
 cpp0x/constexpr-initlist2.C
@@ -49,6 +51,9 @@ cpp0x/constexpr-pmf2.C
 cpp0x/constexpr-pmf3.C
 cpp0x/constexpr-ptrcomp1.C
 cpp0x/constexpr-ptrmem.C
+cpp0x/constexpr-ptrmem2.C
+cpp0x/constexpr-ptrmem3.C
+cpp0x/constexpr-ptrmem4.C
 cpp0x/constexpr-ptrmem5.C
 cpp0x/constexpr-ptrmem6.C
 cpp0x/constexpr-ptrsub.C

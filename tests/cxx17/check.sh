@@ -2803,6 +2803,14 @@ methods_run "$tcpp" methods-constant.o
 methods_run g++ gcc-methods-constant.o
 methods_run clang++ clang-methods-constant.o
 for code in \
+    'struct A{int f();}; using P=int(A::*)(); struct R{P p;}; P g(); struct S{static constexpr R r{g()};};' \
+    'struct A{int f();}; using P=int(A::*)(); struct R{mutable P p;}; constexpr R r{&A::f}; static_assert(r.p!=nullptr);' \
+    'struct A{int f();}; using P=int(A::*)(); struct R{P p;}; constexpr R r{nullptr}; static_assert((A{}.*r.p)()==1);' \
+    'struct A{int f();}; using P=int(A::*)(); struct R{P p; constexpr R(){}};' \
+    'struct A{int i;}; struct S{static constexpr A a{1};}; constexpr A S::a{2};' \
+    'struct A{int i;}; struct S{static constexpr A a{1};}; constexpr int S::a;' \
+    'struct A{int i;}; struct S{static constexpr A a[]={{1},{2}};}; constexpr A S::a[1];' \
+    'class S{struct X{int i;}; static constexpr X x{1};}; constexpr S::X other{1};' \
     'struct A{int f() const;}; constexpr auto p=&A::f; static_assert((A{}.*p)()==1);' \
     'struct A{int f() const;}; using P=int(A::*)()const; constexpr P p=nullptr; static_assert((A{}.*p)()==1);' \
     'struct A{int f();}; int (*p)()=&A::f;' \

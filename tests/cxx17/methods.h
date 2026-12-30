@@ -36,3 +36,12 @@ int spill(int a, int b, int c, int d, int e, Operation op, int tail);
 double apply_scale(const Counter &c, Scale op, double factor);
 int dispatch(const Base *b, Dispatch op, int x);
 int adjusted_call(Composite &c, Adjusted op);
+
+// Pass a pointer across translation units so every consumer reads the
+// producer's actual ABI representation, including the receiver adjustment.
+struct SavedOperations {
+    Adjusted shifted;
+    Dispatch slot;
+    Operation empty;
+};
+const SavedOperations *saved_operations();
