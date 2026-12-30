@@ -4,7 +4,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [UTF-8 与原始字符串](tests/cxx17/utf8.cpp) 可用 `tcpp -std=c++17 -run tests/cxx17/utf8.cpp` 运行。C++17 中 `u8'x'` 的类型是 char。普通和 u8 字符串支持十六进制、八进制及 Unicode 转义，支持 `R"(a\nb)"` 和 `u8R"tag(中)tag"` 等原始字符串。原始内容不展开宏，也不删除反斜杠换行。当前未支持宽字符串及自定义字面量。精简 `<experimental/type_traits>` 只提供 is_same_v，供 GCC utf8.C 核对类型，另有 utf8-neg.C 检查拒绝非法字符，报告见 utf8.json。
 
-[常量构造示例](tests/cxx17/constant-constructors.cpp) 中的 `Snapshot` 在构造函数体中用 `[*this]` 复制已经初始化的字段。`count_effects` 演示带省略号的 constexpr 函数和匿名实参的副作用。在 C++17 常量表达式里不能使用 `va_start` 遍历实参。运行 `tcpp -std=c++17 -run tests/cxx17/constant-constructors.cpp` 可比较编译期断言与运行期结果。
+[常量构造示例](tests/cxx17/constant-constructors.cpp) 中的 `Snapshot` 在构造函数体中用 `[*this]` 复制已经初始化的字段。`count_effects` 演示带省略号的 constexpr 函数和匿名实参的副作用。可以在同一完整表达式中读取临时对象的数组字段，如 [ShortRow 示例](tests/cxx17/constexpr-array.cpp) 所示。在 C++17 常量表达式里不能使用 `va_start` 遍历实参。运行 `tcpp -std=c++17 -run tests/cxx17/constant-constructors.cpp` 可比较编译期断言与运行期结果。
 
 [常量 Lambda 示例](tests/cxx17/constexpr-lambda.cpp) 中的 `use_bound` 通过引用捕获的局部常量对象计算模板实参。`edit_buffer` 和 `fill_values` 展示常量求值期间修改局部聚合的数组字段和二维标量数组。可运行 `tcpp -std=c++17 -run tests/cxx17/constexpr-lambda.cpp`。写入仅支持本次求值内有花括号初值的可写数组及聚合中的标量数组，不能带出局部地址。
 

@@ -23,6 +23,11 @@ for example in 'R"missing(abc)other"' 'R"abcdefghijklmnopq(x)abcdefghijklmnopq"'
         set -- -std=c++17 -fsyntax-only invalid.cpp
         if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
         timeout 5 "$compiler" "$@" >out 2>err || status=$?
+        # GCC 13 accepts this out-of-range code point even with -pedantic-errors.
+        if test "$compiler" = g++ && test "$example" = 'u8"\U00110000"'; then
+            echo "G++ out-of-range Unicode status $status"
+            test "$status" = 0 && continue
+        fi
         test "$status" = 1 || { echo "$compiler invalid literal status $status for $example"; cat err; exit 1; }
     done
 done

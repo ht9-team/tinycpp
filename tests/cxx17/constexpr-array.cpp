@@ -1,3 +1,15 @@
+struct ShortRow {
+    int data[3];
+    constexpr ShortRow(int n, ...) : data{n, n+1} {}
+};
+constexpr int take_second(const int *p) { return p[1]; }
+constexpr int read_temporary(int n) { return take_second(ShortRow(n, 7).data); }
+static_assert(ShortRow(41).data[1] == 42 && ShortRow(2).data[2] == 0);
+static_assert(read_temporary(41) == 42);
+struct PlainRow { int data[2]; };
+constexpr PlainRow make_row(int n) { return PlainRow{{n, n+1}}; }
+static_assert(make_row(41).data[1] == 42 && PlainRow{{20,22}}.data[0] == 20);
+
 constexpr int weights[5] = {7, 11, 24};
 constexpr char label[] = "abc";
 constexpr int sequence[4] = {10, sequence[0] + 2, sequence[1] + 8};
@@ -257,6 +269,7 @@ int local_links() {
 }
 
 int main() {
+    if (read_temporary(41) != 42 || make_row(19).data[1] != 20) return 31;
     if (chain->next != &end_link || *linked_value != 23 || local_links() != 42) return 29;
     chain->value == 19 ? store_output(42) : (void)0;
     changing.value == 42 ? (void)0 : store_output(0);

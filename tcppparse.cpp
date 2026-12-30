@@ -15226,9 +15226,24 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
     }
     if (n->kind == MEMBER && (scalar_array(n->type) || record_element(n->type)) && temporaries &&
         !n->mutable_member && !n->variant && !union_type(n->left->type)) {
-        ConstantObject *owner = object(n->left, temporaries, false, true);
-        if (!owner || (!owner->array_symbol && !owner->array_type) || owner->constructing || owner->expired)
-            return nullptr;
+        Node *base = n->left;
+        bool temporary = base->kind == TEMPORARY || base->kind == CALL ||
+                         (base->kind == SEQUENCE && base->result_slot);
+        // An array subobject lives through the full expression that
+        // materialized its owner. Never attach a scratch arena to a frame.
+        Arena *storage = temporary && frame ? &frame->storage : temporaries;
+        ConstantObject *owner = object(base, storage, false, true);
+        if (!owner || owner->constructing || owner->root_array()->expired) return nullptr;
+        if (!owner->array_symbol && !owner->array_type) {
+            if (!temporary) return nullptr;
+            owner->array_type = base->type;
+            owner->array_owner = storage;
+            owner->count = 1;
+            if (frame) {
+                owner->next_temporary = frame->temporaries;
+                frame->temporaries = owner;
+            }
+        }
         return row(owner, n->type, (int)n->value);
     }
     if (n->kind == VAR && (scalar_array(n->type) || pointer_table(n->type) || record_element(n->type))) {
