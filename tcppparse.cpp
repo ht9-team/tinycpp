@@ -167,7 +167,7 @@ struct Keyword {
 };
 
 static const Keyword reserved[] = {
-    {"reinterpret_cast"}, {"const_cast"}, {"mutable"}, {"throw"}, {"alignas"}, {"alignof"},
+    {"dynamic_cast"}, {"reinterpret_cast"}, {"const_cast"}, {"mutable"}, {"throw"}, {"alignas"}, {"alignof"},
     {"int"}, {"return"}, {"if"}, {"else"}, {"while"}, {"for"}, {"break"}, {"continue"},
     {"extern"}, {"void"}, {"true"}, {"false"}, {"class"}, {"struct"}, {"switch"}, {"do"},
     {"goto"}, {"case"}, {"default"}, {"char"}, {"long"}, {"short"}, {"signed"}, {"unsigned"}, {"const"},
@@ -728,6 +728,8 @@ struct Parser {
     bool signature_parameter(Parameter *param);
     Node *unary();
     Node *pointer_cast(bool change_const);
+    Node *dynamic_pointer();
+    Symbol *type_descriptor(Type *type);
     bool dependent_receiver(Node *n);
     Node *postfix(Node *n);
     Node *storage(bool create);
@@ -5225,6 +5227,7 @@ bool Parser::prepare_dispatch(Type *type, bool sealed, int *size, int *extent) {
     if (!info) return fail("out of memory");
     type->info = info;
     info->sealed = sealed;
+    info->local = fn.symbol != nullptr;
     if (!dynamic) return true;
     if (type->align < 8) type->align = 8;
     if (!inherited) {
@@ -7224,11 +7227,27 @@ static const char storage_source[] =
     "}\n"
     "static void __tcpp_release(void *p) { if (p) free((unsigned long *)p - 2); }\n";
 
+// The descriptor's first word points to its primary base, its second to
+// itself. The identity check keeps foreign RTTI outside this private ABI.
+static const char cast_source[] =
+    "static void *__tcpp_dynamic(void *p, void *target) noexcept {\n"
+    "  if (!p || !target) return nullptr;\n"
+    "  void **table = *(void ***)p;\n"
+    "  void **type = (void **)table[-1];\n"
+    "  while (type && type[1] == (void *)type) {\n"
+    "    if ((void *)type == target) return p;\n"
+    "    type = (void **)type[0];\n"
+    "  }\n"
+    "  return nullptr;\n"
+    "}\n";
+
 Node *Parser::runtime_call(const char *name, Node *a, Node *b) {
     Token key = {TK_WORD, tok.at, name, strlen(name)};
     Symbol *sym = lookup(key);
     if (!sym) {
-        if (!parse_unit(state, {storage_source, sizeof(storage_source) - 1}, unit)) return nullptr;
+        Source source = {storage_source, sizeof(storage_source) - 1};
+        if (matches(key, "__tcpp_dynamic")) source = {cast_source, sizeof(cast_source) - 1};
+        if (!parse_unit(state, source, unit)) return nullptr;
         sym = lookup(key);
     }
     if (!sym || sym->arity != (b ? 2 : 1) || !a)
@@ -8027,6 +8046,48 @@ static bool cast_pointee(Type *to, Type *from, bool change_const) {
     return false;
 }
 
+Node *Parser::dynamic_pointer() {
+    bool ref = false, rv = false;
+    if (!expect("<", "expected '<' after dynamic_cast")) return nullptr;
+    Type *to = declaration_type(&ref, &rv);
+    if (!to || !expect(">", "expected '>'") || !expect("(", "expected '('")) return nullptr;
+    Node *value = expr(0);
+    if (!value || !close()) return nullptr;
+    if (ref || to->kind != POINTER || !pointer_like(value->type))
+        return bad("dynamic_cast requires class pointers in this implementation");
+    Type *from = value->type->base, *target = to->base;
+    if (from->kind != RECORD || !from->size ||
+        (target->kind != VOID_TYPE && (target->kind != RECORD || !target->size)) ||
+        (from->read_only && !target->read_only)) return bad("invalid dynamic_cast object types");
+    to = qualified_type(to, false);
+    if (!to) return nullptr;
+    int up = base_offset(from, target);
+    if (up == -2) return bad("ambiguous dynamic_cast base");
+    if (up >= 0) {
+        if (!check_base(from, target)) return nullptr;
+        return postfix(pointer_adjust(to, value, up));
+    }
+    if (!polymorphic(from)) return bad("dynamic_cast requires a polymorphic source");
+    // Only primary dynamic bases are supported, always at offset zero.
+    if (target->kind == VOID_TYPE) return postfix(pointer_adjust(to, value, 0));
+    Type *walk = target;
+    while (walk->name != from->name) {
+        Field *base = walk->fields;
+        if (!base || base->name.length || base->access || !polymorphic(base->type)) break;
+        walk = base->type;
+    }
+    Node *key = nullptr;
+    if (walk->name == from->name) {
+        Symbol *descriptor = type_descriptor(target);
+        if (!descriptor) return nullptr;
+        key = node(ADDR, stored_part(&ulong_type, 0, descriptor, 0));
+        if (!key || !(key->type = pointer(&ulong_type))) return nullptr;
+    } else key = node(NUM);
+    Node *result = runtime_call("__tcpp_dynamic", value, key);
+    if (result) result->type = to;
+    return postfix(result);
+}
+
 Node *Parser::pointer_cast(bool change_const) {
     next();
     bool ref = false, rv = false;
@@ -8239,6 +8300,7 @@ Node *Parser::unary() {
         Node *result = fold(&found);
         if (found || state->error.message) return postfix(result);
     }
+    if (take("dynamic_cast")) return dynamic_pointer();
     if (is("reinterpret_cast") || is("const_cast")) return pointer_cast(is("const_cast"));
     if (take("__is_base_of")) {
         if (!expect("(", "expected '(' after __is_base_of")) return nullptr;
@@ -13045,8 +13107,44 @@ Symbol *Parser::deleting_entry(Symbol *dtor) {
     return entry;
 }
 
-// Keep tables local to the translation unit. Reserve the two header
-// words preceding the address point (zero adjustment, no RTTI).
+// Weak definitions give a class the same identity in separate objects,
+// regardless of which translation unit constructed the dynamic object.
+Symbol *Parser::type_descriptor(Type *type) {
+    ClassInfo *info = type->info;
+    if (info->descriptor) return info->descriptor;
+    Symbol *desc = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+    if (!desc) {
+        fail("out of memory");
+        return nullptr;
+    }
+    Token prefix = {TK_WORD, tok.at, "$type", 5};
+    if (!combine(&desc->name, prefix, *type->name)) return nullptr;
+    desc->link_name = desc->name.text;
+    desc->defined = true;
+    desc->internal = info->local;
+    desc->is_inline = !desc->internal;
+    desc->arity = -1;
+    desc->type = &ulong_type;
+    desc->offset = data_offset(unit, desc->type, 8);
+    desc->size = 16;
+    if (!unit->data.resize(desc->offset + desc->size)) {
+        fail("class descriptor too large");
+        return nullptr;
+    }
+    desc->next = unit->symbols;
+    unit->symbols = desc;
+    info->descriptor = desc;
+    if (!data_address(desc, 8, desc, 0)) return nullptr;
+    Field *base = type->fields;
+    if (base && !base->name.length && polymorphic(base->type)) {
+        Symbol *parent = type_descriptor(base->type);
+        if (!parent || !data_address(desc, 0, parent, 0)) return nullptr;
+    }
+    return desc;
+}
+
+// Keep tables local. The two words preceding the address point contain
+// zero adjustment and a relocation to the private class descriptor.
 Node *Parser::install_table(Type *type, Node *object) {
     if (!object) return nullptr;
     ClassInfo *info = type->info;
@@ -13063,6 +13161,8 @@ Node *Parser::install_table(Type *type, Node *object) {
         table->offset = data_offset(unit, table->type, 8);
         table->size = 16 + 8 * info->count;
         if (!unit->data.resize(table->offset + table->size)) return bad("virtual table too large");
+        Symbol *descriptor = type_descriptor(type);
+        if (!descriptor || !data_address(table, 8, descriptor, 0)) return nullptr;
         for (VirtualSlot *v = info->slots; v; v = v->next) {
             Symbol *target = v->method;
             if (target->pure || target->deleted) continue;

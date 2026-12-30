@@ -13,9 +13,9 @@ struct VirtualSlot {
 
 struct ClassInfo {
     VirtualSlot *slots;
-    Symbol *table;
+    Symbol *table, *descriptor;
     int count;
-    bool sealed;
+    bool sealed, local;
 };
 
 struct Type;

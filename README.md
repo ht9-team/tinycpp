@@ -2,7 +2,9 @@
 
 TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重建自身，内置 x86-64 代码生成器、ELF 静态链接器和最小 Linux 运行时。所有宿主目前都生成 **Linux x86-64 ELF**。仅 Linux CLI 支持链接和直接运行。
 
-[虚函数示例](tests/cxx17/virtual-main.cpp) 覆盖非虚单继承、纯虚函数、隐式覆盖、`override`、`final` 和显式基类调用。在仓库或 Linux 开发包根目录运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/virtual-lib.cpp -run tests/cxx17/virtual-main.cpp`。[虚析构示例](tests/cxx17/virtual-delete.cpp) 验证经基类指针释放、纯虚析构的类外定义、隐式派生析构、数组逆序清理和空指针删除。用 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/virtual-delete.cpp` 运行。分配与释放须使用同一套 TinyCPP 运行时。覆盖方法支持返回指向派生类的指针或引用，要求基类可访问、唯一且偏移为零。支持类模板的 `final`。暂不支持带虚函数的多重继承、虚基类、需要调整地址的协变返回或 RTTI。
+[指针 dynamic_cast](tests/cxx17/dynamic-main.cpp) 支持向上转换、单继承多态指针的向下转换和转为 `void *`。跨文件实例使用 TinyCPP 自有的类描述符，转换失败返回空指针。用 `tcpp -std=c++17 tests/cxx17/dynamic-lib.cpp -run tests/cxx17/dynamic-main.cpp` 运行。暂不支持引用形式、横向多继承转换和与宿主 RTTI 互操作。
+
+[虚函数示例](tests/cxx17/virtual-main.cpp) 覆盖非虚单继承、纯虚函数、隐式覆盖、`override`、`final` 和显式基类调用。在仓库或 Linux 开发包根目录运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/virtual-lib.cpp -run tests/cxx17/virtual-main.cpp`。[虚析构示例](tests/cxx17/virtual-delete.cpp) 验证经基类指针释放、纯虚析构的类外定义、隐式派生析构、数组逆序清理和空指针删除。用 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/virtual-delete.cpp` 运行。分配与释放须使用同一套 TinyCPP 运行时。覆盖方法支持返回指向派生类的指针或引用，要求基类可访问、唯一且偏移为零。支持类模板的 `final`。暂不支持带虚函数的多重继承、虚基类、需要调整地址的协变返回或完整 RTTI。
 
 [异常说明推导](tests/cxx17/exception-deduction.cpp) 支持从 `int (*fn)(int) noexcept(B)` 推导布尔模板参数 B，并按函数类型或函数指针类型选择类模板偏特化。常量求值可传递、比较、改写并调用普通函数指针。异常说明可直接使用布尔模板参数。
 

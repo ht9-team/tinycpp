@@ -131,6 +131,31 @@ do
 done
 echo 'Namespace structured bindings, subobject relocations and static references OK'
 
+cp "$root"/tests/cxx17/dynamic* .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 -c dynamic-main.cpp -o cast-main.o
+    "$compiler" -std=c++17 -c dynamic-lib.cpp -o cast-lib.o
+    "$compiler" cast-main.o cast-lib.o -o cast
+    timeout 5 ./cast
+    if test "$compiler" = "$tcpp"; then
+        g++ cast-lib.o cast-main.o -o cast-reversed
+        timeout 5 ./cast-reversed
+    fi
+done
+while IFS= read -r code; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done <<'INVALID'
+struct A {}; struct B : A {}; B *f(A *p) { return dynamic_cast<B *>(p); }
+struct A {}; void *f(A *p) { return dynamic_cast<void *>(p); }
+struct A { virtual void f(); }; struct B; B *g(A *p) { return dynamic_cast<B *>(p); }
+struct A { virtual void f(); }; A *g(const A *p) { return dynamic_cast<A *>(p); }
+struct A {}; struct B : private A {}; A *f(B *p) { return dynamic_cast<A *>(p); }
+struct A {}; struct B : A {}; struct C : A {}; struct D : B,C {}; A *f(D *p) { return dynamic_cast<A *>(p); }
+struct A { virtual void f(); }; int *g(A *p) { return dynamic_cast<int *>(p); }
+INVALID
+echo 'Cross-unit pointer dynamic_cast and private and ambiguous paths OK'
+
 cp "$root"/tests/cxx17/virtual* .
 "$tcpp" -std=c++17 -I "$root/libcxx/include" virtual-delete.cpp -o lifetime
 timeout 5 ./lifetime

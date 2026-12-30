@@ -75,7 +75,7 @@ jobs:
           cp -R libc libcxx examples cmake dist/
           mkdir -p dist/tests/{abi,libcxx,cxx17}
           cp tests/cxx17/{allocation,protected,special-members,constant-constructors,range-lifetime,iterators,value-abi-main,value-abi-lib}.cpp tests/cxx17/value-abi.h dist/tests/cxx17/
-          cp tests/cxx17/virtual* tests/cxx17/result-abi* tests/cxx17/alignment*.cpp tests/cxx17/alignment.h tests/cxx17/range.cpp dist/tests/cxx17/
+          cp tests/cxx17/dynamic* tests/cxx17/virtual* tests/cxx17/result-abi* tests/cxx17/alignment*.cpp tests/cxx17/alignment.h tests/cxx17/range.cpp dist/tests/cxx17/
           cp tests/abi/{storage,library}.cpp dist/tests/abi/
           cp tests/libcxx/main.cpp dist/tests/libcxx/
           cp tests/embed.c dist/tests/
@@ -89,6 +89,7 @@ jobs:
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/alignment-lib.cpp -run tests/cxx17/alignment-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/virtual-lib.cpp -run tests/cxx17/virtual-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -run tests/cxx17/virtual-delete.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/dynamic-lib.cpp -run tests/cxx17/dynamic-main.cpp
           echo 'Packaged C++17 lifetime, alignment, iterator and cross-unit examples OK'
           ./plain/tcpp examples/totals/totals.cpp -run examples/totals/main.cpp >totals.log
           grep -Fx 'Total: 42' totals.log
