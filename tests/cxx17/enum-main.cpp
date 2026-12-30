@@ -51,7 +51,7 @@ int main() {
     if (result(advance(Status::ok)) != 7 || result(Status::start) != -1) return 2;
     if (result(Code::next) != 251 || result(Code::ok) != 250) return 3;
     if (flip(high) != Flag::low || flip(Flag::low) != high) return 4;
-    Box<long long> a = {-1};
-    Box<unsigned long long> b = {18446744073709551615ULL};
-    return a.data >= 0 || b.data < 1;
+    Box<long long> negative = {-1};
+    Box<unsigned long long> largest = {18446744073709551615ULL};
+    return negative.data >= 0 || largest.data < 1;
 }
