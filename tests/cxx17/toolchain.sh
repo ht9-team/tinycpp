@@ -74,6 +74,17 @@ for generator in Ninja 'Unix Makefiles'; do
     grep -Fq "$prefix/include" "$client/compile_commands.json"
     cmake --build "$client"
     ctest --test-dir "$client" --output-on-failure
+    # Both int overloads must be pulled from the installed archive even
+    # though their object contains no strong, non-template definitions.
+    provider="$lib/CMakeFiles/measure.dir/threshold.cpp.o"
+    consumer="$client/CMakeFiles/reader.dir/reader.cpp.o"
+    readelf -sW "$provider" >provider.symbols
+    if grep -Eq 'GLOBAL +DEFAULT +[0-9]+' provider.symbols; then exit 1; fi
+    awk '$5=="WEAK" && $7!="UND" && /above[$]KM[$]/ {print $8}' provider.symbols | sort >exports
+    readelf -sW "$consumer" | awk '$7=="UND" && /above[$]KM[$]/ {print $8}' | sort >imports
+    if test "$(wc -l <imports)" -ne 2; then cat imports exports >&2; exit 1; fi
+    cmp imports exports
+    echo "Installed member template overloads with $generator OK"
     readelf -lWd "$client/reader" >headers
     if grep -Eq 'INTERP|NEEDED' headers; then exit 1; fi
     test "$("$client/reader")" = "calibrated"
@@ -84,6 +95,7 @@ for generator in Ninja 'Unix Makefiles'; do
     printf '#pragma once\nconstexpr int scale = 5;\n' >"$src/calibration.h"
     cmake --build "$lib" --verbose >library.log
     grep -F 'measure.cpp' library.log | grep -F 'tcpp-standalone' | grep -F ' -c '
+    if grep -F 'threshold.cpp' library.log | grep -F 'tcpp-standalone' | grep -F ' -c '; then exit 1; fi
     cmake --install "$lib" --prefix "$prefix"
     cmake --build "$client" --verbose >client.log
     if grep -F 'tcpp-standalone' client.log | grep -F ' -c '; then exit 1; fi
@@ -93,6 +105,7 @@ for generator in Ninja 'Unix Makefiles'; do
     sed -i 's/primary = 251/primary = 250/' "$src/include/measure.h"
     cmake --build "$lib" --verbose >library.log
     grep -F 'measure.cpp' library.log | grep -F 'tcpp-standalone' | grep -F ' -c '
+    grep -F 'threshold.cpp' library.log | grep -F 'tcpp-standalone' | grep -F ' -c '
     cmake --install "$lib" --prefix "$prefix"
     cmake --build "$client" --verbose >client.log
     grep -F 'reader.cpp' client.log | grep -F 'tcpp-standalone' | grep -F ' -c '

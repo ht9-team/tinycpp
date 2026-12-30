@@ -15,6 +15,13 @@ Reading sample(int id, ...) {
 
 int main() {
     static_assert(sizeof(Reading) == 8 && sizeof(Channel) == 1);
+    Threshold threshold{41};
+    int reading = 42;
+    if (!threshold.above(reading) || !threshold.above(&reading)) return 4;
+    reading = 41;
+    if (threshold.above(reading) || threshold.above(&reading)) return 5;
+    int *missing = nullptr;
+    if (threshold.above(missing) || !threshold.above(42L)) return 6;
     short expected = 42;
     Reading value = sample(1, Channel::primary, 10.5f, expected);
     if (sample(2, Channel::backup, 10.5f, expected) != invalid) return 1;

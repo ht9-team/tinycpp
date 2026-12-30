@@ -227,7 +227,7 @@ echo "$?"
 - 默认语言模式为 C++17，可显式传入 -std=c++17，预定义 __cplusplus 为 201703L。当前实现为子集。-fsyntax-only 检查一个或多个翻译单元，不写入目标文件。支持整数 static_assert。参见 [多文件 Make 示例](examples/cxx17/)，该示例在主程序和库中实例化同一份变参模板，在解压目录使用 make -C examples/cxx17 CXX="$PWD/plain/tcpp" 构建。
 - `-run FILE [ARGS...]` 直接编译运行受信任程序，后续参数原样传给程序。可在 `-run` 前放置其他输入文件和编译选项。程序可使用 `int main(int argc, char **argv)`。此模式需要可执行的 /tmp，使用独立子进程，无沙箱隔离。
 - 解压 Linux 包后可直接用 [CMake 工具链](cmake/TinyCPP.cmake) 和 [静态库示例](examples/records/) 构建。执行 `cmake -S examples/records -B out-records -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/TinyCPP.cmake"`，然后执行 `cmake --build out-records && ctest --test-dir out-records --output-on-failure`。运行 `./out-records/report` 时，示例从静态库读取阈值，默认合计 42 小于阈值 50，输出 `within limit`。将 [defaults.h](examples/records/defaults.h) 中的阈值改成 40 并增量构建后，输出 `over limit`。支持 CMake 3.20 及以上版本，生成器也可选 `"Unix Makefiles"`。工具链选择同包的 tcpp-standalone、libcxx/include 和 include，保留 ABI 探测。可用绝对路径设置 CMAKE_CXX_COMPILER。`cxx_std_17` 仅表示选择语言模式，语法和库覆盖范围见上文。
-- [可安装的静态库](examples/measure/) 把公共头和归档一起导出为 `TinyMeasure::measure`。独立客户端通过 `find_package(TinyMeasure CONFIG REQUIRED)` 获取头文件目录和语言要求，检查变参转发、枚举重载与 64 位返回值。解压 Linux 包后执行以下命令，最后一行默认输出 `calibrated`。
+- [可安装的静态库](examples/measure/) 把公共头和归档一起导出为 `TinyMeasure::measure`。独立客户端通过 `find_package(TinyMeasure CONFIG REQUIRED)` 获取头文件目录和语言要求，检查变参转发、枚举重载与 64 位返回值。`Threshold::above(int)` 和指针重载由静态库显式实例化，客户端从安装的归档解析两者，`long` 版本由客户端生成。解压 Linux 包后执行以下命令，最后一行默认输出 `calibrated`。
 
 ```sh
 toolchain="$PWD/cmake/TinyCPP.cmake"

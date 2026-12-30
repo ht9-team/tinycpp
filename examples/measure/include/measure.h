@@ -6,3 +6,12 @@ enum Reading { invalid = -1, valid = 4294967296UL };
 Reading read_samples(std::va_list args);
 int classify(Reading value);
 int classify(int value);
+
+// The archive owns the two int instances. Other types are instantiated by the caller.
+struct Threshold {
+    int limit;
+    template<class T> bool above(T value) const { return value > limit; }
+    template<class T> bool above(T *value) const { return value && *value > limit; }
+};
+extern template bool Threshold::above<int>(int) const;
+extern template bool Threshold::above<int>(int *) const;

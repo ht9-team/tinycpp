@@ -1108,7 +1108,7 @@ tests/cxx17/local-classes.cpp 验证同名类型的模板实例隔离、成员�
 
 cmake/TinyCPP.cmake 通过 CMAKE_CURRENT_LIST_DIR 定位安装包并选用 tcpp-standalone，源树内默认寻找 build/standalone/tcpp2。可用绝对路径指定 CMAKE_CXX_COMPILER。TinyCPPRules.cmake 设置 C++17 模式和 GCC 格式的头文件依赖选项。保留 CMake 自己的编译、链接与目标指针宽度探测，未设置强制成功标志。工具链只针对原生 Linux x86-64 的 CXX 项目，静态归档由宿主 ar 和 ranlib 生成。它不提供 GNU 扩展、标准库自动链接或完整的 C++17 兼容保证。
 
-examples/measure 通过 install(EXPORT) 导出 TinyMeasure::measure，安装接口只使用相对目录。CI 移动安装目录并隐藏原始库目录，从独立工程用 find_package 导入。reader 把同一批变参的两个游标分别交给静态库，检查窄枚举、浮点和短整数提升、宽枚举返回和重载选择。修改私有校准值后重新安装，客户端只重链接，输出随之改变。单独改动公共头后，库和客户端都要重编。最后检查无改动时不调用编译器。测试分别在 Ninja 和 Unix Makefiles 上执行。
+examples/measure 通过 install(EXPORT) 导出 TinyMeasure::measure，安装接口只使用相对目录。CI 移动安装目录并隐藏原始库目录，从独立工程用 find_package 导入。reader 把同一批变参的两个游标分别交给静态库，检查窄枚举、浮点和短整数提升、宽枚举返回和重载选择。threshold.cpp 单独提供两个 int 成员模板实例，公共头以 extern template 抑制客户端重复生成。CI 比对调用端未定义符号和提供方弱定义，并检查该归档成员没有强定义，保证链接器确实按模板引用取出它。客户端还使用本地实例化的 long 重载。修改私有校准值后重新安装，threshold.cpp 不重编，客户端只重链接，输出随之改变。单独改动公共头后，库和客户端都要重编。最后检查无改动时不调用编译器。测试分别在 Ninja 和 Unix Makefiles 上执行。
 
 examples/records 使用 target_compile_features 传递 cxx_std_17，库中实例化列表构造函数，客户端解构 tuple 并调用局部类。tests/cxx17/toolchain.sh 将工具链和示例放到含空格的独立目录，分别使用 Ninja 与 Unix Makefiles 构建。CTest 检查结果，readelf 排除动态解释器和依赖项，随后触碰 utility，核对只重新编译使用它的客户端并再次执行。limits.cpp 仅导出 Policy::limit 数据符号，其重定位指向本文件私有对象的第二个字段。CI 用 nm 检查定义的符号，修改私有 defaults.h 中的阈值，验证只重新编译 limits.cpp，并在静态库重新链接后核对可执行程序的实际输出。CI 对宿主构建版和最终独立包分别验证。
 
