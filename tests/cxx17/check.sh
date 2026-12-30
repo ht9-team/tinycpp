@@ -1677,6 +1677,31 @@ do
 done
 echo 'C++17 constexpr lambdas, captures and callback evaluation OK'
 
+cp "$root"/tests/cxx17/lambda-members* .
+for compiler in "$tcpp" g++ clang++; do
+    set -- -pedantic-errors -no-pie
+    if test "$compiler" = "$tcpp"; then set --; fi
+    "$compiler" -std=c++17 "$@" lambda-members-lib.cpp lambda-members-main.cpp -o via-members
+    timeout 5 ./via-members
+done
+for code in \
+    'struct X { int (*f)() = [this] {return 1;}; };' \
+    'struct X { long (*f)() = [] {return 1;}; };' \
+    'struct X { int (*f)(int) = [](long) {return 1;}; };' \
+    'struct X { int (*f)() noexcept = [] {return 1;}; };' \
+    'struct X { static int (*f)(); }; long (*X::f)() = nullptr;' \
+    'struct X { int (*f)(); }; int (*X::f)() = nullptr;' \
+    'template<class T> struct X { int (*f)(); }; template<class T> int (*X<T>::f)() = nullptr;' \
+    'template<class T> struct X {}; template<class T> int (*X<T>::f)() = nullptr;' \
+    'template<class T> struct X { static int n; }; template<class T> int X<T>::n; template<class T> int X<T>::n;' \
+    'template<class T> struct X { static T (*f)(); }; template<class T> T (*X<T>::f)() = [] {return 1;}; long g(){return X<long>::f();}' \
+    'template<class T> struct X { static int n; }; template<class T> int X<T>::n = T::missing; int g(){return X<int>::n;}'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'C++17 lambda member defaults, shared template callbacks and object lifetimes OK'
+
 cp "$root/tests/cxx17/lambda-pointer.cpp" "$root/tests/cxx17/lambda-pointer-lib.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     set -- -pedantic-errors

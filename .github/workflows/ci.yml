@@ -29,7 +29,7 @@ jobs:
         run: |
           test -x build/plain/tcpp || exit 0
           set +e
-          for sample in methods-cv exception exception-objects exception-rtti exception-allocation typeid dynamic virtual virtual-base virtual-delete virtual-destroy; do
+          for sample in lambda-members methods-cv exception exception-objects exception-rtti exception-allocation typeid dynamic virtual virtual-base virtual-delete virtual-destroy; do
             files=("tests/cxx17/$sample-lib.cpp" "tests/cxx17/$sample-main.cpp")
             if [[ "$sample" = virtual-delete || "$sample" = virtual-destroy ]]; then files=("tests/cxx17/$sample.cpp"); fi
             for compiler in build/plain/tcpp g++ clang++; do
@@ -136,7 +136,7 @@ jobs:
           cp tests/cxx17/conversion-* tests/cxx17/operator-templates.cpp tests/cxx17/class-patterns.cpp tests/cxx17/methods* tests/cxx17/nullptr-*.cpp tests/cxx17/using-list.cpp dist/tests/cxx17/
           cp tests/cxx17/literals-*.cpp tests/cxx17/literals.h dist/tests/cxx17/
           cp tests/cxx17/unicode-*.cpp tests/cxx17/unicode.h dist/tests/cxx17/
-          cp tests/cxx17/lambda-pointer*.cpp tests/cxx17/constexpr-lambda.cpp tests/cxx17/constexpr-array.cpp tests/cxx17/utf8.cpp dist/tests/cxx17/
+          cp tests/cxx17/lambda-members* tests/cxx17/lambda-pointer*.cpp tests/cxx17/constexpr-lambda.cpp tests/cxx17/constexpr-array.cpp tests/cxx17/utf8.cpp dist/tests/cxx17/
           cp tests/cxx17/{tuple,tuple-custom,tuple-global,indexed-specialization}.cpp dist/tests/cxx17/
           cp tests/cxx17/unions* tests/cxx17/bitfields* tests/cxx17/runtime-members.cpp tests/cxx17/typeid* tests/cxx17/dynamic* tests/cxx17/virtual* tests/cxx17/result-abi* tests/cxx17/alignment*.cpp tests/cxx17/alignment.h tests/cxx17/range.cpp dist/tests/cxx17/
           cp tests/abi/{buffer-format,storage,library,va-arg,va-arg-main}.cpp dist/tests/abi/
@@ -181,6 +181,7 @@ jobs:
           timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/function-specializations.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/literals-lib.cpp -run tests/cxx17/literals-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/unicode-lib.cpp -run tests/cxx17/unicode-main.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/lambda-members-lib.cpp -run tests/cxx17/lambda-members-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -DVARIADIC_CALLBACK tests/cxx17/lambda-pointer-lib.cpp -run tests/cxx17/lambda-pointer.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/enum.cpp -run tests/cxx17/enum-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include tests/abi/va-arg.cpp -run tests/abi/va-arg-main.cpp

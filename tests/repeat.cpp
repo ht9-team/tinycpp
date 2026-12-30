@@ -288,6 +288,12 @@ static const char cv_error[] = CV_CASE
     "int test(volatile V &v){const int &n=v.n;return n;}";
 #undef CV_CASE
 
+#define CALLBACK_CASE "template<class T> struct C{static T (*f)(T);};" \
+    "template<class T> T (*C<T>::f)(T)=[](T n){return "
+static const char callback_ok[] = CALLBACK_CASE "n;};int test(){return C<int>::f(42);}";
+static const char callback_error[] = CALLBACK_CASE "n+1L;};int test(){return C<int>::f(42);}";
+#undef CALLBACK_CASE
+
 #define OP_CASE "struct A{int n;};template<class T> int operator+(A a,T x){return a.n+x.value;}"
 static const char op_ok[] = OP_CASE
     "struct B{int value;};int test(){A a{20};B b{22};return a+b;}";
@@ -486,5 +492,9 @@ int main() {
                       {cv_error, sizeof(cv_error)-1}, 126);
     if (status) return status;
     puts("1000 volatile qualifier failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {callback_ok, sizeof(callback_ok)-1},
+                      {callback_error, sizeof(callback_error)-1}, 129);
+    if (status) return status;
+    puts("1000 template callback failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

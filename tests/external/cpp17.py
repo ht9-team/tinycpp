@@ -711,7 +711,9 @@ conversion_drivers = {
     "lambda-conv4.C": "func();",
     "lambda-conv5.C": "test();",
     "lambda-conv6.C": None,
+    "lambda-conv7.C": None,
     "lambda-conv9.C": "Object value; value.Method();",
+    "lambda-conv13.C": None,
     "lambda-conv14.C": "foo();",
 }
 lambda_suite("cpp0x/lambda", conversion_cases, "lambda-conv.json", conversion_drivers,
@@ -1581,7 +1583,7 @@ if len(syntax) != 767 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 480 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 482 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1636,7 +1638,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 327 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 329 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:
