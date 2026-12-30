@@ -18,7 +18,34 @@ constexpr Chosen selected(41);
 static_assert(selected.l == 42);
 struct Wrapper { char tag; Number payload; };
 static_assert(sizeof(Wrapper) == 16 && alignof(Wrapper) == 8);
+struct Message {
+    char kind;
+    union { long number; unsigned code : 6; int other; };
+    int tail;
+    constexpr Message(int n) : kind(1), code(n), tail(5) {}
+    int read() const { return code + tail; }
+};
+constexpr Message stored(37);
+static_assert(stored.kind == 1 && stored.code == 37 && stored.tail == 5);
+static_assert(sizeof(Message) == 24 && alignof(Message) == 8);
+template<class T> union Storage;
+static_assert(std::is_union_v<Storage<int>>);
+template<class T> union Storage { T value; long fallback; };
+template<class T> union Storage<T *> { T *pointer; long alternative; };
+template<> union Storage<char> { int tag; char letter; };
+template union Storage<long>;
 int main() {
+    Storage<int> cell{42};
+    Storage<int *> ptr{&cell.value};
+    Storage<char> flag{7};
+    if (*ptr.pointer != 42 || flag.tag != 7 || sizeof(cell) != 8) return 11;
+    Message m(37);
+    if (m.read() != 42 || stored.code != 37) return 12;
+    long Message::*member = &Message::number;
+    m.number = 1024;
+    if (m.*member != 1024 || m.kind != 1 || m.tail != 5) return 13;
+    m.other = 42;
+    if (m.other != 42) return 14;
     static constexpr Number saved{21};
     static_assert(saved.integer == 21);
     Number n{saved.integer};

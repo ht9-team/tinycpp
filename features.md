@@ -168,6 +168,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　类内匿名联合体和联合体模板（in progress）。支持共享偏移的名字查找、成员指针和构造函数初始化，以及联合体模板的声明、实例化和特化。验收见 tests/cxx17/unions-main.cpp、check.sh、GCC constexpr-union4.C。
 - 2026-12-30　具名联合体（in progress）。支持重叠布局、包含非活动数组时的标量常量求值、平凡复制、位域、构造和 is_union。验收见 tests/cxx17/unions-*.cpp、check.sh、GCC constexpr-union 和 tests/external/traits.py。
 - 2026-12-30　扩展位域布局（implemented，CI 52660162628）。支持最多 127 位的声明宽度，按底层类型保留有效位。允许在不同位域和普通变量中选择左值并写回。验收见 tests/cxx17/bitfields-conditional.cpp、bitfields-main.cpp 和 bitfields-lib.cpp。
 - 2026-12-30　数组类型查询（implemented，CI 52659110384）。独立保存数组维度，在 typeid 中保留未知外层长度及不完整元素类的身份。验收使用 tests/cxx17/typeid-*.cpp、check.sh、GCC typeid5.C。

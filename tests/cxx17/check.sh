@@ -270,6 +270,14 @@ struct B {}; union X : B {};
 union X; struct X { int a; };
 union X { int a; }; void f(X &u) { auto &[a] = u; }
 union X { int a; int b; constexpr X() {} };
+struct X { union { int a; long b; }; X():a(1),b(2){} };
+struct X { union { int a; int b; }; int a; };
+struct X { int b; union { int a; int b; }; };
+struct X { union { int a; private: int b; }; };
+struct X { union { int a; void f(); }; };
+struct X { union { int a; long b; }; }; void f(X &x){auto &[v]=x;}
+struct X { union { int a; int b; }; constexpr X():a(3){} }; constexpr X x; static_assert(x.b==3);
+template<class T> union Data; template<class T> struct Data { T value; };
 INVALID
 cp "$root"/tests/cxx17/bitfields* .
 clang++ -std=c++17 -pedantic-errors -fsyntax-only bitfields-conditional.cpp

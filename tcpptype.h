@@ -15,7 +15,7 @@ struct ClassInfo {
     VirtualSlot *slots;
     Symbol *table, *descriptor;
     int count;
-    bool sealed, local, is_union;
+    bool sealed, local, is_union, anonymous;
     int bit_extent; // occupied bytes, including unnamed padding fields
 };
 

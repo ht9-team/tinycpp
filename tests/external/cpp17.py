@@ -815,14 +815,16 @@ for row in union_rows:
     name = row["name"]
     if name in {"constexpr-union.C", "constexpr-union2.C", "constexpr-union8.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid constexpr union accepted: {row}")
-    if name != "constexpr-union3.C":
+    if name not in {"constexpr-union3.C", "constexpr-union4.C"}:
         continue
     if row["status"] != "accepted":
         raise SystemExit(f"lost constexpr union coverage: {row}")
-    source = checkout / "invoke-union3.cpp"
-    source.write_text('#include "constexpr-union3.C"\nstatic_assert(f.x==0); int main(){return f.x;}\n')
+    source = checkout / f"invoke-{name}"
+    body = ("static_assert(f.x==0); int main(){return f.x;}" if name == "constexpr-union3.C" else
+            "int main(){return n.init_ || n.for_value_init;}")
+    source.write_text(f'#include "{name}"\n{body}\n')
     for i in range(len(compilers)):
-        exercise(i, name, checkout / f"union-{i}", source)
+        exercise(i, name, checkout / f"union-{name}-{i}", source)
     print("GCC constexpr union runtime OK", name, flush=True)
 
 if len(syntax) != 503 or not runtime.keys() <= syntax.keys():
@@ -837,7 +839,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 145 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 146 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

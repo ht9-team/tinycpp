@@ -151,6 +151,19 @@ struct ConstantObject {
     }
 };
 
+// The generated name belongs to the storage subobject alone. Lookup
+// exposes its public variants in the enclosing class, at one offset.
+static bool anonymous_union(Field *field) {
+    return union_type(field->type) && field->type->info->anonymous;
+}
+
+static Field *variant_named(Field *field, Token name) {
+    if (!anonymous_union(field)) return nullptr;
+    for (Field *v = field->type->fields; v; v = v->next)
+        if (same(v->name, name)) return v;
+    return nullptr;
+}
+
 static bool abstract_object(Type *type) {
     while (type->kind == ARRAY) type = type->base;
     if (!type->info) return false;
@@ -1528,9 +1541,11 @@ bool Parser::generic_definition(Type *owner, int access) {
         g->area = area;
         g->captured = aliases;
         g->captured_values = enumerators;
-        if (!take("class") && !take("struct")) return fail("expected class specialization");
+        if (!take("class") && !take("struct") && !take("union")) return fail("expected class specialization");
         Generic *primary = generic(tok);
         if (!primary || primary->alias_template) return fail("unknown primary class template");
+        if (matches(primary->first, "union") != matches(g->first, "union"))
+            return fail("union specialization tag mismatch");
         g->name = tok;
         g->name_end = lexer.offset;
         return instantiate(primary, g) != nullptr;
@@ -1621,9 +1636,9 @@ bool Parser::generic_definition(Type *owner, int access) {
         }
     }
     if (!expect(">", "expected '>' after template parameters")) return false;
-    if (g->model_pack && !is("class") && !is("struct") && !is("using"))
+    if (g->model_pack && !is("class") && !is("struct") && !is("union") && !is("using"))
         return fail("expected class or alias template for template pack");
-    if (g->callback_parameter.length && !is("class") && !is("struct"))
+    if (g->callback_parameter.length && !is("class") && !is("struct") && !is("union"))
         return fail("expected class partial specialization for callback");
     if (g->exception_parameter.length && is("using"))
         return fail("alias templates require a trailing pack");
@@ -1643,7 +1658,7 @@ bool Parser::generic_definition(Type *owner, int access) {
                     return fail("member template shadows enclosing template parameter");
             }
         }
-        if (!is("using") && !is("class") && !is("struct")) return function_template(g);
+        if (!is("using") && !is("class") && !is("struct") && !is("union")) return function_template(g);
     }
     Generic **table = owner ? &unit->member_type_templates : &generics;
     if (take("using")) {
@@ -1667,7 +1682,7 @@ bool Parser::generic_definition(Type *owner, int access) {
         *table = g;
         return semi();
     }
-    if (!is("struct") && !is("class")) {
+    if (!is("struct") && !is("class") && !is("union")) {
         bool direct = take("explicit");
         Generic *primary = generic(tok);
         if (primary) {
@@ -1694,7 +1709,8 @@ bool Parser::generic_definition(Type *owner, int access) {
     g->name = tok;
     g->name_end = lexer.offset;
     Generic *prior = owner ? member_type_template(owner, tok) : generic(tok);
-    if (prior && (prior->imported_type || prior->alias_template || prior->access != access))
+    if (prior && (prior->imported_type || prior->alias_template || prior->access != access ||
+                  matches(prior->first, "union") != matches(g->first, "union")))
         return fail("conflicting class template or access");
     next();
     if (g->exception_parameter.length && (!is("<") || !prior || prior->value_parameter ||
@@ -2945,12 +2961,14 @@ static bool matches_instance(Type *signature, Symbol *sym) {
 }
 
 bool Parser::explicit_instantiation(bool external) {
-    if (take("class") || take("struct")) {
+    bool overlap = take("union");
+    if (overlap || take("class") || take("struct")) {
         if (external) return fail("extern class instantiation unsupported");
         Generic *g = generic(tok);
         if (!g || g->forward || g->alias_template) return fail("expected defined class template");
         Type *type = instantiate(g);
         if (!type || !semi()) return false;
+        if (union_type(type) != overlap) return fail("union instantiation tag mismatch");
         for (Symbol *m = unit->symbols; m; m = m->next)
             if (m->owner == type && m->deferred_constructor && !instantiate_constructor(m)) return false;
         for (ExplicitClass *item = explicit_classes; item; item = item->next)
@@ -4263,6 +4281,14 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             return nullptr;
         }
         *pending = {RECORD, 0, 1, nullptr, &list->key, nullptr, unit->records, false, nullptr, nullptr, nullptr, 0};
+        if (matches(g->first, "union")) {
+            pending->info = (ClassInfo *)unit->persistent.alloc(sizeof(ClassInfo));
+            if (!pending->info) {
+                fail("out of memory");
+                return nullptr;
+            }
+            pending->info->is_union = true;
+        }
         unit->records = list->pending_type = pending;
         return pending;
     }
@@ -5871,6 +5897,31 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             Type *base = infer ? &void_type : base_type(&alias_ref, &alias_rv);
             if (!base)
                 return nullptr;
+            bool inject = union_type(base) && base->info->anonymous;
+            if (inject) {
+                if (is_static || required || shared || mutable_field || !base->fields) {
+                    fail("invalid anonymous union");
+                    return nullptr;
+                }
+                for (Symbol *m = unit->symbols; m; m = m->next) {
+                    if (m->owner == base) {
+                        fail("anonymous union requires non-static data members");
+                        return nullptr;
+                    }
+                }
+                for (Field *v = base->fields; v; v = v->next) {
+                    if (v->access || lookup(v->name, t) || member_alias(t, v->name)) {
+                        fail("invalid or conflicting anonymous member");
+                        return nullptr;
+                    }
+                    for (Field *prev = t->fields; prev; prev = prev->next) {
+                        if (same(prev->name, v->name) || variant_named(prev, v->name)) {
+                            fail("duplicate anonymous member");
+                            return nullptr;
+                        }
+                    }
+                }
+            }
             bool method = false;
             Type *inferred_member = nullptr;
             do {
@@ -5885,7 +5936,9 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 if (reference)
                     field = pointer(field);
                 Token name = tok;
-                if (field && take("(")) {
+                if (inject) {
+                    name = *base->name;
+                } else if (field && take("(")) {
                     field = callback(reference ? field->base : field, &name, false, reference, rvalue);
                     reference = rvalue = false;
                     if (!field)
@@ -5898,7 +5951,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 }
                 if (!operator_name(&name)) return nullptr;
                 for (Field *prev = t->fields; prev; prev = prev->next)
-                    if (same(prev->name, name)) {
+                    if (same(prev->name, name) || variant_named(prev, name)) {
                         fail("duplicate member");
                         return nullptr;
                     }
@@ -6128,8 +6181,11 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         if (local_tag && !local_methods(outer_bodies)) return nullptr;
     }
     if (unnamed && is(";")) {
-        fail("unnamed class requires a declarator");
-        return nullptr;
+        if (!overlap || !class_scope || union_type(class_scope)) {
+            fail("unnamed class requires a declarator");
+            return nullptr;
+        }
+        t->info->anonymous = true;
     }
     return t;
 }
@@ -6612,7 +6668,7 @@ Type *Parser::member_owner(Type *type, Token name) {
     if (lookup(name, type) || introduced(type, name) || member_alias(type, name) || member_template(type, name) ||
         member_type_template(type, name)) return type;
     for (Field *f = type->fields; f; f = f->next)
-        if (f->name.length && same(f->name, name)) return type;
+        if (f->name.length && (same(f->name, name) || variant_named(f, name))) return type;
     Type *found = nullptr;
     for (Field *f = type->fields; f; f = f->next) {
         if (f->name.length) continue;
@@ -6664,7 +6720,7 @@ Node *Parser::member(Node *object, Token name, bool invoke) {
     object = base_object(object, owner);
     if (!object) return nullptr;
     Field *f = owner->fields;
-    while (f && !same(f->name, name))
+    while (f && !same(f->name, name) && !variant_named(f, name))
         f = f->next;
     if (entry) f = entry->field;
     if (!f || !check_base(access_object(object), owner, access_object(object)) ||
@@ -6677,12 +6733,15 @@ Node *Parser::member(Node *object, Token name, bool invoke) {
     Node *n = node(MEMBER, object);
     if (!n)
         return nullptr;
+    int offset = f->offset;
+    Field *selected = variant_named(f, name);
+    if (selected) f = selected;
     n->bits = f->bit_width ? f : nullptr;
-    if (union_type(owner)) n->variant = f;
+    if (selected || union_type(owner)) n->variant = f;
     n->mutable_member = f->mutable_field;
     n->type = object->type->read_only && !f->mutable_field ? qualified_type(f->type, true) : f->type;
     if (!n->type) return nullptr;
-    n->value = f->offset;
+    n->value = offset;
     n->declared_type = f->type;
     n->xvalue = !lvalue(object);
     if (f->reference) {
@@ -8554,12 +8613,13 @@ Node *Parser::member_address(Type *owner, Token name) {
     MemberUsing *entry = introduced(owner, name);
     Field *fields = entry ? entry->field : owner->fields;
     for (Field *f = fields; f; f = f->next) {
-        if (!same(f->name, name)) continue;
-        if (f->bit_width) return bad("cannot form a pointer to a bit-field");
+        Field *selected = variant_named(f, name);
+        if (!selected && !same(f->name, name)) continue;
+        if ((selected ? selected : f)->bit_width) return bad("cannot form a pointer to a bit-field");
         if (f->reference || !accessible(owner, entry ? entry->access : f->access, qualifier))
             return bad("cannot take address of reference or private member");
         Node *value = node(NUM);
-        if (!value || !(value->type = member_pointer(entry ? entry->declaring : owner, f->type))) return nullptr;
+        if (!value || !(value->type = member_pointer(entry ? entry->declaring : owner, selected ? selected->type : f->type))) return nullptr;
         value->value = f->offset;
         return value;
     }
@@ -10451,6 +10511,8 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
         offset += data->offset;
         field = declaring->fields;
     }
+    for (Field *f = field; f; f = f->next)
+        if (anonymous_union(f)) return bad("cannot decompose a class with an anonymous union");
     // The bundled tuple stores each element followed by the remaining
     // tuple. Only unwrap that primary, never an unrelated two-field class.
     bool tuple = false;
@@ -12542,10 +12604,11 @@ Node *Parser::member_initializer(Node *group) {
     int index = 1;
     Field *fields = fn.symbol->owner->fields;
     Field *field = fields;
-    while (field && (!field->name.length || !same(field->name, name))) {
+    while (field && (!field->name.length || (!same(field->name, name) && !variant_named(field, name)))) {
         field = field->next;
         ++index;
     }
+    if (field && anonymous_union(field)) field = variant_named(field, name);
     if (field && expanding) return bad("cannot expand a field initializer");
     if (field) next();
     else {
@@ -12725,7 +12788,7 @@ bool Parser::definition(Symbol *sym) {
         for (Field *field = sym->owner->fields; field; field = field->next) {
             if (union_type(sym->owner)) break;
             ++index;
-            bool required = sym->is_constexpr && field->type->kind < VOID_TYPE;
+            bool required = sym->is_constexpr && (field->type->kind < VOID_TYPE || anonymous_union(field));
             if (!required && !field->reference && !reference_fields(field->type)) continue;
             Node *entry = initial->left;
             while (entry && entry->value != index) entry = entry->next;
