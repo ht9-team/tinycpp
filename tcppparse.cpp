@@ -818,6 +818,7 @@ struct Parser {
     bool skip_member_initializers();
     Node *default_expression(DefaultExpression *saved, Node *object = nullptr, Node *dest = nullptr);
     Node *subobject_initializer(Node *dest);
+    Node *member_reference(Field *field, Node *value);
     Node *cleanup(Node *stop);
     Node *leave_scope(Node *body, Node *stop);
     bool schedule(Node *object, int level, bool base = false);
@@ -5059,6 +5060,11 @@ bool Parser::declare_member_alias(Type *owner, int access) {
 }
 
 Type *Parser::base_type(bool *reference, bool *rvalue) {
+    bool prefix_const = take("const");
+    if (prefix_const && is("const")) {
+        fail("duplicate type qualifier");
+        return nullptr;
+    }
     bool dependent = take("typename");
     Type *type = unqualified_name(reference, rvalue);
     bool nested = false;
@@ -5100,6 +5106,13 @@ Type *Parser::base_type(bool *reference, bool *rvalue) {
         fail("expected qualified type after typename");
         return nullptr;
     }
+    bool suffix_const = type && take("const");
+    if (suffix_const && (prefix_const || is("const"))) {
+        fail("duplicate type qualifier");
+        return nullptr;
+    }
+    if ((prefix_const || suffix_const) && !(reference && *reference))
+        return qualified_type(type, true);
     return type;
 }
 
@@ -5420,14 +5433,6 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         }
         if (reference) *reference = ref;
         return type;
-    }
-    if (take("const")) {
-        if (is("const")) {
-            fail("duplicate type qualifier");
-            return nullptr;
-        }
-        Type *type = base_type(reference, rvalue);
-        return reference && *reference ? type : qualified_type(type, true);
     }
     if (take("float")) return &float_type;
     if (take("double")) return &double_type;
@@ -8083,6 +8088,16 @@ Node *Parser::subobject_initializer(Node *dest) {
     return init;
 }
 
+// A reference member must not extend the lifetime of a temporary from
+// either a default member initializer or a constructor initializer.
+Node *Parser::member_reference(Field *field, Node *value) {
+    if (value && (lvalue(value) || value->xvalue) && !temporary_owner(value)) {
+        Node *address = reference_address(field->type, value, field->rvalue);
+        if (address && address->kind == ADDR) return address;
+    }
+    return bad("reference member requires a compatible glvalue");
+}
+
 // Keep constants as target bits and references as fields. Other defaults
 // are replayed with the actual receiver at initialization.
 bool Parser::member_default(Field *field) {
@@ -8093,16 +8108,7 @@ bool Parser::member_default(Field *field) {
         take("=");
         braces = take("{");
     }
-    if (field->reference) {
-        if (field->rvalue) return fail("rvalue reference cannot bind to a member");
-        Field *source = class_scope->fields;
-        while (source && !same(source->name, tok)) source = source->next;
-        if (!source || source->reference || (!same_type(source->type, type->base) &&
-            (!type->base->read_only || !same_type(source->type, qualified_type(type->base, false)))))
-            return fail("expected a compatible member");
-        field->referent = source;
-        next();
-    } else if (!braces || !is("}")) {
+    if (!braces || !is("}")) {
         Lexer cursor = lexer;
         Token first = tok;
         int frame = fn.frame;
@@ -8110,22 +8116,34 @@ bool Parser::member_default(Field *field) {
         member_receiver = node(VAR);
         if (!member_receiver) return false;
         member_receiver->type = class_scope;
-        Node *value = aggregate ? subobject_initializer(direct_base(member_receiver, field)) : expr();
+        Node *self = member_receiver;
+        Node *value = aggregate ? subobject_initializer(direct_base(self, field)) : expr();
+        if (field->reference) value = member_reference(field, value);
         member_receiver = outer;
         cleanups = stop;
         fn.frame = frame;
         if (!value || (!aggregate && !accepts(type, value)) ||
             (braces && type->kind < VOID_TYPE && !list_integer(type, value)))
             return fail("invalid default member initializer");
-        if (aggregate || !evaluate(convert(type, value), &field->initial) ||
-            (type->kind == POINTER && field->initial)) {
+        // A direct field can still use a static relocation. More general
+        // glvalues are evaluated once at construction, like scalar calls.
+        if (field->reference && value->left->kind == MEMBER && value->left->left == self) {
+            for (Field *f = class_scope->fields; f; f = f->next)
+                if (f->name.length && !f->reference && f->offset == value->left->value &&
+                    same_type(f->type, value->left->type)) field->referent = f;
+        }
+        if (field->referent) {
+            field->initial = 0;
+        } else if (aggregate || field->reference || !evaluate(convert(type, value), &field->initial) ||
+                   (type->kind == POINTER && field->initial)) {
             DefaultExpression *saved = (DefaultExpression *)unit->persistent.alloc(sizeof(DefaultExpression));
             if (!saved) return fail("out of memory");
             *saved = {cursor, first, area, instance_name, lexer.offset, aliases, enumerators,
                       names, imports, generics, lexical, instantiating, class_scope};
             field->initializer = saved;
         } else field->initial = narrowed(type, field->initial);
-    } else if (type->kind == MEMBER_POINTER) field->initial = -1;
+    } else if (field->reference) return fail("empty reference member initializer");
+    else if (type->kind == MEMBER_POINTER) field->initial = -1;
     field->has_default = true;
     if (!braces) return true;
     take(",");
@@ -9552,6 +9570,13 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
         bool preset = f && f->has_default;
         if (preset && checking_defaults && same_type(checking_defaults, type))
             return bad("recursive default member initializer");
+        // An in-class default argument can name a nested class before
+        // the enclosing definition closes, but cannot use its defaults.
+        if (preset && class_scope && !class_scope->size) {
+            for (MemberAlias *m = unit->member_aliases; m; m = m->next)
+                if (m->nested_class && m->owner == class_scope && m->info.type->name == type->name)
+                    return bad("default member initializer required before end of enclosing class");
+        }
         if (!preset && !has_defaults(part) && !needs_constructor(part, level + 1)) {
             if ((f && f->reference) || reference_fields(part)) return bad("missing reference member initializer");
             continue;
@@ -9579,6 +9604,7 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
                 init = default_expression(f->initializer, self, dest);
             } else {
                 Node *value = default_expression(f->initializer, self);
+                if (f->reference) value = member_reference(f, value);
                 if (!value || !accepts(part, value)) return bad("invalid member initializer expression");
                 Node *store = node(ASSIGN, dest, convert(part, value));
                 if (!store || !store->right) return nullptr;
@@ -12320,11 +12346,7 @@ Node *Parser::member_initializer(Node *group) {
         if (!braces && !expect("(", "expected '('")) return nullptr;
         const char *end = braces ? "}" : ")";
         Node *value = is(end) ? node(NUM) : expr();
-        if (ref_member) {
-            if (!value || (!lvalue(value) && !value->xvalue) || temporary_owner(value) ||
-                !(value = reference_address(dest->type, value, field->rvalue)) ||
-                value->kind != ADDR) return bad("reference member requires a compatible glvalue");
-        }
+        if (ref_member) value = member_reference(field, value);
         if (!value || !accepts(dest->type, value) || !expect(end, "invalid field initializer"))
             return bad("invalid field initializer");
         Node *assign = node(ASSIGN, dest, convert(dest->type, value));

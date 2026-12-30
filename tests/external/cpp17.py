@@ -766,11 +766,14 @@ member_cases = [f"nsdmi{i}" for i in range(1, 18)] + [
 member_rows = survey("cpp0x", member_cases, "members.json")
 checkout = sources / "cpp0x"
 member_drivers = {
+    "nsdmi1.C": None,
+    "nsdmi-defer1.C": "int main(){ return a.i != 42 || a.j != 42; }",
     "nsdmi-defer2.C": "int main(){return a.i != 42;}",
     "nsdmi-defer4.C": None,
     "nsdmi-const1.C": "int main(){ g = 42; return s.v != 0 || S{}.v != 42; }",
     "nsdmi2.C": "int main(){ B x; return x.a1.i + x.a2.i + x.a3.i != 6; }",
     "nsdmi4.C": None,
+    "nsdmi7.C": "int A::b = 20; int main(){ A x, y; x.c += 22; return y.c != 42 || &x.c != &A::b; }",
     "nsdmi-array1.C": "int count; s1::s1(){ ++count; } int main(){return count != 2;}",
     "nsdmi-aggr1.C": "int main(){ X x; return x.a.data[0] != 1 || x.a.data[1] != 2; }",
 }
@@ -778,6 +781,10 @@ for row in member_rows:
     name = row["name"]
     if name in {"nsdmi-defer6.C", "nsdmi17.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"recursive member initializer accepted: {row}")
+    if name == "nsdmi10.C" and (row["status"] != "all-rejected" or not all(
+            "default member initializer required before end of enclosing class" in msg
+            for msg in row["diagnostics"][2:])):
+        raise SystemExit(f"premature nested default initialization: {row}")
     if name == "nsdmi3.C" and row["status"] != "all-rejected":
         raise SystemExit(f"explicit constructor used for copy initialization: {row}")
     if name not in member_drivers:
@@ -804,7 +811,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 133 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 136 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

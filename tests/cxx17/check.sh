@@ -191,6 +191,13 @@ struct A { int x = f(); void f(); };
 struct A { int &r = n; const int n = 1; };
 struct A { int x = (A(), 42); };
 struct A { int x = 2, y = x < 3, 42; };
+struct A { int &r = f(); int f(); };
+struct A { int &r{}; };
+struct A { struct B { int n = 42; }; void f(B const &b = B()); };
+int const const x = 1;
+const int const x = 2;
+void f(int const *p){ *p = 42; }
+struct A { int &r = x; static const int x = 1; };
 struct A { int a[2]{1,2,3}; };
 struct A { int a[2]{1.5,2}; };
 struct B { explicit B(int); }; struct A { B b = {1}; };

@@ -74,6 +74,24 @@ constexpr Three three;
 static_assert(three.a.n + three.b.n + three.c.n == 42);
 struct Packet { int data[3]{20, 22}; Inner link{data[0] + data[1]}; };
 Packet packet;
+int bindings;
+struct RefBase { int n = 20; };
+struct Aliases : RefBase {
+    int slots[2]{11, 22};
+    int &base = n;
+    int &alias = base;
+    int &entry{slots[1]};
+    int &selected = select();
+    int &external = shared;
+    static int shared;
+    int &select() { ++bindings; return slots[0]; }
+};
+int Aliases::shared = 1;
+struct Enclosing {
+    struct Nested { int const n = 42; };
+    int read(Nested const &v = Nested{21}) { return v.n; }
+};
+int read_const(int const *p) { return *p; }
 int main() {
     if (serial != 1 || global.first != 1 || global.twice != 2 || global.address != &global.first) return 1;
     Row rows[2];
@@ -116,5 +134,16 @@ int main() {
     group[1].second.id = 4;
     delete[] group;
     if (active || order != 4321) return 20;
+    Aliases a;
+    Aliases b;
+    a.base += a.entry;
+    ++a.selected;
+    b.external = 7;
+    if (bindings != 2 || a.alias != 42 || b.alias != 20 || a.slots[0] != 12 || a.external != 7) return 21;
+    Aliases copy = a;
+    if (bindings != 2 || &copy.selected != &a.slots[0] || &copy.base != &a.n) return 22;
+    Enclosing outer;
+    Enclosing::Nested const nested{};
+    if (outer.read() != 21 || read_const(&nested.n) != 42) return 23;
     return 0;
 }
