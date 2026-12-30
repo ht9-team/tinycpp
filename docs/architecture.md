@@ -2,6 +2,14 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## 基类运算符与转换函数
+
+using_item 对普通运算符复用 operator_name，对转换函数复用 conversion_target。转换目标的类型及引用类别共同决定名称。base_pattern 扫描展开边界时区分 operator 后的标点、模板实参分隔符和比较符号。同一展开里的基类限定名及目标类型共享参数绑定。
+
+普通运算符的候选保留 MemberUsing。派生类声明只隐藏同一签名，其他基类候选与非成员函数一起排序。转换函数按目标类型和对象限定选出声明，conversion_import 再按原声明类与转换名称查找派生类的导入。finish_call 检查导入权限并将接收对象调整到实际声明的基类。取址同样检查导入处权限，成员指针仍指向原声明类。
+
+class_member_name 在读取返回类型前识别类模板的类外转换定义。class_member_definition 保存目标类型起始位置，attach_member 绑定每个主模板实例的类型形参后重新生成转换名称，复用既有的函数声明匹配和延迟实例化。tests/external/using-conversions.cpp 为 GCC using-variadic3.C 补充定义和执行入口。当前类外定义限于普通类型形参的主模板，未覆盖转换函数模板的导入或任意嵌套展开。
+
 ## 数组初始化中的参数包
 
 Parser::array 在分配存储前扫描顶层子句。array_expansions 按每个包的实际长度修正省略的数组界限，空包抵消一个书写子句。扫描只读词法状态，不执行表达式。多维数组的内层花括号由该层的初始化器处理。

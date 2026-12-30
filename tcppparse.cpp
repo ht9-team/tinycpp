@@ -557,7 +557,7 @@ struct Generic {
     TemplateDefault *first_default, *second_default;
     TypeParameter *extra_types;
     Generic *class_members;
-    bool class_data, class_callback;
+    bool class_data, class_callback, class_conversion;
     Generic *equal_types, *nonempty, *value_tail;
     // Qualifier masks are const=1, volatile=2. A pointer pattern fixes
     // all outer cv bits, while a cv pattern leaves any other bits in T.
@@ -618,6 +618,7 @@ struct CallCandidate {
     CallCandidate *next;
     Guide *guide;
     Symbol *ordinary;
+    MemberUsing *via;
 };
 
 struct LambdaParameter {
@@ -1070,6 +1071,7 @@ struct Parser {
     MemberAlias *member_alias(Type *owner, Token name);
     bool declare_member_alias(Type *owner, int access);
     MemberUsing *introduced(Type *owner, Token name);
+    MemberUsing *conversion_import(Type *owner, Symbol *method);
     bool introduce(Type *owner, int access);
     bool using_item(Type *owner, int access, bool require_type);
     bool bind_member(Type *owner, int access, Type *declaring, Token name, Field *field, Symbol *method);
@@ -3395,6 +3397,15 @@ bool Parser::save_result(Generic *g) {
     return true;
 }
 
+// Probe a primary template qualifier without instantiating it. The
+// definition parser checks the parameter names and their exact order.
+static bool class_member_name(Lexer *scan, Token *part, Diagnostic *error) {
+    if (!next_token(scan, part, error) || !matches(*part, "<")) return false;
+    while (next_token(scan, part, error) && (part->kind == TK_WORD || matches(*part, ","))) {}
+    return matches(*part, ">") && next_token(scan, part, error) && matches(*part, "::") &&
+           next_token(scan, part, error) && part->kind == TK_WORD;
+}
+
 // An ordinary member of a class template has no function template
 // arguments. Keep the declaration context and bind its enclosing class
 // arguments by position, including specializations already seen.
@@ -3422,6 +3433,17 @@ bool Parser::class_member_definition(Generic *head, Generic *primary) {
     head->name = tok;
     head->after_pattern = lexer;
     next();
+    if (head->class_conversion) {
+        // The target type is dependent. Save its spelling and resolve
+        // the conversion key separately for each enclosing class.
+        if (!matches(head->name, "operator") || tok.kind != TK_WORD)
+            return fail("expected conversion-type-id");
+        while (!is("(")) {
+            if (tok.kind == TK_END || is(";") || is("{") || state->error.message)
+                return fail("unterminated conversion-type-id");
+            next();
+        }
+    }
     head->class_data = head->class_callback || !is("(");
     // Check the member name even if no use requests this specialization.
     Lexer scan = primary->member_body;
@@ -3438,7 +3460,8 @@ bool Parser::class_member_definition(Generic *head, Generic *primary) {
             Token open;
             if (!next_token(&probe, &open, &state->error)) return false;
             if (head->class_data ? storage && (matches(open, ")") || matches(open, ";") ||
-                matches(open, ",") || matches(open, "=") || matches(open, "{")) : matches(open, "(")) {
+                matches(open, ",") || matches(open, "=") || matches(open, "{")) :
+                head->class_conversion ? open.kind == TK_WORD : matches(open, "(")) {
                 declared = true;
                 break;
             }
@@ -3520,6 +3543,18 @@ bool Parser::attach_member(Generic *head, ClassArguments *args) {
     child.lexer = head->cursor;
     while (child.take("inline") || child.take("constexpr")) {}
     bool ref = false, rv = false;
+    if (head->class_conversion) {
+        child.lexer = head->after_pattern;
+        child.class_scope = args->primary_instance;
+        child.next();
+        Token key = {};
+        Type *target = child.conversion_target(&key, &ref, &rv);
+        child.class_scope = nullptr;
+        child.defer_method = true;
+        return target && child.declarator(target, key, args->primary_instance, false, 0, false, false,
+            false, false, head->constant_function, true, false, ref, false, false, false, rv) &&
+            child.finish_pending();
+    }
     Type *result = child.declaration_type(&ref, &rv);
     if (!result) return false;
     bool read_only = false, vol = false;
@@ -3561,6 +3596,15 @@ bool Parser::function_template(Generic *g) {
     }
     g->constant_function = required;
     Pattern *result = &g->result;
+    // A primary class template's conversion operator has no leading
+    // return type. Recognize the owner before parsing a dependent result.
+    Generic *primary = !g->owner ? generic(tok) : nullptr;
+    Lexer member = lexer;
+    Token terminal = {};
+    if (primary && class_member_name(&member, &terminal, &state->error) && matches(terminal, "operator")) {
+        g->class_conversion = true;
+        return class_member_definition(g, primary);
+    }
     // Constructors and conversion functions start with the owner in
     // an out-of-class definition. Neither has a leading return type.
     if (!g->owner && record(tok)) {
@@ -3666,16 +3710,10 @@ bool Parser::function_template(Generic *g) {
     if (!g->owner && generic(tok)) {
         Lexer scan = lexer;
         Token marker;
-        if (next_token(&scan, &marker, &state->error) && matches(marker, "<")) {
-            while (next_token(&scan, &marker, &state->error) &&
-                   (marker.kind == TK_WORD || matches(marker, ","))) {}
-            if (matches(marker, ">") && next_token(&scan, &marker, &state->error) && matches(marker, "::") &&
-                next_token(&scan, &marker, &state->error) && marker.kind == TK_WORD &&
-                next_token(&scan, &marker, &state->error) &&
-                (matches(marker, "(") || (!required && (matches(marker, "=") || matches(marker, "{") ||
-                                                         matches(marker, ";")))))
-                return class_member_definition(g, generic(tok));
-        }
+        if (class_member_name(&scan, &marker, &state->error) && next_token(&scan, &marker, &state->error) &&
+            (matches(marker, "(") || (!required && (matches(marker, "=") || matches(marker, "{") ||
+                                                     matches(marker, ";")))))
+            return class_member_definition(g, generic(tok));
     }
     if (g->extra_types) return fail("unsupported extended function template parameter list");
     if (!g->owner && required && result->fixed && !result->pointer && !result->reference) {
@@ -7275,7 +7313,13 @@ bool Parser::using_item(Type *owner, int access, bool require_type) {
         return fail("expected base member name");
     Token name = tok;
     next();
-    return operator_name(&name, true) && introduce_member(owner, access, base, name, require_type);
+    if (matches(name, "operator") && starts_type()) {
+        // A conversion-type-id ends at a comma, semicolon or ellipsis
+        // here. Use the same canonical key as its declaration.
+        bool ref = false, rv = false;
+        if (!conversion_target(&name, &ref, &rv, true)) return false;
+    } else if (!operator_name(&name, true)) return false;
+    return introduce_member(owner, access, base, name, require_type);
 }
 
 bool Parser::introduce(Type *owner, int access) {
@@ -7568,12 +7612,17 @@ bool Parser::base_pattern(bool initializer, Lexer *end, bool *expand, bool impor
     Lexer scan = lexer;
     Token part = tok;
     int angle = 0, nesting = 0;
-    bool args = false, found = false;
+    bool args = false, found = false, op = false;
     *expand = false;
     for (;;) {
         if (importing && !angle && !nesting && matches(part, ";")) return true;
         if (part.kind == TK_END || matches(part, ";")) return fail("incomplete base or initializer");
-        if (!nesting && !angle) {
+        // In a using-declaration the token immediately after operator
+        // may spell a comma or a comparison rather than a delimiter.
+        bool punctuation = op && (matches(part, ",") || matches(part, "<") ||
+                                  matches(part, ">") || matches(part, ">>"));
+        op = importing && matches(part, "operator");
+        if (!nesting && !angle && !punctuation) {
             if (matches(part, "...")) {
                 if (!found && (!initializer || fn.symbol)) return fail("expected a parameter pack");
                 *expand = true;
@@ -7589,7 +7638,7 @@ bool Parser::base_pattern(bool initializer, Lexer *end, bool *expand, bool impor
         if (pack_name(part)) found = true;
         if (matches(part, "(") || matches(part, "{") || matches(part, "[")) ++nesting;
         else if (matches(part, ")") || matches(part, "}") || matches(part, "]")) --nesting;
-        else if (!nesting) {
+        else if (!nesting && !punctuation) {
             if (matches(part, "<")) ++angle;
             else if (matches(part, ">")) --angle;
             else if (matches(part, ">>")) angle -= 2;
@@ -7948,7 +7997,6 @@ bool Parser::operator_name(Token *name, bool importing) {
         if (!close()) return false;
         name->text = "@cl";
     } else {
-        if (importing) return fail("unsupported operator in using declaration");
         const char *code = nullptr;
         for (size_t i = 0; i < sizeof(operator_ids) / sizeof(*operator_ids); ++i)
             if (is(operator_ids[i].spelling)) code = operator_ids[i].code;
@@ -9785,10 +9833,26 @@ bool Parser::conversion_method(Node *input, Type *target, bool direct, Conversio
     return choice->method != nullptr;
 }
 
+// Access belongs to the most derived using-declaration for the
+// selected conversion. An import of another target or base must not
+// grant access, and the original symbol still owns the function body.
+MemberUsing *Parser::conversion_import(Type *owner, Symbol *method) {
+    if (owner->name == method->owner->name) return nullptr;
+    MemberUsing *best = nullptr;
+    for (MemberUsing *m = unit->member_usings; m; m = m->next) {
+        if (m->declaring->name != method->owner->name || !same(m->name, method->name) ||
+            base_offset(owner, m->owner) < 0) continue;
+        if (!best || base_offset(m->owner, best->owner) >= 0) best = m;
+    }
+    return best;
+}
+
 Node *Parser::apply_conversion(ConversionChoice *choice, Node *input) {
     Symbol *method = choice->method;
     if (choice->source) method = materialize_function(choice->source, choice->binding);
-    return method ? finish_call(method, input, nullptr, false, false, true) : nullptr;
+    if (!method) return nullptr;
+    MemberUsing *via = conversion_import(input->type, method);
+    return finish_call(method, input, nullptr, false, false, true, via);
 }
 
 // A written operator type-id names a particular result, including its
@@ -9982,10 +10046,12 @@ struct OperatorView {
     Type pointer, record;
 };
 
-static Symbol *operator_view(OperatorView *view, Symbol *s, Node *lhs) {
+static Symbol *operator_view(OperatorView *view, CallCandidate *candidate, Node *lhs) {
+    Symbol *s = candidate->signature;
     if (!s->owner) return s;
     view->signature = *s;
-    view->record = *s->owner;
+    Type *owner = candidate->via ? candidate->via->owner : s->owner;
+    view->record = *owner;
     view->record.read_only = s->is_const;
     view->record.is_volatile = s->is_volatile;
     view->pointer = *s->params->type;
@@ -10014,7 +10080,7 @@ bool Parser::operator_better(CallCandidate *a, CallCandidate *b, Node *args) {
     if (!a->signature->owner && !b->signature->owner) return preferred(a, b, args);
     OperatorView x, y;
     bool tied = true;
-    if (better(operator_view(&x, a->signature, args), operator_view(&y, b->signature, args),
+    if (better(operator_view(&x, a, args), operator_view(&y, b, args),
                nullptr, args, &tied)) return true;
     if (!tied || !b->source) return false;
     if (!a->source) return true;
@@ -10034,6 +10100,8 @@ static bool associated_friend(Symbol *s, Node *args) {
     }
     return false;
 }
+
+static bool hidden_overload(Symbol *local, Symbol *base);
 
 // Look up ordinary declarations and operators in the namespaces of the
 // operand classes/enums. An empty result permits built-in operators.
@@ -10080,15 +10148,20 @@ Node *Parser::operator_call(const char *code, Node *lhs, Node *rhs, bool assign)
             if (sets[i] == sets[j]) sets[i] = nullptr;
             if (models[i] == models[j]) models[i] = nullptr;
         }
-        for (Symbol *s = sets[i]; s; s = s->overload) {
-            if (!associated_friend(s, &args) ||
-                !viable(s, s->owner ? lhs : nullptr, s->owner ? rhs : &args)) continue;
-            CallCandidate *c = (CallCandidate *)temporary.alloc(sizeof(CallCandidate));
-            if (!c) return bad("out of memory");
-            c->signature = s;
-            c->next = choices;
-            choices = c;
-        }
+        MemberUsing *via = nullptr;
+        do {
+            for (Symbol *s = via ? via->functions : sets[i]; s; s = s->overload) {
+                if ((via && hidden_overload(sets[i], s)) || !associated_friend(s, &args) ||
+                    !viable(s, s->owner ? lhs : nullptr, s->owner ? rhs : &args)) continue;
+                CallCandidate *c = (CallCandidate *)temporary.alloc(sizeof(CallCandidate));
+                if (!c) return bad("out of memory");
+                c->signature = s;
+                c->via = via;
+                c->next = choices;
+                choices = c;
+            }
+            via = via ? via->overload : i == 0 ? introduced(owner, key) : nullptr;
+        } while (via);
         for (Generic *g = models[i]; g; g = g->overload) {
             if (g->replaced || !g->operator_template) continue;
             if (template_depth >= 16) return bad("template nesting limit exceeded");
@@ -10129,7 +10202,8 @@ Node *Parser::operator_call(const char *code, Node *lhs, Node *rhs, bool assign)
     Symbol *best = winner->source ? materialize_function(winner->source, &winner->binding) : winner->signature;
     if (!best) return nullptr;
     if (!best->owner) lhs->next = rhs;
-    Node *value = finish_call(best, best->owner ? lhs : nullptr, best->owner ? rhs : lhs, false, false, true);
+    Node *value = finish_call(best, best->owner ? lhs : nullptr, best->owner ? rhs : lhs,
+                              false, false, true, winner->via);
     if (!value || !rhs) return value;
     // Operator notation inherits the built-in sequencing rules. Assignment
     // evaluates the right side first, shifts and comma the left side first.
@@ -12597,7 +12671,7 @@ Node *Parser::null_member(Type *type, Node *source) {
 
 Node *Parser::method_address(Type *qualifier, Symbol *method, MemberUsing *entry) {
     if (method->is_static || method->arity < 1 || method->constructor || method->destructor ||
-        method->deleted || (entry && entry->overload))
+        method->deleted)
         return bad("expected an unambiguous non-static member function");
     if (!accessible(entry ? entry->owner : method->owner, entry ? entry->access : method->access, qualifier)) return nullptr;
     if (method->infer_return && !method->return_known) return bad("address before return type deduction");
@@ -12630,10 +12704,12 @@ Node *Parser::conversion_address(Type *owner, Type *expected) {
         return bad("no matching conversion function address");
     if (choice.ambiguous) return bad("ambiguous conversion function address");
     Symbol *method = choice.source ? materialize_function(choice.source, choice.binding) : choice.method;
-    if (!method || !check_base(owner, method->owner, owner)) return nullptr;
+    if (!method) return nullptr;
+    MemberUsing *via = conversion_import(owner, method);
+    if (!check_base(owner, via ? via->owner : method->owner, owner)) return nullptr;
     if (method_pointer(expected) && !matches_instance(expected->base, method, true))
         return bad("incompatible conversion function address");
-    return method_address(owner, method, nullptr);
+    return method_address(owner, method, via);
 }
 
 Node *Parser::member_address(Type *owner, Token name, Type *expected) {
@@ -12642,20 +12718,24 @@ Node *Parser::member_address(Type *owner, Token name, Type *expected) {
     if (!owner) return bad("expected non-static data member");
     if (!check_base(qualifier, owner, qualifier)) return nullptr;
     MemberUsing *entry = introduced(owner, name);
-    Symbol *method = entry ? entry->functions : lookup(name, owner);
-    if (method) {
-        if (method->overload) {
-            if (!method_pointer(expected)) return bad("ambiguous member function address");
-            Symbol *match = nullptr;
-            for (Symbol *s = method; s; s = s->overload) {
-                if (s->is_static || !matches_instance(expected->base, s, true)) continue;
-                if (match) return bad("ambiguous member function address");
-                match = s;
+    Symbol *local = lookup(name, owner);
+    if (local || (entry && entry->functions)) {
+        // Match the requested pointer type across the whole visible set.
+        // A local overload hides only an identical inherited signature.
+        Symbol *method = nullptr;
+        MemberUsing *selected = nullptr, *via = nullptr;
+        do {
+            for (Symbol *s = via ? via->functions : local; s; s = s->overload) {
+                if (s->is_static || (via && hidden_overload(local, s))) continue;
+                if (method_pointer(expected) && !matches_instance(expected->base, s, true)) continue;
+                if (method) return bad("ambiguous member function address");
+                method = s;
+                selected = via;
             }
-            if (!match) return bad("no matching member function address");
-            method = match;
-        }
-        return method_address(qualifier, method, entry);
+            via = via ? via->overload : entry;
+        } while (via);
+        if (!method) return bad("no matching member function address");
+        return method_address(qualifier, method, selected);
     }
     Field *fields = entry ? entry->field : owner->fields;
     for (Field *f = fields; f; f = f->next) {
@@ -13253,7 +13333,13 @@ Node *Parser::unary(Type *expected) {
             Type *type = base_type();
             if (!type) return nullptr;
             if (type->kind == RECORD && take("::") && (identifier() || is("operator") || is("template"))) {
-                if (take("operator")) return conversion_address(type, expected);
+                if (is("operator")) {
+                    Token op = tok;
+                    next();
+                    if (starts_type()) return conversion_address(type, expected);
+                    if (!operator_name(&op, true)) return nullptr;
+                    return member_address(type, op, expected);
+                }
                 bool dependent = take("template");
                 Type *owner = member_owner(type, tok);
                 Generic *model = member_template(owner, tok);
@@ -13457,7 +13543,12 @@ Node *Parser::unary(Type *expected) {
         } else if (take("::")) {
             bool disambiguator = take("template");
             if (type->kind == RECORD && !disambiguator && take("operator")) {
-                Node *result = named_conversion(base_object(lexical_object(), type));
+                Node *object = base_object(lexical_object(), type);
+                if (!object) return nullptr;
+                Token op = {TK_WORD, tok.at, "operator", 8};
+                bool conversion = starts_type();
+                if (!conversion && !operator_name(&op)) return nullptr;
+                Node *result = conversion ? named_conversion(object) : member(object, op);
                 if (!result) return nullptr;
                 call_target(result)->virtual_slot = 0;
                 return postfix(result);

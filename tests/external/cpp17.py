@@ -316,11 +316,18 @@ namespace_cases = ([f"nested-namespace-def{i}" for i in range(1, 4)] +
                    [f"using-variadic{i}" for i in ("1", "1a", "1b", "1c", "2", "3")])
 namespace_rows = survey("cpp1z", namespace_cases, "namespaces.json")
 for row in namespace_rows:
-    if row["name"] in {"nested-namespace-def2.C", "nested-namespace-def3.C", "using2.C", "using4.C", "using7.C", "using8.C"} and row["status"] != "accepted":
+    if row["name"] in {"nested-namespace-def2.C", "nested-namespace-def3.C", "using2.C", "using4.C", "using7.C", "using8.C", "using-variadic3.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost namespace or pack using declaration: {row}")
-    if row["name"] in {"nested-namespace-def1.C", "using3.C", "using6.C", "using9.C"} and row["status"] != "all-rejected":
+    if row["name"] in {"nested-namespace-def1.C", "using3.C", "using6.C", "using9.C",
+                       "using-variadic1.C", "using-variadic1a.C", "using-variadic1b.C",
+                       "using-variadic1c.C", "using-variadic2.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid namespace or using declaration: {row}")
 checkout = sources / "cpp1z"
+driver = checkout / "using-conversions.cpp"
+driver.write_bytes(Path(__file__).with_name(driver.name).read_bytes())
+for i in range(len(compilers)):
+    exercise(i, "using-variadic3.C", checkout / f"using-conversions-{i}", driver)
+print("GCC cpp1z runtime OK using-variadic3.C", flush=True)
 driver = checkout / "exercise-using2.cpp"
 driver.write_text('#include "using2.C"\nint calls; void A::f(){++calls;} '
                   'void B::f(int n){if(n!=42 || calls!=1) __builtin_abort();}\n')
@@ -1596,7 +1603,7 @@ if len(syntax) != 767 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 486 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 487 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1651,7 +1658,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 333 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 334 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

@@ -306,6 +306,12 @@ static const char array_pack_ok[] = ARRAY_PACK_CASE "19,23>();}";
 static const char array_pack_error[] = ARRAY_PACK_CASE "19,23,1>();}";
 #undef ARRAY_PACK_CASE
 
+#define USING_OP_CASE "template<class T>struct B{operator T(){return 42;}};" \
+    "template<class... T>struct D:private B<T>...{using B<T>::operator "
+static const char using_op_ok[] = USING_OP_CASE "T...;};int test(){D<int,long> d;return d;}";
+static const char using_op_error[] = USING_OP_CASE "int...;};int test(){D<int,long> d;return d;}";
+#undef USING_OP_CASE
+
 #define OP_CASE "struct A{int n;};template<class T> int operator+(A a,T x){return a.n+x.value;}"
 static const char op_ok[] = OP_CASE
     "struct B{int value;};int test(){A a{20};B b{22};return a+b;}";
@@ -516,5 +522,9 @@ int main() {
                       {array_pack_error, sizeof(array_pack_error)-1}, 135);
     if (status) return status;
     puts("1000 array pack failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {using_op_ok, sizeof(using_op_ok)-1},
+                      {using_op_error, sizeof(using_op_error)-1}, 138);
+    if (status) return status;
+    puts("1000 using operator failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

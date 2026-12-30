@@ -3214,6 +3214,30 @@ for code in 'struct B{int n;}; class D:B{}; int f(D &d){return d.n;}' \
 done
 echo 'Base access, pointer adjustment, inherited members, decomposition and slicing OK'
 
+cp "$root"/tests/cxx17/using-operators.cpp .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 using-operators.cpp -o using-operators
+    timeout 5 ./using-operators
+done
+for code in \
+    'struct B{operator int();};struct D:B{using B::operator long;};' \
+    'class B{operator int();};struct D:B{using B::operator int;};' \
+    'struct B{operator int();};struct D:B{using B::operator int; using B::operator int;};' \
+    'struct B{operator int();};class D:private B{using B::operator int;};int f(D d){return d;}' \
+    'struct B{operator int();operator long();};struct D:private B{using B::operator int;};long f(D d){return d;}' \
+    'struct B{explicit operator int();};struct D:private B{using B::operator int;};int f(D d){return d;}' \
+    'struct A{operator int();};struct B{operator int();};struct C:A,B{using A::operator int,B::operator int;}; int f(C c){return c;}' \
+    'struct B{int operator+(int);};class D:public B{using B::operator+;};int f(D d){return d+1;}' \
+    'struct B{int operator+(int);};struct D:B{using B::operator-;};' \
+    'struct A{int operator+(int);};struct B{int operator+(int);};struct D:A,B{using A::operator+,B::operator+;};int f(D d){return d+1;}' \
+    'struct B{int operator+(int);};class D:public B{using B::operator+;};auto p=&D::operator+;' \
+    'template<class T>struct B{operator T() const;};template<class U>B<U>::operator U(){return U();} B<int> b;' \
+    'template<class T>struct B{operator T();};template<class U>B<U>::operator long(){return 1;} B<int> b;'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Using conversion packs, operator overloads, member addresses and access diagnostics OK'
+
 cp "$root"/tests/cxx17/member-using.cpp .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 member-using.cpp -o member-using
