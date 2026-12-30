@@ -159,6 +159,10 @@ for compiler in "$bin" g++ clang++; do
     fi
     timeout 5 ./sfinae
     for body in 'using Bad = std::enable_if_t<false>;' \
+        'int n; auto bad=std::extent_v<int[2], n>;' \
+        'static_assert(std::rank_v<int(&)[2]> == 1);' \
+        'static_assert(std::extent_v<int[][2], 0> == 2);' \
+        'static_assert(std::is_same_v<std::remove_all_extents_t<const int[2]>, int>);' \
         'using Bad = typename std::enable_if<false, int>::type;' \
         'template<int N,class T> struct X{}; template<class T> struct X<1,T>{}; template<class U> struct X<1,U>{};' \
         'template<int N,class T> struct X{}; X<1> x;' \

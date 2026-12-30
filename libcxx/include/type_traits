@@ -31,6 +31,15 @@ template<class T> inline constexpr bool is_array_v = is_array<T>::value;
 template<class T> struct is_object : bool_constant<__is_object(T)> {};
 template<class T> inline constexpr bool is_object_v = is_object<T>::value;
 
+template<class T> struct rank : integral_constant<unsigned long, __array_rank(T)> {};
+template<class T> inline constexpr unsigned long rank_v = rank<T>::value;
+template<class T, unsigned I = 0> struct extent : integral_constant<unsigned long, __array_extent(T, I)> {};
+template<class T, unsigned I = 0> inline constexpr unsigned long extent_v = extent<T, I>::value;
+template<class T> struct remove_extent { using type = __remove_extent(T); };
+template<class T> using remove_extent_t = typename remove_extent<T>::type;
+template<class T> struct remove_all_extents { using type = __remove_all_extents(T); };
+template<class T> using remove_all_extents_t = typename remove_all_extents<T>::type;
+
 template<class T> struct is_integral : bool_constant<__is_integral(T)> {};
 template<class T> struct is_floating_point : bool_constant<__is_floating_point(T)> {};
 template<class T> inline constexpr bool is_integral_v = is_integral<T>::value;

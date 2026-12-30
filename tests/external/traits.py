@@ -56,6 +56,10 @@ def assertions(t, expected):
     for trait, result in expected.items():
         if isinstance(result, bool):
             yield f"static_assert(std::{trait}_v<{t}> == {str(result).lower()});"
+        elif isinstance(result, int):
+            dimension = "" if trait == "rank" else f", {trait[-1]}"
+            query = "rank" if trait == "rank" else "extent"
+            yield f"static_assert(std::{query}_v<{t}{dimension}> == {result});"
         else:
             yield f"static_assert(std::is_same_v<std::{trait}_t<{t}>, {result}>);"
 
@@ -78,12 +82,21 @@ with tempfile.TemporaryDirectory() as directory:
     # Bounds, incomplete elements and void affect completeness without
     # changing the distinction between objects, references and pointers.
     lines = ["#include <type_traits>", "struct Forward;", "struct Record {};"]
-    for index, base in enumerate(("int[4]", "const int[2][3]", "int[]", "Record[3]", "const Record[][2]", "int *[3]")):
+    array_cases = [("int", [4]), ("const int", [2, 3]), ("int", [0]),
+                   ("Record", [3]), ("const Record", [0, 2]), ("int *", [3])]
+    for index, (element, dimensions) in enumerate(array_cases):
+        bounds = [f"[{n}]" if n else "[]" for n in dimensions]
+        base = element + "".join(bounds)
         alias = f"Array{index}"
         lines.append(f"using {alias} = {base};")
         for suffix in ("", " &", " &&", " *", " *const"):
             name = alias + suffix
             expected = categories(obj="&" not in suffix, array=not suffix)
+            shape = [] if suffix else dimensions
+            expected.update(rank=len(shape), remove_extent=name if suffix else element + "".join(bounds[1:]),
+                            remove_all_extents=name if suffix else element)
+            for dim in range(3):
+                expected[f"extent{dim}"] = shape[dim] if dim < len(shape) else 0
             records.append(dict(type=name, base=base, expected=expected))
             lines.extend(assertions(name, expected))
     for name in ("void", "const void", "void *", "const void *", "void *const", "const void *const",
@@ -208,7 +221,7 @@ with tempfile.TemporaryDirectory() as directory:
         subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
 count = sum(len(record["expected"]) for record in records)
-if len(records) != 1390 or count != 19990:
+if len(records) != 1390 or count != 20170:
     raise RuntimeError("incomplete trait matrix")
 out = root / "build/comparison/traits.json"
 out.parent.mkdir(parents=True, exist_ok=True)

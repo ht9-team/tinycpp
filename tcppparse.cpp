@@ -5407,7 +5407,7 @@ bool Parser::starts_type() {
             if (same(l->name, tok)) return false;
         return true;
     }
-    return is("enum") || is("__builtin_va_list") || is("__underlying_type") || is("typename") || is("decltype") || is("auto") || is("constexpr") || is("float") || is("double") || is("long") || is("short") || is("signed") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("wchar_t") || is("char16_t") || is("char32_t") || is("struct") || is("class") || is("union") || alias(tok) || generic(tok);
+    return is("enum") || is("__builtin_va_list") || is("__underlying_type") || is("__remove_extent") || is("__remove_all_extents") || is("typename") || is("decltype") || is("auto") || is("constexpr") || is("float") || is("double") || is("long") || is("short") || is("signed") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("wchar_t") || is("char16_t") || is("char32_t") || is("struct") || is("class") || is("union") || alias(tok) || generic(tok);
 }
 
 // Only a known nested type can turn a qualified name into a declaration.
@@ -6783,6 +6783,28 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         }
         unit->va_list_type = bounded_array(entry, 1);
         return unit->va_list_type;
+    }
+    bool all_extents = is("__remove_all_extents");
+    if (all_extents || is("__remove_extent")) {
+        next();
+        if (!expect("(", "expected '(' after array transformation")) return nullptr;
+        bool ref = false, rv = false;
+        Type *type = type_identity(&ref, &rv);
+        if (!type || !close()) return nullptr;
+        if (ref) {
+            if (!reference) {
+                fail("expected a non-reference type");
+                return nullptr;
+            }
+            *reference = true;
+            if (rvalue) *rvalue = rv;
+        } else {
+            while (type->kind == ARRAY) {
+                type = type->base;
+                if (!all_extents) break;
+            }
+        }
+        return type;
     }
     if (take("__underlying_type")) {
         if (!expect("(", "expected '(' after __underlying_type")) return nullptr;
@@ -10483,6 +10505,36 @@ Node *Parser::unary() {
         if (value) {
             value->type = &bool_type;
             value->value = !first_ref && !second_ref && !union_type(base) && base_offset(derived, base) != -1;
+        }
+        return value;
+    }
+    bool rank = is("__array_rank");
+    if (rank || is("__array_extent")) {
+        next();
+        if (!expect("(", "expected '(' after array query")) return nullptr;
+        bool ref = false, rv = false;
+        Type *type = type_identity(&ref, &rv);
+        if (!type) return nullptr;
+        int64_t dimension = 0;
+        if (!rank) {
+            if (!expect(",", "expected array dimension")) return nullptr;
+            Node *index = expr();
+            if (!index || index->type->kind >= FLOAT_TYPE || !evaluate(index, &dimension) || dimension < 0)
+                return bad("expected a nonnegative constant array dimension");
+        }
+        if (!close()) return nullptr;
+        Node *value = node(NUM);
+        if (!value) return nullptr;
+        value->type = &ulong_type;
+        // Zero denotes an unknown bound, but the dimension still counts.
+        while (!ref && type->kind == ARRAY) {
+            if (rank) ++value->value;
+            else if (dimension) --dimension;
+            else {
+                value->value = type->extent;
+                break;
+            }
+            type = type->base;
         }
         return value;
     }
