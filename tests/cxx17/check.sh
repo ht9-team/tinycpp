@@ -1279,7 +1279,6 @@ for code in \
     'struct A{int a[2];}; constexpr int *f(){A a{};return a.a;} static_assert(*f()==0);' \
     'struct A{int a[2];}; constexpr int *p=A{}.a;' \
     'struct A{int a[2];}; static_assert(A{}.a[2]==0);' \
-    'struct A{int a[2];}; constexpr int f(){const int *p=A{}.a; return *p;} static_assert(f()==0);' \
     'struct A{int n;}; A a{1}; constexpr A *p=&a; static_assert(p->n==1);' \
     'struct A{int n;}; A a{}; constexpr int *p=&a.n; static_assert(*p==0);' \
     'struct A{int n;}; constexpr A a{1}; constexpr auto p=&a+1; static_assert(p->n==1);' \
@@ -1345,6 +1344,7 @@ done
 # GCC can flatten rows, accept an invalid intermediate position or
 # allow a read after scope exit. Keep its status visible for every case.
 for code in \
+    'struct A{int a[2];}; constexpr int f(){const int *p=A{}.a; return *p;} static_assert(f()==0);' \
     'constexpr int *f(){int a[1]={}; return a;} static_assert(f()==nullptr);' \
     'int a[2]; constexpr int *p[]={a+3};' \
     'int a[2]; constexpr int *p[]={a-1};' \
