@@ -131,6 +131,7 @@ cpp1z/cplusplus_1z.C
 cpp1z/decomp1.C
 cpp1z/decomp11.C
 cpp1z/decomp12.C
+cpp1z/decomp13.C
 cpp1z/decomp15.C
 cpp1z/decomp17.C
 cpp1z/decomp18.C

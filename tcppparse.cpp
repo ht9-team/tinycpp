@@ -491,11 +491,12 @@ struct Parser {
     PackItem *pack, *expanding, *alignment_parent;
     int pack_size;
     int template_depth;
-    bool discarded, declaration_only, preprocessor, global_expression;
+    bool discarded, declaration_only, preprocessor, global_expression, unnamed_scope;
 
     bool combine(Token *out, Token prefix, Token suffix);
     bool qualify();
     bool namespace_body();
+    bool expose_unnamed(Token child);
     bool using_list();
     Generic *generic(Token name, bool function = false);
     bool generic_definition(Type *owner = nullptr, int access = 0);
@@ -840,6 +841,7 @@ struct Parser {
     Node *hidden(Type *type, int alignment = 0);
     Symbol *range_function(Type *type, Token name);
     Node *range_element(Node *loop, Node *range, Node *group);
+    bool name_binding(Symbol *storage, Local *list, bool internal);
     Symbol *tuple_size_member(Type *type);
     Node *tuple_get(Node *object, int index);
     bool global_tuple_element(Token name, Alias *element, Node *value, bool rv);
@@ -1118,6 +1120,39 @@ bool Parser::qualify() {
     return true;
 }
 
+// A reopened unnamed namespace has the same identity within the TU.
+// Publish direct members through the enclosing scope's lookup tables,
+// keeping their canonical symbols and internal linkage.
+bool Parser::expose_unnamed(Token child) {
+    for (ScopeName *s = names; s; s = s->next) {
+        if (!same(s->area, child)) continue;
+        ScopeName *target = s->imported ? s->imported : s;
+        if (!area.length) {
+            Import *seen = imports;
+            while (seen && seen->target != target) seen = seen->next;
+            if (seen) continue;
+            Import *entry = (Import *)unit->persistent.alloc(sizeof(Import));
+            if (!entry) return fail("out of memory");
+            *entry = {target, imports};
+            imports = entry;
+        } else {
+            ScopeName *seen = names;
+            while (seen && (!same(seen->area, area) || seen->imported != target)) seen = seen->next;
+            if (seen) continue;
+            ScopeName *entry = (ScopeName *)unit->persistent.alloc(sizeof(ScopeName));
+            if (!entry) return fail("out of memory");
+            entry->area = area;
+            entry->spelling = s->spelling;
+            entry->is_namespace = s->is_namespace;
+            entry->imported = target;
+            if (!combine(&entry->qualified, area, entry->spelling)) return false;
+            entry->next = names;
+            names = entry;
+        }
+    }
+    return true;
+}
+
 bool Parser::namespace_body() {
     Token parent = area;
     Import *outer = imports;
@@ -1126,6 +1161,12 @@ bool Parser::namespace_body() {
     if (!next_token(&lexer, &tok, &state->error)) return false;
     bool annotated = is("[");
     if (annotated && !attributes()) return false;
+    bool unnamed = is("{");
+    bool previous = unnamed_scope;
+    if (unnamed) {
+        unnamed_scope = true;
+        tok = {TK_WORD, tok.at, "_GLOBAL__N_1", 12};
+    }
     for (;;) {
         if (!identifier()) return fail("expected namespace name");
         ScopeName *found = nullptr;
@@ -1148,7 +1189,8 @@ bool Parser::namespace_body() {
             found->qualified = tok;
             if (area.length && !combine(&found->qualified, area, tok)) return false;
         }
-        if (!next_token(&lexer, &tok, &state->error)) return false;
+        if (unnamed) tok = {TK_PUNCT, tok.at, "{", 1};
+        else if (!next_token(&lexer, &tok, &state->error)) return false;
         if (is("=")) {
             if (annotated || area.length != parent.length)
                 return fail("invalid namespace alias declarator");
@@ -1191,8 +1233,11 @@ bool Parser::namespace_body() {
         locals = nullptr;
         temporary.clear();
     }
+    Token child = area;
     area = parent;
     imports = outer;
+    unnamed_scope = previous;
+    if (unnamed && !expose_unnamed(child)) return false;
     next();
     return true;
 }
@@ -10576,6 +10621,27 @@ static bool binding_fields(Type *type) {
     return false;
 }
 
+bool Parser::name_binding(Symbol *storage, Local *list, bool internal) {
+    int count = 0;
+    for (Local *l = list; l; l = l->next) ++count;
+    Token *parts = (Token *)temporary.alloc(sizeof(Token) * count);
+    if (!parts) return fail("out of memory");
+    int index = 0;
+    for (Local *l = list; l; l = l->next) {
+        Token part = l->name;
+        if (area.length) {
+            ScopeName *s = names;
+            while (s && !same(s->qualified, part)) s = s->next;
+            if (!s || !same(s->area, area)) return fail("invalid structured binding scope");
+            part = s->spelling;
+        }
+        parts[index++] = part;
+    }
+    storage->link_name = binding_linkage(&unit->persistent, area, parts, count);
+    storage->internal = unnamed_scope || internal;
+    return storage->link_name || fail("out of memory");
+}
+
 // Only a complete specialization with a member named value opts in.
 // Once selected, an invalid size or element is a diagnostic, even if the
 // class also happens to have the right number of public fields.
@@ -10761,10 +10827,14 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
         if (reference && lvalue(source)) {
             backing = static_subobject(source, &start);
             if (!backing) return bad("expected static object for structured reference");
+            Type *target = pointer(type);
+            Symbol *slot = target ? static_storage(target, false) : nullptr;
+            if (!slot || !name_binding(slot, names_list, false) ||
+                !data_address(slot, 0, backing, start)) return nullptr;
         } else {
             if (nontrivial(type, 0)) return bad("unsupported nontrivial static binding");
             backing = static_storage(type, false, alignment);
-            if (!backing) return nullptr;
+            if (!backing || !name_binding(backing, names_list, read_only && !reference)) return nullptr;
             Node *dest = node(VAR);
             if (!dest) return nullptr;
             dest->type = type;
@@ -12713,7 +12783,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->template_constructor = template_ctor;
         sym->destructor = destructor;
         sym->access = access;
-        sym->internal = internal;
+        sym->internal = internal || (unnamed_scope && !local_decl);
         sym->block_only = local_decl;
         sym->type = type;
         sym->params = params;

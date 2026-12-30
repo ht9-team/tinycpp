@@ -2,6 +2,12 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## 结构化绑定的链接名称与匿名命名空间
+
+命名空间作用域的隐藏对象使用 Itanium 的 DC 编码。name_binding 按声明次序收集未限定的名字，binding_linkage 写出作用域和各名字的字节长度。引用绑定额外保留一个带重定位的地址符号，访问原对象的成员仍走固定偏移。std 使用 St 前缀。tests/external/cpp17.py 从固定版本的 GCC decomp13.C 读取 16 项符号要求，在 G++ 和两代 TinyCPP 的目标文件中逐一核对定义，并添加驱动执行读写。
+
+匿名命名空间在同一父作用域内复用内部名称。离开定义时将成员引入父作用域的查找表，生成 ELF 本地符号。tests/cxx17/unnamed-main.cpp 和 unnamed-lib.cpp 用同名的对象、函数和绑定验证重开以及跨文件隔离。仍需扩展同名歧义和 using 指令的通用处理。
+
 ## 自定义结构化绑定
 
 局部声明和范围循环共用 decompose。初始化表达式仅求值一次。除数组及精简库内部 tuple 外，先按隐藏对象的限定类型实例化 std::tuple_size。类型不完整或找不到 value 时继续分解字段。找到 value 后检查常量、可访问性及名字数量，并从每个 std::tuple_element<I, E>::type 取声明类型。
@@ -308,7 +314,7 @@ examples/cxx17 的 Makefile 引入生成的 .d，CMake 对未知编译器显式�
 
 ### GCC C++17 专项语法调查
 
-整个调查按上游子目录和文件名构造唯一键。tests/external/gcc-required.txt 保存普通版和自举独立版必须同时接受的 246 个键。清单缺项、重复、条目少于 246 或必需源码在任一代编译器中退步都会令验证失败。参考编译器更换版本后即使对某个文件产生分歧，也不能隐去 TinyCPP 的退步。新增的四方共同接受文件写入 gcc-summary.json 的 gained 数组，复核后可加入清单。
+整个调查按上游子目录和文件名构造唯一键。tests/external/gcc-required.txt 保存普通版和自举独立版必须同时接受的 247 个键。清单缺项、重复、条目少于 247 或必需源码在任一代编译器中退步都会令验证失败。参考编译器更换版本后即使对某个文件产生分歧，也不能隐去 TinyCPP 的退步。新增的四方共同接受文件写入 gcc-summary.json 的 gained 数组，复核后可加入清单。
 
 tests/external/cpp17.py 固定 GCC 14.2 的 cpp1z 目录中 125 个原始文件，覆盖结构化绑定、常量条件、选择初始化、求值顺序等。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。只比较整份文件的接受情况。未处理 DejaGNU 的预期警告、平台限制或特殊编译选项，因此单独列出参考分歧、共同拒绝、意外接受和未支持输入。下载失败、异常退出、超时或两代 TinyCPP 不一致会导致作业失败，结果与 539 组原有运行和诊断对照分开。cpp17.json 逐文件记录四个布尔值和首条诊断。
 

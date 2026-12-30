@@ -160,6 +160,49 @@ static char *write_function_name(char *p, Token *name, int arity) {
     return p;
 }
 
+static bool std_namespace(Token area) {
+    return area.length == 3 && !memcmp(area.text, "std", 3);
+}
+
+static char *write_namespace(char *p, Token area, unsigned *depth) {
+    size_t start = 0;
+    for (size_t i = 0; i <= area.length; ++i) {
+        if (i < area.length && area.text[i] != '$') continue;
+        Token part = {TK_WORD, area.at, area.text + start, i - start};
+        p = write_name(p, &part);
+        start = i + 1;
+        ++*depth;
+    }
+    return p;
+}
+
+// Itanium DC <source-name>+ E names the backing object, including when
+// that object is itself a reference to a subobject of another variable.
+char *binding_linkage(Arena *a, Token area, Token *parts, int count) {
+    size_t cap = 2 * area.length + 16;
+    for (int i = 0; i < count; ++i) cap += parts[i].length + 20;
+    char *text = (char *)a->alloc(cap);
+    if (!text) return nullptr;
+    char *p = text;
+    *p++ = '_';
+    *p++ = 'Z';
+    unsigned depth = 0;
+    if (std_namespace(area)) {
+        *p++ = 'S';
+        *p++ = 't';
+    } else if (area.length) {
+        *p++ = 'N';
+        p = write_namespace(p, area, &depth);
+    }
+    *p++ = 'D';
+    *p++ = 'C';
+    for (int i = 0; i < count; ++i) p = write_name(p, &parts[i]);
+    *p++ = 'E';
+    if (depth) *p++ = 'E';
+    *p = 0;
+    return text;
+}
+
 char *linkage_name(Arena *a, Symbol *symbol, bool mangle, bool subobject) {
     Token name = symbol->name;
     // Each namespace component may need its own decimal length prefix.
@@ -208,18 +251,14 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle, bool subobject) {
         if (!list)
             return nullptr;
         list->type = symbol->owner;
+    } else if (std_namespace(symbol->namespace_name)) {
+        *p++ = 'S';
+        *p++ = 't';
+        p = write_function_name(p, &symbol->spelling, symbol->arity);
     } else if (symbol->namespace_name.length) {
         *p++ = 'N';
-        Token prefix = symbol->namespace_name;
-        size_t start = 0;
         unsigned depth = 0;
-        for (size_t i = 0; i <= prefix.length; ++i) {
-            if (i < prefix.length && prefix.text[i] != '$') continue;
-            Token part = {TK_WORD, prefix.at, prefix.text + start, i - start};
-            p = write_name(p, &part);
-            start = i + 1;
-            ++depth;
-        }
+        p = write_namespace(p, symbol->namespace_name, &depth);
         p = write_function_name(p, &symbol->spelling, symbol->arity);
         *p++ = 'E';
         // Each enclosing namespace occupies one prefix substitution.

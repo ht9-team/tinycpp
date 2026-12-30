@@ -125,6 +125,7 @@ struct Unit {
     ObjectImage text, data, rodata;
 };
 
+char *binding_linkage(Arena *a, Token area, Token *parts, int count);
 char *linkage_name(Arena *a, Symbol *symbol, bool mangle, bool subobject = false);
 Symbol *base_entry(Unit *unit, Symbol *symbol);
 bool write_elf64(ObjectImage *out, Unit *unit);
