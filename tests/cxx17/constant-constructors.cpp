@@ -1,3 +1,33 @@
+struct Delegated {
+    int value;
+    int step = 2;
+    constexpr explicit Delegated(int start) : value(start) {}
+    constexpr Delegated(int start, int extra) : Delegated{start} { value += extra; }
+    constexpr Delegated() : Delegated(19, 21) { value += step; }
+};
+constexpr Delegated delegated{};
+static_assert(delegated.value == 42 && delegated.step == 2);
+struct Element {
+    int n;
+    constexpr Element(int start) : n(start) {}
+    constexpr Element() : Element(11) {}
+};
+struct Elements {
+    Element items[3];
+    constexpr Elements(int first) : items{{first}} {}
+};
+constexpr Elements populated(20);
+static_assert(populated.items[0].n + populated.items[1].n + populated.items[2].n == 42);
+int order;
+int record_step(int digit) { order = 10 * order + digit; return digit; }
+struct Chain {
+    int marker = record_step(1);
+    int value;
+    Chain(int v) : value(v) { record_step(2); }
+    Chain();
+    ~Chain() { record_step(4); }
+};
+Chain::Chain() : Chain{40} { value += 2; record_step(3); }
 struct Scale {
     int left;
     long right;
@@ -71,6 +101,13 @@ static_assert(row.prefix == 7 && row.part.sum() == 43 && row.suffix == 11);
 
 long read_scale(const Scale &s) { return s.left + s.right + s.step; }
 int main(int argc, char **argv) {
+    Delegated direct;
+    Delegated other(argc + 18, 23);
+    if (direct.value != 42 || other.value != 42 || delegated.value != 42) return 9;
+    Elements items(argc + 19);
+    if (items.items[0].n + items.items[1].n + items.items[2].n != 42) return 10;
+    { Chain once; if (order != 123 || once.value != 42 || once.marker != 1) return 11; }
+    if (order != 1234) return 12;
     constexpr Scale local{20};
     static_assert(local.right == 23 && local.sum() == 45);
     if (read_scale(global) != 43 || read_scale(second) != 45 || read_scale(third) != 47) return 1;

@@ -2063,7 +2063,19 @@ for compiler in "$tcpp" g++ clang++; do
     "$compiler" constructors.o -o constructors
     timeout 5 ./constructors || { status=$?; echo "$compiler constant construction returned $status"; exit "$status"; }
 done
+# Indirect delegation cycles are ill-formed, no diagnostic required.
+# TinyCPP promises a diagnostic even when a reference compiler accepts.
+echo 'struct A{A():A(1){} A(int):A(2L){} A(long):A(){}};' >bad.cpp
+status=0
+timeout 10 "$tcpp" -std=c++17 -fsyntax-only bad.cpp >out 2>log || status=$?
+test "$status" = 1 && grep -Fq 'constructor delegation cycle' log || { cat log >&2; exit 1; }
 for code in 'struct A{int n; constexpr A(){} };' \
+    'struct A{A():A(){}};' \
+    'struct A{int x; A(int n):x(n){} A():A(1),x(2){}};' \
+    'struct A{int x; A(int n):x(n){} A():x(2),A(1){}};' \
+    'struct A{A(int)=delete; A():A(1){}};' \
+    'struct A{int x; A(int n):x(n){} constexpr A():A(1){}}; constexpr A a{};' \
+    'struct A{int x; constexpr A(int n):x(n){} constexpr A():A{1.5}{}};' \
     'struct A{int n; constexpr A(int x):n(x){} }; struct B{A a;}; int x; constexpr B b{A(x)};' \
     'struct A{int n; constexpr A(int x):n(x){} }; A f(){return A(42);} constexpr auto x=f();' \
     'struct A{int n;}; constexpr A f(int x){return {42/x};} constexpr A x=f(0);' \

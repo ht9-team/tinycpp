@@ -14141,6 +14141,28 @@ Node *Parser::member_initializer(Node *group) {
     else {
         Type *base = base_type();
         if (!base || base->kind != RECORD) return bad("expected a direct base or field initializer");
+        if (base->name == fn.symbol->owner->name) {
+            if (group->left || expanding || (!is("(") && !is("{")))
+                return bad("a delegating constructor requires a sole initializer");
+            Node *self = receiver();
+            if (!self) return nullptr;
+            Node *action = construct(special(base, true), self, false);
+            if (!action || is(",")) return bad("a delegating constructor requires a sole initializer");
+            Node *invoke = action;
+            if (action->kind == BLOCK && action->left && action->left->kind == ZERO_FILL)
+                invoke = action->left->next;
+            if (!invoke || invoke->kind != EXPR || invoke->left->kind != CALL ||
+                !invoke->left->symbol->constructor || invoke->left->symbol->owner->name != base->name)
+                return bad("expected delegating constructor call");
+            Symbol *target = invoke->left->symbol;
+            for (Symbol *s = target; s; s = s->delegates_to)
+                if (s == fn.symbol) return bad("constructor delegation cycle");
+            if (fn.symbol->is_constexpr && !target->is_constexpr && !target->defaulted)
+                return bad("constexpr constructor delegates to a non-constexpr constructor");
+            fn.symbol->delegates_to = target;
+            group->left = action;
+            return group;
+        }
         index = 1;
         field = fields;
         while (field && !field->name.length && field->type->name != base->name) {
@@ -14320,13 +14342,17 @@ bool Parser::definition(Symbol *sym) {
         if (!initial) return false;
     } else if (sym->constructor) {
         initial = sym->defaulted ? node(BLOCK) : member_initializers();
-        Node *self = receiver();
-        if (!initial || !self || !fill_defaults(sym->owner, self, initial)) return false;
+        if (!initial) return false;
+        // The target already initialized all bases, fields and the vptr.
+        if (!sym->delegates_to) {
+            Node *self = receiver();
+            if (!self || !fill_defaults(sym->owner, self, initial)) return false;
+        }
         int index = 0;
         if (union_type(sym->owner) && sym->is_constexpr && sym->owner->fields && !initial->left)
             return fail("constexpr union constructor must select a member");
         for (Field *field = sym->owner->fields; field; field = field->next) {
-            if (union_type(sym->owner)) break;
+            if (sym->delegates_to || union_type(sym->owner)) break;
             ++index;
             bool required = sym->is_constexpr && (field->type->kind < VOID_TYPE || scalar_array(field->type) ||
                             record_element(field->type) || anonymous_union(field));
@@ -14945,11 +14971,12 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
     }
     ConstantFrame *parent = frame;
     frame = &callee;
+    bool constructing = sym->constructor && target->constructing;
     if (sym->constructor) target->constructing = true;
     ++depth;
     int flow = execute(sym->constant_body, result);
     --depth;
-    if (sym->constructor) target->constructing = false;
+    if (sym->constructor) target->constructing = constructing;
     frame = parent;
     if (flow == EVAL_NEXT && sym->type->kind == VOID_TYPE) {
         *result = 0;
@@ -15055,6 +15082,9 @@ int ConstantEvaluation::step(Node *n, int64_t *result) {
             if (lhs->type->kind == RECORD || (lhs->kind == MEMBER && lhs->left->base_subobject))
                 dest = lhs;
         }
+        if (dest && dest->kind == DEREF && frame->construction && n->kind == EXPR &&
+            n->left->kind == CALL && n->left->symbol->constructor && constant_offset(dest, 0) == 0)
+            return invoke(n->left, &value, frame->receiver, frame->construction) ? EVAL_NEXT : EVAL_ERROR;
         if (dest && dest->kind == MEMBER && frame->construction)
             return initialize(frame->receiver, frame->construction, n, 0) ? EVAL_NEXT : EVAL_ERROR;
         if (dest && dest->kind == VAR && !dest->symbol) {

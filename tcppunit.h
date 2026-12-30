@@ -78,6 +78,7 @@ struct Symbol {
     ConstantAddress *constant_address;
     ConstantObject *constant_object;
     Symbol *overload, *base_variant;
+    Symbol *delegates_to; // sole target of a delegating constructor, if any
     FriendAccess *friends;
     bool hidden_friend;
     unsigned init_order, fini_order; // one-based slots in ELF lifetime tables
