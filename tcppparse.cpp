@@ -19651,7 +19651,9 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
                 !zero_only) return false;
         }
     }
-    if (sym->returns_reference && (!array_output || sym->returns_rvalue || !scalar_pointer(sym->type)))
+    // A reference to a record element uses the same bounded position
+    // as a scalar reference. object() checks the element type on read.
+    if (sym->returns_reference && (!array_output || sym->returns_rvalue || !object_pointer(sym->type)))
         return false;
     if ((sym->constructor || sym->type->kind == RECORD) != (target != nullptr)) return false;
     if ((sym->type->kind == POINTER) != (array_output != nullptr)) return false;
@@ -19767,7 +19769,7 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
         *null_output = true;
         return true;
     }
-    if (array_output) return *array_output && (!sym->returns_reference || *result < (*array_output)->count) &&
+    if (array_output) return *array_output && (!sym->returns_reference || (*result >= 0 && *result < (*array_output)->count)) &&
                              !(*array_output)->root_array()->expired &&
                              (*array_output)->root_array()->array_owner != &callee.storage;
     if (callee.output || method_output) return true;

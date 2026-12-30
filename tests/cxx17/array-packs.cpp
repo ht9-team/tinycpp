@@ -11,6 +11,8 @@ constexpr std::array<Cell, sizeof...(I)> grid(std::integer_sequence<T, I...>) {
 constexpr auto cells = grid(std::make_integer_sequence<int, 3>{});
 static_assert(cells.size() == 3 && cells.max_size() == 3 && !cells.empty());
 static_assert(cells[1].row == 1 && cells[2].column == 4);
+static_assert(cells.front().row == 0 && cells.back().column == 4);
+static_assert(&cells[1] == cells.cbegin() + 1);
 
 template<int... I> int padded() {
     Cell a[] = {{-1, -1}, {I, I + 1}..., {9, 9}};

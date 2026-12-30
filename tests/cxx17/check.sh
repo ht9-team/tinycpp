@@ -2808,6 +2808,8 @@ for compiler in g++ clang++; do
     timeout 5 ./reference-array-packs
 done
 for code in \
+    'struct A{int x;};constexpr A a[]={{1}};constexpr const A &get(int i){return a[i];} static_assert(get(1).x==0);' \
+    'struct A{int x;};constexpr const A &get(){constexpr A a[]={{1}};return a[0];} static_assert(get().x==1);' \
     'struct A{int x;};template<int... I> void f(){A a[1]={A{I}...};} void g(){f<1,2>();}' \
     'struct A{int x;};struct B{int x;};template<int... I> void f(){A a[]={B{I}...};} void g(){f<1>();}' \
     'template<int... I> void f(const int *p){int *a[]={(p+I)...};} void g(){f<0,1>(nullptr);}' \

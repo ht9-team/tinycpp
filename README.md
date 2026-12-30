@@ -8,7 +8,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
-[数组参数包](tests/cxx17/array-packs.cpp) 支持用 `Cell{I, 2 * I}...` 构造对象数组，也可以写 `{I, I + 1}...` 或展开指针表达式。省略数组长度时会计入展开前后的固定元素。精简 `<array>` 增加 front、back、empty、max_size、cbegin 和 cend。运行 `tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/array-packs.cpp`。当前 std::array 仍要求长度为正，暂未覆盖整行多维数组展开。
+[数组参数包](tests/cxx17/array-packs.cpp) 支持用 `Cell{I, 2 * I}...` 构造对象数组，也可以写 `{I, I + 1}...` 或展开指针表达式。省略数组长度时会计入展开前后的固定元素。常量表达式可以通过下标和首尾引用读取结构体成员。精简 `<array>` 增加 front、back、empty、max_size、cbegin 和 cend。运行 `tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/array-packs.cpp`。当前 std::array 仍要求长度为正，暂未覆盖整行多维数组展开。
 
 [替换动态分配函数](tests/cxx17/replace-main.cpp) 支持全局和类内的 `operator new`、`operator new[]`、`operator delete`、`operator delete[]`，以及类内带大小的释放函数。可跨文件提供全局替换定义。运行 `tcpp -std=c++17 tests/cxx17/replace-lib.cpp -run tests/cxx17/replace-main.cpp`。单对象不再带 TinyCPP 的数组头，**升级到 0.248.0 时须重新编译参与分配和释放的目标文件与静态库**。数组仍使用 TinyCPP 专用布局。
 
