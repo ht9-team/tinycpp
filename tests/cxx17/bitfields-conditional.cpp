@@ -16,12 +16,14 @@ int main() {
     unsigned ordinary = 4000;
     (calls == 2 ? ordinary : row.c) += 100;
     if (ordinary != 4100 || row.c != 11) return 5;
-    (++(calls == 2 ? row.c : ordinary)) += 1;
+    ++(calls == 2 ? row.c : ordinary);
+    (calls == 2 ? row.c : ordinary) += 1;
     if (row.c != 13 || ordinary != 4100) return 6;
     (calls == 1 ? row.a : (calls == 2 ? row.b : row.c)) /= 2;
     if (row.b != 121 || row.c != 13 || row.a != 0) return 7;
     unsigned input = 10;
-    ((calls == 2 ? row.a : row.b) = input) += 3;
+    (calls == 2 ? row.a : row.b) = input;
+    (calls == 2 ? row.a : row.b) += 3;
     if (row.a != 5 || row.b != 121 || row.c != 13) return 8;
     return 0;
 }

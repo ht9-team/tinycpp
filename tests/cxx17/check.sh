@@ -236,6 +236,8 @@ echo 'Runtime default members, receiver binding, abstract bases and override ord
 
 cp "$root"/tests/cxx17/bitfields* .
 clang++ -std=c++17 -pedantic-errors -fsyntax-only bitfields-conditional.cpp
+clang++ -std=c++17 -pedantic-errors -fsyntax-only bitfields-chain.cpp
+timeout 5 "$tcpp" -std=c++17 -run bitfields-chain.cpp
 for compiler in "$tcpp" g++; do
     "$compiler" -std=c++17 bitfields-conditional.cpp -o conditional
     timeout 5 ./conditional || { status=$?; echo "$compiler bit-field conditional returned $status"; exit "$status"; }
