@@ -339,7 +339,7 @@ void Generator::call(Node *n) {
         if (arg->type->kind == RECORD) {
             pair(0x48, 0x89);
             emit(0xc6); // mov rsi, rax
-            int remaining = arg->type->size;
+            int remaining = arg->abi_slot < 6 ? register_bytes(arg->type) : arg->type->size;
             bool split = remaining > 8 && arg->abi_slot < 6;
             do {
                 int bytes = split ? 8 : remaining;
@@ -506,7 +506,7 @@ void Generator::expr(Node *n) {
                 // Return banks advance independently (RAX/RDX, XMM0/XMM1).
                 int mask = vector_mask(n->type);
                 int gp = 0, fp = 0;
-                for (int i = 0; i < n->type->size; i += 8) {
+                for (int i = 0; i < register_bytes(n->type); i += 8) {
                     if (mask & 1) {
                         pair(0x66, 0x0f);
                         pair(0xd6, 0x85 + 8 * fp++);
@@ -797,7 +797,7 @@ void Generator::statement(Node *n) {
                 pair(0x66, 0x48);
                 pair(0x0f, 0x6e);
                 emit(mask == 3 ? 0xca : 0xc2); // movq xmm1 or xmm0, rdx
-            } else if (mask == 1 && result->size > 8) {
+            } else if (mask == 1 && register_bytes(result) > 8) {
                 pair(0x48, 0x89);
                 emit(0xd0); // second eightbyte is the first integer
             }
@@ -981,9 +981,10 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
             bool record = type->kind == RECORD;
             int words = (type->size + 7) / 8;
             if (record)
-                offset = align_to(offset, 8) + 8 * words;
+                offset = align_to(offset, type->align > 8 ? type->align : 8) + 8 * words;
             else
                 offset = align_to(offset + type->size, type->align);
+            if (record && param->abi_slot < 6) words = (register_bytes(type) + 7) / 8;
             for (int part = 0; part < words; ++part) {
                 int slot = part && param->abi_slot < 6 ? param->abi_tail : param->abi_slot + part;
                 unsigned reg = 0;

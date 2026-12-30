@@ -68,7 +68,7 @@ bool same_type(Type *a, Type *b) {
 
 // For naturally aligned scalars, arrays and records, any integer or
 // pointer in an eightbyte overrides its SSE classification. Padding does
-// not participate. Record layouts here are never packed or over-aligned.
+// not participate. Explicit alignment can leave trailing padding eightbytes.
 static void classify_fields(Type *type, int offset, int *integer, int *sse) {
     if (type->kind == RECORD) {
         for (Field *f = type->fields; f; f = f->next)
@@ -81,6 +81,14 @@ static void classify_fields(Type *type, int offset, int *integer, int *sse) {
     } else {
         *integer |= 1 << (offset / 8);
     }
+}
+
+// SysV NO_CLASS tail padding occupies memory but no argument register.
+int register_bytes(Type *type) {
+    if (type->kind != RECORD || type->align != 16 || type->size != 16) return type->size;
+    int integer = 0, sse = 0;
+    classify_fields(type, 0, &integer, &sse);
+    return ((integer | sse) & 2) ? 16 : 8;
 }
 
 int vector_mask(Type *type) {

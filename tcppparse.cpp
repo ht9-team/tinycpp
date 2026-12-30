@@ -632,7 +632,7 @@ struct Parser {
         if (!type->size || (!existing && type->size > 16777216 - fn.frame))
             return fail("invalid size or excessive stack frame");
         if (parameter && type->kind == RECORD)
-            fn.frame = align_to(fn.frame, 8) + align_to(type->size, 8);
+            fn.frame = align_to(fn.frame, type->align > 8 ? type->align : 8) + align_to(type->size, 8);
         else if (!existing)
             fn.frame = align_to(fn.frame + type->size, alignment ? alignment : type->align);
         Local *l = (Local *)temporary.alloc(sizeof(Local));
@@ -5066,13 +5066,13 @@ static bool address_conflict(Type *a, int x, Type *b, int y) {
     return false;
 }
 
-static int class_offset(Type *owner, Type *part, int start) {
-    int pos = align_to(start, part->align);
+static int class_offset(Type *owner, Type *part, int start, int alignment) {
+    int pos = align_to(start, alignment);
     for (;;) {
         Field *f = owner->fields;
         while (f && !address_conflict(f->type, f->offset, part, pos)) f = f->next;
         if (!f) return pos;
-        pos += part->align;
+        pos += alignment;
     }
 }
 
@@ -5135,7 +5135,7 @@ bool Parser::add_base(Type *type, int access, int *size, int *extent) {
     for (Field *f = type->fields; f; f = f->next)
         if (base->name == f->type->name) return fail("duplicate direct base class");
     int bytes = base_bytes(base);
-    int offset = class_offset(type, base, bytes ? *size : 0);
+    int offset = class_offset(type, base, bytes ? *size : 0, base->align);
     if (offset > 16777216 - base->size) return fail("base class layout too large");
     Field *part = (Field *)unit->persistent.alloc(sizeof(Field));
     if (!part) return fail("out of memory");
@@ -5384,6 +5384,12 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
     }
     int access = is("class") ? MEMBER_PRIVATE : MEMBER_PUBLIC;
     bool tag = take("struct") || take("class");
+    int requested = 0;
+    if (tag && !object_alignment(&requested)) return nullptr;
+    if (requested > 16) {
+        fail("unsupported class alignment");
+        return nullptr;
+    }
     bool local_tag = tag && fn.symbol;
     if (local_tag) {
         for (Local *l = locals; l && l->scope == scope; l = l->next) {
@@ -5456,6 +5462,17 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         unit->member_aliases = entry;
     }
     if (!unnamed) next();
+    if (tag && (requested || (!t->size && t->align > 1))) {
+        if (requested && (t->size || t->align > 1) && requested != t->align) {
+            fail("conflicting class alignment");
+            return nullptr;
+        }
+        if (requested && !t->size) t->align = requested;
+        if (!requested && (is("{") || is(":"))) {
+            fail("missing alignment on class definition");
+            return nullptr;
+        }
+    }
     if (tag && (is("{") || is(":"))) {
         if (t->size || t->fields || ++depth > 64) {
             fail("repeated or nested record definition");
@@ -5506,6 +5523,13 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 if (!declare_member_alias(t, access)) return nullptr;
                 continue;
             }
+            bool aligned_member = is("alignas");
+            int member_align = 0;
+            if (!object_alignment(&member_align)) return nullptr;
+            if (member_align > 16) {
+                fail("unsupported field alignment");
+                return nullptr;
+            }
             bool is_static = false, required = false, shared = false, direct_only = false;
             bool mutable_field = false;
             while (is("static") || is("constexpr") || is("inline") || is("explicit") || is("mutable")) {
@@ -5521,6 +5545,10 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     fail("duplicate member specifier");
                     return nullptr;
                 }
+            }
+            if (aligned_member && (is_static || is("operator") || is("~"))) {
+                fail("alignment requires a non-static data member");
+                return nullptr;
             }
             if (mutable_field && (is_static || required || shared || is("operator") || is("~") ||
                                   same(tok, *t->name))) {
@@ -5553,7 +5581,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     next();
                 }
                 if (dtor || is("(")) {
-                    if (is_static || (dtor && (direct_only || required))) {
+                    if (aligned_member || is_static || (dtor && (direct_only || required))) {
                         fail("invalid or unsupported special member specifier");
                         return nullptr;
                     }
@@ -5615,6 +5643,10 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 }
                 if (member_alias(t, name) || member_template(t, name) || member_type_template(t, name) || (prior && (prior->arity < 0 || !is("(") || prior->is_static != is_static))) {
                     fail("conflicting member declaration");
+                    return nullptr;
+                }
+                if (aligned_member && (reference || is("("))) {
+                    fail("alignment requires a non-reference data member");
                     return nullptr;
                 }
                 if (mutable_field && (reference || field->read_only || is("("))) {
@@ -5685,7 +5717,12 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     fail("out of memory");
                     return nullptr;
                 }
-                size = extent ? class_offset(t, field, size) : align_to(size, field->align);
+                if (member_align && member_align < field->align) {
+                    fail("alignment weaker than natural field alignment");
+                    return nullptr;
+                }
+                int boundary = member_align ? member_align : field->align;
+                size = extent ? class_offset(t, field, size, boundary) : align_to(size, boundary);
                 if (size > 16777216 - field->size) {
                     fail("class layout too large");
                     return nullptr;
@@ -5694,8 +5731,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 if ((is("=") || is("{")) && !member_default(f)) return nullptr;
                 t->fields = f;
                 size += field->size;
-                if (field->align > t->align)
-                    t->align = field->align;
+                if (boundary > t->align) t->align = boundary;
             } while (take(","));
             if (!method && !semi())
                 return nullptr;
@@ -5703,7 +5739,11 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         class_scope = enclosing;
         --depth;
         if (extent > size) size = extent;
-        t->size = size ? align_to(size, t->align) : 1;
+        if (requested && requested < t->align) {
+            fail("alignment weaker than natural class alignment");
+            return nullptr;
+        }
+        t->size = align_to(size ? size : 1, t->align);
         // Aggregate initialization follows declaration order.
         Field *first = nullptr;
         while (t->fields) {
@@ -6996,7 +7036,7 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
             int size = align_to(n->type->size, 8);
             if (!size || size > 16777216 - fn.frame)
                 return bad("invalid record result");
-            fn.frame = align_to(fn.frame, 8) + size;
+            fn.frame = align_to(fn.frame, n->type->align > 8 ? n->type->align : 8) + size;
             n->result_slot = fn.frame;
             if (sym->indirect_return && nontrivial(n->type, 0)) {
                 Node *object = stored_part(n->type, n->result_slot, nullptr, 0);
@@ -10979,7 +11019,7 @@ bool Parser::parameter_slots(Symbol *sym) {
             if (!p->abi_pointer) return false;
         }
         Type *abi = p->abi_pointer ? p->abi_pointer : p->type;
-        int words = (abi->size + 7) / 8;
+        int words = (register_bytes(abi) + 7) / 8;
         int mask = vector_mask(abi);
         int vectors = (mask & 1) + ((mask >> 1) & 1);
         if (words <= 2 && sym->registers + words - vectors <= 6 &&
@@ -10988,8 +11028,9 @@ bool Parser::parameter_slots(Symbol *sym) {
             if (words == 2)
                 p->abi_tail = (mask & 2) ? -(++sym->vector_registers) : sym->registers++;
         } else {
+            if (abi->align > 8) sym->stack_words = align_to(sym->stack_words, 2);
             p->abi_slot = 6 + sym->stack_words;
-            sym->stack_words += words;
+            sym->stack_words += (abi->size + 7) / 8;
             if (sym->stack_words > 2097152)
                 return fail("excessive argument size");
         }

@@ -1,3 +1,4 @@
+#include "alignment.h"
 using Address = unsigned long;
 extern char prefix, one, two;
 alignas(64) extern int counter;
@@ -17,5 +18,14 @@ int main() {
     int *p = cached(42);
     if (reinterpret_cast<Address>(p) % 256 || p != cached(1) || *p != 42) return 5;
     if (reinterpret_cast<Address>(binding_address()) % 32 || sum() != 42) return 6;
+    ShortRow r = shift(ShortRow{19}, 23);
+    if (r.value != 42 || reinterpret_cast<Address>(&r) % 16) return 7;
+    if (scale(RealRow{10.5}, 4).value != 42.0) return 8;
+    if (stack_row(1,2,3,4,5,6,7,WideRow{4,7},3) != 42) return 9;
+    Row rows[2] = {{7,19,23}, {7,20,22}};
+    if (!check_row(rows[1], 42) || reinterpret_cast<Address>(&rows[0].x) -
+        reinterpret_cast<Address>(&rows[0]) != 16) return 10;
+    WithBase item{{}, 3, 42};
+    if (reinterpret_cast<Address>(&item.x) - reinterpret_cast<Address>(&item) != 16) return 11;
     return 0;
 }

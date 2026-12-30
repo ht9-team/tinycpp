@@ -16,3 +16,19 @@ Parts parts{20, 22};
 alignas(32) auto [first, second] = parts;
 int *binding_address() { return &first; }
 int sum() { return first + second; }
+
+#include "alignment.h"
+ShortRow shift(ShortRow r, int delta) {
+    return ShortRow{r.value + delta};
+}
+RealRow scale(RealRow r, int factor) {
+    return RealRow{r.value * factor};
+}
+long stack_row(int a, int b, int c, int d, int e, int f, int g, WideRow r, int last) {
+    if (reinterpret_cast<unsigned long>(&r) % 16) return -1;
+    return a + b + c + d + e + f + g + r.x + r.y + last;
+}
+int check_row(Row arg, int expected) {
+    return arg.x + arg.y == expected && arg.tag == 7 &&
+           reinterpret_cast<unsigned long>(&arg.x) % 16 == 0;
+}

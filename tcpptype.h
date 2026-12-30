@@ -42,6 +42,7 @@ bool unsigned_integer(Type *t);
 bool same_type(Type *a, Type *b);
 bool indirect_result(Type *type);
 int vector_mask(Type *type);
+int register_bytes(Type *type);
 bool pointer_like(Type *type);
 // Byte displacement of a public nonvirtual base, -1 for no path, -2 for ambiguity.
 int base_offset(Type *derived, Type *base);

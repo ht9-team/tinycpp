@@ -168,6 +168,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　类及非静态字段支持最高 16 字节对齐，区分数据和尾部填充占用的传参寄存器，校正栈参数及返回值槽对齐。alignment.h 增加跨编译器按值调用。
+- 2026-12-30　[括号表达式](https://github.com/ht9-team/tinycpp/actions/runs/52641097944) 与 [局部对齐](https://github.com/ht9-team/tinycpp/actions/runs/52641594232) 七项通过。
 - 2026-12-30　将 alignas 扩展到全局变量、按值结构化绑定及静态局部标量。ELF 按最高 4096 字节对齐数据节，alignment-lib.cpp 与 alignment-main.cpp 验证多单元链接和宿主对象互换。
 - 2026-12-30　[局部对齐首次回归](https://github.com/ht9-team/tinycpp/actions/runs/52641443102) 发现 G++ 接受函数对齐扩展，改为单独断言 TinyCPP 必须拒绝。
 - 2026-12-30　增加局部对象与按值结构化绑定的 alignas，最高 16 字节。tests/cxx17/range.cpp 检查地址、不可复制对象和析构次数，加入 GCC decomp15.C 语法和运行回归。

@@ -131,7 +131,7 @@ do
 done
 echo 'Namespace structured bindings, subobject relocations and static references OK'
 
-cp "$root"/tests/cxx17/alignment-*.cpp .
+cp "$root"/tests/cxx17/alignment-*.cpp "$root"/tests/cxx17/alignment.h .
 "$tcpp" -std=c++17 -c alignment-lib.cpp -o aligned.o
 "$tcpp" -std=c++17 -c alignment-main.cpp -o observe.o
 readelf -SW aligned.o | grep -E '[[:space:]]\.data[[:space:]].*[[:space:]]4096$'
@@ -150,6 +150,9 @@ done
 for code in 'alignas(1) int x;' 'alignas(8192) char x;' \
     'alignas(64) extern int x; alignas(16) int x;' \
     'alignas(64) extern int x; int x;' 'int x; alignas(64) extern int x;' \
+    'struct alignas(1) S{int x;};' 'struct S{alignas(1) long x;};' \
+    'struct alignas(8) S; struct alignas(16) S{int x;};' \
+    'struct alignas(16) S; struct S{int x;};' 'struct S{alignas(8) int f();};' \
     'void f(){alignas(1) static long x;}'; do
     echo "$code" >bad.cpp
     if "$tcpp" -std=c++17 -fsyntax-only bad.cpp 2>log; then exit 1; fi
