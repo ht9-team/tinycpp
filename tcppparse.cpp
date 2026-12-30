@@ -484,6 +484,8 @@ struct ClassArguments {
     bool value_ref;
     Type *second;
     bool second_ref, second_rv;
+    PackItem *extra;
+    Type *primary_instance;
 };
 
 struct Generic;
@@ -491,6 +493,14 @@ struct TemplateDefault {
     Lexer cursor;
     const char *end;
     Generic *declaration;
+};
+
+// Additional fixed type parameters are positional. A merged default
+// retains the original names, independently of later redeclarations.
+struct TypeParameter {
+    Token name;
+    TemplateDefault *fallback;
+    TypeParameter *next;
 };
 
 // Only persistent types and values may outlive a call site's function arena.
@@ -537,6 +547,8 @@ struct Generic {
     bool variable, dependent_value, dependent_pointer, dependent_member, alias_template;
     Type *value_type;
     TemplateDefault *first_default, *second_default;
+    TypeParameter *extra_types;
+    Generic *class_methods;
     Generic *equal_types, *nonempty, *value_tail;
     Generic *pointer_case, *const_pointer_case, *const_case, *lvalue_case, *rvalue_case;
     Lexer after_pattern, member_body;
@@ -661,7 +673,7 @@ struct Parser {
     Type *class_scope, *signature_object, *checking_defaults;
     bool unevaluated;
     Closure *active_lambda;
-    bool implicit_constexpr, constructor_handler;
+    bool implicit_constexpr, constructor_handler, defer_method;
     Symbol *initializing_record;
     Node *cleanups, *loop_base, *break_base;
     Node *current_switch, *member_receiver;
@@ -696,13 +708,19 @@ struct Parser {
     Node *sequence_receiver(Node *object, Node *result);
     Node *sequence_before(Node *before, Node *result);
     bool save_default(TemplateDefault **out, Generic *g);
+    bool type_parameters(Generic *g);
+    bool trailing_defaults(Generic *g);
+    bool bind_types(Generic *g, PackItem *types);
+    bool class_method(Generic *head, Generic *primary);
+    bool attach_method(Generic *head, ClassArguments *args);
     bool value_parameter_type(Generic *g, Token *name);
     Type *substituted_value_type(Generic *g, Type *first, bool reference);
     bool check_deduced_value(Generic *g, Type *first, bool ref, Type *actual);
     bool value_key(Token *key, int64_t value, Symbol *address, bool reference = false);
     Type *default_argument(TemplateDefault *source, Type *first, bool first_ref, bool first_rv,
                            bool *ref, bool *rv, int64_t *value = nullptr, Symbol **address = nullptr,
-                           Type *first_value = nullptr, int64_t number = 0, Symbol *target = nullptr, bool target_ref = false);
+                           Type *first_value = nullptr, int64_t number = 0, Symbol *target = nullptr, bool target_ref = false,
+                           PackItem *prior_types = nullptr);
     bool array_redeclaration(Generic *owner, Generic *head, Type *element);
     bool save_result(Generic *g);
     bool fixed_type_case(Generic *prior, Generic *g, bool first);
@@ -1059,6 +1077,8 @@ struct Parser {
     Node *method_call(Node *target);
     Node *member_access(Node *object, Node *offset, bool arrow);
     Node *member_address(Type *owner, Token name, Type *expected);
+    Node *method_address(Type *qualifier, Symbol *method, MemberUsing *entry);
+    Node *conversion_address(Type *owner, Type *expected);
     Node *null_member(Type *type, Node *source = nullptr);
     int expansion_source(Token part);
     bool array_expansions(int *extra);
@@ -1082,9 +1102,10 @@ struct Parser {
     MemberAlias *qualified_enum();
     Type *alias(Token name);
     Enumerator *enumerator(Token name);
-    Type *conversion_target(Token *name, bool *reference, bool *rvalue);
+    Type *conversion_target(Token *name, bool *reference, bool *rvalue, bool address = false);
     bool conversion_method(Node *input, Type *target, bool direct, ConversionChoice *choice,
-                           bool reference = false, bool rvalue = false, bool named = false);
+                           bool reference = false, bool rvalue = false, bool named = false,
+                           bool address = false, Type *expected = nullptr);
     bool conversion_signature(Generic *g, Type *target, Symbol *view, FunctionBinding *args);
     Node *apply_conversion(ConversionChoice *choice, Node *input);
     Node *named_conversion(Node *input);
@@ -1241,7 +1262,7 @@ struct Parser {
     bool defer_member(PendingDefault *entry, Field *field);
     DefaultExpression *save_context(Lexer start, Token first, size_t end);
     void restore_context(DefaultExpression *saved);
-    bool instantiate_constructor(Symbol *method);
+    bool instantiate_member(Symbol *method);
     bool member_default(Field *field);
     Node *fill_defaults(Type *type, Node *object, Node *group, int slot = 0, Symbol *global = nullptr,
                    int offset = 0, int skip = 0, int level = 0, bool list = false, bool constexpr_ctor = false);
@@ -1753,7 +1774,7 @@ bool Parser::save_default(TemplateDefault **out, Generic *g) {
 
 Type *Parser::default_argument(TemplateDefault *source, Type *first, bool first_ref, bool first_rv,
                                bool *ref, bool *rv, int64_t *value, Symbol **address,
-                               Type *first_value, int64_t number, Symbol *target, bool target_ref) {
+                               Type *first_value, int64_t number, Symbol *target, bool target_ref, PackItem *prior_types) {
     if (!source || template_depth >= 16) {
         fail("missing template argument or excessive nesting");
         return nullptr;
@@ -1770,6 +1791,7 @@ Type *Parser::default_argument(TemplateDefault *source, Type *first, bool first_
     child.generics = generics;
     child.template_depth = template_depth + 1;
     if (first && !child.type_alias(g->parameter, first, first_ref, first_rv)) return nullptr;
+    if (prior_types && !child.bind_types(g, prior_types)) return nullptr;
     if (first_value) {
         Enumerator *parameter = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
         if (!parameter) {
@@ -2175,6 +2197,57 @@ bool Parser::fixed_type_case(Generic *prior, Generic *g, bool first) {
     return true;
 }
 
+bool Parser::type_parameters(Generic *g) {
+    TypeParameter **tail = &g->extra_types;
+    int index = 2;
+    while (take(",")) {
+        if (!take("class") && !take("typename")) return fail("expected trailing type parameter");
+        if (++index > 256) return fail("too many template parameters");
+        Token name = tok;
+        if (identifier()) {
+            if (same(name, g->parameter) || same(name, g->second)) return fail("repeated template parameter");
+            for (TypeParameter *t = g->extra_types; t; t = t->next)
+                if (same(t->name, name)) return fail("repeated template parameter");
+            next();
+        } else if (is(",") || is(">") || is("=")) {
+            name = {TK_WORD, tok.at, "$unnamed", 8};
+            if (!value_key(&name, index, nullptr)) return false;
+        } else return fail("expected template parameter name");
+        *tail = (TypeParameter *)unit->persistent.alloc(sizeof(TypeParameter));
+        if (!*tail) return fail("out of memory");
+        (*tail)->name = name;
+        if (!save_default(&(*tail)->fallback, g)) return false;
+        tail = &(*tail)->next;
+    }
+    return true;
+}
+
+bool Parser::trailing_defaults(Generic *g) {
+    if (g->first_default && g->second.length && !g->second_default)
+        return fail("missing trailing template default");
+    bool required = g->second_default != nullptr;
+    for (TypeParameter *t = g->extra_types; t; t = t->next) {
+        if (required && !t->fallback) return fail("missing trailing template default");
+        required = t->fallback != nullptr;
+    }
+    return true;
+}
+
+// The list starts at the second type. During default substitution it
+// contains just the prefix preceding the parameter being initialized.
+bool Parser::bind_types(Generic *g, PackItem *types) {
+    Token name = g->second;
+    TypeParameter *t = g->extra_types;
+    for (PackItem *p = types; p; p = p->next) {
+        if (!type_alias(name, p->type, p->reference, p->rvalue)) return false;
+        if (!p->next) break;
+        if (!t) return fail("inconsistent template argument count");
+        name = t->name;
+        t = t->next;
+    }
+    return true;
+}
+
 bool Parser::generic_definition(Type *owner, int access) {
     if (!take("<")) return fail("expected template parameter list");
     Generic *g = (Generic *)unit->persistent.alloc(sizeof(Generic));
@@ -2304,7 +2377,7 @@ bool Parser::generic_definition(Type *owner, int access) {
                 if (identifier()) {
                     g->second = tok;
                     next();
-                } else if (is(">") || is("=")) {
+                } else if (is(">") || is("=") || (!g->extent && !variadic && is(","))) {
                     g->second = {TK_WORD, tok.at, "$second", 7};
                 } else return fail("invalid second template parameter");
             }
@@ -2316,6 +2389,8 @@ bool Parser::generic_definition(Type *owner, int access) {
             if (!save_default(&g->second_default, g)) return false;
         }
     }
+    if (g->has_other_type() && !g->pack.length && !g->value_parameter && !g->extent &&
+        is(",") && !type_parameters(g)) return false;
     if (g->extent && !g->pack.length && take(",")) {
         if ((!take("class") && !take("typename")) || !identifier() ||
             same(tok, param) || same(tok, g->second))
@@ -2360,14 +2435,23 @@ bool Parser::generic_definition(Type *owner, int access) {
                 if (same(n, outer->parameter) || (outer->second.length && same(n, outer->second)) ||
                     (outer->pack.length && same(n, outer->pack)))
                     return fail("member template shadows enclosing template parameter");
+                for (TypeParameter *p = outer->extra_types; p; p = p->next)
+                    if (same(n, p->name)) return fail("member template shadows enclosing template parameter");
+            }
+            for (TypeParameter *p = g->extra_types; p; p = p->next) {
+                if (p->name.text[0] == '$') continue;
+                if (same(p->name, outer->parameter) || (outer->second.length && same(p->name, outer->second)) ||
+                    (outer->pack.length && same(p->name, outer->pack)))
+                    return fail("member template shadows enclosing template parameter");
+                for (TypeParameter *t = outer->extra_types; t; t = t->next)
+                    if (same(p->name, t->name)) return fail("member template shadows enclosing template parameter");
             }
         }
         if (!is("using") && !is("class") && !is("struct") && !is("union")) return function_template(g);
     }
     Generic **table = owner ? &unit->member_type_templates : &generics;
     if (take("using")) {
-        if (g->first_default && g->second.length && !g->second_default)
-            return fail("missing trailing template default");
+        if (!trailing_defaults(g)) return false;
         if (!identifier() || (owner ? !valid_member_type(owner, tok) || member_type_template(owner, tok) :
             !qualify() || generic(tok) || alias(tok) || record(tok) || lookup(tok)))
             return fail("invalid alias template name");
@@ -2428,6 +2512,7 @@ bool Parser::generic_definition(Type *owner, int access) {
         if (g->exception_parameter.length && !same(tok, g->parameter))
             return fail("expected function type for noexcept deduction");
         if (prior && prior->model_pack) return fail("unsupported template pack specialization");
+        if (g->extra_types || (prior && prior->extra_types)) return fail("unsupported extended partial specialization");
         if (g->first_default || g->second_default) return fail("default on partial specialization");
         if (g->inner_bound.length || (g->extent && !g->dependent_value && !g->pack.length &&
             !g->automatic_value && g->value_type && !g->value_alias.length)) {
@@ -2603,8 +2688,7 @@ bool Parser::generic_definition(Type *owner, int access) {
             g->lvalue_case = prior->lvalue_case;
             g->rvalue_case = prior->rvalue_case;
         }
-        if (g->first_default && g->second.length && !g->second_default)
-            return fail("missing trailing template default");
+        if (!trailing_defaults(g)) return false;
         g->next = *table;
         *table = g;
         if (take(";")) {
@@ -2795,7 +2879,7 @@ bool Parser::nested_pattern(Generic *g, Pattern *p) {
     // even if it was made visible through a using-declaration.
     if (!g->value_parameter && !g->pack.length && container &&
         !container->alias_template && !container->value_parameter &&
-        !container->pack.length && !container->extent) {
+        !container->pack.length && !container->extent && !container->extra_types) {
         Lexer look = lexer;
         Token angle, param, end;
         if (next_token(&look, &angle, &state->error) && matches(angle, "<") &&
@@ -2883,7 +2967,14 @@ bool Parser::merge_template(Generic *g, Generic *prior) {
         return fail("repeated default template argument");
     if (!g->first_default) g->first_default = prior->first_default;
     if (!g->second_default) g->second_default = prior->second_default;
-    return true;
+    TypeParameter *old = prior->extra_types;
+    for (TypeParameter *t = g->extra_types; t; t = t->next) {
+        if (!old) return fail("conflicting template parameter count");
+        if (old->fallback && t->fallback) return fail("repeated default template argument");
+        if (!t->fallback) t->fallback = old->fallback;
+        old = old->next;
+    }
+    return !old || fail("conflicting template parameter count");
 }
 
 static bool same_template_head(Generic *a, Generic *b) {
@@ -3171,6 +3262,118 @@ bool Parser::save_result(Generic *g) {
     return true;
 }
 
+// An ordinary member of a class template has no function template
+// arguments. Keep the declaration context and bind its enclosing class
+// arguments by position, including specializations already seen.
+bool Parser::class_method(Generic *head, Generic *primary) {
+    if (primary->alias_template || primary->forward || primary->owner || primary->pack.length ||
+        primary->value_parameter || primary->extent || !same_template_head(primary, head) ||
+        head->first_default || head->second_default || head->placeholder_result)
+        return fail("mismatched class template member definition");
+    next();
+    if (!take("<") || !same(tok, head->parameter)) return fail("expected primary template argument");
+    next();
+    if (head->second.length) {
+        if (!take(",") || !same(tok, head->second)) return fail("expected second template parameter");
+        next();
+    }
+    TypeParameter *original = primary->extra_types;
+    for (TypeParameter *p = head->extra_types; p; p = p->next) {
+        if (!original || p->fallback || !take(",") || !same(tok, p->name))
+            return fail("mismatched class template argument");
+        next();
+        original = original->next;
+    }
+    if (original || !take(">") || !take("::") || !identifier())
+        return fail("expected class template member");
+    head->name = tok;
+    head->after_pattern = lexer;
+    next();
+    // Check the member name even if no use requests this specialization.
+    Lexer scan = primary->member_body;
+    Token part = {};
+    int nesting = 1;
+    bool declared = false;
+    while (nesting && next_token(&scan, &part, &state->error) && part.kind != TK_END) {
+        if (matches(part, "{")) ++nesting;
+        if (matches(part, "}")) --nesting;
+        if (nesting == 1 && same(part, head->name)) {
+            Lexer probe = scan;
+            Token open;
+            if (next_token(&probe, &open, &state->error) && matches(open, "(")) {
+                declared = true;
+                break;
+            }
+        }
+    }
+    if (!declared) return fail("undeclared class template member");
+    if (!take("(")) return fail("expected member function parameters");
+    nesting = 1;
+    while (nesting) {
+        if (tok.kind == TK_END || is(";") || state->error.message)
+            return fail("unterminated class template member parameters");
+        if (is("(")) ++nesting;
+        if (is(")")) --nesting;
+        next();
+    }
+    take("const");
+    if (!take("&")) take("&&");
+    if (!skip_exception_spec()) return false;
+    bool handlers = take("try");
+    if (!take("{")) return fail("expected class template member body");
+    nesting = 1;
+    while (nesting) {
+        if (tok.kind == TK_END || state->error.message) return fail("unterminated class template member");
+        if (is("{")) ++nesting;
+        if (is("}")) --nesting;
+        next();
+    }
+    if (handlers && !skip_handlers()) return false;
+    head->next = primary->class_methods;
+    primary->class_methods = head;
+    for (ClassArguments *a = unit->class_arguments; a; a = a->next)
+        if (a->source == primary && a->primary_instance && !attach_method(head, a)) return false;
+    return true;
+}
+
+bool Parser::attach_method(Generic *head, ClassArguments *args) {
+    if (template_depth >= 32) return fail("excessive member instantiation depth");
+    Parser child = {};
+    child.unit = unit;
+    child.state = state;
+    child.names = names;
+    child.imports = imports;
+    child.area = head->area;
+    child.generics = generics;
+    child.aliases = head->captured;
+    child.enumerators = head->captured_values;
+    child.lexical = head;
+    child.template_depth = template_depth + 1;
+    if (!child.type_alias(head->parameter, args->first, args->reference, args->rvalue)) return false;
+    if (args->second) {
+        PackItem second = {};
+        second.type = args->second;
+        second.reference = args->second_ref;
+        second.rvalue = args->second_rv;
+        second.next = args->extra;
+        if (!child.bind_types(head, &second)) return false;
+    }
+    child.instantiating = args->source;
+    child.instance_name = args->key;
+    child.tok = head->first;
+    child.lexer = head->cursor;
+    while (child.take("inline") || child.take("constexpr")) {}
+    bool ref = false, rv = false;
+    Type *result = child.declaration_type(&ref, &rv);
+    if (!result || (ref && !(result = child.pointer(result)))) return false;
+    child.lexer = head->after_pattern;
+    child.next();
+    child.defer_method = true;
+    return child.declarator(result, head->name, args->primary_instance, false, 0, false, false,
+                            false, false, head->constant_function, true, false, ref, false, false, false, rv) &&
+           child.finish_pending();
+}
+
 // Save patterns for deduction. Parse each body on first use of its specialization.
 bool Parser::function_template(Generic *g) {
     g->function = true;
@@ -3232,6 +3435,8 @@ bool Parser::function_template(Generic *g) {
         result->read_only = take("const");
         result->second = g->has_other_type() && same(tok, g->other_type());
         result->dependent = result->second || (!g->value_parameter && same(tok, g->parameter));
+        for (TypeParameter *p = g->extra_types; p; p = p->next)
+            if (same(tok, p->name)) result->dependent = true;
         if (result->dependent) next();
         else if (take("auto") || exact_placeholder()) g->placeholder_result = true;
         else if ((g->value_parameter || g->extent) && parameter_decltype(g->extent ? g->second : g->parameter)) {
@@ -3267,6 +3472,19 @@ bool Parser::function_template(Generic *g) {
             }
         }
     }
+    if (!g->owner && generic(tok)) {
+        Lexer scan = lexer;
+        Token marker;
+        if (next_token(&scan, &marker, &state->error) && matches(marker, "<")) {
+            while (next_token(&scan, &marker, &state->error) &&
+                   (marker.kind == TK_WORD || matches(marker, ","))) {}
+            if (matches(marker, ">") && next_token(&scan, &marker, &state->error) && matches(marker, "::") &&
+                next_token(&scan, &marker, &state->error) && marker.kind == TK_WORD &&
+                next_token(&scan, &marker, &state->error) && matches(marker, "("))
+                return class_method(g, generic(tok));
+        }
+    }
+    if (g->extra_types) return fail("unsupported extended function template parameter list");
     if (!g->owner && required && result->fixed && !result->pointer && !result->reference) {
         Generic *container = generic(tok);
         Lexer look = lexer;
@@ -4147,7 +4365,7 @@ bool Parser::explicit_instantiation(bool external) {
         if (!type || !semi()) return false;
         if (union_type(type) != overlap) return fail("union instantiation tag mismatch");
         for (Symbol *m = unit->symbols; m; m = m->next)
-            if (m->owner == type && m->deferred_constructor && !instantiate_constructor(m)) return false;
+            if (m->owner == type && m->deferred_body && !instantiate_member(m)) return false;
         for (ExplicitClass *item = explicit_classes; item; item = item->next)
             if (item->type == type) return fail("duplicate explicit class instantiation");
         ExplicitClass *entry = (ExplicitClass *)unit->persistent.alloc(sizeof(ExplicitClass));
@@ -5361,6 +5579,31 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         if (!second || (second_ref && !combine(&unique, unique, reference_tag)) ||
             !type_key(second, &unique)) return nullptr;
     }
+    PackItem second_arg = {};
+    if (g->extra_types) {
+        second_arg.type = second;
+        second_arg.reference = second_ref;
+        second_arg.rvalue = second_rv;
+        PackItem **tail = &second_arg.next;
+        for (TypeParameter *t = g->extra_types; t; t = t->next) {
+            PackItem *item = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
+            if (!item) {
+                fail("out of memory");
+                return nullptr;
+            }
+            if (!supplied && take(",")) {
+                ++template_depth;
+                item->type = type_identity(&item->reference, &item->rvalue);
+                --template_depth;
+            } else item->type = default_argument(t->fallback, arg, ref, rv, &item->reference, &item->rvalue,
+                                                 nullptr, nullptr, nullptr, 0, nullptr, false, &second_arg);
+            reference_tag.text = item->rvalue ? "O" : "R";
+            if (!item->type || (item->reference && !combine(&unique, unique, reference_tag)) ||
+                !type_key(item->type, &unique)) return nullptr;
+            *tail = item;
+            tail = &item->next;
+        }
+    }
     if (definition) definition->after_pattern = lexer;
     if (!supplied && is(">>") && !definition) {
         ++tok.text;
@@ -5389,7 +5632,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         }
         *list = {unique, arg, ref, rv, g->value_parameter || g->extent, items, unit->class_arguments,
                  g->name, g, g->pack.length != 0, nullptr, value_type, bound, address, value_ref,
-                 second, second_ref, second_rv};
+                 second, second_ref, second_rv, second_arg.next, nullptr};
         unit->class_arguments = list;
     }
     // Keep the full argument in the key, but bind T to the type left
@@ -5722,7 +5965,9 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         child.enumerators = extent;
     }
     if (g->two_values() && !child.bind_second_value(g, items)) return nullptr;
-    if (second && !child.type_alias(g->second, second, second_ref, second_rv)) return nullptr;
+    if (g->extra_types) {
+        if (!child.bind_types(g, &second_arg)) return nullptr;
+    } else if (second && !child.type_alias(g->second, second, second_ref, second_rv)) return nullptr;
     if (arg && !child.type_alias(g->parameter, arg, ref, rv)) return nullptr;
     if (g->pack.length && !child.bind_pack(g, items, count)) return nullptr;
     if (g->alias_template) {
@@ -5741,7 +5986,17 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         if (rvalue) *rvalue = rv_result;
         return result;
     }
-    if (!child.top_level() || !child.finish_pending()) return nullptr;
+    if (!child.top_level()) return nullptr;
+    if (list && list->source == g && !definition) {
+        list->primary_instance = record(unique);
+        if (!list->primary_instance) {
+            fail("missing class template instance");
+            return nullptr;
+        }
+        for (Generic *m = g->class_methods; m; m = m->next)
+            if (!attach_method(m, list)) return nullptr;
+    }
+    if (!child.finish_pending()) return nullptr;
     if (definition) {
         lexer = child.lexer;
         tok = child.tok;
@@ -5796,6 +6051,24 @@ bool Parser::qualified_expression() {
     return expression;
 }
 
+// Look ahead from the owner name without instantiating a class in an
+// expression. A successful probe leaves the cursor immediately after *.
+static bool member_star(Lexer *look, Diagnostic *error) {
+    Token part;
+    if (!next_token(look, &part, error)) return false;
+    if (matches(part, "<")) {
+        int depth = 1;
+        while (depth > 0) {
+            if (!next_token(look, &part, error) || part.kind == TK_END || matches(part, ";")) return false;
+            if (matches(part, "<")) ++depth;
+            if (matches(part, ">")) --depth;
+            if (matches(part, ">>")) depth -= 2;
+        }
+        if (depth || !next_token(look, &part, error)) return false;
+    }
+    return matches(part, "::") && next_token(look, &part, error) && matches(part, "*");
+}
+
 // Disambiguate a simple type followed by a functional cast from a
 // declaration. Leave grouped pointer and reference declarators intact.
 bool Parser::type_expression(bool expression_only) {
@@ -5814,16 +6087,16 @@ bool Parser::type_expression(bool expression_only) {
             if (matches(marker, ">")) --nesting;
             if (matches(marker, ">>")) nesting -= 2;
         }
-        return !nesting && next_token(&look, &marker, &state->error) &&
-               (matches(marker, "::") ? qualified_expression() : matches(marker, "{") || matches(marker, "("));
+        if (nesting || !next_token(&look, &marker, &state->error)) return false;
+        if (matches(marker, "::")) return qualified_expression();
+        if (!matches(marker, "(")) return matches(marker, "{");
     }
     if (!matches(marker, "(") || !next_token(&look, &marker, &state->error)) return false;
     // T(C::*p)(Args...) starts a declaration, unlike T(C::value).
     // In an expression-only context the unnamed form is a cast type-id.
     if (marker.kind == TK_WORD) {
-        Token sep, star, after;
-        if (next_token(&look, &sep, &state->error) && matches(sep, "::") &&
-            next_token(&look, &star, &state->error) && matches(star, "*")) {
+        Token after;
+        if (member_star(&look, &state->error)) {
             if (!expression_only || !next_token(&look, &after, &state->error)) return false;
             if (matches(after, "const") && !next_token(&look, &after, &state->error)) return false;
             return !matches(after, ")");
@@ -5867,9 +6140,15 @@ Type *Parser::pointer(Type *base) {
 Type *Parser::method_owner() {
     if (!identifier()) return nullptr;
     Lexer look = lexer;
-    Token sep, star;
-    if (!next_token(&look, &sep, &state->error) || !matches(sep, "::") ||
-        !next_token(&look, &star, &state->error) || !matches(star, "*")) return nullptr;
+    if (!member_star(&look, &state->error)) return nullptr;
+    if (generic(tok)) {
+        Type *specialization = base_type();
+        if (!specialization || specialization->kind != RECORD || !take("::") || !take("*")) {
+            fail("expected class in member pointer");
+            return nullptr;
+        }
+        return specialization;
+    }
     Type *owner = record(tok);
     if (!owner) owner = alias(tok);
     if (!owner || owner->kind != RECORD) return nullptr;
@@ -5900,9 +6179,7 @@ Type *Parser::stars(Type *base, Generic *parameter) {
             // Leave an ordinary qualified declarator (A::f) untouched.
             if (!identifier()) break;
             Lexer look = lexer;
-            Token sep, star;
-            if (!next_token(&look, &sep, &state->error) || !matches(sep, "::") ||
-                !next_token(&look, &star, &state->error) || !matches(star, "*")) break;
+            if (!member_star(&look, &state->error)) break;
             if (parameter && parameter->parameter.length && same(tok, parameter->parameter)) {
                 parameter->dependent_member = true;
                 lexer = look;
@@ -5910,14 +6187,11 @@ Type *Parser::stars(Type *base, Generic *parameter) {
                 take("const");
                 return base;
             }
-            owner = record(tok);
-            if (!owner) owner = alias(tok);
-            if (!owner || owner->kind != RECORD) {
+            owner = method_owner();
+            if (!owner) {
                 fail("expected class in member pointer");
                 return nullptr;
             }
-            lexer = look;
-            next();
         }
         if (++count > 64) {
             fail("too many pointer levels");
@@ -8107,8 +8381,8 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     PendingBody *body = *link;
                     Symbol *method = body->symbol;
                     if (method->owner == t && method->constructor) {
-                        method->deferred_constructor = save_context(body->lexer, body->first, 0);
-                        if (!method->deferred_constructor) return nullptr;
+                        method->deferred_body = save_context(body->lexer, body->first, 0);
+                        if (!method->deferred_body) return nullptr;
                         *link = body->next;
                     } else link = &body->next;
                 }
@@ -8209,9 +8483,9 @@ static Type *wide_common(Type *a, Type *b) {
 
 // Use the same structural type key for a declaration, an out-of-class
 // definition and an explicit call, including targets spelled with aliases.
-Type *Parser::conversion_target(Token *name, bool *reference, bool *rvalue) {
+Type *Parser::conversion_target(Token *name, bool *reference, bool *rvalue, bool address) {
     Type *target = declaration_type(reference, rvalue);
-    if (!target || !is("(") || target->kind == VOID_TYPE ||
+    if (!target || (!address && !is("(")) || target->kind == VOID_TYPE ||
         target->kind == ARRAY || target->kind == FUNCTION_TYPE) {
         fail("expected conversion type");
         return nullptr;
@@ -8891,7 +9165,7 @@ bool Parser::conversion_signature(Generic *g, Type *target, Symbol *view, Functi
 // A conversion function has an implicit object parameter and a final
 // standard conversion. Inspect both without emitting a call or a cleanup.
 bool Parser::conversion_method(Node *input, Type *target, bool direct, ConversionChoice *choice,
-                               bool reference, bool rvalue, bool named) {
+                               bool reference, bool rvalue, bool named, bool address, Type *expected) {
     Parameter destination = {};
     destination.type = target;
     Node value = {};
@@ -8905,7 +9179,7 @@ bool Parser::conversion_method(Node *input, Type *target, bool direct, Conversio
         if (entry) {
             s = entry->method;
             entry = entry->next;
-            if (base_offset(input->type, s->owner) < 0 || !accepts_object(s, input)) continue;
+            if (base_offset(input->type, s->owner) < 0 || (!address && !accepts_object(s, input))) continue;
         } else {
             g = pending;
             pending = pending->next;
@@ -8917,7 +9191,7 @@ bool Parser::conversion_method(Node *input, Type *target, bool direct, Conversio
             s->is_const = g->is_const;
             s->ref_qualifier = g->ref_qualifier;
             s->direct_only = g->direct_only;
-            if (!accepts_object(s, input)) continue;
+            if (!address && !accepts_object(s, input)) continue;
             binding = (FunctionBinding *)temporary.alloc(sizeof(FunctionBinding));
             if (!binding) return fail("out of memory");
             if (!conversion_signature(g, target, s, binding)) {
@@ -8925,6 +9199,10 @@ bool Parser::conversion_method(Node *input, Type *target, bool direct, Conversio
                 state->error = {};
                 continue;
             }
+        }
+        if (address && method_pointer(expected)) {
+            Symbol *signature = expected->base->signature;
+            if (s->is_const != signature->is_const || s->ref_qualifier != signature->ref_qualifier) continue;
         }
         Type *result = s->returns_reference ? s->type->base : s->type;
         if (named && (reference != s->returns_reference || rvalue != s->returns_rvalue ||
@@ -8964,6 +9242,7 @@ bool Parser::conversion_method(Node *input, Type *target, bool direct, Conversio
         if (rank < 0 || (g && rank > 1)) continue;
         int object = s->is_const && !input->type->read_only ? 1 : 0;
         if (!lvalue(input) && s->ref_qualifier == 'R') object += 2;
+        if (address) object = 0;
         if (choice->method) {
             if (object > choice->object_rank || (object == choice->object_rank && rank > choice->tail_rank)) continue;
             if (object == choice->object_rank && rank == choice->tail_rank) {
@@ -9727,14 +10006,14 @@ void Parser::restore_context(DefaultExpression *saved) {
     area = saved->area;
 }
 
-bool Parser::instantiate_constructor(Symbol *method) {
-    if (template_depth >= 32) return fail("excessive constructor instantiation depth");
+bool Parser::instantiate_member(Symbol *method) {
+    if (template_depth >= 32) return fail("excessive member instantiation depth");
     Parser child = {};
     child.unit = unit;
     child.state = state;
     child.template_depth = template_depth + 1;
-    child.restore_context(method->deferred_constructor);
-    method->deferred_constructor = nullptr;
+    child.restore_context(method->deferred_body);
+    method->deferred_body = nullptr;
     return child.definition(method) && child.finish_pending();
 }
 
@@ -9779,6 +10058,10 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
             if (!object) return nullptr;
         }
     } else if (!callee && sym->is_static && !accessible(sym->owner, sym->access)) return nullptr;
+    if (sym->owner && !unevaluated && !discarded) {
+        sym->body_requested = true;
+        if (sym->deferred_body && !instantiate_member(sym)) return nullptr;
+    }
     if (sym->infer_return && !sym->return_known) return bad("call before return type deduction");
     Node *args = nullptr;
     int count = 0;
@@ -9793,8 +10076,6 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
         if (!via && !accessible(sym->owner, sym->access, access_object(object))) return nullptr;
         if (!accepts_object(sym, object))
             return bad("member function cannot bind to this object");
-        if (sym->deferred_constructor && !unevaluated && !discarded && !instantiate_constructor(sym))
-            return nullptr;
         args = node(ADDR, object);
         if (!args) return nullptr;
         args->type = param->type;
@@ -11511,6 +11792,47 @@ Node *Parser::null_member(Type *type, Node *source) {
     return value;
 }
 
+Node *Parser::method_address(Type *qualifier, Symbol *method, MemberUsing *entry) {
+    if (method->is_static || method->arity < 1 || method->constructor || method->destructor ||
+        method->deleted || (entry && entry->overload))
+        return bad("expected an unambiguous non-static member function");
+    if (!accessible(entry ? entry->owner : method->owner, entry ? entry->access : method->access, qualifier)) return nullptr;
+    if (method->infer_return && !method->return_known) return bad("address before return type deduction");
+    if (!unevaluated && !discarded) {
+        method->body_requested = true;
+        if (method->deferred_body && !instantiate_member(method)) return nullptr;
+    }
+    // An implicit object participates in the ABI, never in the type's
+    // explicit parameter list. Leave the method declaration untouched.
+    Symbol *sig = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+    if (!sig) return bad("out of memory");
+    *sig = *method;
+    sig->params = method->params->next;
+    --sig->arity;
+    Type *type = member_pointer(method->owner, function_type(sig));
+    return type ? method_value(type, method) : nullptr;
+}
+
+// Taking an address selects a signature without binding a receiver.
+// Only the winning specialization needs a concrete function symbol.
+Node *Parser::conversion_address(Type *owner, Type *expected) {
+    bool ref = false, rv = false;
+    Type *target = conversion_target(nullptr, &ref, &rv, true);
+    if (!target) return nullptr;
+    Node object = {};
+    object.kind = VAR;
+    object.type = owner;
+    ConversionChoice choice = {};
+    if (!conversion_method(&object, ref ? target->base : target, true, &choice, ref, rv, true, true, expected))
+        return bad("no matching conversion function address");
+    if (choice.ambiguous) return bad("ambiguous conversion function address");
+    Symbol *method = choice.source ? materialize_function(choice.source, choice.binding) : choice.method;
+    if (!method || !check_base(owner, method->owner, owner)) return nullptr;
+    if (method_pointer(expected) && !matches_instance(expected->base, method, true))
+        return bad("incompatible conversion function address");
+    return method_address(owner, method, nullptr);
+}
+
 Node *Parser::member_address(Type *owner, Token name, Type *expected) {
     Type *qualifier = owner;
     owner = member_owner(owner, name);
@@ -11530,20 +11852,7 @@ Node *Parser::member_address(Type *owner, Token name, Type *expected) {
             if (!match) return bad("no matching member function address");
             method = match;
         }
-        if (method->is_static || method->arity < 1 || method->constructor || method->destructor ||
-            method->deleted || (entry && entry->overload))
-            return bad("expected an unambiguous non-static member function");
-        if (!accessible(owner, entry ? entry->access : method->access, qualifier)) return nullptr;
-        if (method->infer_return && !method->return_known) return bad("address before return type deduction");
-        // An implicit object participates in the ABI, never in the type's
-        // explicit parameter list. Leave the method declaration untouched.
-        Symbol *sig = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
-        if (!sig) return bad("out of memory");
-        *sig = *method;
-        sig->params = method->params->next;
-        --sig->arity;
-        Type *type = member_pointer(method->owner, function_type(sig));
-        return type ? method_value(type, method) : nullptr;
+        return method_address(qualifier, method, entry);
     }
     Field *fields = entry ? entry->field : owner->fields;
     for (Field *f = fields; f; f = f->next) {
@@ -12107,7 +12416,8 @@ Node *Parser::unary(Type *expected) {
             Token first = tok;
             Type *type = base_type();
             if (!type) return nullptr;
-            if (type->kind == RECORD && take("::") && identifier()) {
+            if (type->kind == RECORD && take("::") && (identifier() || is("operator"))) {
+                if (take("operator")) return conversion_address(type, expected);
                 Type *owner = member_owner(type, tok);
                 MemberUsing *entry = introduced(owner, tok);
                 Symbol *found = entry ? entry->functions : owner ? lookup(tok, owner) : nullptr;
@@ -12296,6 +12606,12 @@ Node *Parser::unary(Type *expected) {
             next();
         } else if (take("::")) {
             bool disambiguator = take("template");
+            if (type->kind == RECORD && !disambiguator && take("operator")) {
+                Node *result = named_conversion(base_object(lexical_object(), type));
+                if (!result) return nullptr;
+                call_target(result)->virtual_slot = 0;
+                return postfix(result);
+            }
             if (type->kind != RECORD || !identifier()) return bad("expected static member name");
             Token member_name = tok;
             Type *declaring = member_owner(type, tok);
@@ -16644,6 +16960,8 @@ bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool override
 bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         int access, bool internal, bool external, bool c_linkage, bool local_decl,
                         bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static, bool direct_only, bool returns_rvalue, Node *deduced_init, ClassInit *parsed, int alignment, bool declared_virtual, bool defining_reference) {
+    bool defer_definition = defer_method;
+    defer_method = false;
     Type *grantor = in_class && !owner ? class_scope : nullptr;
     bool conversion = owner && name.length > 4 && !memcmp(name.text, "$cv$", 4);
     bool template_ctor = owner && instantiating && instantiating->constructor && same(name, instance_name);
@@ -17157,6 +17475,10 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             cleanups = previous;
         }
         return true;
+    }
+    if (!in_class && defer_definition && !sym->body_requested && !sym->virtual_slot) {
+        sym->deferred_body = save_context(lexer, tok, 0);
+        return sym->deferred_body != nullptr;
     }
     if (!in_class)
         return definition(sym);

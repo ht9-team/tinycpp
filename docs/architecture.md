@@ -488,7 +488,7 @@ libc/linux.cpp 的 vfprintf 使用同一组内建函数读取实参。tests/abi/
 
 ### GCC C++17 专项语法调查
 
-[专项脚本](../tests/external/cpp17.py) 按固定提交下载 GCC 14.2 的 755 份原始文件，以子目录和文件名构造唯一键。首组 125 份 cpp1z 原例覆盖结构化绑定、常量条件、选择初始化和求值顺序，详见 cpp17.json。其余组按主题写入各自的 JSON。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -w -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。调查比较整份文件的接受情况，未处理 DejaGNU 的预期警告、平台限制或特殊选项。共同拒绝不能证明诊断正确。下载失败、异常退出、超时、双方参考均拒绝而 TinyCPP 接受、两代 TinyCPP 不一致都会导致作业失败。
+[专项脚本](../tests/external/cpp17.py) 按固定提交下载 GCC 14.2 的 756 份原始文件，以子目录和文件名构造唯一键。首组 125 份 cpp1z 原例覆盖结构化绑定、常量条件、选择初始化和求值顺序，详见 cpp17.json。其余组按主题写入各自的 JSON。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -w -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。调查比较整份文件的接受情况，未处理 DejaGNU 的预期警告、平台限制或特殊选项。共同拒绝不能证明诊断正确。下载失败、异常退出、超时、双方参考均拒绝而 TinyCPP 接受、两代 TinyCPP 不一致都会导致作业失败。
 
 [回归清单](../tests/external/gcc-required.txt) 逐项列出两代 TinyCPP 都必须接受的文件。清单缺项、重复、低于脚本规定的数量或丢失任一必过项都会令验证失败。参考编译器出现分歧也不能掩盖退步。gcc-summary.json 分别记录 lost 和 gained，后者列出清单外四方共同接受的候选项。
 
@@ -652,7 +652,15 @@ GCC decomp52.C 要求同一声明区域的结构化绑定名与局部类名互�
 
 仅含整数字段的平凡记录可用花括号初始化 constexpr 对象。全局初始化时把目标宽度的值按字段偏移保存在翻译单元中，局部对象从初始化语句中提取同样的值。临时对象的初始化表达式在调用方环境中解释，缺省字段读取零。实例方法的常量调用帧单独记录接收对象，嵌套调用在使用 this 时复用接收对象。无需读取字段的方法可在普通具名对象上常量求值。受现有调用深度和步数限制，暂不支持嵌套聚合、非常量对象字段读取或解释器内的成员写入。入口为 tests/cxx17/constant-members.cpp 和 GCC constexpr-if12.C。
 
+### 固定类型形参与主模板的成员定义
+
+类和别名模板的前两个形参沿用原有存储，第三个起按声明顺序连接 TypeParameter，最多共 256 个。每个默认实参保存其声明上下文。前置声明与定义按位置合并默认值，default_argument 只绑定该位置之前的实参。ClassArguments 保存展开后的类型和引用限定，每个实参均参与实例名称编码。该扩展不处理三种以上固定类型的偏特化与函数模板推导。
+
+class_method 记录类似 `template<class U> U Box<U>::get() const` 的类外定义。attach_method 对已存在和后续创建的主模板实例分别替换签名，与类内声明核对。调用或取址设置 body_requested，尚未用到的普通函数体仅保留解析位置和名称环境。显式实例化也会触发已有定义。ELF 输出忽略尚未实例化的函数体。这里只支持直接以形参列表限定主模板的具名普通或静态成员，尚未覆盖全部类外成员模板和复杂依赖返回类型。
+
 ### 用户定义转换与重载排序
+
+限定调用 `Base::operator T()` 通过 base_object 调整接收对象，显式限定会取消该次调用的虚分派。取址表达式 `&C<T>::operator U` 不绑定接收对象，conversion_address 依据目标成员指针的常量与引用限定筛选候选。method_address 检查访问权限和删除状态，保留原函数签名，只在指针类型的副本中去掉隐式对象。实测入口见 [conversion-qualified.cpp](../tests/cxx17/conversion-qualified.cpp)。
 
 conversion_target 用 type_key 编码目标，类内声明和类外定义共用同一标识，显式调用按转换类型及引用限定精确匹配。Unit 的 conversions 链只索引转换函数，普通类和普通调用不需要复制候选声明。输出 ELF 时 linkage_name 复用 write_type 编码 Itanium 的 cv 目标类型，包括 nullptr_t 的 Dn 和带限定的指针。tests/cxx17/conversion-main.cpp 与 conversion-lib.cpp 用三个编译器分别编译并交叉链接。
 
@@ -1258,7 +1266,7 @@ tests/cxx17/global-bindings.cpp 检查嵌套字段偏移、数组副本、初始
 
 ### GCC 语法调查汇总
 
-tests/external/cpp17.py 按上游目录与文件名去重，将 755 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。members.json 保留 nsdmi1 至 17、nsdmi-defer1 至 6 和五份专项输入。对递归初值要求四方拒绝。nsdmi10.C 要求两代编译器明确诊断外层类尚未完成。只有实际需要缺省字段的构造才触发该检查。base_type 在解析限定类型后合并前后 const，重复限定报错，指针自身的 const 仍由 stars 处理。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
+tests/external/cpp17.py 按上游目录与文件名去重，将 756 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。members.json 保留 nsdmi1 至 17、nsdmi-defer1 至 6 和五份专项输入。对递归初值要求四方拒绝。nsdmi10.C 要求两代编译器明确诊断外层类尚未完成。只有实际需要缺省字段的构造才触发该检查。base_type 在解析限定类型后合并前后 const，重复限定报错，指针自身的 const 仍由 stars 处理。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
 
 ## 未求值操作数与函数原型
 

@@ -2516,10 +2516,25 @@ timeout 5 ./conversion-app
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 conversion-templates.cpp -o conversion-templates
     timeout 5 ./conversion-templates || { status=$?; echo "$compiler conversion templates returned $status"; exit "$status"; }
+    "$compiler" -std=c++17 conversion-qualified.cpp -o conversion-qualified
+    timeout 5 ./conversion-qualified || { status=$?; echo "$compiler qualified conversions returned $status"; exit "$status"; }
     "$compiler" -std=c++17 conversion-arguments.cpp -o conversion-arguments
     timeout 5 ./conversion-arguments || { status=$?; echo "$compiler conversion arguments returned $status"; exit "$status"; }
 done
 for code in \
+    'template<class A,class B,class C> struct Box{}; Box<int,int> x;' \
+    'template<class A,class B=int,class C> struct Box{};' \
+    'template<class A,class B,class B> struct Box{};' \
+    'template<class A,class B,class C> struct Box; template<class A,class B> struct Box{};' \
+    'template<class A,class B,class C=int> struct Box; template<class X,class Y,class Z=int> struct Box{};' \
+    'template<class A> struct X{int f();}; template<class B> int X<B>::g(){return 1;}' \
+    'template<class A> struct X{int f();}; template<class B> int X<B>::f() const{return 1;} X<int> x;' \
+    'template<class T> struct X{int f();}; template<class T> int X<T>::f(){return T::missing;} int test(){X<int> x;return x.f();}' \
+    'struct X{operator int()=delete;}; void f(){auto p=&X::operator int;}' \
+    'class X{operator int();}; void f(){auto p=&X::operator int;}' \
+    'struct X{operator int() const;}; void f(){int (X::*p)()=&X::operator int;}' \
+    'struct X{operator int(); operator int() const;}; void f(){auto p=&X::operator int;}' \
+    'struct X{operator int();}; struct Y{int f(){return X::operator int();}};' \
     'struct A{template<class T> static operator T();};' \
     'struct A{template<class T> operator T(int);};' \
     'struct A{template<class T> operator T(...);};' \

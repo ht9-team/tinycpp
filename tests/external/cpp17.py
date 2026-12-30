@@ -273,13 +273,14 @@ inheritance_cases = [f"access{i}" for i in range(1, 10)] + ["protected1"] + [
     f"using{i}" for i in range(1, 9)]
 inheritance = survey("inherit", inheritance_cases, "inheritance.json")
 for row in inheritance:
-    if row["name"] in {"access1.C", "access4.C", "access7.C", "access9.C", "using1.C", "using7.C", "using8.C"} and row["status"] != "accepted":
+    if row["name"] in {"access1.C", "access3.C", "access4.C", "access7.C", "access9.C", "using1.C", "using7.C", "using8.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost inherited member lookup: {row}")
     if row["name"] in {"access2.C", "access6.C", "using4.C", "using5.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid inherited member access: {row}")
 checkout = sources / "inherit"
 for name, body in [
         ("access1.C", "int main(){ C c; c.i=42; c.f(); return c.i; }"),
+        ("access3.C", "int main(){ __debug_alloc<__new_alloc>::allocate(); return 0; }"),
         ("access4.C", "int calls; int Container::Count(){return ++calls;} "
                       "int main(){ INetContentTypeParameterList x; x.Clear(); return calls!=1; }"),
         ("access7.C", "int calls; void B::f(){++calls;} int main(){ h(); return calls!=1; }"),
@@ -1430,6 +1431,7 @@ member_cases = ["alias-decl-pmf1", "constexpr-pmf1", "constexpr-pmf2", "constexp
 member_rows = survey("cpp0x", member_cases, "member-pointers.json")
 checkout = sources / "cpp0x"
 member_drivers = {
+    "alias-decl-pmf1.C": "struct Handler{void out(int,int)const{}}; int main(){A<Handler> a; a.foo();}",
     "initlist-pmf1.C": None,
     "constexpr-ptrmem2.C": """int calls;
         void Outer::Bar(){++calls;}
@@ -1455,29 +1457,33 @@ for row in member_rows:
 
 # Conversion function templates. Preserve the complete upstream source,
 # including negative tests and cases that are still unsupported.
-conversion_numbers = [1, 2, 3, 4, 6, 9, 11, 12, 13, 14, 19]
+conversion_numbers = [1, 2, 3, 4, 6, 9, 10, 11, 12, 13, 14, 19]
 conversion_rows = survey("template", [f"conv{i}" for i in conversion_numbers],
                          "conversion-templates.json")
 checkout = sources / "template"
 for number, row in zip(conversion_numbers, conversion_rows):
     if number in {4, 11, 12, 13} and row["status"] != "all-rejected":
         raise SystemExit(f"expected invalid conversion template: {row}")
-    if number not in {2, 3, 6, 9}:
+    if number not in {1, 2, 3, 6, 9, 10, 14, 19}:
         continue
     if row["status"] != "accepted":
         raise SystemExit(f"lost conversion template support: {row}")
-    if number in {2, 3}:
+    if number in {2, 3, 14, 19}:
+        source = checkout / row["name"]
+        if number == 14:
+            source = checkout / "execute-conv14.C"
+            source.write_text('#include "conv14.C"\nint main(){AutoCleanVariant x(nullptr,42);}\n')
         for i in range(len(compilers)):
-            exercise(i, row["name"], checkout / f"conversion-{number}-{i}", checkout / row["name"])
+            exercise(i, row["name"], checkout / f"conversion-{number}-{i}", source)
         print("GCC conversion template runtime OK", row["name"], flush=True)
 
-if len(syntax) != 755 or not runtime.keys() <= syntax.keys():
+if len(syntax) != 756 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 456 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 462 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1530,7 +1536,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 309 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 313 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

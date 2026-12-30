@@ -255,6 +255,12 @@ static const char cast_template_error[] = CAST_TEMPLATE_CASE
     "int f(int);int f(long);int test(S a){return f(a);}";
 #undef CAST_TEMPLATE_CASE
 
+#define QUALIFIED_CASE "template<class A,class B,class C=B>struct X{C n;operator C()const{return n;}int f();};" \
+    "template<class T,class U,class V>int X<T,U,V>::f(){int(X<T,U,V>::*p)()const=&X<T,U,V>::operator int;return (this->*p)();}"
+static const char qualified_ok[] = QUALIFIED_CASE "int test(){X<long,int> x{42};return x.f();}";
+static const char qualified_error[] = QUALIFIED_CASE "int test(){X<long,int,short> x{42};return x.f();}";
+#undef QUALIFIED_CASE
+
 #define OP_CASE "struct A{int n;};template<class T> int operator+(A a,T x){return a.n+x.value;}"
 static const char op_ok[] = OP_CASE
     "struct B{int value;};int test(){A a{20};B b{22};return a+b;}";
@@ -433,5 +439,9 @@ int main() {
                       {cast_template_error, sizeof(cast_template_error)-1}, 111);
     if (status) return status;
     puts("1000 conversion template failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {qualified_ok, sizeof(qualified_ok)-1},
+                      {qualified_error, sizeof(qualified_error)-1}, 114);
+    if (status) return status;
+    puts("1000 qualified conversion failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

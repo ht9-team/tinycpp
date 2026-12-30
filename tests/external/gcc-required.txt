@@ -1,3 +1,4 @@
+cpp0x/alias-decl-pmf1.C
 cpp0x/alignas14.C
 cpp0x/alignas17.C
 cpp0x/alignas19.C
@@ -381,6 +382,7 @@ cpp1z/using8.C
 cpp1z/utf8-2.C
 cpp1z/utf8.C
 inherit/access1.C
+inherit/access3.C
 inherit/access4.C
 inherit/access7.C
 inherit/access9.C
@@ -450,6 +452,10 @@ rtti/typeid2.C
 rtti/typeid5.C
 rtti/typeid7.C
 rtti/typeid9.C
+template/conv1.C
+template/conv10.C
+template/conv14.C
+template/conv19.C
 template/conv2.C
 template/conv3.C
 template/conv6.C
