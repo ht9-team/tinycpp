@@ -45,7 +45,10 @@ cpp0x/constexpr-initlist5.C
 cpp0x/constexpr-initlist6.C
 cpp0x/constexpr-initlist8.C
 cpp0x/constexpr-nullptr-1.C
+cpp0x/constexpr-pmf2.C
+cpp0x/constexpr-pmf3.C
 cpp0x/constexpr-ptrcomp1.C
+cpp0x/constexpr-ptrmem.C
 cpp0x/constexpr-ptrmem5.C
 cpp0x/constexpr-ptrmem6.C
 cpp0x/constexpr-ptrsub.C
@@ -144,12 +147,12 @@ cpp0x/udlit-tmpl-parms.C
 cpp0x/variadic-explicit2.C
 cpp0x/variadic-init.C
 cpp0x/variadic-init2.C
-cpp0x/variadic-value1.C
 cpp0x/variadic-sizeof1.C
 cpp0x/variadic-sizeof2.C
 cpp0x/variadic-sizeof3.C
 cpp0x/variadic-sizeof4.C
 cpp0x/variadic-sizeof4a.C
+cpp0x/variadic-value1.C
 cpp0x/variadic1.C
 cpp0x/variadic11.C
 cpp0x/variadic12.C
@@ -324,6 +327,7 @@ cpp1z/noexcept-type16.C
 cpp1z/noexcept-type17.C
 cpp1z/noexcept-type18.C
 cpp1z/noexcept-type2.C
+cpp1z/noexcept-type20.C
 cpp1z/noexcept-type22.C
 cpp1z/noexcept-type25.C
 cpp1z/noexcept-type27.C
@@ -384,4 +388,5 @@ rtti/typeid11.C
 rtti/typeid12.C
 rtti/typeid2.C
 rtti/typeid5.C
+rtti/typeid7.C
 rtti/typeid9.C

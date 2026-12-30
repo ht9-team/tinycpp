@@ -853,6 +853,12 @@ override_rows = survey("cpp0x", override_cases, "overrides.json")
 for row in override_rows:
     if row["name"] == "nsdmi-virtual2.C" and row["status"] != "accepted":
         raise SystemExit(f"lost virtual member initializer coverage: {row}")
+    if row["name"] == "constexpr-virtual6.C":
+        if row["status"] != "accepted":
+            raise SystemExit(f"lost primary base layout coverage: {row}")
+        for i in range(len(compilers)):
+            exercise(i, row["name"], sources / "cpp0x" / f"primary-{i}", sources / "cpp0x" / row["name"])
+        print("GCC primary base runtime OK", row["name"], flush=True)
     if row["name"] == "constexpr-virtual5.C":
         # With -w G++ may accept this C++20 extension even in C++17 mode.
         if any(row["accepted"][1:]) or not all("invalid virtual member specifier" in msg
@@ -870,6 +876,7 @@ virtual_drivers = {
     "virtual6.C": "int seen; void A::B(){++seen;} B::B(){} int main(){C c; A &a=c; a.B(); return seen!=1;}",
     "virtual11.C": "int main(){return foo(17,25)!=42;}",
     "virtual14.C": None,
+    "virtual15.C": None,
 }
 for row in virtual_rows:
     name = row["name"]
@@ -894,6 +901,13 @@ for row in cast_rows:
     name = row["name"]
     if name == "dyncast6.C" and row["status"] != "all-rejected":
         raise SystemExit(f"invalid cast qualifiers: {row}")
+    if name in {"dyncast2.C", "dyncast4.C"}:
+        if row["status"] != "accepted":
+            raise SystemExit(f"lost reference or cross-cast coverage: {row}")
+        for i in range(len(compilers)):
+            exercise(i, name, checkout / f"cast-{name}-{i}", checkout / name)
+        print("GCC reference or cross-cast runtime OK", name, flush=True)
+        continue
     if name not in {"dyncast1.C", "dyncast5.C"}:
         continue
     if row["status"] != "accepted":
@@ -1349,7 +1363,7 @@ if len(syntax) != 711 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 387 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 392 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1402,7 +1416,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 270 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 274 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

@@ -5,3 +5,7 @@ bool cross_unit() {
     Last last;
     return consumer(&last);
 }
+Second *cross(Item *p) { return dynamic_cast<Second *>(p); }
+Diamond *complete(Item *p) { return dynamic_cast<Diamond *>(p); }
+Item *ambiguous(Observer *p) { return dynamic_cast<Item *>(p); }
+PlainSide &side(Item &p) { return dynamic_cast<PlainSide &>(p); }

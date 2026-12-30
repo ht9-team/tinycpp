@@ -27,5 +27,24 @@ int main() {
     both.y = 42;
     if (dynamic_cast<Right *>(&both)->y != 42) return 8;
     static_assert(noexcept(dynamic_cast<Branch *>(p)));
+    Diamond d;
+    Branch *one = &d;
+    Second *two = &d;
+    Item *left = one;
+    Item *right = two;
+    if (cross(left) != two || cross(right) != two || complete(right) != &d) return 9;
+    if (dynamic_cast<void *>(get(right)) != &d || count != 3) return 10;
+    if (as_branch(right) != one || &side(*right) != static_cast<PlainSide *>(&d)) return 11;
+    if (side(*left).data != 31 || &dynamic_cast<Branch &>(*right) != one) return 12;
+    static_assert(!noexcept(dynamic_cast<Branch &>(*right)));
+    static_assert(noexcept(dynamic_cast<Item &>(*one)));
+    Branch &&moved = dynamic_cast<Branch &&>(*right);
+    if (&moved != one) return 16;
+    HiddenSide h;
+    Branch *accessible = &h;
+    if (cross(accessible) || as_branch(h.inside()) || dynamic_cast<HiddenSide *>(h.inside())) return 13;
+    Crowded crowd;
+    if (ambiguous(&crowd) || dynamic_cast<void *>(get(nullptr)) || count != 4) return 14;
+    if (cross(nullptr) || complete(nullptr)) return 15;
     return 0;
 }

@@ -106,7 +106,7 @@ bool union_type(Type *type) {
 }
 
 bool polymorphic(Type *type) {
-    return type->info && type->info->count;
+    return type->info && type->info->primary.count;
 }
 
 // Direct and indirect empty bases share storage with unrelated objects.

@@ -287,8 +287,9 @@ struct ConstantObject {
 static bool abstract_object(Type *type) {
     while (type->kind == ARRAY) type = type->base;
     if (!type->info) return false;
-    for (VirtualSlot *v = type->info->slots; v; v = v->next)
-        if (v->method->pure) return true;
+    for (DispatchTable *t = &type->info->primary; t; t = t->next)
+        for (VirtualSlot *v = t->slots; v; v = v->next)
+            if (v->method->pure) return true;
     return false;
 }
 
@@ -1054,10 +1055,12 @@ struct Parser {
     Node *type_information();
     Type *unqualified_identity(Type *type);
     Symbol *type_descriptor(Type *type);
+    bool describe_bases(Symbol *desc, Type *type, int start, int *index, int offset, int parent);
+    Node *descriptor_address(Type *type);
     bool dependent_receiver(Node *n);
     Node *postfix(Node *n);
     Node *storage(bool create, bool global = false);
-    Node *runtime_call(const char *name, Node *a, Node *b = nullptr);
+    Node *runtime_call(const char *name, Node *a, Node *b = nullptr, Node *c = nullptr);
     Node *statement();
     Node *selection();
     Node *case_label();
@@ -1112,7 +1115,9 @@ struct Parser {
     bool virtual_member(Symbol *method, bool declared_virtual, bool overrides, bool sealed);
     bool implicit_overrides(Type *type);
     bool virtual_result(Symbol *prior, Symbol *method);
+    bool emit_function(Function *function);
     Symbol *deleting_entry(Symbol *dtor);
+    Symbol *adjusted_entry(Symbol *target, int delta);
     Node *install_table(Type *type, Node *object);
     bool parameter_slots(Symbol *sym);
     bool indirect_parameter(Type *type, int level);
@@ -6430,12 +6435,12 @@ static bool address_conflict(Type *a, int x, Type *b, int y) {
     return false;
 }
 
-static int class_offset(Type *owner, Type *part, int start, int alignment) {
+static int class_offset(Type *owner, Type *part, int start, int alignment, Field *primary = nullptr) {
     int pos = align_to(start, alignment);
     for (;;) {
         Field *f = owner->fields;
         while (f && !address_conflict(f->type, f->offset, part, pos)) f = f->next;
-        if (!f) return pos;
+        if (!f && (!primary || !address_conflict(primary->type, 0, part, pos))) return pos;
         pos += alignment;
     }
 }
@@ -6520,10 +6525,10 @@ bool Parser::add_base(Type *type, int access, int *size, int *extent) {
 // independent scopes. The real declarator pass validates each specifier.
 bool Parser::prepare_dispatch(Type *type, bool sealed, int *size, int *extent) {
     Field *base = type->fields;
-    ClassInfo *inherited = nullptr;
+    Field *primary = nullptr;
     for (Field *f = base; f; f = f->next)
-        if (polymorphic(f->type)) inherited = f->type->info;
-    bool dynamic = inherited != nullptr;
+        if (polymorphic(f->type)) primary = f;
+    bool dynamic = primary != nullptr;
     if (!dynamic) {
         Lexer scan = lexer;
         Token part = tok;
@@ -6539,7 +6544,6 @@ bool Parser::prepare_dispatch(Type *type, bool sealed, int *size, int *extent) {
         }
     }
     if (!dynamic && !sealed) return true;
-    if (dynamic && base && base->next) return fail("multiple inheritance with virtual functions is unsupported");
     ClassInfo *info = (ClassInfo *)unit->persistent.alloc(sizeof(ClassInfo));
     if (!info) return fail("out of memory");
     type->info = info;
@@ -6547,23 +6551,61 @@ bool Parser::prepare_dispatch(Type *type, bool sealed, int *size, int *extent) {
     info->local = fn.symbol != nullptr;
     if (!dynamic) return true;
     if (type->align < 8) type->align = 8;
-    if (!inherited) {
-        *size = 8;
-        if (base && !empty_class(base->type)) {
-            base->offset = align_to(8, base->type->align);
-            *size = base->offset + base_bytes(base->type);
-            *extent = base->offset + base->type->size;
+    // Layout and initialization have different orders. Place the first
+    // dynamic base at zero, then walk the others in declaration order.
+    // Only already placed subobjects participate in empty-base conflicts.
+    Field *ordered = nullptr;
+    while (base) {
+        Field *part = base;
+        base = base->next;
+        part->next = ordered;
+        ordered = part;
+    }
+    *size = primary ? base_bytes(primary->type) : 8;
+    *extent = primary ? primary->type->size : 8;
+    type->fields = nullptr;
+    if (primary) primary->offset = 0;
+    Field *reserved = primary;
+    while (ordered) {
+        Field *part = ordered;
+        ordered = part->next;
+        if (part != primary) {
+            int bytes = base_bytes(part->type);
+            int pos = class_offset(type, part->type, bytes ? *size : 0, part->type->align, reserved);
+            if (pos > 16777216 - part->type->size) return fail("base class layout too large");
+            part->offset = pos;
+            if (bytes) *size = pos + bytes;
+            if (pos + part->type->size > *extent) *extent = pos + part->type->size;
         }
-        return true;
+        if (part == primary) reserved = nullptr;
+        part->next = type->fields;
+        type->fields = part;
     }
-    VirtualSlot **tail = &info->slots;
-    for (VirtualSlot *v = inherited->slots; v; v = v->next) {
-        *tail = (VirtualSlot *)unit->persistent.alloc(sizeof(VirtualSlot));
-        if (!*tail) return fail("out of memory");
-        (*tail)->method = v->method;
-        tail = &(*tail)->next;
+    if (!primary) return true;
+    DispatchTable *last = &info->primary;
+    for (Field *f = type->fields; f; f = f->next) {
+        if (!polymorphic(f->type)) continue;
+        for (DispatchTable *src = &f->type->info->primary; src; src = src->next) {
+            int offset = f->offset + src->offset;
+            DispatchTable *dest = &info->primary;
+            if (offset) {
+                last->next = (DispatchTable *)unit->persistent.alloc(sizeof(DispatchTable));
+                if (!last->next) return fail("out of memory");
+                dest = last->next;
+                last = dest;
+            }
+            dest->offset = offset;
+            dest->count = src->count;
+            VirtualSlot **tail = &dest->slots;
+            for (VirtualSlot *v = src->slots; v; v = v->next) {
+                *tail = (VirtualSlot *)unit->persistent.alloc(sizeof(VirtualSlot));
+                if (!*tail) return fail("out of memory");
+                (*tail)->method = v->method;
+                (*tail)->adjustment = v->adjustment;
+                tail = &(*tail)->next;
+            }
+        }
     }
-    info->count = inherited->count;
     return true;
 }
 
@@ -9087,22 +9129,43 @@ static const char storage_source[] =
     "}\n"
     "static void __tcpp_release(void *p) { if (p) free((unsigned long *)p - 2); }\n";
 
-// The descriptor's first word points to its primary base, its second to
-// itself. The identity check keeps foreign RTTI outside this private ABI.
+// The signed parent index encodes both ancestry and edge access. First
+// look for an enclosing target on the source's public path. A cross-cast
+// also requires an unambiguous target reachable from the complete object.
 static const char cast_source[] =
-    "static void *__tcpp_dynamic(void *p, void *target) noexcept {\n"
-    "  if (!p || !target) return nullptr;\n"
-    "  void **table = *(void ***)p;\n"
-    "  void **type = (void **)table[-1];\n"
-    "  while (type && type[1] == (void *)type) {\n"
-    "    if ((void *)type == target) return p;\n"
-    "    type = (void **)type[0];\n"
+    "static void *__tcpp_dynamic(void *p, void *target, void *source) noexcept {\n"
+    "  if (!p) return nullptr;\n"
+    "  long *table = *(long **)p;\n"
+    "  char *top = (char *)p + table[-2];\n"
+    "  if (!target) return top;\n"
+    "  void **type = reinterpret_cast<void **>(table[-1]);\n"
+    "  if (!type || type[1] != (void *)type || !type[0]) return nullptr;\n"
+    "  long *rows = (long *)type[0];\n"
+    "  long src = 0, dest = 0, count = 0;\n"
+    "  for (long i = 0; rows[i]; i += 3) {\n"
+    "    if (rows[i] == reinterpret_cast<long>(source) && top + rows[i+1] == p) src = i+1;\n"
+    "    if (rows[i] == reinterpret_cast<long>(target)) { dest = i+1; ++count; }\n"
     "  }\n"
-    "  return nullptr;\n"
+    "  if (!src) return nullptr;\n"
+    "  while (src > 0) {\n"
+    "    if (rows[src-1] == reinterpret_cast<long>(target)) return top + rows[src];\n"
+    "    src = rows[src+1];\n"
+    "  }\n"
+    "  if (src < 0 || count != 1) return nullptr;\n"
+    "  long path = dest;\n"
+    "  while (path > 0) path = rows[path+1];\n"
+    "  if (path < 0) return nullptr;\n"
+    "  return top + rows[dest];\n"
     "}\n";
 
 // Until exceptions are available a null polymorphic dereference ends
 // execution instead of continuing with a fabricated type identity.
+static const char checked_ref_source[] =
+    "static void *__tcpp_checked_ref(void *p) {\n"
+    "  if (!p) __builtin_abort();\n"
+    "  return p;\n"
+    "}\n";
+
 static const char typeid_source[] =
     "static void *__tcpp_typeid(void *p) {\n"
     "  if (!p) __builtin_abort();\n"
@@ -9110,17 +9173,18 @@ static const char typeid_source[] =
     "  return table[-1];\n"
     "}\n";
 
-Node *Parser::runtime_call(const char *name, Node *a, Node *b) {
+Node *Parser::runtime_call(const char *name, Node *a, Node *b, Node *c) {
     Token key = {TK_WORD, tok.at, name, strlen(name)};
     Symbol *sym = lookup(key);
     if (!sym) {
         Source source = {storage_source, sizeof(storage_source) - 1};
         if (matches(key, "__tcpp_dynamic")) source = {cast_source, sizeof(cast_source) - 1};
+        if (matches(key, "__tcpp_checked_ref")) source = {checked_ref_source, sizeof(checked_ref_source) - 1};
         if (matches(key, "__tcpp_typeid")) source = {typeid_source, sizeof(typeid_source) - 1};
         if (!parse_unit(state, source, unit)) return nullptr;
         sym = lookup(key);
     }
-    if (!sym || sym->arity != (b ? 2 : 1) || !a)
+    if (!sym || sym->arity != (c ? 3 : b ? 2 : 1) || !a)
         return bad("invalid dynamic storage helper");
     Node *first = node(CONVERT, a);
     if (!first) return nullptr;
@@ -9132,6 +9196,14 @@ Node *Parser::runtime_call(const char *name, Node *a, Node *b) {
         args->type = sym->params->next->type;
         args->abi_slot = 1;
         args->next = first;
+    }
+    if (c) {
+        Node *third = node(CONVERT, c);
+        if (!third) return nullptr;
+        third->type = sym->params->next->next->type;
+        third->abi_slot = 2;
+        third->next = args;
+        args = third;
     }
     Node *result = node(CALL, args);
     if (result) {
@@ -10288,8 +10360,15 @@ Node *Parser::dynamic_pointer() {
     if (!to || !expect(">", "expected '>'") || !expect("(", "expected '('")) return nullptr;
     Node *value = expr(0);
     if (!value || !close()) return nullptr;
-    if (ref || to->kind != POINTER || !pointer_like(value->type))
-        return bad("dynamic_cast requires class pointers in this implementation");
+    if (ref) {
+        if (to->kind != RECORD || value->type->kind != RECORD ||
+            (!lvalue(value) && !(rv && value->xvalue)))
+            return bad("dynamic_cast reference requires a class glvalue");
+        value = node(ADDR, value);
+        if (!value || !(value->type = pointer(value->left->type)) || !(to = pointer(to))) return nullptr;
+    }
+    if (to->kind != POINTER || !pointer_like(value->type))
+        return bad("dynamic_cast requires class pointers or references");
     Type *from = value->type->base, *target = to->base;
     if (from->kind != RECORD || !from->size ||
         (target->kind != VOID_TYPE && (target->kind != RECORD || !target->size)) ||
@@ -10298,28 +10377,26 @@ Node *Parser::dynamic_pointer() {
     if (!to) return nullptr;
     int up = base_offset(from, target);
     if (up == -2) return bad("ambiguous dynamic_cast base");
+    Node *result = nullptr;
     if (up >= 0) {
         if (!check_base(from, target)) return nullptr;
-        return postfix(pointer_adjust(to, value, up));
+        result = pointer_adjust(to, value, up);
+    } else {
+        if (!polymorphic(from)) return bad("dynamic_cast requires a polymorphic source");
+        Node *key = target->kind == VOID_TYPE ? node(NUM) : descriptor_address(target);
+        Node *source = descriptor_address(from);
+        if (!key || !source) return nullptr;
+        result = runtime_call("__tcpp_dynamic", value, key, source);
+        if (result && ref) result = runtime_call("__tcpp_checked_ref", result);
+        if (result) result->type = to;
     }
-    if (!polymorphic(from)) return bad("dynamic_cast requires a polymorphic source");
-    // Only primary dynamic bases are supported, always at offset zero.
-    if (target->kind == VOID_TYPE) return postfix(pointer_adjust(to, value, 0));
-    Type *walk = target;
-    while (walk->name != from->name) {
-        Field *base = walk->fields;
-        if (!base || base->name.length || base->access || !polymorphic(base->type)) break;
-        walk = base->type;
+    if (!result) return nullptr;
+    if (ref) {
+        result = node(DEREF, result);
+        if (!result) return nullptr;
+        result->type = target;
+        result->xvalue = rv;
     }
-    Node *key = nullptr;
-    if (walk->name == from->name) {
-        Symbol *descriptor = type_descriptor(target);
-        if (!descriptor) return nullptr;
-        key = node(ADDR, stored_part(&ulong_type, 0, descriptor, 0));
-        if (!key || !(key->type = pointer(&ulong_type))) return nullptr;
-    } else key = node(NUM);
-    Node *result = runtime_call("__tcpp_dynamic", value, key);
-    if (result) result->type = to;
     return postfix(result);
 }
 
@@ -14837,7 +14914,8 @@ bool Parser::parameter_slots(Symbol *sym) {
 // An implicit destructor can be the final overrider. The same holds for
 // copy assignment when a base declared operator=(const Derived &).
 bool Parser::implicit_overrides(Type *type) {
-    for (VirtualSlot *v = type->info->slots; v; v = v->next) {
+    for (DispatchTable *t = &type->info->primary; t; t = t->next)
+    for (VirtualSlot *v = t->slots; v; v = v->next) {
         Symbol *base = v->method;
         if (base->owner == type) continue;
         Parameter *arg = base->params->next;
@@ -14872,13 +14950,11 @@ bool Parser::implicit_overrides(Type *type) {
         method->defined = true;
         method->is_inline = true;
         method->defaulted = true;
-        method->virtual_slot = base->virtual_slot;
-        if (!parameter_slots(method)) return false;
+        if (!virtual_member(method, false, true, false) || !parameter_slots(method)) return false;
         method->link_name = linkage_name(&unit->persistent, method, true);
         if (!method->link_name) return fail("out of memory");
         method->next = unit->symbols;
         unit->symbols = method;
-        v->method = method;
         *body = {lexer, tok, method, pending, {}};
         pending = body;
     }
@@ -14903,7 +14979,9 @@ bool Parser::virtual_result(Symbol *prior, Symbol *method) {
         b = method->owner;
         Field *base = b->fields;
         while (base && base->name.length) base = base->next;
-        if (!base || base->offset || base_offset(base->type, a) != 0) return false;
+        Type view = *b;
+        view.fields = base;
+        if (base_offset(&view, a) != 0) return false;
     } else if (base_offset(b, a) != 0) return false;
     return check_base(b, a);
 }
@@ -14912,11 +14990,12 @@ bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool override
     if (method->constructor)
         return (!declared_virtual && !overrides && !sealed) || fail("constructor cannot be virtual");
     ClassInfo *info = method->owner->info;
-    VirtualSlot **slot = info ? &info->slots : nullptr;
-    while (slot && *slot) {
-        Symbol *prior = (*slot)->method;
-        if (same(method->name, prior->name) && prior->owner != method->owner &&
-            method->variadic == prior->variadic) {
+    bool found = false;
+    for (DispatchTable *t = info ? &info->primary : nullptr; t; t = t->next) {
+        for (VirtualSlot *v = t->slots; v; v = v->next) {
+            Symbol *prior = v->method;
+            if (!same(method->name, prior->name) || prior->owner == method->owner ||
+                method->variadic != prior->variadic) continue;
             Parameter *a = method->is_static ? method->params : method->params->next;
             Parameter *b = prior->params->next;
             while (a && b && a->reference == b->reference && a->rvalue == b->rvalue &&
@@ -14924,36 +15003,40 @@ bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool override
                 a = a->next;
                 b = b->next;
             }
-            if (!a && !b) {
-                if (method->is_static) return fail("static member conflicts with virtual function");
-                if (method->is_const == prior->is_const && method->ref_qualifier == prior->ref_qualifier) break;
-            }
+            if (a || b) continue;
+            if (method->is_static) return fail("static member conflicts with virtual function");
+            if (method->is_const != prior->is_const || method->ref_qualifier != prior->ref_qualifier) continue;
+            if (prior->sealed) return fail("cannot override a final function");
+            Lexer look = lexer;
+            Token marker;
+            bool deleted = !method->defaulted && is("=") &&
+                next_token(&look, &marker, &state->error) && matches(marker, "delete");
+            if (prior->deleted != deleted) return fail("inconsistent deleted virtual override");
+            if (prior->nonthrowing && !method->nonthrowing) return fail("looser virtual exception specification");
+            if (!virtual_result(prior, method)) return fail("incompatible virtual return type");
+            if (!t->offset) method->virtual_slot = prior->virtual_slot;
+            v->method = method;
+            v->adjustment = -t->offset;
+            found = true;
         }
-        slot = &(*slot)->next;
     }
-    if (!slot || !*slot) {
+    if (!found) {
         if (overrides || (sealed && !declared_virtual)) return fail("member does not override a virtual function");
         if (!declared_virtual) return true;
     }
-    if (!info || method->is_static || method->is_constexpr || method->infer_return) return fail("invalid virtual member function");
-    if (*slot) {
-        Symbol *prior = (*slot)->method;
-        if (prior->sealed) return fail("cannot override a final function");
-        Lexer look = lexer;
-        Token marker;
-        bool deleted = is("=") && next_token(&look, &marker, &state->error) && matches(marker, "delete");
-        if (prior->deleted != deleted) return fail("inconsistent deleted virtual override");
-        if (prior->nonthrowing && !method->nonthrowing) return fail("looser virtual exception specification");
-        if (!virtual_result(prior, method)) return fail("incompatible virtual return type");
-        method->virtual_slot = prior->virtual_slot;
-    } else {
+    if (!info || method->is_static || method->is_constexpr || method->infer_return)
+        return fail("invalid virtual member function");
+    // A secondary-only override also gets a slot for calls through Derived.
+    if (!method->virtual_slot) {
+        VirtualSlot **slot = &info->primary.slots;
+        while (*slot) slot = &(*slot)->next;
         *slot = (VirtualSlot *)unit->persistent.alloc(sizeof(VirtualSlot));
         if (!*slot) return fail("out of memory");
-        method->virtual_slot = ++info->count;
-        if (method->destructor) ++info->count; // complete and deleting entries
+        (*slot)->method = method;
+        method->virtual_slot = ++info->primary.count;
+        if (method->destructor) ++info->primary.count;
     }
     method->sealed = sealed;
-    (*slot)->method = method;
     return true;
 }
 
@@ -15822,20 +15905,26 @@ bool Parser::definition(Symbol *sym) {
     fn.body = leave_scope(fn.body, nullptr);
     if (!fn.body)
         return false;
-#ifdef TCPP_WITH_PASSES
-    const Pass *pass = state->pass;
-    if (pass && pass->on_function)
-        pass->on_function(&state->stats, &fn);
-#endif
-    if (!x86_64_generate(unit, &fn))
-        return fail("cannot emit function");
+    if (!emit_function(&fn)) return false;
     if (sym->is_constexpr || (sym->constructor && sym->defaulted && !sym->defaulted_late &&
                               sym->arity == 1 && literal_record(sym->owner))) {
         sym->constant_body = fn.body;
         unit->persistent.absorb(&temporary);
     }
+    return true;
+}
+
+// Include compiler-generated functions in text layout and pass statistics.
+bool Parser::emit_function(Function *function) {
+#ifdef TCPP_WITH_PASSES
+    const Pass *pass = state->pass;
+    if (pass && pass->on_function)
+        pass->on_function(&state->stats, function);
+#endif
+    if (!x86_64_generate(unit, function)) return fail("cannot emit function");
 #ifdef TCPP_WITH_PASSES
     if (pass && pass->on_x86_64_code) {
+        Symbol *sym = function->symbol;
         FunctionCode code = {sym->link_name, unit->text.data + sym->offset, sym->size};
         pass->on_x86_64_code(&state->stats, &code);
     }
@@ -17579,7 +17668,7 @@ Symbol *Parser::deleting_entry(Symbol *dtor) {
     if (!first || !release) return nullptr;
     first->next = node(EXPR, release);
     Function wrapper = {entry, node(BLOCK, first), 8, 0, 0};
-    if (!first->next || !wrapper.body || !x86_64_generate(unit, &wrapper)) {
+    if (!first->next || !wrapper.body || !emit_function(&wrapper)) {
         fail("cannot emit deleting destructor");
         return nullptr;
     }
@@ -17598,12 +17687,51 @@ Type *Parser::unqualified_identity(Type *type) {
     return bounded_array(element, type->extent, true);
 }
 
+static int subobject_count(Type *type) {
+    int total = 1;
+    for (Field *f = type->fields; f && !f->name.length; f = f->next) {
+        int n = subobject_count(f->type);
+        if (!n || total > 65536 - n) return 0;
+        total += n;
+    }
+    return total;
+}
+
+static void data_word(Unit *unit, size_t pos, uint64_t value) {
+    for (int i = 0; i < 8; ++i)
+        unit->data.data[pos + i] = (unsigned char)(value >> (8 * i));
+}
+
+// Each row holds a type identity, byte offset and signed one-based word
+// index of its parent. Repeated bases have distinct rows and addresses.
+bool Parser::describe_bases(Symbol *desc, Type *type, int start, int *index, int offset, int parent) {
+    int row = *index;
+    *index += 3;
+    int pos = start + 8 * row;
+    Symbol *identity = row ? type_descriptor(type) : desc;
+    if (!identity || !data_address(desc, pos, identity, 0)) return false;
+    data_word(unit, desc->offset + pos + 8, offset);
+    data_word(unit, desc->offset + pos + 16, (uint64_t)parent);
+    for (Field *f = type->fields; f && !f->name.length; f = f->next)
+        if (!describe_bases(desc, f->type, start, index, offset + f->offset,
+                            f->access ? -(row + 1) : row + 1)) return false;
+    return true;
+}
+
+Node *Parser::descriptor_address(Type *type) {
+    Symbol *descriptor = type_descriptor(type);
+    if (!descriptor) return nullptr;
+    Node *key = node(ADDR, stored_part(&ulong_type, 0, descriptor, 0));
+    if (!key || !key->left || !(key->type = pointer(&ulong_type))) return nullptr;
+    return key;
+}
+
 // Weak definitions give a class the same identity in separate objects,
 // regardless of which translation unit constructed the dynamic object.
 Symbol *Parser::type_descriptor(Type *type) {
     ClassInfo *info = type->info;
     if (info && info->descriptor) return info->descriptor;
-    Token key = {TK_WORD, tok.at, "$type", 5};
+    Token key = {TK_WORD, tok.at, "$rtti2", 6};
     Type *plain = unqualified_identity(type);
     if (!plain || !type_key(plain, &key)) return nullptr;
     Symbol *known = lookup(key);
@@ -17621,9 +17749,18 @@ Symbol *Parser::type_descriptor(Type *type) {
     desc->arity = -1;
     desc->type = &ulong_type;
     desc->offset = data_offset(unit, desc->type, 8);
-    // std::type_info stores the parent, identity and spelling pointers.
+    // std::type_info stores subobject, identity and spelling pointers.
     // The implementation-defined name follows the object in the same data.
     desc->size = 24 + key.length + 1;
+    int start = align_to(desc->size, 8);
+    if (polymorphic(type)) {
+        int count = subobject_count(type);
+        if (!count) {
+            fail("too many RTTI subobjects");
+            return nullptr;
+        }
+        desc->size = start + 24 * count + 8;
+    }
     if (!unit->data.resize(desc->offset + desc->size)) {
         fail("class descriptor too large");
         return nullptr;
@@ -17633,16 +17770,40 @@ Symbol *Parser::type_descriptor(Type *type) {
     if (info) info->descriptor = desc;
     memcpy(unit->data.data + desc->offset + 24, key.text, key.length);
     if (!data_address(desc, 8, desc, 0) || !data_address(desc, 16, desc, 24)) return nullptr;
-    Field *base = type->fields;
-    if (base && !base->name.length && polymorphic(base->type)) {
-        Symbol *parent = type_descriptor(base->type);
-        if (!parent || !data_address(desc, 0, parent, 0)) return nullptr;
+    if (polymorphic(type)) {
+        int index = 0;
+        if (!data_address(desc, 0, desc, start) ||
+            !describe_bases(desc, type, start, &index, 0, 0)) return nullptr;
     }
     return desc;
 }
 
-// Keep tables local. The two words preceding the address point contain
-// zero adjustment and a relocation to the private class descriptor.
+// Each inherited address point uses its own physical slot order. A
+// derived override may have a different slot number in the primary table.
+Symbol *Parser::adjusted_entry(Symbol *target, int delta) {
+    if (!delta) return target;
+    Symbol *entry = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+    if (!entry) {
+        fail("out of memory");
+        return nullptr;
+    }
+    Token prefix = {TK_WORD, tok.at, "$adjust", 7};
+    if (!combine(&entry->name, prefix, target->name)) return nullptr;
+    entry->link_name = entry->name.text;
+    entry->defined = entry->internal = true;
+    entry->arity = target->arity;
+    entry->type = target->type;
+    Node *jump = node(ADJUST_THIS);
+    if (!jump) return nullptr;
+    jump->symbol = target;
+    jump->value = delta;
+    Function wrapper = {entry, node(BLOCK, jump), 0, 0, 0};
+    if (!wrapper.body || !emit_function(&wrapper)) return nullptr;
+    entry->next = unit->symbols;
+    unit->symbols = entry;
+    return entry;
+}
+
 Node *Parser::install_table(Type *type, Node *object) {
     if (!object) return nullptr;
     ClassInfo *info = type->info;
@@ -17657,35 +17818,56 @@ Node *Parser::install_table(Type *type, Node *object) {
         table->arity = -1;
         table->type = &ulong_type;
         table->offset = data_offset(unit, table->type, 8);
-        table->size = 16 + 8 * info->count;
+        for (DispatchTable *t = &info->primary; t; t = t->next) {
+            t->address_point = table->size + 16;
+            table->size += 16 + 8 * t->count;
+        }
         if (!unit->data.resize(table->offset + table->size)) return bad("virtual table too large");
         Symbol *descriptor = type_descriptor(type);
-        if (!descriptor || !data_address(table, 8, descriptor, 0)) return nullptr;
-        for (VirtualSlot *v = info->slots; v; v = v->next) {
-            Symbol *target = v->method;
-            if (target->pure || target->deleted) continue;
-            int offset = 8 + 8 * target->virtual_slot;
-            if (!data_address(table, offset, target, 0)) return nullptr;
-            if (target->destructor) {
-                Symbol *entry = deleting_entry(target);
-                if (!entry || !data_address(table, offset + 8, entry, 0)) return nullptr;
+        if (!descriptor) return nullptr;
+        for (DispatchTable *t = &info->primary; t; t = t->next) {
+            int pos = t->address_point;
+            data_word(unit, table->offset + pos - 16, (uint64_t)(-t->offset));
+            if (!data_address(table, pos - 8, descriptor, 0)) return nullptr;
+            for (VirtualSlot *v = t->slots; v; v = v->next) {
+                Symbol *target = v->method;
+                int offset = pos;
+                pos += target->destructor ? 16 : 8;
+                if (target->pure || target->deleted) continue;
+                Symbol *entry = adjusted_entry(target, v->adjustment);
+                if (!entry || !data_address(table, offset, entry, 0)) return nullptr;
+                if (target->destructor) {
+                    entry = deleting_entry(target);
+                    if (!entry) return nullptr;
+                    entry = adjusted_entry(entry, v->adjustment);
+                    if (!entry || !data_address(table, offset + 8, entry, 0)) return nullptr;
+                }
             }
         }
         table->next = unit->symbols;
         unit->symbols = table;
         info->table = table;
     }
-    Node *entry = stored_part(&ulong_type, 0, info->table, 16);
-    Node *address = node(ADDR, entry);
-    Node *header = node(MEMBER, object);
-    if (!entry || !address || !header) return nullptr;
-    address->type = pointer(&ulong_type);
-    if (!address->type) return nullptr;
-    header->type = address->type;
-    Node *store = node(ASSIGN, header, address);
-    if (!store) return nullptr;
-    store->type = address->type;
-    return node(EXPR, store);
+    Node *group = node(BLOCK);
+    if (!group) return nullptr;
+    Node **tail = &group->left;
+    for (DispatchTable *t = &info->primary; t; t = t->next) {
+        Node *entry = stored_part(&ulong_type, 0, info->table, t->address_point);
+        Node *address = node(ADDR, entry);
+        Node *header = node(MEMBER, object);
+        if (!entry || !address || !header) return nullptr;
+        address->type = pointer(&ulong_type);
+        if (!address->type) return nullptr;
+        header->type = address->type;
+        header->value = t->offset;
+        Node *store = node(ASSIGN, header, address);
+        if (!store) return nullptr;
+        store->type = address->type;
+        *tail = node(EXPR, store);
+        if (!*tail) return nullptr;
+        tail = &(*tail)->next;
+    }
+    return group;
 }
 
 bool Parser::data_address(Symbol *global, int offset, Symbol *target, int addend) {
@@ -17727,7 +17909,7 @@ bool Parser::lifetime_function(Symbol *global, Node *action, bool finish) {
     fn_init.symbol = entry;
     fn_init.frame = fn.frame;
     fn_init.body = node(BLOCK, action);
-    if (!fn_init.body || !x86_64_generate(unit, &fn_init))
+    if (!fn_init.body || !emit_function(&fn_init))
         return fail("cannot emit global lifetime function");
     return true;
 }

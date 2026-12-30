@@ -13,3 +13,5 @@ bool observe_type(BaseType *p);
 struct Pending;
 const std::type_info &unknown_id();
 const std::type_info &fixed_id();
+struct OtherBase { virtual int second() { return 8; } };
+struct BothBases : OtherBase, BaseType {};

@@ -48,9 +48,9 @@ tcpp -std=c++17 -run tests/cxx17/methods-constant.cpp
 
 [类型查询示例](tests/cxx17/typeid-main.cpp) 使用精简的 `<typeinfo>`。支持 `typeid(T)`、`typeid(expr)`、类型比较、`name()`、`before()` 和 `hash_code()`。运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/typeid-lib.cpp -run tests/cxx17/typeid-main.cpp`。查询时区分函数与函数指针，忽略数组元素的顶层 const。可查询外层长度未知的数组和元素类仅有前置声明的数组。即使另一翻译单元已定义元素类，类型仍按元素名和每一维的长度匹配。类型名使用 TinyCPP 内部编码，类型描述符只适用于本编译器。暂不支持异常，查询空指针解引用的多态类型会终止程序，不能捕获 `std::bad_typeid`。
 
-[指针 dynamic_cast](tests/cxx17/dynamic-main.cpp) 支持向上转换、单继承多态指针的向下转换和转为 `void *`。跨文件实例使用 TinyCPP 自有的类描述符，转换失败返回空指针。用 `tcpp -std=c++17 tests/cxx17/dynamic-lib.cpp -run tests/cxx17/dynamic-main.cpp` 运行。暂不支持引用形式、横向多继承转换和与宿主 RTTI 互操作。
+[dynamic_cast 示例](tests/cxx17/dynamic-main.cpp) 覆盖非虚继承的向上、向下和横向转换，以及从次基类转为 `void *`。指针转换失败返回空指针。引用支持类左值和已有的亡值，运行时匹配失败会终止程序，尚不能捕获 `std::bad_cast`。用 `tcpp -std=c++17 tests/cxx17/dynamic-lib.cpp -run tests/cxx17/dynamic-main.cpp` 运行。TinyCPP 自有的类型描述符在 0.228.0 更新。请重编译使用 RTTI 的所有翻译单元，不能混用宿主 RTTI。
 
-[虚函数示例](tests/cxx17/virtual-main.cpp) 覆盖非虚单继承、纯虚函数、隐式覆盖、`override`、`final` 和显式基类调用。在仓库或 Linux 开发包根目录运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/virtual-lib.cpp -run tests/cxx17/virtual-main.cpp`。[虚析构示例](tests/cxx17/virtual-delete.cpp) 验证经基类指针释放、纯虚析构的类外定义、隐式派生析构、数组逆序清理和空指针删除。用 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/virtual-delete.cpp` 运行。分配与释放须使用同一套 TinyCPP 运行时。覆盖方法支持返回指向派生类的指针或引用，要求基类可访问、唯一且偏移为零。支持类模板的 `final`。暂不支持带虚函数的多重继承、虚基类、需要调整地址的协变返回或完整 RTTI。
+[虚函数示例](tests/cxx17/virtual-main.cpp) 覆盖非虚单继承和多重继承、主次虚表、成员指针、纯虚函数、隐式覆盖、`override`、`final` 和显式基类调用。在仓库或 Linux 开发包根目录运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/virtual-lib.cpp -run tests/cxx17/virtual-main.cpp`。[虚析构示例](tests/cxx17/virtual-delete.cpp) 验证经基类指针释放、纯虚析构的类外定义、隐式派生析构、数组逆序清理和空指针删除。用 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/virtual-delete.cpp` 运行。分配与释放须使用同一套 TinyCPP 运行时。覆盖方法支持返回指向派生类的指针或引用，要求基类可访问、唯一且偏移为零。支持类模板的 `final`。暂不支持虚基类、需要调整地址的协变返回或完整 RTTI。
 
 [异常说明推导](tests/cxx17/exception-deduction.cpp) 支持从 `int (*fn)(int) noexcept(B)` 推导布尔模板参数 B，并按函数类型或函数指针类型选择类模板偏特化。常量求值可传递、比较、改写并调用普通函数指针。异常说明可直接使用布尔模板参数。
 
@@ -283,7 +283,7 @@ ctest --test-dir out-app --output-on-failure
 
 ## C++ 成员函数
 
-支持简单 class 和 struct、public/protected/private、this、类内定义、类外定义及 const 方法。[Counter 示例](tests/cpp/counter.h) 展示了如何声明成员与默认参数。支持跨文件传递重复的 const 结构体指针，支持非虚继承和单继承虚函数。
+支持简单 class 和 struct、public/protected/private、this、类内定义、类外定义及 const 方法。[Counter 示例](tests/cpp/counter.h) 展示了如何声明成员与默认参数。支持跨文件传递重复的 const 结构体指针，支持非虚基类的单继承与多重继承虚函数。
 
 ## 最小目标头文件
 
@@ -405,9 +405,9 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 270 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 274 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 387 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 392 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
@@ -439,9 +439,9 @@ GCC cpp1z 另选 class-deduction1 至 30，结果见 deduction.json。第 5、6 
 
 另有 28 份 GCC cpp0x 对齐原例，见 alignment.json。其中 alignof、alignof4 使用原入口，alignof5、alignas14 和 alignas19 增加驱动。
 
-另有 31 份覆盖说明符和虚函数原例，见 overrides.json 与 virtual.json。inherit/virtual5.C 和 virtual14.C 直接运行，virtual6.C 和 virtual11.C 由驱动补全定义或入口。
+另有 31 份覆盖说明符和虚函数原例，见 overrides.json 与 virtual.json。cpp0x/constexpr-virtual6.C、inherit/virtual5.C、virtual14.C 和 virtual15.C 直接运行，virtual6.C 和 virtual11.C 由驱动补全定义或入口。
 
-另有 8 份 RTTI 原例，见 dynamic.json。dyncast1 和 dyncast5 通过驱动检查访问权限和数组退化。G++ 在关闭警告后可能接受 constexpr-virtual5.C 的 C++20 扩展，两代 TinyCPP 均须按 C++17 拒绝。
+另有 8 份 RTTI 原例，见 dynamic.json。dyncast1 和 dyncast5 通过驱动检查访问权限和数组退化，dyncast2 和 dyncast4 直接运行引用转换和重复基类横向转换。G++ 在关闭警告后可能接受 constexpr-virtual5.C 的 C++20 扩展，两代 TinyCPP 均须按 C++17 拒绝。
 
 另有 12 份类型查询原例，见 typeid.json。typeid5 加入口调用原函数，验证不完整数组的类型查询。typeid2、typeid11 和 typeid12 直接运行，分别检查函数指针类型的名称地址、自增下标的求值次数和位域的声明类型。
 

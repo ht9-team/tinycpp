@@ -24,6 +24,29 @@ static_assert(!std::has_virtual_destructor_v<Plain> && !std::has_virtual_destruc
 static_assert(std::is_abstract_v<Pure> && !std::is_abstract_v<Concrete>);
 
 Root *get(Root *p) { ++calls; return p; }
+struct FirstPart {
+    FirstPart() { events = events * 10 + 1; }
+    ~FirstPart() { events = events * 10 + 6; }
+    int n = 1;
+};
+struct Head {
+    Head() { events = events * 10 + 2; }
+    virtual int code() { return 2; }
+    virtual ~Head() { events = events * 10 + 5; }
+};
+struct Tail {
+    Tail() { events = events * 10 + code(); }
+    virtual ~Tail() { events = events * 10 + code(); }
+    virtual int code() { return 3; }
+};
+struct Joined : FirstPart, Head, Tail {
+    int code() override { return n + 3; }
+    ~Joined() override { events = events * 10 + code(); }
+};
+struct LastJoin : Joined {};
+struct FirstDynamic { virtual int read() { return 42; } };
+struct OnlyTail : FirstDynamic, Tail {};
+static_assert(std::has_virtual_destructor_v<LastJoin>);
 int main() {
     Root *first = new End;
     if (!first || first->value() != 3) return 1;
@@ -50,5 +73,15 @@ int main() {
     if (events != 4151) return 8;
     Pure *p = new Concrete;
     delete p;
-    return calls != 3;
+    if (calls != 3) return 9;
+    events = 0;
+    Tail *tail = new LastJoin;
+    if (events != 123 || tail->code() != 4) return 10;
+    delete tail;
+    if (events != 1234356) return 11;
+    events = 0;
+    Tail *second = new OnlyTail;
+    delete second;
+    if (events != 33) return 12;
+    return 0;
 }

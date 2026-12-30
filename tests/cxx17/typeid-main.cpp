@@ -28,5 +28,7 @@ int main() {
     if (typeid(int[]) != typeid(const int[]) || typeid(int[]) == typeid(int[2])) return 14;
     if (typeid(int[][3]) == typeid(int[][4]) || typeid(int[][3]) == typeid(int[1][3])) return 15;
     if (typeid(int (*)[]) == typeid(int (*)[1])) return 16;
+    BothBases both;
+    if (identify(both) != typeid(BothBases)) return 17;
     return 0;
 }

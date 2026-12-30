@@ -17,3 +17,16 @@ Branch *as_branch(Item *item);
 Last *as_last(Item *item);
 bool cross_unit();
 bool consumer(Item *item);
+
+struct PlainSide { int data = 31; };
+struct Second : Item {};
+struct Diamond : Branch, Second, PlainSide {};
+struct HiddenSide : Branch, private Second {
+    Second *inside() { return this; }
+};
+struct Observer { virtual int get() const { return 42; } };
+struct Crowded : Observer, Diamond {};
+Second *cross(Item *p);
+Diamond *complete(Item *p);
+Item *ambiguous(Observer *p);
+PlainSide &side(Item &p);

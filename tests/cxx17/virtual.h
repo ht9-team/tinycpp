@@ -43,3 +43,38 @@ template<class T> struct Forward final : T {
     int apply(int n) const override { return T::apply(n) + 1; }
 };
 bool identity(Identity &value);
+
+struct PlainPrefix { int prefix = 7; };
+struct Key {
+    int key = 3;
+    virtual int common() const { return key; }
+};
+struct Channel {
+    int id = 5;
+    virtual int common() const { return id; }
+    virtual Triple packet(int a, int b, int c, int d, int e, int f) const = 0;
+    virtual double scale(double factor) const { return id * factor; }
+};
+struct Combined : PlainPrefix, Key, Channel {
+    int tag = 11;
+    int common() const override { return key + id + tag + prefix; }
+    Triple packet(int a, int b, int c, int d, int e, int f) const override {
+        return {tag + a + b, key + c + d, id + e + f};
+    }
+    double scale(double factor) const override { return tag * factor; }
+};
+struct More : Combined {
+    int common() const override { return tag * 2; }
+};
+struct OuterKey { virtual int other() { return 42; } };
+struct Nested : OuterKey, Combined {};
+struct Introduce : PlainPrefix, Triple {
+    virtual long data() const { return prefix + a; }
+};
+using ChannelOp = int (Channel::*)() const;
+using CombinedOp = int (Combined::*)() const;
+int key_value(const Key *p);
+int channel_value(const Channel *p);
+int check_packet(const Channel *p);
+int through_member(const Combined &obj, CombinedOp fn);
+int from_secondary();

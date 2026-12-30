@@ -1213,7 +1213,15 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
     Symbol *symbol = fn->symbol;
     symbol->offset = unit->text.size;
     Node *first = fn->body->left;
-    if (first && !first->next && first->kind == RETURN && !first->right && first->left->kind == NUM) {
+    if (first && first->kind == ADJUST_THIS) {
+        // Tail transfer preserves the caller's stack, vector arguments,
+        // variadic register count and (when present) hidden result pointer.
+        g.pair(0x48, 0x81);
+        g.emit(first->symbol->indirect_return ? 0xc6 : 0xc7); // add rsi/rdi, imm32
+        g.word((uint32_t)first->value);
+        g.emit(0xe9);
+        g.relocate(first->symbol, 4);
+    } else if (first && !first->next && first->kind == RETURN && !first->right && first->left->kind == NUM) {
         g.expr(first->left);
         if (floating(symbol->type)) g.xmm(symbol->type, false);
         g.emit(0xc3);

@@ -9,12 +9,18 @@ enum TypeKind { INT_TYPE, UINT_TYPE, CHAR_TYPE, SCHAR_TYPE, UCHAR_TYPE, SHORT_TY
 struct VirtualSlot {
     Symbol *method;
     VirtualSlot *next;
+    int adjustment; // byte delta from this subobject to the final overrider
+};
+
+struct DispatchTable {
+    VirtualSlot *slots;
+    DispatchTable *next;
+    int count, offset, address_point;
 };
 
 struct ClassInfo {
-    VirtualSlot *slots;
+    DispatchTable primary;
     Symbol *table, *descriptor;
-    int count;
     bool sealed, local, is_union, anonymous;
     int bit_extent; // occupied bytes, including unnamed padding fields
 };

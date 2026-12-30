@@ -53,5 +53,25 @@ int main() {
     Forward<Times> f;
     static_assert(std::is_final_v<Forward<Times>>);
     if (invoke(f) != 43) return 14;
+    static_assert(sizeof(Combined) == 32 && sizeof(Nested) == 40);
+    static_assert(std::is_abstract_v<Channel> && !std::is_abstract_v<Combined>);
+    Combined full;
+    Key *key = &full;
+    Channel *channel = &full;
+    if ((void *)key != (void *)&full || (char *)channel - (char *)&full != 16) return 15;
+    if (key_value(key) != 26 || channel_value(channel) != 26 || !check_packet(channel)) return 16;
+    if (full.Channel::common() != 5 || full.Key::common() != 3) return 17;
+    ChannelOp op = &Channel::common;
+    CombinedOp adjusted = op;
+    if (through_member(full, adjusted) != 26 || through_member(full, &Combined::common) != 26) return 18;
+    More more;
+    if (channel_value(&more) != 22 || !check_packet(&more) || from_secondary() != 22) return 19;
+    Combined sliced = more;
+    if (channel_value(&sliced) != 26 || key_value(&sliced) != 26) return 20;
+    Nested nested;
+    if (key_value(&nested) != 26 || channel_value(&nested) != 26 || !check_packet(&nested)) return 21;
+    Introduce intro;
+    intro.a = 35;
+    if (intro.data() != 42 || sizeof(Introduce) != 40) return 22;
     return 0;
 }

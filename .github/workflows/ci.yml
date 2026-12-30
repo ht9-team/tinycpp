@@ -23,6 +23,21 @@ jobs:
         run: make bootstrap-check
       - name: Rebuild without host libraries or tools in an unprivileged chroot
         run: make standalone-check
+      - name: Collect independent C++ dispatch diagnostics on failure
+        if: failure()
+        run: |
+          test -x build/plain/tcpp || exit 0
+          set +e
+          for sample in typeid dynamic virtual virtual-delete; do
+            files=("tests/cxx17/$sample-lib.cpp" "tests/cxx17/$sample-main.cpp")
+            if test "$sample" = virtual-delete; then files=(tests/cxx17/virtual-delete.cpp); fi
+            for compiler in build/plain/tcpp g++ clang++; do
+              args=(-std=c++17)
+              if test "$compiler" = build/plain/tcpp; then args+=(-I libcxx/include); fi
+              timeout 15 "$compiler" "${args[@]}" "${files[@]}" -o build/diagnostic && timeout 5 build/diagnostic
+              echo "$sample $compiler status $?"
+            done
+          done
       - name: Diagnose failed bootstrap probes
         if: failure()
         run: |

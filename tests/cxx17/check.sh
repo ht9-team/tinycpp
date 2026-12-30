@@ -245,7 +245,7 @@ for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 -c dynamic-main.cpp -o cast-main.o
     "$compiler" -std=c++17 -c dynamic-lib.cpp -o cast-lib.o
     "$compiler" cast-main.o cast-lib.o -o cast
-    timeout 5 ./cast
+    timeout 5 ./cast || { status=$?; echo "$compiler dynamic_cast returned $status"; exit "$status"; }
     if test "$compiler" = "$tcpp"; then
         g++ cast-lib.o cast-main.o -o cast-reversed
         timeout 5 ./cast-reversed
@@ -262,8 +262,21 @@ struct A { virtual void f(); }; A *g(const A *p) { return dynamic_cast<A *>(p); 
 struct A {}; struct B : private A {}; A *f(B *p) { return dynamic_cast<A *>(p); }
 struct A {}; struct B : A {}; struct C : A {}; struct D : B,C {}; A *f(D *p) { return dynamic_cast<A *>(p); }
 struct A { virtual void f(); }; int *g(A *p) { return dynamic_cast<int *>(p); }
+struct A {}; struct B : A {}; B &f(A &a) { return dynamic_cast<B &>(a); }
+struct A { virtual void f(); }; struct B : A {}; B &f(const A &a) { return dynamic_cast<B &>(a); }
+struct A { virtual void f(); }; A &f(A *a) { return dynamic_cast<A &>(a); }
+struct A { virtual void f(); }; A &f(A &&a) { return dynamic_cast<A &>(static_cast<A &&>(a)); }
 INVALID
-echo 'Cross-unit pointer dynamic_cast and private and ambiguous paths OK'
+cat >failed-ref.cpp <<'EOF'
+struct Base { virtual int f() { return 1; } };
+struct Derived : Base {};
+int main() { Base b; Base &source = b; return dynamic_cast<Derived &>(source).f(); }
+EOF
+"$tcpp" -std=c++17 failed-ref.cpp -o failed-ref
+status=0
+timeout 5 ./failed-ref || status=$?
+test "$status" -eq 134 || { echo "failed reference returned $status"; exit 1; }
+echo 'Cross-unit dynamic_cast, references, private, repeated and ambiguous paths OK'
 
 cp "$root"/tests/cxx17/runtime-members.cpp .
 for compiler in "$tcpp" g++ clang++; do
@@ -487,6 +500,11 @@ while IFS= read -r code; do
     echo "$code" >bad.cpp
     reject_source "$code"
 done <<'INVALID'
+struct L { virtual int f(); }; struct R { virtual int g() = 0; }; struct D : L, R {}; D d;
+struct L { virtual int f(); }; struct R { virtual int f() final; }; struct D : L, R { int f(); };
+struct L { virtual int f(); }; struct R { virtual int f() noexcept; }; struct D : L, R { int f(); };
+struct L { virtual int f(); }; struct R { virtual long f(); }; struct D : L, R { int f(); };
+struct L { virtual int f(); }; struct R { virtual ~R() final {} }; struct D : L, R {};
 struct A { virtual int f() = 0; }; A a;
 struct A { virtual int f() = 0; }; struct B : A {}; void g(){B b;}
 struct A { virtual void f() = 0; }; void g(){new A;}
@@ -518,7 +536,7 @@ struct A { virtual A(); };
 struct A { static virtual void f(); };
 struct A { virtual int f(); int n; }; A a{42};
 INVALID
-echo 'Single inheritance dispatch, lifetime, virtual tables and invalid overrides OK'
+echo 'Single and multiple inheritance dispatch, lifetime, virtual tables and invalid overrides OK'
 
 cp "$root"/tests/cxx17/template-references.cpp .
 for compiler in "$tcpp" g++ clang++; do
