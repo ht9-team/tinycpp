@@ -316,6 +316,7 @@ cpp1z/nontype-auto19.C
 cpp1z/nontype-auto2.C
 cpp1z/nontype-auto20.C
 cpp1z/nontype-auto21.C
+cpp1z/nontype-auto22.C
 cpp1z/nontype-auto4.C
 cpp1z/nontype-auto5.C
 cpp1z/nontype-auto8.C

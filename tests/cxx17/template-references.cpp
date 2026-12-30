@@ -30,7 +30,25 @@ template<int N> int *local_object() {
     static int value = 10;
     return &Identity<value>::get();
 }
+struct Scale {
+    int factor;
+    template<class T> int operator()(T n) & { return factor * n; }
+    template<class T> int operator()(T n) const & { return factor * n + 1; }
+};
+struct OddAddress {
+    int value;
+    int operator&() const { return 99; }
+};
+constexpr OddAddress token{42};
+template<auto const &Item> struct Reader {
+    template<typename Result = int> Result operator()() const { return Item.value; }
+};
 int main() {
+    Scale scale{2};
+    const Scale frozen{2};
+    if (scale(21) != 42 || frozen(21) != 43 || scale.operator()<long>(21) != 42) return 6;
+    Reader<token> reader;
+    if (reader() != 42 || reader.operator()<long>() != 42) return 7;
     if (&left_ref() != &left || &view(left) != &left || &forward_left() != &left) return 5;
     if (increment<left>() != 21 || right != 20) return 1;
     Identity<right>::get() = 21;

@@ -2980,8 +2980,13 @@ bool Parser::function_template(Generic *g) {
     }
     Token function_name = tok;
     g->name_end = lexer.offset;
-    if (take("operator")) {
-        if (g->owner || !g->first_pack || !g->value_parameter || g->value_reference || !g->value_type ||
+    bool call_operator = g->owner && is("operator");
+    if (call_operator) {
+        next();
+        if (g->is_static || !operator_name(&function_name) || !matches(function_name, "@cl"))
+            return fail("expected a non-static call operator template");
+    } else if (take("operator")) {
+        if (!g->first_pack || !g->value_parameter || g->value_reference || !g->value_type ||
             g->value_type->kind != CHAR_TYPE || tok.kind != TK_QUOTED)
             return fail("expected a char pack for literal operator template");
         if (!free_operator_name(&function_name) || !is("("))
@@ -3002,7 +3007,7 @@ bool Parser::function_template(Generic *g) {
     if (prior && prior->variable) return fail("conflicting variable template declaration");
     g->overload = prior;
     g->name = function_name;
-    if (!g->literal_template) next();
+    if (!g->literal_template && !call_operator) next();
     if (is("=") || is("{") || is(";")) {
         if (g->owner || prior || ordinary || g->trailing_type.length) return fail("conflicting variable template declaration");
         if (g->first_default && g->second.length && !g->second_default)
@@ -3604,8 +3609,13 @@ bool Parser::member_instance(Generic *g) {
         next();
         if (!expect("::", "expected qualified template name")) return false;
     }
-    if (!result || !same(tok, instance_name)) return fail("invalid member template result");
-    next();
+    if (!result) return false;
+    if (matches(g->name, "@cl")) {
+        if (!take("operator") || !take("(") || !close()) return fail("expected operator()");
+    } else {
+        if (!same(tok, instance_name)) return fail("invalid member template result");
+        next();
+    }
     if (!is("(") || !declarator(result, instance_name, g->owner, true, g->access,
         false, false, false, false, g->constant_function, true, infer, reference, exact,
         g->is_static, false, rv)) return false;
@@ -6411,7 +6421,7 @@ bool Parser::operator_name(Token *name, bool importing) {
         next();
     }
     name->length = 3;
-    return importing || is("(") || fail("expected operator parameter list");
+    return importing || is("(") || (matches(*name, "@cl") && is("<")) || fail("expected operator parameter list");
 }
 
 bool Parser::free_operator_name(Token *name) {

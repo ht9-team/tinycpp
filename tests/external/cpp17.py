@@ -764,6 +764,7 @@ value_drivers = {
     15: "f0_call();",
     16: "test(); return 0;",
     19: "int n = 42; type r = n; r = 7; return n != 7;",
+    22: None,
 }
 checkout = sources / "cpp1z"
 for i, row in enumerate(value_rows, 1):
@@ -774,6 +775,11 @@ for i, row in enumerate(value_rows, 1):
     if i not in value_drivers:
         continue
     name = row["name"]
+    if value_drivers[i] is None:
+        for j in range(len(compilers)):
+            exercise(j, name, checkout / f"value-{i}-{j}", checkout / name)
+        print("GCC cpp1z runtime OK", name, flush=True)
+        continue
     driver = checkout / f"exercise-value-{i}.cpp"
     driver.write_text(f'#include "{name}"\nint main() {{ {value_drivers[i]} }}\n')
     for j, compiler in enumerate(compilers):
@@ -1255,7 +1261,7 @@ if len(syntax) != 651 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 359 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 360 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1276,7 +1282,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 255 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 256 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())
