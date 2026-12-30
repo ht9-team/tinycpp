@@ -20,11 +20,18 @@ static_assert(std::is_same_v<Identity<left>, Identity<left>>);
 static_assert(read<datum>() == 42 && twice<base>() == 42);
 static_assert(const_reference<left>());
 
+auto &left_ref() { return left; }
+const auto &view(int &x) { return x; }
+auto &&forward_left() { return left; }
+static_assert(std::is_same_v<decltype(view(left)), const int &>);
+static_assert(std::is_same_v<decltype(forward_left()), int &>);
+
 template<int N> int *local_object() {
     static int value = 10;
     return &Identity<value>::get();
 }
 int main() {
+    if (&left_ref() != &left || &view(left) != &left || &forward_left() != &left) return 5;
     if (increment<left>() != 21 || right != 20) return 1;
     Identity<right>::get() = 21;
     if (sum<left, right>() != 42 || &Identity<right>::get() != &right) return 2;

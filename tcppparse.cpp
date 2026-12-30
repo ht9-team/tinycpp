@@ -6937,7 +6937,8 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     if (take(";")) continue;
                 }
             }
-            bool infer = !nested_definition && take("auto");
+            bool const_auto = false;
+            bool infer = !nested_definition && placeholder(&const_auto);
             bool alias_ref = false, alias_rv = false;
             bool dependent_type = !nested_definition && instantiating && !instantiating->function && !instantiating->pack.length &&
                                   same(instance_name, *t->name) && same(tok, instantiating->parameter);
@@ -7029,6 +7030,10 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     return nullptr;
                 }
                 if (is("(")) {
+                    if (infer && const_auto && reference) {
+                        Type *base_result = qualified_type(&void_type, true);
+                        if (!base_result || !(field = pointer(base_result))) return nullptr;
+                    }
                     if (!declarator(field, name, t, true, access, local_tag, false, false,
                                     false, required, shared || required, infer, reference, false, is_static, false, rvalue,
                                     nullptr, nullptr, 0, declared_virtual))
@@ -7053,7 +7058,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     global_expression = true;
                     member_init = expr();
                     global_expression = outer;
-                    field = deduce(member_init, required, false, false);
+                    field = deduce(member_init, required || const_auto, false, false);
                     if (!field || (field->kind >= VOID_TYPE && !(required && lambda_type(field) && literal_record(field))) ||
                         (inferred_member && !same_type(inferred_member, field))) {
                         fail("invalid or inconsistent static auto initializer");
@@ -13291,6 +13296,7 @@ Node *Parser::statement() {
             return node(BLOCK);
         }
         if (fn.symbol->infer_return && is(";")) {
+            if (fn.symbol->infer_reference) return bad("missing reference return value");
             if (fn.symbol->return_known && fn.symbol->type != &void_type)
                 return bad("inconsistent auto return type");
             fn.symbol->return_known = true;
@@ -13309,10 +13315,12 @@ Node *Parser::statement() {
             return node(BLOCK);
         }
         if (value && fn.symbol->infer_return) {
-            bool ref = false, rv = false;
+            bool ref = fn.symbol->infer_reference;
+            bool rv = fn.symbol->infer_forwarding && (fn.symbol->infer_const || !lvalue(value));
             Type *result = fn.symbol->exact_return ? expression_type(value, &ref, &rv) :
-                           value->type->kind == VOID_TYPE ? &void_type : deduce(value, false, false, false);
-            if (ref) result = pointer(result);
+                           !ref && value->type->kind == VOID_TYPE ? &void_type :
+                           deduce(value, fn.symbol->infer_const, ref, false);
+            if (ref && result) result = pointer(result);
             if (!result || result->kind == ARRAY ||
                 (result->kind == RECORD && !result->size))
                 return bad("unsupported deduced return type");
@@ -13923,10 +13931,28 @@ bool Parser::top_level() {
             global_expression = false;
             return bindings != nullptr;
         }
-        if (two) return fail("unsupported global rvalue reference");
         if (!identifier() || (!is("operator") && !qualify())) return fail("expected variable name");
         Token var = tok;
         next();
+        if (one || two) {
+            bool function = matches(var, "operator");
+            if (is("(")) {
+                Lexer saved = lexer;
+                Token open = tok;
+                next();
+                function = is(")") || is("...") || (starts_type() && !type_expression());
+                lexer = saved;
+                tok = open;
+            }
+            if (function) {
+                if (matches(var, "operator") && !free_operator_name(&var)) return false;
+                Type *base = qualified_type(&void_type, read_only);
+                Type *result = base ? pointer(base) : nullptr;
+                return result && declarator(result, var, nullptr, false, 0, internal, external, c_linkage,
+                    false, required, shared || required, true, true, false, false, false, two);
+            }
+        }
+        if (two) return fail("unsupported global rvalue reference");
         if (one) {
             if (external) return fail("expected global reference initializer");
             Node *source = reference_initializer();
@@ -14606,6 +14632,9 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->overload = head;
         sym->is_constexpr = compile_time;
         sym->infer_return = infer;
+        sym->infer_reference = infer && returns_reference;
+        sym->infer_forwarding = sym->infer_reference && returns_rvalue;
+        sym->infer_const = sym->infer_reference && type->base->read_only;
         sym->exact_return = exact_return;
         sym->returns_reference = returns_reference;
         sym->returns_rvalue = returns_rvalue;
@@ -15147,6 +15176,7 @@ bool Parser::definition(Symbol *sym) {
         fn.body->left = node(RETURN, self->left);
         if (!fn.body->left) return false;
     }
+    if (sym->infer_reference && !sym->return_known) return fail("expected return expression for auto reference");
     if (sym->infer_return) sym->return_known = true;
     if (implicit_constexpr && active_lambda &&
         (sym->returns_reference || sym->type->kind <= VOID_TYPE || sym->type->kind == MEMBER_POINTER ||

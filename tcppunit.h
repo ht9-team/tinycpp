@@ -84,6 +84,7 @@ struct Symbol {
     unsigned init_order, fini_order; // one-based slots in ELF lifetime tables
     bool is_constexpr, is_inline, infer_return, return_known, nonthrowing, exact_return;
     bool extern_template, explicit_definition, specialization;
+    bool infer_reference, infer_forwarding, infer_const;
     Node *constant_body;
     DefaultExpression *deferred_constructor; // uninstantiated class-template body
     Field *bound_bits;
