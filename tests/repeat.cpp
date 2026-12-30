@@ -67,6 +67,15 @@ static const char past_end[] = ARRAY_CASE
     "static_assert(pick(2)==0); int main(){return 0;}";
 #undef ARRAY_CASE
 
+#define ROW_CASE "constexpr int a[2][2]={{5,7},{19,23}};" \
+    "constexpr const int *row(int i){return a[i];}" \
+    "constexpr const int *last=row(1)+1;"
+static const char matrix_ok[] = ROW_CASE
+    "static_assert(last[-1]+*last==42); int main(){return *last!=23;}";
+static const char matrix_error[] = ROW_CASE
+    "static_assert(row(0)[2]==19); int main(){return 0;}";
+#undef ROW_CASE
+
 static int recovery(TCPPState &plain, TCPPState &enabled, ObjectImage &a, ObjectImage &b,
                     Source valid, Source invalid, int code) {
     if (!tcpp_compile(&plain, valid, &b) || !b.size || plain.error.message) return code;
@@ -120,5 +129,8 @@ int main() {
     status = recovery(plain, enabled, a, b, {indexed, sizeof(indexed)-1}, {past_end, sizeof(past_end)-1}, 21);
     if (status) return status;
     puts("1000 constexpr array failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {matrix_ok, sizeof(matrix_ok)-1}, {matrix_error, sizeof(matrix_error)-1}, 24);
+    if (status) return status;
+    puts("1000 constexpr matrix failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

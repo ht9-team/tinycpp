@@ -25,6 +25,26 @@ constexpr int literal_range(int seed) {
     return total;
 }
 constexpr const int *next_item(List values) { return values.begin() + 1; }
+constexpr const int *forward_item(const int *p) { return p; }
+constexpr int local_list(int seed) {
+    List empty{};
+    List values{seed, 2, seed};
+    auto copy = values;
+    const int *p = next_item(copy);
+    if (empty.size() || empty.begin() != empty.end()) return -1;
+    if (values.begin() != copy.begin() || *p != 2) return -2;
+    return sum(copy);
+}
+constexpr int local_loop(int seed) {
+    int total = 0;
+    for (int i = 0; i != 3; ++i) {
+        auto values = {seed + i, 1};
+        total += reverse_sum(values);
+    }
+    return total;
+}
+static_assert(local_list(20) == 42 && local_loop(12) == 42);
+static_assert(*forward_item(next_item({12, 42})) == 42);
 static_assert(sum({}) == 0 && sum({19, 20, 3}) == 42);
 static_assert(reverse_sum({}) == 0 && reverse_sum({1, 39, 2}) == 42);
 static_assert(literal_range(13) == 42);
@@ -37,6 +57,8 @@ template<class... T> int packed(T... xs) {
 }
 struct Point { int x, y; };
 int main() {
+    if (local_list(20) != 42 || local_loop(12) != 42) return 12;
+    if (*forward_item(next_item({12, 42})) != 42) return 13;
     if (reverse_sum({1, 39, 2}) != 42 || literal_range(13) != 42) return 10;
     if (*next_item({20, 42, 7}) != 42) return 11;
     constexpr int value = edges({21, 21});

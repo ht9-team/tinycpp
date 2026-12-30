@@ -108,6 +108,27 @@ do
         if test "$compiler" = "$bin"; then grep -Fq '[ERROR]' err; fi
     done
 done
+# Keep the direct reads above strict on all compilers. GCC versions
+# differ in whether they diagnose use after the backing array expires.
+for body in \
+    'constexpr int f(){auto p=List{42}.begin(); return *p;}' \
+    'constexpr const int *get(List v){return v.begin();} constexpr int f(){auto p=get({42}); return *p;}' \
+    'constexpr int f(){List a{1};auto p=a.begin();{List b{42};p=b.begin();}return *p;}' \
+    'constexpr int f(){List a{1};auto p=a.begin();for(const int &i:{42}){p=&i;break;}return *p;}'
+do
+    printf '#include <initializer_list>\nusing List=std::initializer_list<int>;\n%s\nstatic_assert(f()==42);\n' "$body" >bad-list.cpp
+    for compiler in "$bin" clang++ g++; do
+        status=0
+        set -- -std=c++17 -fsyntax-only bad-list.cpp
+        if test "$compiler" = "$bin"; then set -- -I "$root/libcxx/include" "$@"
+        else set -- -pedantic-errors "$@"; fi
+        timeout 10 "$compiler" "$@" >out 2>err || status=$?
+        echo "initializer_list lifetime $compiler status=$status for $body"
+        if test "$compiler" = g++ && test "$status" = 0; then continue; fi
+        if test "$status" -ne 1; then cat err; exit 1; fi
+        if test "$compiler" = "$bin"; then grep -Fq '[ERROR]' err; fi
+    done
+done
 echo 'Static initializer_list lifetime, constexpr size, pointer relocations and two linkers OK'
 src="$root/tests/libcxx/sfinae.cpp"
 for compiler in "$bin" g++ clang++; do

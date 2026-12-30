@@ -143,6 +143,7 @@ struct ConstantObject {
     ConstantObject *elements;
     int count;
     bool constructing, live_closure, expired;
+    ConstantObject *next_temporary; // frame-local list of temporary backing arrays
     ConstantObject *array_root; // a subarray shares the complete object's lifetime
     Type *array_type;
     int row_offset; // absolute byte offset of this row in the complete object
@@ -14156,6 +14157,14 @@ struct ConstantFrame {
     Arena *output_storage;
     ConstantObject **array_output;
     ConstantVariable *records;
+    ConstantObject *temporaries;
+
+    void expire(ConstantObject *stop) {
+        while (temporaries != stop) {
+            temporaries->expired = true;
+            temporaries = temporaries->next_temporary;
+        }
+    }
 
     ConstantObject *record(int slot) {
         for (ConstantVariable *p = records; p; p = p->next)
@@ -14211,7 +14220,19 @@ struct ConstantEvaluation {
     bool invoke(Node *n, int64_t *result, ConstantObject *target = nullptr, Arena *storage = nullptr,
                 ConstantObject **array_output = nullptr);
     bool initialize(ConstantObject *object, Arena *storage, Node *init, int slot);
-    ConstantObject *object(Node *n, Arena *storage);
+    ConstantObject *object(Node *n, Arena *storage, bool extended = false);
+    bool bind_list(int slot, Node *source) {
+        // Assigning a new temporary to an existing list does not extend it.
+        bool owns = source->kind == TEMPORARY && !frame->record(slot);
+        ConstantObject *list = object(source, &frame->storage, owns);
+        return frame->bind(slot, list, owns);
+    }
+    bool full_expression(Node *n, int64_t *value) {
+        ConstantObject *stop = frame->temporaries;
+        bool ok = expression(n, value);
+        frame->expire(stop);
+        return ok;
+    }
     bool update(Node *n, int64_t *result);
     bool bind_closure(Node *setup, ConstantReceiver *enclosing = nullptr);
     bool immediate_closure(Node *sequence, int64_t *result, ConstantReceiver *enclosing = nullptr);
@@ -14310,7 +14331,7 @@ static ConstantObject *constant_record(Arena *storage, Node *init, int slot) {
     return o && evaluation.initialize(o, storage, init, slot) ? o : nullptr;
 }
 
-ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage) {
+ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage, bool extended) {
     if (!n || --budget < 0) return nullptr;
     if (n->kind == VAR) {
         if (n->constant_object || !frame || n->symbol) return n->constant_object;
@@ -14326,8 +14347,8 @@ ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage) {
         return out && invoke(n, &ignored, out, storage) ? out : nullptr;
     }
     if (n->kind == TEMPORARY && n->right && initializer_list_type(n->type)) {
-        // The descriptor is passed by value. Its backing array exists
-        // only for the duration of this constant evaluation.
+        // The caller owns a temporary used as an argument. A directly
+        // initialized local or range instead lives to its scope exit.
         Type *element = n->type->fields->type->base;
         if (element->kind >= VOID_TYPE) return nullptr;
         ConstantObject *list = (ConstantObject *)storage->alloc(sizeof(ConstantObject));
@@ -14337,6 +14358,10 @@ ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage) {
         if (!list->elements) return nullptr;
         list->elements->count = list->count;
         list->elements->array_owner = storage;
+        if (!extended && frame && storage == &frame->storage) {
+            list->elements->next_temporary = frame->temporaries;
+            frame->temporaries = list->elements;
+        }
         Node *item = n->left->left;
         for (int i = 0; i < list->count; ++i) {
             if (!item || item->kind != EXPR || item->left->kind != ASSIGN) return nullptr;
@@ -14437,7 +14462,7 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
     // pointer field is special: its value is a symbolic backing array.
     if (n->kind == MEMBER && !n->value && initializer_list_type(n->left->type)) {
         ConstantObject *list = object(n->left, &frame->storage);
-        if (!list || (!list->elements && list->count)) return nullptr;
+        if (!list || (!list->elements && list->count) || (list->elements && list->elements->expired)) return nullptr;
         return list->elements ? list->elements : list;
     }
     ConstantCell *cell = nullptr;
@@ -14576,7 +14601,7 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
         if (p->type->kind == POINTER) {
             if (p->type->signature) {
                 if (!resolve_address(arg, &cell->callback)) return false;
-            } else if (!bind_address(arg, cell, &callee.storage)) return false;
+            } else if (!bind_address(arg, cell, arguments)) return false;
             continue;
         }
         if (!expression(arg, &cell->value)) return false;
@@ -14640,14 +14665,20 @@ bool ConstantEvaluation::immediate_closure(Node *sequence, int64_t *result, Cons
 int ConstantEvaluation::execute(Node *n, int64_t *result) {
     if (!n) return EVAL_NEXT;
     if (--budget < 0) return EVAL_ERROR;
-    if (!n->lexical_scope) return step(n, result);
-    // Initializer blocks and declaration groups do not end lifetimes.
-    // Expire only objects created inside a source scope, on every exit.
+    // Ordinary temporaries end at the full expression. A local list
+    // initialized directly from braces owns its array until scope exit.
+    ConstantObject *stop = frame->temporaries;
     ConstantVariable *outer = frame->records;
     int flow = step(n, result);
+    if (n->kind == EXPR || n->kind == INITIALIZE_INTO) frame->expire(stop);
+    if (!n->lexical_scope) return flow;
     while (frame->records != outer) {
         ConstantVariable *local = frame->records;
-        if (local->owns_array) local->value->expired = true;
+        if (local->owns_array) {
+            ConstantObject *value = local->value;
+            if (value->elements) value = value->elements;
+            value->expired = true;
+        }
         frame->records = local->next;
     }
     return flow;
@@ -14690,6 +14721,8 @@ int ConstantEvaluation::step(Node *n, int64_t *result) {
         if (dest && dest->kind == MEMBER && frame->construction)
             return initialize(frame->receiver, frame->construction, n, 0) ? EVAL_NEXT : EVAL_ERROR;
         if (dest && dest->kind == VAR && !dest->symbol) {
+            if (initializer_list_type(dest->type) && n->kind == EXPR && n->left->kind == ASSIGN)
+                return bind_list(dest->value, n->left->right) ? EVAL_NEXT : EVAL_ERROR;
             ConstantObject *o = (ConstantObject *)frame->storage.alloc(sizeof(ConstantObject));
             return o && initialize(o, &frame->storage, n, dest->value) &&
                    frame->bind(dest->value, o) ? EVAL_NEXT : EVAL_ERROR;
@@ -14698,6 +14731,10 @@ int ConstantEvaluation::step(Node *n, int64_t *result) {
         return expression(n->left, &value) ? EVAL_NEXT : EVAL_ERROR;
     }
     case ZERO_FILL: {
+        if (n->left->kind == VAR && !n->left->symbol && initializer_list_type(n->left->type)) {
+            ConstantObject *empty = (ConstantObject *)frame->storage.alloc(sizeof(ConstantObject));
+            return frame->bind(n->left->value, empty) ? EVAL_NEXT : EVAL_ERROR;
+        }
         if (n->left->kind != VAR || n->left->symbol || n->left->type->kind >= VOID_TYPE)
             return EVAL_ERROR;
         ConstantCell *c = frame->cell(n->left->value, true);
@@ -14706,23 +14743,23 @@ int ConstantEvaluation::step(Node *n, int64_t *result) {
         return EVAL_NEXT;
     }
     case IF:
-        if (!expression(n->left, &value)) return EVAL_ERROR;
+        if (!full_expression(n->left, &value)) return EVAL_ERROR;
         return execute(value ? n->right : n->third, result);
     case LOOP:
         if (execute(n->left, result) != EVAL_NEXT) return EVAL_ERROR;
         while (--budget >= 0) {
             if (n->right && !n->value) {
-                if (!expression(n->right, &value)) return EVAL_ERROR;
+                if (!full_expression(n->right, &value)) return EVAL_ERROR;
                 if (!value) return EVAL_NEXT;
             }
             int flow = execute(n->fourth, result);
             if (flow == EVAL_RETURN || flow == EVAL_ERROR) return flow;
             if (flow == EVAL_BREAK) return EVAL_NEXT;
             if (n->right && n->value) {
-                if (!expression(n->right, &value)) return EVAL_ERROR;
+                if (!full_expression(n->right, &value)) return EVAL_ERROR;
                 if (!value) return EVAL_NEXT;
             }
-            if (n->third && !expression(n->third, &value)) return EVAL_ERROR;
+            if (n->third && !full_expression(n->third, &value)) return EVAL_ERROR;
         }
         return EVAL_ERROR;
     case RETURN:
@@ -14762,7 +14799,7 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
         if (n->kind == ASSIGN && n->right->kind == ADDR && initializer_list_type(dest->type->base)) {
             // A range-for holds one descriptor for both begin() and end().
             *result = 1;
-            return frame->bind(dest->value, object(n->right->left, &frame->storage));
+            return bind_list(dest->value, n->right->left);
         }
         ConstantCell *c = frame->cell(dest->value, n->kind == ASSIGN);
         if (!c || c->immutable) return false;
