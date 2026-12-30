@@ -76,6 +76,20 @@ static const char matrix_error[] = ROW_CASE
     "static_assert(row(0)[2]==19); int main(){return 0;}";
 #undef ROW_CASE
 
+// A failed cycle must not leave an edge in the next unit's overload set.
+#define DELEGATE_CASE "struct A {int value; constexpr A():A(42){} constexpr A(int n):"
+static const char delegate_ok[] = DELEGATE_CASE
+    "value(n){} }; constexpr A a{}; static_assert(a.value==42); int main(){return a.value!=42;}";
+static const char delegate_error[] = DELEGATE_CASE "A(){} };";
+#undef DELEGATE_CASE
+
+#define NESTED_CASE "struct Table{struct Row{int v[2];} data[2];};" \
+    "constexpr Table a={{{{1,2}},{{19,23}}}}; constexpr auto p=a.data[1].v+1;"
+static const char nested_ok[] = NESTED_CASE
+    "static_assert(p[-1]+*p==42); int main(){return *p!=23;}";
+static const char nested_error[] = NESTED_CASE "static_assert(p[-2]==2);";
+#undef NESTED_CASE
+
 static int recovery(TCPPState &plain, TCPPState &enabled, ObjectImage &a, ObjectImage &b,
                     Source valid, Source invalid, int code) {
     if (!tcpp_compile(&plain, valid, &b) || !b.size || plain.error.message) return code;
@@ -132,5 +146,11 @@ int main() {
     status = recovery(plain, enabled, a, b, {matrix_ok, sizeof(matrix_ok)-1}, {matrix_error, sizeof(matrix_error)-1}, 24);
     if (status) return status;
     puts("1000 constexpr matrix failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {delegate_ok, sizeof(delegate_ok)-1}, {delegate_error, sizeof(delegate_error)-1}, 27);
+    if (status) return status;
+    puts("1000 delegation cycle failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {nested_ok, sizeof(nested_ok)-1}, {nested_error, sizeof(nested_error)-1}, 30);
+    if (status) return status;
+    puts("1000 nested array failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

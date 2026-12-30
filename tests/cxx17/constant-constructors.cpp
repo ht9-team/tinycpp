@@ -8,7 +8,7 @@ struct Delegated {
 constexpr Delegated delegated{};
 static_assert(delegated.value == 42 && delegated.step == 2);
 struct DefaultTarget {
-    int value;
+    int value = 0;
     int extra = 2;
     DefaultTarget() = default;
     constexpr explicit DefaultTarget(int n) : DefaultTarget() { value += n + extra; }

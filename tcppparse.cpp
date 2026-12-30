@@ -14904,8 +14904,16 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
     if (!sym || !sym->constant_body || depth >= 64) return false;
     // An uninitialized member cannot acquire a zero merely because the
     // constructor was defaulted. Require an actual value initialization.
-    if (sym->constructor && sym->defaulted && !sym->is_constexpr && sym->owner->fields &&
-        !n->value_initialized) return false;
+    if (sym->constructor && sym->defaulted && !sym->is_constexpr && sym->owner->fields) {
+        // Once member initializers make the default constructor nontrivial,
+        // it must itself initialize each scalar for C++17 constant use.
+        bool zero_only = n->value_initialized && !has_defaults(sym->owner, false);
+        for (Field *f = sym->owner->fields; f; f = f->next) {
+            if (f->has_default) continue;
+            if ((f->type->kind < VOID_TYPE || f->type->kind == POINTER || scalar_array(f->type)) &&
+                !zero_only) return false;
+        }
+    }
     if (sym->returns_reference && (!array_output || sym->returns_rvalue || !scalar_pointer(sym->type)))
         return false;
     if ((sym->constructor || sym->type->kind == RECORD) != (target != nullptr)) return false;

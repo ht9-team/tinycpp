@@ -690,7 +690,7 @@ tests/cxx17/virtual-main.cpp 和 virtual-lib.cpp 分别经三种编译器生成�
 
 ### 基类构造与析构
 
-委托初始化器指定本类时，member_initializer 用当前接收者调用 construct，复用已有重载、访问控制、显式构造和列表窄化检查。Symbol::delegates_to 记录已选目标，沿目标链检查当前翻译单元内可见的循环。定义委托构造函数时跳过基类和成员补齐，常量求值在同一个对象上执行内层调用并恢复外层构造状态。tests/cxx17/constant-constructors.cpp 验证多级委托、仅一次成员默认初始化、构造和析构顺序。空括号选中类内默认化的构造函数时，constructor_args 保留 ZERO_FILL 并将调用标记为 value_initialized，求值器先建立标量零值再执行默认成员初值。无初值的默认初始化不会获得这个标记。delegating.json 记录 GCC constexpr-delegating 系列 3 份原例，其中第 1、3 份验证静态常量及局部运行值。GCC constexpr-array15.C 使用原入口，constexpr-array25.C 增加运行期的非零首项并检查其余元素的委托默认值。
+委托初始化器指定本类时，member_initializer 用当前接收者调用 construct，复用已有重载、访问控制、显式构造和列表窄化检查。Symbol::delegates_to 记录已选目标，沿目标链检查当前翻译单元内可见的循环。定义委托构造函数时跳过基类和成员补齐，常量求值在同一个对象上执行内层调用并恢复外层构造状态。tests/cxx17/constant-constructors.cpp 验证多级委托、仅一次成员默认初始化、构造和析构顺序。空括号选中类内默认化的构造函数时，constructor_args 保留 ZERO_FILL 并将调用标记为 value_initialized，求值器先建立标量零值再执行默认成员初值。无初值的默认初始化不会获得这个标记。有默认成员初值时，C++17 中的非平凡默认构造函数仍须初始化全部标量，缺失的初值不能由零填充代替。delegating.json 记录 GCC constexpr-delegating 系列 3 份原例，其中第 1、3 份验证静态常量及局部运行值。GCC constexpr-array15.C 使用原入口，constexpr-array25.C 增加运行期的非零首项并检查其余元素的委托默认值。
 
 构造函数按直接基类和字段的声明序号排序初始化操作。未显式指定的基类调用可用的默认构造函数，若没有用户声明的构造函数则继续初始化其基类。局部派生对象支持默认初始化和嵌套聚合列表。作用域清理按相反顺序执行，显式析构函数先执行自身函数体和字段清理，再逆序析构基类。动态分配的非平凡派生对象及异常展开仍待完善。
 
