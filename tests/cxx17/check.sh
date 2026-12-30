@@ -1252,12 +1252,9 @@ for compiler in "$tcpp" g++ clang++; do
 done
 for code in \
     'int a[2]={42}; constexpr int *p[]={a}; static_assert(*p[0]==42);' \
-    'int a[2]; constexpr int *p[]={a+3};' \
-    'int a[2]; constexpr int *p[]={a-1};' \
     'constexpr int a[2]={}; constexpr const int *p[]={a+2}; static_assert(*p[0]==0);' \
     'constexpr int *p[]={nullptr}; static_assert(p[1]==nullptr);' \
     'constexpr int *p[]={nullptr}; static_assert(*p[0]==0);' \
-    'constexpr int a[2][2]={}; constexpr const int *p[]={a[1]}; static_assert(p[0][-1]==0);' \
     'int a[2]; constexpr int *p[]={p[1],a};' \
     'struct A{struct B{int n;} data[2];}; constexpr A a{}; static_assert(a.data[2].n==0);' \
     'struct A{struct B{int n;} data[2]; constexpr A(){}}; constexpr A a{};' \
@@ -1309,6 +1306,9 @@ done
 # GCC can flatten rows, accept an invalid intermediate position or
 # allow a read after scope exit. Keep its status visible for every case.
 for code in \
+    'int a[2]; constexpr int *p[]={a+3};' \
+    'int a[2]; constexpr int *p[]={a-1};' \
+    'constexpr int a[2][2]={}; constexpr const int *p[]={a[1]}; static_assert(p[0][-1]==0);' \
     'constexpr int a[2][2]={{1,2},{3,4}}; constexpr auto p=a[0]+2; static_assert(*p==3);' \
     'constexpr int a[2][2]={{1,2},{3,4}}; static_assert(a[1]-a[0]==2);' \
     'constexpr int f(bool b){constexpr int a[]={1};const int *p=a;if(b){constexpr int x[]={2};p=x;}return *p;} static_assert(f(true)==2);' \
