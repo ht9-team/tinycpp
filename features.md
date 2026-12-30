@@ -168,8 +168,9 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
-- 2026-12-30　字符串替换与所有权（in progress）。精简 string 增加 find、replace、比较、追加、深拷贝及移动。tests/libcxx/string.cpp 验证自引用、内嵌零和链式调用，内存任务直接检测该头文件。GCC eval-order2.C 加入双代编译器运行集。
-- 2026-12-30　局部静态类的线程安全初始化（in progress）。直接构造、平凡聚合和默认虚表共用首次进入守卫。tests/cxx17/static-local.cpp、static-thread.cpp 和 GCC eval-order9.C 验证对象地址、16 线程发布和赋值顺序。
+- 2026-12-30　嵌套泛型 Lambda 的类型参数包展开（in progress）。支持不同作用域参数包的分段展开、未捕获参数的类型查询和向省略号传递平凡空类。验收见 tests/cxx17/packs.cpp 及 GCC constexpr-if24.C、constexpr-if35.C。
+- 2026-12-30　字符串替换与所有权（implemented，CI 52671460236）。精简 string 增加 find、replace、比较、追加、深拷贝及移动。tests/libcxx/string.cpp 验证自引用、内嵌零和链式调用，内存任务直接检测该头文件。GCC eval-order2.C 加入双代编译器运行集。
+- 2026-12-30　局部静态类的线程安全初始化（implemented，CI 52670990706）。直接构造、平凡聚合和默认虚表共用首次进入守卫。tests/cxx17/static-local.cpp、static-thread.cpp 和 GCC eval-order9.C 验证对象地址、16 线程发布和赋值顺序。
 - 2026-12-30　结构化绑定的 Itanium 名称及匿名命名空间（implemented，CI 52670410856）。GCC decomp13.C 逐项检查 16 个目标文件符号和附加驱动，tests/cxx17/unnamed-main.cpp、unnamed-lib.cpp 核对跨文件隔离与重开。
 - 2026-12-30　命名空间自定义结构化绑定（implemented，CI 52669760726）。以有序初始化保存元素地址或算术临时值，保留声明类型，覆盖后续引用、指针与静态变量。验收见 tests/cxx17/tuple-global.cpp、符号检查和 GCC decomp58.C。
 - 2026-12-30　自定义结构化绑定（implemented，CI 52669297365）。局部和范围声明按 tuple_size 和 tuple_element 实例化，调用成员或关联命名空间的 get。tests/cxx17/tuple-custom.cpp 核对引用、访问顺序和副本，GCC decomp9.C 加入语法与运行门槛。

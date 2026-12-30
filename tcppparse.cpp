@@ -449,7 +449,7 @@ struct Closure {
     LambdaParameter *params;
     bool mutable_body, generic;
     Symbol *method;
-    Closure *next;
+    Closure *next, *parent;
 };
 
 struct Instantiation {
@@ -550,6 +550,7 @@ struct Parser {
     bool arguments(Node **out, const char *end, Symbol *sym = nullptr, Parameter *hint = nullptr,
                    bool *expanded = nullptr);
     bool pack_name(Token name);
+    Closure *outer_pack(Token name);
     PackItem **read_pack(Generic *g, Type *first, bool ref, PackItem **tail, int *count);
     bool pack_key(Generic *g, PackItem *items, Token *unique);
     bool bind_pack(Generic *g, PackItem *items, int count);
@@ -2777,6 +2778,15 @@ Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *v
 
 static bool lvalue(Node *n);
 
+// A generic lambda's own parameter pack temporarily hides the active
+// expansion cursor, but not differently named packs in enclosing scopes.
+Closure *Parser::outer_pack(Token name) {
+    if (name.kind != TK_WORD || !name.length || pack_name(name)) return nullptr;
+    for (Closure *c = active_lambda; c; c = c->parent)
+        if (same(name, c->pack_type) || same(name, c->pack_argument)) return c;
+    return nullptr;
+}
+
 // A pack argument pattern is replayed once per outer pack element.
 // Stop at a nested template-id so it can consume its own ellipsis.
 PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail, int *count) {
@@ -2810,7 +2820,8 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
         Lexer start = lexer, end = lexer;
         Token begin = tok;
         bool expand = false;
-        if (!expanding && pack_type.length) {
+        Closure *source = nullptr;
+        if (!expanding && (pack_type.length || pack_argument.length || active_lambda)) {
             Token part = tok;
             int nesting = 0, angles = 0;
             bool models = pack ? pack->model != nullptr : lexical && lexical->model_pack;
@@ -2832,14 +2843,27 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
                     expand = true;
                     break;
                 }
-                if (pack_name(part)) found = true;
+                Closure *outer = outer_pack(part);
+                if (pack_name(part) || outer) {
+                    if (found && source != outer) {
+                        fail("simultaneous expansion of distinct lambda packs is unsupported");
+                        return nullptr;
+                    }
+                    source = outer;
+                    found = true;
+                }
                 query = matches(part, "sizeof");
                 if (matches(part, "(")) ++nesting;
                 if (matches(part, ")") && --nesting < 0) break;
                 if (!next_token(&end, &part, &state->error)) return nullptr;
             }
         }
-        PackItem *outer = expand ? pack : nullptr;
+        Token old_type = pack_type, old_argument = pack_argument;
+        if (expand && source) {
+            pack_type = source->pack_type;
+            pack_argument = source->pack_argument;
+        }
+        PackItem *outer = expand ? (source ? source->pack : pack) : nullptr;
         if (!expand || outer) {
             do {
                 if (++*count > 256) {
@@ -2884,6 +2908,8 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
         }
         if (expand) {
             expanding = nullptr;
+            pack_type = old_type;
+            pack_argument = old_argument;
             lexer = end;
             next();
         }
@@ -7620,12 +7646,19 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
             arg->type = param->type;
         }
         if (!param && sym->variadic) {
-            if (count >= 1024 || arg->type->kind == RECORD || arg->type->kind == VOID_TYPE)
-                return bad("invalid variadic argument");
-            if (arg->type->kind == FLOAT_TYPE) arg = convert(&double_type, arg);
-            if (!arg) return nullptr;
-            if (floating(arg->type)) arg->abi_slot = xmm < 8 ? -(++xmm) : 6 + stack++;
-            else arg->abi_slot = gp < 6 ? gp++ : 6 + stack++;
+            if (count >= 1024 || arg->type->kind == VOID_TYPE) return bad("invalid variadic argument");
+            if (arg->type->kind == RECORD) {
+                // SysV ignores empty trivial classes (including captureless
+                // closures), but their expressions must still be evaluated.
+                if (register_bytes(arg->type) || indirect_parameter(arg->type, 0))
+                    return bad("invalid variadic argument");
+                arg->abi_slot = -9 - count;
+            } else {
+                if (arg->type->kind == FLOAT_TYPE) arg = convert(&double_type, arg);
+                if (!arg) return nullptr;
+                if (floating(arg->type)) arg->abi_slot = xmm < 8 ? -(++xmm) : 6 + stack++;
+                else arg->abi_slot = gp < 6 ? gp++ : 6 + stack++;
+            }
         } else {
             Node *temporary = nullptr;
             if (param && param->reference) {
@@ -8195,6 +8228,7 @@ Node *Parser::lambda() {
     c->type = type;
     c->aliases = aliases;
     c->context = active_lambda ? active_lambda->context : fn.symbol ? fn.symbol->owner : nullptr;
+    c->parent = active_lambda;
     c->pack_type = pack_type;
     c->pack_argument = pack_argument;
     c->pack = pack;
@@ -9103,13 +9137,14 @@ Node *Parser::unary() {
         next();
         if (!align && take("...")) {
             if (!expect("(", "expected '(' after sizeof...")) return nullptr;
-            if (!pack_name(tok) && !(expanding && (same(tok, expanding->type_name) ||
+            Closure *source = outer_pack(tok);
+            if (!source && !pack_name(tok) && !(expanding && (same(tok, expanding->type_name) ||
                 same(tok, expanding->argument)))) return bad("sizeof... requires a parameter pack");
             next();
             if (!close()) return nullptr;
             Node *count = node(NUM);
             if (count) {
-                count->value = pack_size;
+                count->value = source ? source->pack_size : pack_size;
                 count->type = &ulong_type;
             }
             return count;
@@ -9345,6 +9380,19 @@ Node *Parser::unary() {
                 owner = active_lambda->context;
                 implicit = enclosing = true;
             }
+        }
+        // sizeof and decltype can inspect an enclosing lambda parameter
+        // without capturing it. Never supply a fictitious run-time slot.
+        if (!local && !implicit && unevaluated && active_lambda && expanding &&
+            !pack_type.length && same(name, expanding->argument)) {
+            Node *decl = node(VAR);
+            if (!decl) return nullptr;
+            decl->type = expanding->type;
+            decl->declared_type = expanding->type;
+            decl->declared_reference = expanding->reference;
+            decl->declared_rvalue = expanding->rvalue;
+            next();
+            return postfix(decl);
         }
         if (!local && !implicit) {
             for (Local *outer = enclosing_locals; outer; outer = outer->next) {

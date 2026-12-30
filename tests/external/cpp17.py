@@ -439,7 +439,7 @@ required = {"auto1.C", "decomp1.C", "decomp11.C", "decomp7.C", "cplusplus.C", "c
             "constexpr-if29.C", "constexpr-if6.C", "constexpr-if7.C", "init-statement1.C",
             "fallthrough1.C", "fallthrough2.C", "init-statement5.C", "constexpr-if18.C",
             "init-statement3.C", "init-statement7.C"}
-runtime_cases = ["decomp9.C", "decomp58.C", "decomp36.C", "decomp57.C", "decomp12.C", "decomp27.C", "range-for1.C", "eval-order2.C", "eval-order9.C", "eval-order10.C", "eval-order11.C", "constexpr-if1.C", "constexpr-if22.C", "constexpr-if26.C", "constexpr-if37.C", "init-statement3.C", "init-statement7.C", "decomp1.C", "decomp5.C", "decomp7.C", "decomp8.C", "decomp19.C", "decomp47.C", "decomp48.C", "decomp49.C", "decomp56.C"] + [
+runtime_cases = ["constexpr-if24.C", "constexpr-if35.C", "decomp9.C", "decomp58.C", "decomp36.C", "decomp57.C", "decomp12.C", "decomp27.C", "range-for1.C", "eval-order2.C", "eval-order9.C", "eval-order10.C", "eval-order11.C", "constexpr-if1.C", "constexpr-if22.C", "constexpr-if26.C", "constexpr-if37.C", "init-statement3.C", "init-statement7.C", "decomp1.C", "decomp5.C", "decomp7.C", "decomp8.C", "decomp19.C", "decomp47.C", "decomp48.C", "decomp49.C", "decomp56.C"] + [
     f"eval-order{i}.C" for i in range(4, 9)]
 required.update(runtime_cases)
 required.update({"decomp13.C", "decomp15.C", "decomp34.C", "decomp31.C", "decomp17.C", "decomp23.C", "decomp29.C"})
@@ -478,6 +478,8 @@ for i in (0, 2, 3):
     print(f"GCC decomp13.C {labels[i]}: {len(expected)} binding symbols OK")
 # This compile-only source exposes foo() instead of main. A separate
 # translation unit observes the write through three nested closures.
+variadic_driver = checkout / "empty-arguments.cpp"
+variadic_driver.write_text("void g(...) {}\n")
 driver = checkout / "invoke-constant.cpp"
 driver.write_text("int foo(); int main() { return foo() != 1; }\n")
 # Instantiate the function template even though the upstream compile-only
@@ -489,7 +491,7 @@ instantiate.write_text('#include "constexpr-if33.C"\nint main() { d<int>(); }\n'
 fallback = checkout / "instantiate-fallback.cpp"
 fallback.write_text('#include "auto1.C"\ntemplate<class T> void g() {}\n')
 for name in runtime_cases + ["auto1.C", "fold1.C", "fold-lambda.C", "constexpr-if25.C", "constexpr-if33.C"]:
-    extra = [driver] if name == "constexpr-if25.C" else []
+    extra = {"constexpr-if25.C": [driver], "constexpr-if35.C": [variadic_driver]}.get(name, [])
     source = {"constexpr-if33.C": instantiate, "auto1.C": fallback}.get(name, checkout / name)
     print("GCC cpp1z runtime checking", name, flush=True)
     for i, compiler in enumerate(compilers):
@@ -863,7 +865,7 @@ if len(syntax) != 503 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 249 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 251 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -884,7 +886,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 154 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 156 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

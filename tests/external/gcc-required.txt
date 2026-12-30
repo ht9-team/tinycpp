@@ -113,6 +113,7 @@ cpp1z/constexpr-if2.C
 cpp1z/constexpr-if21.C
 cpp1z/constexpr-if22.C
 cpp1z/constexpr-if23.C
+cpp1z/constexpr-if24.C
 cpp1z/constexpr-if25.C
 cpp1z/constexpr-if26.C
 cpp1z/constexpr-if28.C
@@ -122,6 +123,7 @@ cpp1z/constexpr-if31.C
 cpp1z/constexpr-if32.C
 cpp1z/constexpr-if33.C
 cpp1z/constexpr-if34.C
+cpp1z/constexpr-if35.C
 cpp1z/constexpr-if37.C
 cpp1z/constexpr-if38.C
 cpp1z/constexpr-if6.C

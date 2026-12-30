@@ -1902,6 +1902,8 @@ for code in 'constexpr int f(const int *p){return *p;} static_assert(f(nullptr)=
     'void f(){auto g=[](auto... xs){return (xs + ...);}; g();}' \
     'void f(){int n=0; auto g=[n...]{return n;};}' \
     'void f(){auto g=[](auto... xs){return xs;}; g(1);}' \
+    'void sink(...); void f(){[](auto... xs){[]{sink(xs...);}();}(1);}' \
+    'void f(){[](auto... xs){[]{return sizeof...(missing);}();}(1);}' \
     'template<class... T> auto f(T... xs){return (... + xs);} int g(){return f();}' \
     'template<class... T> auto f(T... xs){return (xs + ... * 1);} int g(){return f(1);}' \
     'template<class... T> auto f(T... xs){return (xs + ... + xs);} int g(){return f(1);}' \

@@ -67,6 +67,19 @@ template<class... T> int captured(T... xs) {
     by_reference();
     return by_value() + implicit();
 }
+template<class... Ts> constexpr int bytes = (0 + ... + sizeof(Ts));
+template<class... Prefix> int nested_sizes() {
+    return [](auto... args) {
+        return [] {
+            static_assert(sizeof...(args) == 2);
+            return bytes<Prefix..., decltype(args)...> + 10 * sizeof...(Prefix);
+        }();
+    }('x', 4L);
+}
+int visits;
+void ignore(...) { ++visits; }
+struct Blank {};
+Blank mark() { ++visits; return {}; }
 int main() {
     int a = 1, b = 2, c = 3;
     increase();
@@ -91,5 +104,13 @@ int main() {
     auto forward = [](auto &&... v) { return dispatch(static_cast<decltype(v)>(v)...); };
     if (forward(c, 38) != 42 || c != 42) return 11;
     if (read_all(&first, &second) != 42 || local_alias() != 42 || read_ref(42) != 42) return 12;
+    if (nested_sizes<>() != 9 || nested_sizes<int>() != 23 || nested_sizes<int, long>() != 41) return 13;
+    auto inspect = [](auto... args) {
+        ignore([] { static_assert(sizeof(args) > 0); }...);
+    };
+    inspect();
+    inspect(1, 'b', 3L);
+    ignore(mark(), mark());
+    if (visits != 5) return 14;
     return 0;
 }
