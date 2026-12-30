@@ -236,7 +236,31 @@ static_assert(positions[2] - positions[5] == 1 && positions[5] == grid[1]);
 bool constexpr present(unsigned i) { return positions[i] != 0; }
 static_assert(present(0) && present(1) && !present(4) && !present(6));
 
+struct Link { int value; const Link *next; };
+constexpr Link end_link{23, nullptr};
+constexpr Link first_link{19, &end_link};
+constexpr const Link *chain = &first_link;
+constexpr const int *linked_value = &chain->next->value;
+static_assert(chain->value + *linked_value == 42 && !chain->next->next);
+static_assert(chain + 1 - chain == 1 && (chain + 1)[-1].value == 19);
+Link changing{3, nullptr};
+constexpr Link *destination = &changing;
+constexpr int *output_value = &destination->value;
+static_assert(output_value == &changing.value && destination != nullptr);
+void store_output(int n) { *output_value = n; }
+int local_links() {
+    static struct Item { int left, right; } pair = {19, 23};
+    constexpr const Item *q = &pair;
+    constexpr const int *p = &q->right;
+    static_assert(p != nullptr && p == &pair.right);
+    return q->left + *p;
+}
+
 int main() {
+    if (chain->next != &end_link || *linked_value != 23 || local_links() != 42) return 29;
+    chain->value == 19 ? store_output(42) : (void)0;
+    changing.value == 42 ? (void)0 : store_output(0);
+    if (*output_value != 42) return 30;
     constexpr const int *nothing = 0;
     static_assert(!nothing && nothing == empty_copy);
     if (!reset(weights) || maybe(false, weights) || no_data || !nonempty || optional_items[0]) return 27;

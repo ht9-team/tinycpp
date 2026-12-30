@@ -373,7 +373,7 @@ variadic_cases = [f"variadic{i}" for i in range(1, 21)] + [
 variadic_rows = survey("cpp0x", variadic_cases, "variadic.json")
 for row in variadic_rows:
     name = row["name"]
-    if name in {"variadic-init.C", "constexpr-variadic.C", "variadic1.C", "variadic3.C", "variadic4.C", "variadic5.C", "variadic6.C", "variadic7.C", "variadic8.C",
+    if name in {"variadic-init.C", "variadic-init2.C", "constexpr-variadic.C", "variadic1.C", "variadic3.C", "variadic4.C", "variadic5.C", "variadic6.C", "variadic7.C", "variadic8.C",
                 "variadic18.C", "variadic19.C", "variadic-sizeof1.C", "variadic12.C", "variadic13.C", "variadic14.C", "variadic15.C", "variadic16.C", "variadic17.C", "variadic-sizeof4.C", "variadic-sizeof4a.C", "variadic11.C", "variadic-sizeof2.C", "variadic-sizeof3.C", "variadic-explicit2.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost variadic coverage for {name}: {row['diagnostics']}")
     if name == "variadic2.C" and row["status"] != "all-rejected":
@@ -384,9 +384,10 @@ checkout = sources / "cpp0x"
 for i, compiler in enumerate(compilers):
     exercise(i, "constexpr-variadic.C", checkout / f"variadic-{i}", checkout / "constexpr-variadic.C")
 print("GCC cpp0x runtime OK constexpr-variadic.C", flush=True)
-for i in range(len(compilers)):
-    exercise(i, "variadic-init.C", checkout / f"variadic-init-{i}", checkout / "variadic-init.C")
-print("GCC cpp0x runtime OK variadic-init.C", flush=True)
+for name in ("variadic-init.C", "variadic-init2.C"):
+    for i in range(len(compilers)):
+        exercise(i, name, checkout / f"{name}-{i}", checkout / name)
+    print("GCC cpp0x runtime OK", name, flush=True)
 for number, driver in {
     12: "int main(){return sizeof(a0)+sizeof(a1)+sizeof(a2)+sizeof(a3)!=4*sizeof(int);}",
     18: "int main(){return sizeof(a0)+sizeof(a1)+sizeof(a2)+sizeof(a3)!=4*sizeof(int);}",
@@ -1131,14 +1132,16 @@ addresses = survey("cpp0x", ["constexpr-nullptr", "constexpr-nullptr-1", "conste
                              "constexpr-this1", "constexpr-67376"], "constant-addresses.json")
 for row in addresses:
     name = row["name"]
-    if name in {"constexpr-nullptr.C", "constexpr-object1.C", "constexpr-object2.C", "constexpr-this1.C"}:
+    if name in {"constexpr-nullptr.C", "constexpr-nullptr-2.C", "constexpr-object1.C", "constexpr-object2.C", "constexpr-this1.C"}:
         if row["status"] != "all-rejected":
             raise SystemExit(f"expected invalid constant declaration: {row}")
-    if name not in {"constexpr-67376.C", "constexpr-ptrcomp1.C"}:
+    if name not in {"constexpr-67376.C", "constexpr-ptrcomp1.C", "constexpr-nullptr-1.C"}:
         continue
     if row["status"] != "accepted":
         raise SystemExit(f"lost static address comparison: {row}")
     body = ("return &i1==&i2 || i1+i2!=3;" if name == "constexpr-ptrcomp1.C"
+            else "test_first_array_element(); test_first_null_array_element(); test_first_struct_member(); return 0;"
+            if name == "constexpr-nullptr-1.C"
             else "const int *end=a.e+2; return end-a.e!=2 || end[-1]!=1;")
     driver = checkout / f"exercise-{name}"
     driver.write_text(f'#include "{name}"\nint main(){{{body}}}\n')
@@ -1152,7 +1155,7 @@ if len(syntax) != 625 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 332 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 334 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1173,7 +1176,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 230 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 232 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

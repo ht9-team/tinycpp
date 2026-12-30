@@ -1260,6 +1260,12 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./constant-array
 done
 for code in \
+    'struct A{int n;}; A a{1}; constexpr A *p=&a; static_assert(p->n==1);' \
+    'struct A{int n;}; A a{}; constexpr int *p=&a.n; static_assert(*p==0);' \
+    'struct A{int n;}; constexpr A a{1}; constexpr auto p=&a+1; static_assert(p->n==1);' \
+    'struct A{int n;}; constexpr A *p=nullptr; constexpr int *q=&p->n;' \
+    'struct A{int n;}; void f(){A a{}; constexpr A *p=&a;}' \
+    'void f(bool b){b?(void)0:42;}' \
     'constexpr int *p=nullptr; static_assert(*p==0);' \
     'constexpr int *f(){return nullptr;} static_assert(*f()==0);' \
     'constexpr int *p=nullptr; constexpr int *q=p+1;' \
