@@ -285,6 +285,11 @@ while IFS= read -r code; do
     reject_source "$code"
 done <<'INVALID'
 union X { int a; int b; }; X x{1,2};
+struct A { int n; }; union U { A a; A b; }; constexpr U u{{1}}; static_assert(u.b.n==1);
+struct A { int n; }; union U { A a; A b; }; constexpr U u{{1}}; struct X { static constexpr const int &r=u.b.n; }; static_assert(X::r==1);
+struct A { int n; constexpr A(int i):n(i){} }; union U { A a; A b; constexpr U():a(1){} }; constexpr U u; static_assert(u.b.n==1);
+struct A { A() {} }; union U { A a; int b; }; U u;
+struct A { ~A() {} }; union U { A a; int b; }; void f(){U u;}
 union X { int a; long b; }; constexpr X x{1}; static_assert(x.b == 1);
 union X { int a; int b; }; constexpr X x{2}; static_assert(x.b == 2);
 union X { int a; long b; X():a(1),b(2){} };

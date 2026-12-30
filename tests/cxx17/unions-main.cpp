@@ -34,6 +34,30 @@ template<class T> union Storage { T value; long fallback; };
 template<class T> union Storage<T *> { T *pointer; long alternative; };
 template<> union Storage<char> { int tag; char letter; };
 template union Storage<long>;
+struct Value {
+    int a;
+    int b;
+    constexpr Value(int x) : a(x), b(x + 1) {}
+};
+union Pair {
+    Value left;
+    Value right;
+    constexpr Pair(int x) : right(x) {}
+};
+struct Envelope {
+    int prefix;
+    union { Value item; int empty; };
+    int suffix;
+    constexpr Envelope(int x) : prefix(1), item(x), suffix(2) {}
+};
+constexpr Pair pair_value(20);
+constexpr Envelope envelope(19);
+static_assert(pair_value.right.a == 20 && pair_value.right.b == 21);
+static_assert(envelope.item.a + envelope.item.b + envelope.prefix + envelope.suffix == 42);
+constexpr Block origin{{17, 25}};
+static_assert(origin.point.x + origin.point.y == 42);
+struct Inspect { static constexpr const int &ref = pair_value.right.b; };
+static_assert(Inspect::ref == 21);
 union Source { static constexpr int value = 42; };
 Coordinates coords{7, 19};
 int count;
@@ -55,6 +79,14 @@ int main() {
     if (Links::calls != 1 || coords.x != 7 || coords.y != 42) return 16;
     ++Alias::again;
     if (&Alias::again != &coords.y || coords.y != 43) return 17;
+    Pair live(41);
+    Pair copy = live;
+    live.right.b = 5;
+    if (copy.right.b != 42 || pair_value.right.b != 21) return 22;
+    Envelope current(41);
+    if (current.item.b != 42 || current.prefix != 1 || current.suffix != 2) return 23;
+    if (envelope.item.b != 20 || &Inspect::ref != &pair_value.right.b) return 24;
+    if (origin.point.y != 25 || origin.point.x != 17) return 25;
     Storage<int> cell{42};
     Storage<int *> ptr{&cell.value};
     Storage<char> flag{7};

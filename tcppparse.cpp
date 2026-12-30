@@ -138,16 +138,27 @@ struct ConstantObject {
         return true;
     }
 
+    bool selected(int offset, Field *member) {
+        for (ConstantCell *cell = fields; cell; cell = cell->next) {
+            if (cell->slot == offset && cell->key == member) return true;
+        }
+        return false;
+    }
+
     bool write_data(unsigned char *bytes, Type *type, int offset) {
+        bool found = !union_type(type) || !type->fields;
         for (Field *f = type->fields; f; f = f->next) {
             int pos = offset + f->offset;
             if (union_type(type)) {
+                // A class variant can share offset zero with its first
+                // field. Select the declared variant, not the first cell.
                 ConstantCell *active = fields;
-                while (active && active->slot != pos) active = active->next;
-                if (!active || !active->key) return false;
-                // Anonymous union layers share one offset. The innermost
-                // named field identifies the active path through all of them.
-                if (active->key != f && variant_named(f, active->key->name) != active->key) continue;
+                while (active && (active->slot != pos || !active->key ||
+                       (active->key != f && variant_named(f, active->key->name) != active->key)))
+                    active = active->next;
+                if (!active) continue;
+                if (found) return false;
+                found = true;
             }
             if (f->type->kind == RECORD) {
                 if (!write_data(bytes, f->type, pos)) return false;
@@ -165,7 +176,7 @@ struct ConstantObject {
             for (int i = 0; i < f->type->size; ++i)
                 bytes[pos + i] = (unsigned char)((uint64_t)c->value >> (8 * i));
         }
-        return true;
+        return found;
     }
 };
 
@@ -184,7 +195,7 @@ static bool integer_record(Type *type, int depth = 0) {
         Type *part = f->type;
         if (union_type(type)) while (part->kind == ARRAY) part = part->base;
         if (part->kind >= VOID_TYPE && (part->kind != POINTER || f->reference) &&
-            ((union_type(type) && !anonymous_union(f)) || !integer_record(part, depth + 1))) return false;
+            (part != f->type || !integer_record(part, depth + 1))) return false;
     }
     return true;
 }
@@ -6084,8 +6095,9 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     fail("inline or constexpr data member must be static");
                     return nullptr;
                 }
-                if (overlap && (reference || (field && (nontrivial(field, 0) || has_defaults(field))))) {
-                    fail("union requires non-reference members with trivial lifetime");
+                if (overlap && (reference || (field && (nontrivial(field, 0) || has_defaults(field)) &&
+                    (field->kind != RECORD || indirect_parameter(field, 0) || !trivial_assignment(field, 0))))) {
+                    fail("union requires non-reference members with trivial copy and destruction");
                     return nullptr;
                 }
                 if (!field || !field->size || abstract_object(field) || (!overlap && field->size > 16777216 - size)) {
@@ -6626,7 +6638,7 @@ Node *Parser::static_object(Symbol *sym) {
     if (sym->object_reference && (sym->bound_offset || !same_unqualified_type(type, storage->type))) {
         result = stored_part(type, 0, storage, sym->bound_offset);
         if (!result) return nullptr;
-        result->left->constant_object = storage->constant_object;
+        if (!sym->bound_inactive) result->left->constant_object = storage->constant_object;
         result->variant = sym->bound_variant;
         result->mutable_member = sym->bound_mutable;
     } else {
@@ -9882,6 +9894,14 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
                        int offset, int skip, int level, bool list) {
     if (!group || level > 64) return bad("excessive member initializer depth");
     if (union_type(type) && (skip || (object && group->left))) return group;
+    if (union_type(type) && !list && !special(type, true)) {
+        bool preset = false, deleted = false;
+        for (Field *f = type->fields; f; f = f->next) {
+            if (f->has_default) preset = true;
+            if (needs_constructor(f->type, level + 1)) deleted = true;
+        }
+        if (deleted && !preset) return bad("union default constructor is deleted");
+    }
     if (type->kind == MEMBER_POINTER) {
         Node *value = null_member(type);
         if (!value) return nullptr;
@@ -10054,6 +10074,7 @@ bool Parser::schedule(Node *object, int level, bool base) {
         action->next = cleanups;
         cleanups = action;
     } else {
+        if (union_type(type)) return true;
         for (Field *f = type->fields; f; f = f->next) {
             if (!nontrivial(f->type, level + 1))
                 continue;
@@ -10451,6 +10472,18 @@ bool Parser::global_reference(Type *target, Token name, Node *value, bool intern
     sym->bound_offset = offset;
     sym->bound_variant = value->variant;
     sym->bound_mutable = value->mutable_member;
+    // Flattening the relocation must not make an inactive enclosing
+    // variant readable through a reference to one of its scalar fields.
+    if (object->constant_object) {
+        Node *part = address->left;
+        while (part->kind == MEMBER) {
+            if (part->mutable_member || (part->variant && !object->constant_object->selected(offset, part->variant)))
+                sym->bound_inactive = true;
+            offset -= part->value;
+            part = part->left;
+        }
+        if (!part->constant_object) sym->bound_inactive = true;
+    }
     return member || semi();
 }
 
@@ -12674,7 +12707,9 @@ Node *Parser::member_initializer(Node *group) {
         field = field->next;
         ++index;
     }
-    if (field && anonymous_union(field)) field = variant_named(field, name);
+    Field *group_field = field;
+    bool injected = field && anonymous_union(field);
+    if (injected) field = variant_named(field, name);
     if (field && expanding) return bad("cannot expand a field initializer");
     if (field) next();
     else {
@@ -12718,13 +12753,13 @@ Node *Parser::member_initializer(Node *group) {
             }
         }
     } else if ((field->type->kind == ARRAY || field->type->kind == RECORD) && is("{")) {
-        init = subobject_initializer(direct_base(receiver(), field));
+        init = subobject_initializer(injected ? member(receiver(), name, false) : direct_base(receiver(), field));
     } else if (special(field->type, true) || constructor_template(field->type)) {
-        Node *part = direct_base(receiver(), field);
+        Node *part = injected ? member(receiver(), name, false) : direct_base(receiver(), field);
         if (!part) return nullptr;
         init = construct(special(field->type, true), part, false);
     } else if (field->type->kind == RECORD) {
-        Node *part = direct_base(receiver(), field);
+        Node *part = injected ? member(receiver(), name, false) : direct_base(receiver(), field);
         if (!expect("(", "expected member initializer")) return nullptr;
         if (take(")")) {
             Node *zero = node(ZERO_FILL, part);
@@ -12764,6 +12799,14 @@ Node *Parser::member_initializer(Node *group) {
         init = node(EXPR, assign);
     }
     if (!init) return nullptr;
+    if (group_field && field->type->kind == RECORD && (injected || union_type(fn.symbol->owner))) {
+        // Preserve selection even when the constructed object has no data
+        // or its first scalar occupies the same byte as another variant.
+        init = node(BLOCK, init);
+        if (!init) return nullptr;
+        init->variant = field;
+        init->result_slot = group_field->offset;
+    }
     Node **link = &group->left;
     while (*link && (*link)->value < index) link = &(*link)->next;
     if (*link && (*link)->value == index) return bad("duplicate subobject initializer");
@@ -12869,6 +12912,7 @@ bool Parser::definition(Symbol *sym) {
             if (!initial) return false;
         }
         for (Field *f = sym->owner->fields; f; f = f->next) {
+            if (union_type(sym->owner)) break;
             if (!nontrivial(f->type, 0))
                 continue;
             Node *field = f->name.length ? member(receiver(), f->name) : direct_base(receiver(), f);
@@ -13062,6 +13106,7 @@ bool ConstantEvaluation::initialize(ConstantObject *object, Arena *storage, Node
                object->append(storage, offset, &part);
     }
     if (init->kind == BLOCK) {
+        if (init->variant && !object->store(storage, init->result_slot, 0, init->variant)) return false;
         for (Node *p = init->left; p && p != init->right; p = p->next)
             if (!initialize(object, storage, p, slot)) return false;
         return true;
@@ -13125,7 +13170,7 @@ ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage) {
     }
     if (n->kind == MEMBER && n->type->kind == RECORD) {
         ConstantObject *parent = object(n->left, storage);
-        if (!parent) return nullptr;
+        if (!parent || n->mutable_member || (n->variant && !parent->selected(n->value, n->variant))) return nullptr;
         ConstantObject *part = (ConstantObject *)storage->alloc(sizeof(ConstantObject));
         if (!part) return nullptr;
         for (ConstantCell *f = parent->fields; f; f = f->next) {
@@ -13276,6 +13321,8 @@ int ConstantEvaluation::execute(Node *n, int64_t *result) {
     int64_t value = 0;
     switch (n->kind) {
     case BLOCK:
+        if (n->variant && (!frame->construction ||
+            !frame->receiver->store(frame->construction, n->result_slot, 0, n->variant))) return EVAL_ERROR;
         for (Node *s = n->left; s && s != n->right; s = s->next) {
             int flow = execute(s, result);
             if (flow != EVAL_NEXT) return flow;
@@ -13287,8 +13334,13 @@ int ConstantEvaluation::execute(Node *n, int64_t *result) {
         if (n->kind == INITIALIZE_INTO) dest = n->right;
         else if (n->left->kind == CALL && n->left->symbol->constructor)
             dest = constructor_destination(n->left);
-        else if (n->left->kind == ASSIGN && n->left->left->type->kind == RECORD)
-            dest = n->left->left;
+        else if (n->left->kind == ASSIGN) {
+            Node *lhs = n->left->left;
+            // A base without a user constructor can contribute scalar
+            // default member initializers directly to this constructor.
+            if (lhs->type->kind == RECORD || (lhs->kind == MEMBER && lhs->left->base_subobject))
+                dest = lhs;
+        }
         if (dest && dest->kind == MEMBER && frame->construction)
             return initialize(frame->receiver, frame->construction, n, 0) ? EVAL_NEXT : EVAL_ERROR;
         if (dest && dest->kind == VAR && !dest->symbol) {
@@ -14211,6 +14263,17 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         }
         if (!*tail)
             return nullptr;
+        if (variant && element->kind == RECORD && !anonymous_union(variant)) {
+            if (global) {
+                if (global->constant_object && !global->constant_object->store(&unit->persistent, pos, 0, variant))
+                    return bad("out of memory");
+            } else {
+                *tail = node(BLOCK, *tail);
+                if (!*tail) return nullptr;
+                (*tail)->variant = variant;
+                (*tail)->result_slot = pos;
+            }
+        }
         tail = &(*tail)->next;
         ++index;
         if (parsed) continue;

@@ -811,7 +811,10 @@ for row in member_rows:
 union_cases = ["constexpr-union"] + [f"constexpr-union{i}" for i in range(2, 9)] + ["constexpr-union7a"]
 union_rows = survey("cpp0x", union_cases, "unions.json")
 checkout = sources / "cpp0x"
+union_record = "static_assert(w.s.m==0 && !w.s.b); int main(){W x; return x.s.m || x.s.b || w.s.m || w.s.b;}"
 union_drivers = {
+    "constexpr-union7.C": union_record,
+    "constexpr-union7a.C": union_record,
     "constexpr-union3.C": "static_assert(f.x==0); int main(){return f.x;}",
     "constexpr-union4.C": "int main(){return n.init_ || n.for_value_init;}",
     "constexpr-union6.C": ("static_assert(Test2::kConstant==10); "
@@ -844,7 +847,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 147 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 149 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())
