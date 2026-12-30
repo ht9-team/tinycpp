@@ -1,6 +1,7 @@
 #ifndef TCPP_ARRAY
 #define TCPP_ARRAY
 #include <stddef.h>
+#include <tuple>
 namespace std {
 template<class T, int N> struct array {
     using value_type = T;
@@ -18,7 +19,32 @@ template<class T, int N> struct array {
     constexpr const T *begin() const noexcept { return elements; }
     constexpr const T *end() const noexcept { return elements + N; }
     constexpr const T &operator[](size_t i) const { return elements[i]; }
-    T &operator[](size_t i) { return elements[i]; }
+    constexpr T &operator[](size_t i) { return elements[i]; }
+    template<unsigned long I> constexpr T &get() {
+        static_assert(I < N);
+        return elements[I];
+    }
+    template<unsigned long I> constexpr const T &get() const {
+        static_assert(I < N);
+        return elements[I];
+    }
+};
+
+template<class T, int N> struct __tc_fixed_array<array<T, N>> { static constexpr bool value = true; };
+template<class T, int N> struct __tc_fixed_array<const array<T, N>> { static constexpr bool value = true; };
+template<class T, int N> struct tuple_size<array<T, N>> {
+    static constexpr unsigned long value = N;
+};
+template<class T, int N> struct tuple_size<const array<T, N>> {
+    static constexpr unsigned long value = N;
+};
+template<unsigned long I, class T, int N> struct tuple_element<I, array<T, N>> {
+    static_assert(I < N);
+    using type = T;
+};
+template<unsigned long I, class T, int N> struct tuple_element<I, const array<T, N>> {
+    static_assert(I < N);
+    using type = const T;
 };
 }
 #endif

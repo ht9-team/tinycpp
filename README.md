@@ -32,6 +32,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [构造函数模板示例](tests/cxx17/constructor-templates.cpp) 支持类内定义、普通构造函数与模板的重载选择、显式构造、参数包和引用折叠。可从 `template<class U> Entry(T, U)` 推导类的 T 和构造函数的 U，也支持 `Outer<int>::Inner row(20, 5.5, 22L);`。隐式推导指引当前支持一个外层类型参数和一个构造函数类型参数或尾部类型包。普通类支持构造函数模板的类外定义，类模板的双层模板头和完整偏序仍待实现。
 
+[嵌套类模板偏特化](tests/cxx17/indexed-specialization.cpp) 支持从 `Box<T, N>` 或 `const Box<T, N>` 同时推导类型和定长整数参数，也可保留外层索引 `I`。精简 `<array>` 提供 `tuple_size`、`tuple_element`、左值 `std::get<I>(a)` 和结构化绑定。示例为 `std::array<int, 2> a = {{19, 23}}; auto &[x,y] = a; ++x;`。暂未提供右值 get 重载或任意模板偏序。
+
 [按类型偏特化](tests/cxx17/indexed-specialization.cpp) 支持 `template<int I> struct Index<I, Sample>`，包括固定的 const、左值引用和右值引用类型。固定下标与固定类型同时命中时需要更具体的显式特化。精简库允许为自定义类型特化 `std::tuple_size` 和 `std::tuple_element`。
 
 [数组迭代器示例](tests/libcxx/array-bound.cpp) 在编译期通过 `<iterator>` 的 `std::begin`、`std::end`、`std::cbegin`、`std::cend` 和 `std::data` 访问原生数组。运行 `tcpp -std=c++17 -I include -I libcxx/include -run tests/libcxx/array-bound.cpp`。

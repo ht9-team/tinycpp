@@ -1,12 +1,36 @@
 #include <array>
 #include <utility>
 #include <cstdint>
+#include <tuple>
+#include <type_traits>
 constexpr std::array<int, 4> fixed = {{19, 23}};
 constexpr const int *middle = fixed.data() + 1;
 static_assert(fixed.size() == 4 && fixed[0] + fixed[1] == 42);
 static_assert(fixed[2] == 0 && fixed.end()[-1] == 0);
 static_assert(fixed.end() - fixed.begin() == 4 && *middle == 23);
 static_assert(&fixed[1] == middle && middle[1] == 0 && middle[-1] == 19);
+using Items = std::array<int, 2>;
+static_assert(std::tuple_size_v<Items> == 2 && std::tuple_size<const Items>::value == 2);
+static_assert(std::is_same_v<std::tuple_element_t<0, Items>, int>);
+static_assert(std::is_same_v<std::tuple_element_t<1, const Items>, const int>);
+static_assert(std::get<1>(fixed) == 23);
+int bindings() {
+    Items a = {{19, 23}};
+    auto [first, second] = a;
+    ++first;
+    if (first + second != 43 || a[0] != 19) return 1;
+    auto &[left, right] = a;
+    static_assert(std::is_same_v<decltype(left), int>);
+    ++left;
+    --std::get<1>(a);
+    if (&left != a.data() || &right != &a[1] || left + right != 42) return 2;
+    const auto &[x, y] = a;
+    static_assert(std::is_same_v<decltype(x), const int>);
+    if (&x != &a[0] || &y != &a[1]) return 3;
+    Items rows[2] = {{{1, 2}}, {{3, 4}}};
+    for (auto &[i, j] : rows) i += j;
+    return rows[0][0] != 3 || rows[1][0] != 7;
+}
 constexpr int total_fixed() {
     int result = 0;
     for (int value : fixed) result += value;
@@ -40,6 +64,7 @@ struct Clear {
 constexpr Clear cleared{};
 static_assert(cleared.words[0] == 0 && cleared.words[255] == 0);
 int main() {
+    if (bindings()) return 7;
     if (local_total() != 42 || copy_value(layout) != 42 || borrow(layout) != layout.rows[1]) return 6;
     if (total_fixed() != 42 || fixed[1] != 23 || middle != &fixed[1]) return 3;
     if (layout.first != 7 || layout.last != 9 || position != &layout.rows[1][1] || *position != 42) return 4;

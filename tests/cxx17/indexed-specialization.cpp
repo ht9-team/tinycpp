@@ -27,4 +27,26 @@ static_assert(Index<2, Sample &&>::value == 21);
 static_assert(Index<0, Sample>::value == 42);
 static_assert(Index<0, long>::value == 0);
 static_assert(Index<7, long>::value == -7);
+template<class T, int N> struct Block {};
+template<class T, int N> struct Other {};
+template<class> struct Measure;
+template<class T, int N> struct Measure<Block<T, N>> {
+    static constexpr long value = N * sizeof(T);
+};
+template<class T, int N> struct Measure<const Block<T, N>> {
+    static constexpr int value = N;
+};
+template<class> struct Measure { static constexpr int value = -1; };
+template<int I, class T, int N> struct Index<I, Block<T, N>> {
+    static constexpr int value = I * N + sizeof(T);
+};
+template<int I, class T, int N> struct Index<I, const Block<T, N>> {
+    static constexpr int value = I + N;
+};
+static_assert(Measure<Block<int, 4>>::value == 16);
+static_assert(Measure<const Block<int, 4>>::value == 4);
+static_assert(Measure<Other<int, 4>>::value == -1 && Measure<Block<int, 4>&>::value == -1);
+static_assert(Index<5, Block<short, 8>>::value == 42);
+static_assert(Index<5, const Block<short, 8>>::value == 13);
+static_assert(Index<5, Other<short, 8>>::value == -5);
 int main() { return Index<39, Sample>::value != 42; }

@@ -187,6 +187,16 @@ for compiler in "$bin" g++ clang++; do
     fi
     timeout 5 ./array-bound
     for code in \
+        '#include <array>
+void f(){std::array<int,2> a{}; auto [x] = a;}' \
+        '#include <array>
+void f(){std::array<int,2> a{}; auto [x,y,z] = a;}' \
+        '#include <array>
+void f(){std::array<int,2> a{}; const auto &[x,y]=a; ++x;}' \
+        '#include <array>
+void f(){std::array<int,2> a{}; std::get<2>(a);}' \
+        'template<class T,int N> struct A{}; template<class> struct M; template<class T,int N> struct M<A<T,N>>{}; template<class U,int D> struct M<A<U,D>>{};' \
+        'template<class T,int N> struct A{}; template<int,class> struct M; template<int I,class T,int N> struct M<I,A<T,N>>{}; template<class T> struct M<0,T>{}; M<0,A<int,2>> m;' \
         'struct A{int a[2];}; constexpr A x{{1,2}}; constexpr const int *f(A y){return y.a;} static_assert(*f(x)==1);' \
         'struct A{int n;}; constexpr A x{42}; constexpr const int *f(A y){return &y.n;} static_assert(*f(x)==42);' \
         'struct A{int a[2];}; constexpr const int *f(){constexpr A y{{1,2}};return y.a;} static_assert(*f()==1);' \

@@ -484,6 +484,10 @@ struct Generic {
     Type *case_type;
     bool case_reference, case_rvalue;
     Generic *deduced_cases, *single_value, *address_cases;
+    Generic *bounded_cases;
+    Token inner_bound; // N in an indexed partial specialization F<I, Box<T, N>>
+    Type *inner_bound_type;
+    bool wrapper_const;
     Generic *nested_cases, *left_pack, *right_pack, *signature_cases, *applied_case;
     int auto_pointers;
     Token wrapper;
@@ -627,6 +631,7 @@ struct Parser {
     bool nested_pattern(Generic *g, Pattern *p);
     bool template_pack_head(Generic *g);
     bool nested_specialization(Generic *prior, Generic *g);
+    bool bounded_specialization(Generic *prior, Generic *g);
     bool signature_pattern(Generic *g, bool named);
     bool signature_specialization(Generic *prior, Generic *g);
     bool signature_pack(Symbol *signature, PackItem **items, int *count, bool bound);
@@ -1673,6 +1678,47 @@ bool Parser::signature_specialization(Generic *prior, Generic *g) {
     return true;
 }
 
+// Match one type and one integral value inside the same class-id.
+// An optional outer index has a separate name, type and argument.
+bool Parser::bounded_specialization(Generic *prior, Generic *g) {
+    bool indexed = g->inner_bound.length != 0;
+    if (!prior || prior->alias_template || prior->pack.length || prior->extent ||
+        prior->value_parameter != indexed || prior->two_values() ||
+        (prior->second.length != 0) != indexed)
+        return fail("expected primary template with matching index and type");
+    if (indexed) {
+        if (!g->value_type || !prior->value_type || !same_type(prior->value_type, g->value_type) ||
+            !same(tok, g->parameter)) return fail("expected matching outer index");
+        next();
+        if (!expect(",", "expected class template argument")) return false;
+    }
+    g->wrapper_const = take("const");
+    Generic *inner = generic(tok);
+    Type *bound = indexed ? g->inner_bound_type : g->value_type;
+    if (!inner || !inner->extent || inner->alias_template || inner->pack.length ||
+        !inner->value_type || !bound || bound->kind >= FLOAT_TYPE ||
+        !same_type(inner->value_type, bound)) return fail("expected class with matching integral bound");
+    g->wrapper = inner->name;
+    next();
+    if (!take("<") || !same(tok, indexed ? g->second : g->parameter))
+        return fail("expected nested type parameter");
+    next();
+    if (!take(",") || !same(tok, indexed ? g->inner_bound : g->second))
+        return fail("expected nested integral parameter");
+    next();
+    if (is(">>")) {
+        ++tok.text;
+        --tok.length;
+        ++tok.at.column;
+    } else if (!expect(">", "expected end of nested class arguments")) return false;
+    for (Generic *c = prior->bounded_cases; c; c = c->next_case)
+        if (c->wrapper_const == g->wrapper_const && same(c->wrapper, g->wrapper))
+            return fail("duplicate bounded class specialization");
+    g->next_case = prior->bounded_cases;
+    prior->bounded_cases = g;
+    return true;
+}
+
 bool Parser::nested_specialization(Generic *prior, Generic *g) {
     if (!g->first_pack && same(tok, g->parameter)) next();
     else if (!(g->left_pack = pack_container(g))) return false;
@@ -1784,6 +1830,14 @@ bool Parser::generic_definition(Type *owner, int access) {
             } else if (is(">") || is("=")) g->second = {TK_WORD, tok.at, "$second", 7};
             else return fail("expected type parameter after value");
             if (!save_default(&g->second_default, g)) return false;
+            if (take(",")) {
+                g->inner_bound_type = base_type();
+                if (!g->inner_bound_type || g->inner_bound_type->kind >= FLOAT_TYPE || !identifier() ||
+                    same(tok, param) || same(tok, g->second))
+                    return fail("expected distinct nested integral parameter");
+                g->inner_bound = tok;
+                next();
+            }
         } else {
             // Each fixed parameter or pack has its own conversion rules.
             Generic *tail = (Generic *)unit->persistent.alloc(sizeof(Generic));
@@ -1856,6 +1910,8 @@ bool Parser::generic_definition(Type *owner, int access) {
         }
     }
     if (!expect(">", "expected '>' after template parameters")) return false;
+    if (g->inner_bound.length && (owner || (!is("class") && !is("struct") && !is("union"))))
+        return fail("expected indexed class partial specialization");
     if (g->trailing_type.length && (is("class") || is("struct") || is("union") || is("using")))
         return fail("expected function template after mixed template parameters");
     if (g->model_pack && !is("class") && !is("struct") && !is("union") && !is("using"))
@@ -1935,6 +1991,7 @@ bool Parser::generic_definition(Type *owner, int access) {
                   matches(prior->first, "union") != matches(g->first, "union")))
         return fail("conflicting class template or access");
     next();
+    if (g->inner_bound.length && !is("<")) return fail("expected indexed partial specialization");
     if (g->exception_parameter.length && (!is("<") || !prior || prior->value_parameter ||
         prior->pack.length || prior->second.length || g->first_pack))
         return fail("expected unary type partial specialization after template pack");
@@ -1946,7 +2003,10 @@ bool Parser::generic_definition(Type *owner, int access) {
             return fail("expected function type for noexcept deduction");
         if (prior && prior->model_pack) return fail("unsupported template pack specialization");
         if (g->first_default || g->second_default) return fail("default on partial specialization");
-        if (g->model_pack) {
+        if (g->inner_bound.length || (g->extent && !g->dependent_value && !g->pack.length &&
+            !g->automatic_value && g->value_type && !g->value_alias.length)) {
+            if (!bounded_specialization(prior, g)) return false;
+        } else if (g->model_pack) {
             if (!prior || !prior->first_pack || prior->value_parameter || g->first_pack ||
                 !same(tok, g->pack) || prior->applied_case)
                 return fail("invalid or duplicate applied template pack specialization");
@@ -2094,6 +2154,7 @@ bool Parser::generic_definition(Type *owner, int access) {
             g->equal_types = prior->equal_types;
             g->value_cases = prior->value_cases;
             g->type_cases = prior->type_cases;
+            g->bounded_cases = prior->bounded_cases;
             g->deduced_cases = prior->deduced_cases;
             g->nested_cases = prior->nested_cases;
             g->signature_cases = prior->signature_cases;
@@ -4496,6 +4557,21 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             }
         }
     }
+    Generic *bounded = nullptr;
+    ClassArguments *inner_args = nullptr;
+    if (!known && !definition && g->bounded_cases) {
+        Type *subject_type = g->value_parameter ? second : arg;
+        bool reference_type = g->value_parameter ? second_ref : ref;
+        if (subject_type && !reference_type && subject_type->kind == RECORD) {
+            inner_args = unit->class_arguments;
+            while (inner_args && !same(*subject_type->name, inner_args->key)) inner_args = inner_args->next;
+            if (inner_args && inner_args->first && inner_args->value_type) {
+                for (Generic *c = g->bounded_cases; c; c = c->next_case)
+                    if (c->wrapper_const == subject_type->read_only && same(c->wrapper, inner_args->primary))
+                        bounded = c;
+            }
+        }
+    }
     Generic *matched = nullptr;
     if (!known && !definition && !nested && arg && !ref && g->deduced_cases) {
         ClassArguments *inner = unit->class_arguments;
@@ -4534,7 +4610,36 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         second = nullptr;
         value_type = nullptr;
     } else if (known) return known;
-    else if (use_applied) {
+    else if (bounded) {
+        if (g->value_parameter) {
+            // A fixed second argument is more specific than a pattern.
+            // A fixed index alone does not order the two candidates.
+            Generic *fixed = g->type_cases;
+            while (fixed && (fixed->case_reference || !same_type(fixed->case_type, second)))
+                fixed = fixed->next_case;
+            for (Generic *c = g->value_cases; c; c = c->next_case)
+                if (c->case_value == bound) {
+                    fail("ambiguous indexed partial specializations");
+                    return nullptr;
+                }
+            if (fixed) {
+                g = fixed;
+                second = nullptr;
+            } else {
+                g = bounded;
+                second = inner_args->first;
+                second_ref = inner_args->reference;
+                second_rv = inner_args->rvalue;
+            }
+        } else {
+            g = bounded;
+            arg = inner_args->first;
+            ref = inner_args->reference;
+            rv = inner_args->rvalue;
+            value_type = inner_args->value_type;
+            bound = inner_args->value;
+        }
+    } else if (use_applied) {
         g = g->applied_case;
         arg = applied.type;
         ref = applied.ref;
@@ -4674,6 +4779,15 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
                      g->extent ? g->second : g->parameter;
         *count = {name, bound, g->captured_values, value_type, address};
         child.enumerators = count;
+    }
+    if (g->inner_bound.length) {
+        Enumerator *extent = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
+        if (!extent || !inner_args) {
+            fail("missing nested class bound");
+            return nullptr;
+        }
+        *extent = {g->inner_bound, inner_args->value, child.enumerators, inner_args->value_type, nullptr};
+        child.enumerators = extent;
     }
     if (g->two_values() && !child.bind_second_value(g, items)) return nullptr;
     if (second && !child.type_alias(g->second, second, second_ref, second_rv)) return nullptr;

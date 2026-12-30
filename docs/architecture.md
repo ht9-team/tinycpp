@@ -38,6 +38,12 @@ Node::lexical_scope 区分源码作用域与初始化用的节点组。ConstantE
 
 嵌套类定义返回的类型可直接用作后续字段声明的基础类型。数组长度、指针、访问权限、重名和布局沿用普通字段检查。类数组字段在常量类型检查、元素视图和序列化中逐层处理，字段偏移只在进入子对象时累加一次。GCC constexpr-array4.C 检查空类的数组构造，constexpr-array19.C 结合嵌套类、字符数组和省略字段，constexpr-array26.C 检查基类数组中默认成员初值的实例化。
 
+## 嵌套类型和整数形参
+
+偏特化支持 F<Box<T, N>> 与 G<I, Box<T, N>> 两种形状。bounded_specialization 校验内层主模板、长度类型和形参位置，记录 const 限定。实例化时由 ClassArguments 取回实际元素类型和长度，外层索引与内层长度分别绑定。完整特化优先，固定第二实参与嵌套模式同时匹配时选固定类型，固定索引和嵌套模式冲突时报歧义。tests/cxx17/indexed-specialization.cpp 覆盖前置声明、不同模板、const 和引用的独立匹配。
+
+精简 array 在头文件中偏特化 tuple_size 和 tuple_element，结构化绑定走已有成员 get 查找。左值 std::get 使用 if constexpr 在数组下标和递归元组访问之间选择。tests/libcxx/array.cpp 检查复制和引用绑定、只读访问、循环写回和常量下标，check.sh 检查越界、重定义、歧义和绑定数量。
+
 ## 常量 Lambda
 
 按实例判断调用运算符能否参与常量求值。显式 constexpr 在解析阶段检查局部静态变量、未初始化标量及 goto，隐式候选遇到这些语句后仅保留运行时代码。可求值函数体随编译单元保存。普通调用和已知函数地址的间接调用复用同一求值器。
