@@ -92,7 +92,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **范围**　引入 Writing a C Compiler 前九章与 GCC 14.2 的六个 C++ 回归用例。记录正例、反例、参考编译器差异和不支持的输入。
 - **验收**　tests/external/run.py 对照 GCC、Clang，比较普通版与独立版对象，运行并核对结果。上游源码仅供 CI 测试。[第一轮修复后的 Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/52485617863/job/162370727894) 对照通过 270 个正例与 186 个反例。后续增加 6 个 C++ 专属反例、64 个模板组合及布局版复验。
-- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 651 份源码，另有 258 份运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
+- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 651 份源码，其中 259 份运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
 
 ### F13 自研 C++17 语法与构建 · in progress
 
@@ -169,6 +169,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　静态常量对象自引用（in progress）。在最终地址初始化基类，保存 this 的行内位置并生成重定位，新增 GCC constexpr-array27.C 与指针生命周期反例。
 - 2026-12-30　四方运行汇总（in progress）。在 Actions 和 gcc-execution-summary.json 分别列出成功运行数和参考分歧，逐项要求两代 TinyCPP 执行成功。
 - 2026-12-30　已安装静态库中的成员模板实例（implemented，CI 52735055125）。CMake 独立客户端分别导入两个弱定义并本地实例化第三个重载，检查归档提取和增量编译。
 - 2026-12-30　分配表达式的纯右值语义（implemented，CI 52735055125）。隐藏指针槽只供初始化使用，验证普通指针重载、引用模板、数组和非法左值绑定。

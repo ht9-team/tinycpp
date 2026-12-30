@@ -268,7 +268,30 @@ int local_links() {
     return q->left + *p;
 }
 
+struct Anchor {
+    int value = 42;
+    Anchor *self = this;
+};
+struct Anchors { int prefix; Anchor entries[2][3]; };
+struct Registry : Anchors { constexpr Registry() : Anchors() {} };
+constexpr Registry registry;
+static_assert(registry.entries[1][2].self == &registry.entries[1][2]);
+static_assert(registry.entries[1][2].self - registry.entries[1] == 2);
+static_assert(registry.entries[1][1].self[-1].value == 42);
+struct Owner {
+    const Owner *where;
+    constexpr Owner() : where(this) {}
+};
+constexpr Owner original;
+constexpr Owner copied = original;
+static_assert(original.where == &original && copied.where == &original);
 int main() {
+    Registry automatic;
+    for (int r=0; r<2; ++r) for (int c=0; c<3; ++c) {
+        if (automatic.entries[r][c].self != &automatic.entries[r][c]) return 32;
+        if (registry.entries[r][c].self != &registry.entries[r][c]) return 33;
+    }
+    if (original.where != &original || copied.where != &original) return 34;
     if (read_temporary(41) != 42 || make_row(19).data[1] != 20) return 31;
     if (chain->next != &end_link || *linked_value != 23 || local_links() != 42) return 29;
     chain->value == 19 ? store_output(42) : (void)0;

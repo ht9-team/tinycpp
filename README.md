@@ -8,6 +8,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[静态对象里的自引用](tests/cxx17/constexpr-array.cpp) 支持在默认成员初值或构造函数中直接保存 `this`。例如 `struct A { A *p = this; }; constexpr A a[2][3] = {};`，每个元素都指向自己。复制对象时，指针仍指向原对象。运行 `tcpp -std=c++17 -run tests/cxx17/constexpr-array.cpp` 可检查静态和自动存储对象。尚未支持所有间接返回或转换后的自引用。
+
 [引用非类型模板参数](tests/cxx17/template-references.cpp) 支持 `template<int &N>`、`template<auto &Object>` 和 `template<const auto &Object>`。具名全局对象与局部静态对象按存储身份区分，支持通过非 const 引用写回。函数和静态成员的 `auto &` 返回值保留左值属性，`const auto &` 保留只读限制。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/template-references.cpp`。`template<decltype(auto) V>` 根据每个实参独立推导，`Exact<base>` 保存常量值，`Exact<(base)>` 保留对原对象的引用。[混合参数包](tests/cxx17/decltype-pack.cpp) 在写入前后读取同一个引用，CI 单独记录 Clang++ 对该例的常量表达式诊断。类内定义的静态和普通成员函数也支持 `decltype(auto)` 返回值，返回函数引用后可继续调用或取址。具名函数可绑定到固定签名、函数类型别名和 `auto &` 引用参数或引用包，保留 noexcept 类型信息。暂限可直接解析的静态目标，尚未完整支持重载集和间接引用表达式。成员模板 `operator()` 支持 `reader()`、`reader.operator()<long>()` 和按对象的 const 与引用限定选择方法。GCC nontype-auto22 使用原入口，nontype-auto16 和两份 constexpr-template 原例验证空类静态对象，constexpr-specialization 检查前后不一致的特化声明。
 
 [自由函数模板显式特化](tests/cxx17/literals-main.cpp) 支持完整、部分或省略模板实参的写法。例如 `template<> constexpr int offset<int>(int n) { return n + 2; }` 可被 `offset(40)`、`offset<int>(40)` 和取址表达式选中。也支持字面量运算符对特定字符包的特化。[按签名推导的示例](tests/cxx17/function-specializations.cpp) 覆盖参数类型相同、指针模式、const 引用和 noexcept 的匹配，运行 `tcpp -std=c++17 -run tests/cxx17/function-specializations.cpp` 可验证。暂不支持仅靠返回类型推导模板参数、自动推导主模板返回类型的特化和完整的模板偏序。
@@ -384,9 +386,9 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 258 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 259 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 363 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 364 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 

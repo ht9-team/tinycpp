@@ -34,6 +34,7 @@ struct Node {
     bool lexical_scope; // ends automatic object lifetimes, unlike an initializer group
     bool deferred_member; // dependent member in a discarded template arm
     bool value_initialized; // a defaulted constructor invoked after zero-initialization
+    bool this_pointer; // the receiver address of a member initializer or constructor
     bool base_subobject; // implicit base path, not a new object expression
     bool mixed_bits; // conditional glvalue with different storage layouts
     Field *bits; // bit-field glvalue, including a structured binding

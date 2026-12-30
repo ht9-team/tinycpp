@@ -168,6 +168,12 @@ struct ConstantObject {
 
     ConstantObject *root_array() { return array_root ? array_root : this; }
 
+    void subobject_of(ConstantObject *parent, int offset) {
+        if (offset < 0 || !parent->root_array()->array_symbol) return;
+        array_root = parent->root_array();
+        row_offset = parent->row_offset + offset;
+    }
+
     bool store(Arena *storage, int offset, int64_t value, Field *bits = nullptr) {
         ConstantCell *field = (ConstantCell *)storage->alloc(sizeof(ConstantCell));
         if (!field) return false;
@@ -325,7 +331,7 @@ static bool integer_record(Type *type, int depth = 0) {
     return true;
 }
 
-static ConstantObject *constant_record(Arena *storage, Node *init, int slot);
+static ConstantObject *constant_record(Arena *storage, Node *init, int slot, Symbol *destination = nullptr);
 static bool initializer_list_type(Type *type);
 static bool has_defaults(Type *t, bool storage = true);
 static bool same_unqualified_type(Type *a, Type *b);
@@ -10382,6 +10388,7 @@ Node *Parser::unary() {
         if (!object) return nullptr;
         Node *address = node(ADDR, object);
         if (!address || !(address->type = pointer(object->type))) return nullptr;
+        address->this_pointer = member_receiver != nullptr;
         return postfix(address);
     }
     if (is("(") && (pack_type.length || pack_argument.length) && !expanding) {
@@ -10970,6 +10977,7 @@ Node *Parser::unary() {
                 Node *self = receiver();
                 n = node(CONVERT, n);
                 if (!n || !self || !(n->type = pointer(self->type))) return nullptr;
+                n->this_pointer = fn.symbol && fn.symbol->constructor;
             }
         }
         if (!n)
@@ -12669,7 +12677,7 @@ bool Parser::constant_definition(Symbol *storage, Node *value, ClassInit *parsed
     else if (!type->fields && !union_type(type)) init = node(BLOCK);
     cleanups = stop;
     fn.frame = saved_frame;
-    storage->constant_object = constant_record(&unit->persistent, init, dest->value);
+    storage->constant_object = constant_record(&unit->persistent, init, dest->value, storage);
     if (!storage->constant_object ||
         !storage->constant_object->write_data(unit->data.data + storage->offset, type, 0))
         return fail("expected constant construction");
@@ -12681,7 +12689,6 @@ bool Parser::constant_definition(Symbol *storage, Node *value, ClassInit *parsed
         if (!data_address(storage, c->slot, source, c->array->row_offset + (int)c->value * stride))
             return false;
     }
-    storage->constant_object->array_symbol = storage;
     if (type->kind == ARRAY) {
         storage->constant_object->array_type = type;
         storage->constant_object->count = type->extent;
@@ -15162,11 +15169,14 @@ Node *Parser::member_initializer(Node *group) {
         Node *part = direct_base(receiver(), field);
         if (!part) return nullptr;
         Symbol *ctor = special(field->type, true);
+        Lexer ahead = lexer;
+        Token end = {};
+        bool empty_parens = is("(") && next_token(&ahead, &end, &state->error) && matches(end, ")");
         if (constructor_template(field->type)) init = construct(ctor, part, false, true);
         else if (ctor) init = base_action(call(ctor, part));
-        else if (polymorphic(field->type)) {
-            // An abstract base subobject can be value-initialized even
-            // though a temporary complete object of its type is ill-formed.
+        else if (polymorphic(field->type) || (empty_parens && !empty_class(field->type))) {
+            // Initialize in place. A base may be abstract or contain members
+            // that retain their own address, even without a user constructor.
             bool list = take("{");
             if ((!list && !take("(")) || !take(list ? "}" : ")"))
                 return bad("expected empty base initializer");
@@ -15517,6 +15527,42 @@ struct ConstantEvaluation {
         return view;
     }
 
+    // Locate the receiver in the final static object. A pointer to an
+    // array element belongs to its innermost row, not to the entire matrix.
+    ConstantObject *receiver_position(ConstantObject *object, Type *type, int offset, int64_t *index) {
+        ConstantObject *root = object->root_array();
+        if (!root->array_symbol || offset < 0) return nullptr;
+        int pos = object->row_offset + offset;
+        int start = 0;
+        Type *part = root->array_symbol->type;
+        for (int level = 0; level < 64; ++level) {
+            if (pos < start || pos - start >= part->size) return nullptr;
+            if (part->kind == ARRAY) {
+                if (!part->base->size) return nullptr;
+                int i = (pos - start) / part->base->size;
+                if (same_unqualified_type(part->base, type) && pos == start + i * part->base->size) {
+                    *index = i;
+                    return row(root, part, start);
+                }
+                start += i * part->base->size;
+                part = part->base;
+                continue;
+            }
+            if (part->kind != RECORD || union_type(part)) return nullptr;
+            if (pos == start && same_unqualified_type(part, type)) {
+                *index = 0;
+                return row(root, part, start);
+            }
+            Field *f = part->fields;
+            while (f && (pos - start < f->offset || pos - start - f->offset >= f->type->size ||
+                         (f->type->kind != RECORD && f->type->kind != ARRAY))) f = f->next;
+            if (!f) return nullptr;
+            start += f->offset;
+            part = f->type;
+        }
+        return nullptr;
+    }
+
     bool expression(Node *n, int64_t *result);
     bool resolve_address(Node *n, Symbol **address);
     bool bind_address(Node *n, ConstantCell *cell, Arena *storage);
@@ -15587,6 +15633,7 @@ bool ConstantEvaluation::initialize(ConstantObject *object, Arena *storage, Node
     if (init->kind == INITIALIZE_INTO) {
         int offset = constant_offset(init->right, slot);
         ConstantObject part = {};
+        part.subobject_of(object, offset);
         Arena scratch = {};
         return offset >= 0 && initialize(&part, &scratch, init->left, init->result_slot) &&
                object->append(storage, offset, &part);
@@ -15597,6 +15644,7 @@ bool ConstantEvaluation::initialize(ConstantObject *object, Arena *storage, Node
         int offset = call->symbol->constructor ? constant_offset(constructor_destination(call), slot) :
                                                 slot - call->result_slot;
         ConstantObject part = {};
+        part.subobject_of(object, offset);
         Arena scratch = {};
         int64_t ignored;
         return offset >= 0 && invoke(call, &ignored, &part, &scratch) &&
@@ -15626,7 +15674,11 @@ bool ConstantEvaluation::initialize(ConstantObject *object, Arena *storage, Node
     if (object_pointer(dest->type) && !dest->variant) {
         Arena scratch = {};
         bool null_value = false;
-        ConstantObject *range = array_position(input, &value, &scratch, &null_value);
+        ConstantObject *range = nullptr;
+        if (input->this_pointer && input->type->base->kind == RECORD) {
+            int pos = input->kind == ADDR ? constant_offset(input->left, slot) : 0;
+            range = receiver_position(object, input->type->base, pos, &value);
+        } else range = array_position(input, &value, &scratch, &null_value);
         if (!range && !null_value) return false;
         // Reassignment in a constructor supersedes the earlier relocation.
         if (frame && frame->construction == storage) {
@@ -15645,11 +15697,13 @@ bool ConstantEvaluation::initialize(ConstantObject *object, Arena *storage, Node
     return object->store(storage, offset, narrowed(dest->type, value), dest->variant ? dest->variant : dest->bits);
 }
 
-static ConstantObject *constant_record(Arena *storage, Node *init, int slot) {
+static ConstantObject *constant_record(Arena *storage, Node *init, int slot, Symbol *destination) {
     Arena views = {};
     ConstantEvaluation evaluation = {nullptr, 100000, 0, &views};
     ConstantObject *o = (ConstantObject *)storage->alloc(sizeof(ConstantObject));
-    return o && evaluation.initialize(o, storage, init, slot) ? o : nullptr;
+    if (!o) return nullptr;
+    o->array_symbol = destination;
+    return evaluation.initialize(o, storage, init, slot) ? o : nullptr;
 }
 
 ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage, bool extended, bool address) {
@@ -16178,6 +16232,9 @@ int ConstantEvaluation::step(Node *n, int64_t *result) {
     int64_t value = 0;
     switch (n->kind) {
     case BLOCK:
+        if (frame->construction && n->left && n->left->kind == ZERO_FILL &&
+            n->left->left->base_subobject && !polymorphic(n->left->left->type))
+            return initialize(frame->receiver, frame->construction, n, 0) ? EVAL_NEXT : EVAL_ERROR;
         if (n->constant_object && n->left && n->left->kind == ZERO_FILL &&
             n->constant_object->array_type == n->left->left->type) {
             // Preserve distinct identities across calls and loop iterations.

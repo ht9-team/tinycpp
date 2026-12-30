@@ -1418,6 +1418,8 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./constant-array
 done
 for code in \
+    'struct A{A *p=this;}; void f(){constexpr A a{};}' \
+    'struct A{A *p=this;}; constexpr A *p=A{}.p;' \
     'struct A{int a[2];}; constexpr int f(int i){A a{}; [&]{a.a[i]=42;}();return a.a[0];} static_assert(f(2)==0);' \
     'constexpr int f(int i){int a[2][2]={}; a[0][i]=1; return a[1][0];} static_assert(f(2)==1);' \
     'constexpr int f(int i){int a[2]={}; a[i]++;return a[0];} static_assert(f(-1)==0);' \
@@ -1490,6 +1492,7 @@ done
 # GCC can flatten rows, accept an invalid intermediate position or
 # allow a read after scope exit. Keep its status visible for every case.
 for code in \
+    'struct A{int n=1; A *p=this;}; constexpr A a[2][2]={}; static_assert(a[0][1].p[1].n==1);' \
     'struct A{int a[2];}; constexpr int f(){const int *p=A{}.a; return *p;} static_assert(f()==0);' \
     'constexpr int *f(){int a[1]={}; return a;} static_assert(f()==nullptr);' \
     'int a[2]; constexpr int *p[]={a+3};' \
