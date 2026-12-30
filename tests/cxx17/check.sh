@@ -980,6 +980,18 @@ done
 echo 'Inline function and variable linkage, attributes and mixed ELF objects OK'
 
 cp "$root"/tests/cxx17/enum* .
+# Some reference versions truncate before converting to bool. Report the
+# exact mismatch without allowing either TinyCPP generation to do so.
+for compiler in "$tcpp" g++ clang++; do
+    status=0
+    set -- -pedantic-errors
+    if test "$compiler" = "$tcpp"; then set --; fi
+    "$compiler" -std=c++17 "$@" enum-bool.cpp -o bool-cast
+    timeout 5 ./bool-cast || status=$?
+    echo "enum : bool direct conversion $compiler mismatch mask=$status (1=256 2=-2)"
+    if test "$compiler" = "$tcpp"; then test "$status" -eq 0; fi
+    test "$status" -le 3
+done
 for file in enum enum-main; do
     "$tcpp" -c "$file.cpp" -o "$file.o"
     g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "host-$file.o"
@@ -988,6 +1000,7 @@ clang++ -std=c++17 -pedantic-errors enum.cpp enum-main.cpp -o scoped
 ./scoped
 for lib in enum.o host-enum.o; do
     for app in enum-main.o host-enum-main.o; do
+        echo "Checking enum ABI $app with $lib"
         g++ "$app" "$lib" -o scoped
         ./scoped
     done

@@ -28,7 +28,7 @@ static_assert(EnumValue<wire::rx::Code{2}>::value == Receive{2});
 static_assert(EnumValue<2>::value == 2);
 static_assert(Receive::next == input::Code{41});
 static_assert(flags::low == 10 && wire::tx::Code::low == wire::tx::Code{-1});
-Switch as_switch(int n) { return static_cast<Switch>(n); }
+Switch as_switch(int n) { return Switch{static_cast<bool>(n)}; }
 constexpr Mode preferred{41};
 static_assert(preferred == Mode::safe_mode && next_mode == 42);
 static_assert(Mode::off_mode == 0 && (safe_mode ? safe_mode : 1) == 41);
