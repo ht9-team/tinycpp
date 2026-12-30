@@ -1060,7 +1060,7 @@ tests/cxx17/global-bindings.cpp 检查嵌套字段偏移、数组副本、初始
 
 ### GCC 语法调查汇总
 
-tests/external/cpp17.py 按上游目录与文件名去重，将 615 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。members.json 保留 nsdmi1 至 17、nsdmi-defer1 至 6 和五份专项输入。对递归初值要求四方拒绝。nsdmi10.C 要求两代编译器明确诊断外层类尚未完成。只有实际需要缺省字段的构造才触发该检查。base_type 在解析限定类型后合并前后 const，重复限定报错，指针自身的 const 仍由 stars 处理。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
+tests/external/cpp17.py 按上游目录与文件名去重，将 623 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。members.json 保留 nsdmi1 至 17、nsdmi-defer1 至 6 和五份专项输入。对递归初值要求四方拒绝。nsdmi10.C 要求两代编译器明确诊断外层类尚未完成。只有实际需要缺省字段的构造才触发该检查。base_type 在解析限定类型后合并前后 const，重复限定报错，指针自身的 const 仍由 stars 处理。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
 
 ## 未求值操作数与函数原型
 
@@ -1081,6 +1081,8 @@ Closure 保存参数列表之后的词法位置、别名和命名空间环境。
 array_position 通过单独的 null_value 输出区分已知空指针和未知地址。未完成的表只能读取已出现的元素，完成后省略的元素为空。tests/cxx17/constexpr-array.cpp 检验可写数组、行边界、显式与默认空指针和运行时写回。GCC constexpr-array-ptr9.C 在递归函数内反向检查 15 个含尾后位置的地址。该能力限于命名空间作用域的单层指针表。G++ 在 CI 52704997832 接受了二元素数组的 a + 3 地址。越界构造和跨行读取沿用参考差异规则，记录 G++ 的退出码，要求两代 TinyCPP 和 Clang++ 拒绝。
 
 类对象常量初始化重用 store_position。静态目标的行视图复制到目标对象所属的内存池，复制子对象时保留下标，拒绝借用调用帧中的局部对象。构造函数重新赋值时移除旧的指针记录。write_data 跳过地址槽，constant_definition 在标量序列化后为每个非空地址写一条重定位。tests/cxx17/constant-constructors.cpp 验证委托构造、行内地址复制、字符串初值和运行时读取，并检查没有动态初始化节。GCC constexpr-array28.C 逐个检查四组嵌套对象的空字符串地址。
+
+ConstantFrame::returned_null 标记常量函数显式返回空指针。只有成功完成求值后才向调用方传播，引用返回不允许空值。函数参数、局部赋值和指针转 bool 保留该区分。空指针可以加减零，非零偏移、读取和来自已过期数组的地址均失败。constant-addresses.json 保留 8 个 GCC 专项文件的四方分类。constexpr-67376.C 和 constexpr-ptrcomp1.C 的附加驱动检查数组尾后距离和不同静态对象地址。tests/repeat.cpp 另用两个独立用例反复检查生成过静态重定位或栈对齐信息后报错再编译的结果。
 
 ## 常量回调与符号重定位
 

@@ -149,7 +149,8 @@ def survey(suite, cases, report, includes=()):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = {"delegating.json": "cpp0x constexpr delegating constructors",
+    label = {"constant-addresses.json": "cpp0x constant addresses and objects",
+             "delegating.json": "cpp0x constexpr delegating constructors",
              "constexpr-arrays.json": "cpp0x constexpr arrays and pointers",
              "enum-forward.json": "cpp0x enum forward declarations",
              "enum-init.json": "cpp1z enum initialization", "scoped-enums.json": "cpp0x enumerations",
@@ -1124,13 +1125,33 @@ for row in delegating:
         exercise(i, name, checkout / f"delegating-{name}-{i}", driver)
     print("GCC delegating constructor runtime OK", name, flush=True)
 
-if len(syntax) != 615 or not runtime.keys() <= syntax.keys():
+addresses = survey("cpp0x", ["constexpr-nullptr", "constexpr-nullptr-1", "constexpr-nullptr-2",
+                             "constexpr-object1", "constexpr-object2", "constexpr-ptrcomp1",
+                             "constexpr-this1", "constexpr-67376"], "constant-addresses.json")
+for row in addresses:
+    name = row["name"]
+    if name in {"constexpr-nullptr.C", "constexpr-object1.C", "constexpr-object2.C", "constexpr-this1.C"}:
+        if row["status"] != "all-rejected":
+            raise SystemExit(f"expected invalid constant declaration: {row}")
+    if name not in {"constexpr-67376.C", "constexpr-ptrcomp1.C"}:
+        continue
+    if row["status"] != "accepted":
+        raise SystemExit(f"lost static address comparison: {row}")
+    body = ("return &i1==&i2 || i1+i2!=3;" if name == "constexpr-ptrcomp1.C"
+            else "const int *end=a.e+2; return end-a.e!=2 || end[-1]!=1;")
+    driver = checkout / f"exercise-{name}"
+    driver.write_text(f'#include "{name}"\nint main(){{{body}}}\n')
+    for i in range(len(compilers)):
+        exercise(i, name, checkout / f"address-{name}-{i}", driver)
+    print("GCC constant address runtime OK", name, flush=True)
+
+if len(syntax) != 623 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 328 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 330 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1151,7 +1172,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 226 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 228 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

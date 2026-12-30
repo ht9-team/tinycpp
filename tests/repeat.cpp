@@ -90,6 +90,20 @@ static const char nested_ok[] = NESTED_CASE
 static const char nested_error[] = NESTED_CASE "static_assert(p[-2]==2);";
 #undef NESTED_CASE
 
+#define POINTER_CASE "constexpr int grid[][2]={{1,2},{19,23}};" \
+    "struct View{const int *p;}; constexpr View v{grid[1]+1};" \
+    "constexpr const int *a[]={v.p,nullptr};"
+static const char pointers_ok[] = POINTER_CASE
+    "static_assert(!a[1] && a[0][-1]+*a[0]==42); int main(){return *v.p!=23;}";
+static const char pointers_error[] = POINTER_CASE "static_assert(*a[1]==0);";
+#undef POINTER_CASE
+
+#define ALIGN_CASE "int f(int n){alignas(4096) int page[2]={n,1};"
+static const char aligned_ok[] = ALIGN_CASE
+    "return page[0]+page[1];} int main(){return f(41)!=42;}";
+static const char aligned_error[] = ALIGN_CASE "alignas(3) int invalid; return 0;}";
+#undef ALIGN_CASE
+
 static int recovery(TCPPState &plain, TCPPState &enabled, ObjectImage &a, ObjectImage &b,
                     Source valid, Source invalid, int code) {
     if (!tcpp_compile(&plain, valid, &b) || !b.size || plain.error.message) return code;
@@ -152,5 +166,11 @@ int main() {
     status = recovery(plain, enabled, a, b, {nested_ok, sizeof(nested_ok)-1}, {nested_error, sizeof(nested_error)-1}, 30);
     if (status) return status;
     puts("1000 nested array failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {pointers_ok, sizeof(pointers_ok)-1}, {pointers_error, sizeof(pointers_error)-1}, 33);
+    if (status) return status;
+    puts("1000 pointer relocation failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {aligned_ok, sizeof(aligned_ok)-1}, {aligned_error, sizeof(aligned_error)-1}, 36);
+    if (status) return status;
+    puts("1000 frame alignment failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

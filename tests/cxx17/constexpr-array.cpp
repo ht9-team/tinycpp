@@ -208,6 +208,22 @@ template<class T> constexpr int captured() {
 }
 static_assert(captured<int>() == 24 && captured<short>() == 24);
 
+constexpr const int *maybe(bool enabled, const int *p) {
+    if (enabled) return p;
+    return nullptr;
+}
+constexpr const int *no_data = maybe(false, weights);
+constexpr const int *empty_copy = no_data + 0;
+constexpr bool nonempty = maybe(true, weights + 5);
+static_assert(nonempty && !no_data && empty_copy == nullptr && nullptr == maybe(true, no_data));
+constexpr bool reset(const int *p) {
+    if (!p) return false;
+    p = nullptr;
+    return !p && p == no_data;
+}
+static_assert(reset(weights) && !reset(nullptr));
+constexpr const int *optional_items[] = {maybe(false, weights), maybe(true, weights + 2)};
+static_assert(optional_items[0] == nullptr && *optional_items[1] == 24);
 int writable_data[2] = {19, 23};
 constexpr const int *positions[7] = {
     writable_data, &writable_data[2], grid[1] + 1, weights + 2, nullptr, positions[2] - 1
@@ -221,6 +237,10 @@ bool constexpr present(unsigned i) { return positions[i] != 0; }
 static_assert(present(0) && present(1) && !present(4) && !present(6));
 
 int main() {
+    constexpr const int *nothing = 0;
+    static_assert(!nothing && nothing == empty_copy);
+    if (!reset(weights) || maybe(false, weights) || no_data || !nonempty || optional_items[0]) return 27;
+    if (*optional_items[1] != 24 || maybe(true, weights + 2) != optional_items[1]) return 28;
     if (positions[1] != writable_data + 2 || positions[0][0] + positions[1][-1] != 42) return 24;
     writable_data[0] = 42;
     if (*positions[0] != 42 || positions[2] != &grid[1][1] || *positions[5] != 12) return 25;

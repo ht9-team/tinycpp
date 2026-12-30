@@ -6901,6 +6901,7 @@ Node *Parser::scalar(Node *input, Type *target, bool direct) {
             return truth;
         }
     }
+    if (input && target->kind == BOOL_TYPE && scalar_pointer(input->type)) return convert(target, input);
     if (input && direct && target->kind == BOOL_TYPE && floating(input->type))
         return convert(target, input);
     if (!input || input->type->kind != RECORD || enum_type(target) || target->kind >= VOID_TYPE) return input;
@@ -14541,6 +14542,7 @@ struct ConstantFrame {
     ConstantObject *output;
     Arena *output_storage;
     ConstantObject **array_output;
+    bool returned_null;
     ConstantVariable *records;
     ConstantObject *temporaries;
 
@@ -14603,7 +14605,7 @@ struct ConstantEvaluation {
     ConstantObject *array_position(Node *n, int64_t *index, Arena *temporaries = nullptr, bool *null_value = nullptr);
     ConstantCell *dereference(Node *n);
     bool invoke(Node *n, int64_t *result, ConstantObject *target = nullptr, Arena *storage = nullptr,
-                ConstantObject **array_output = nullptr);
+                ConstantObject **array_output = nullptr, bool *null_output = nullptr);
     bool initialize(ConstantObject *object, Arena *storage, Node *init, int slot);
     ConstantObject *object(Node *n, Arena *storage, bool extended = false);
     bool bind_list(int slot, Node *source) {
@@ -14854,6 +14856,7 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
     }
     if (n->kind == VAR && scalar_pointer(n->type) && n->constant_address) {
         Symbol *array = n->constant_address->target;
+        if (!array && null_value) *null_value = true;
         if (!array || !array->constant_object) return nullptr;
         *index = n->constant_address->index;
         if (!n->constant_address->range_type) return array->constant_object;
@@ -14888,11 +14891,11 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
     }
     if (n->kind == CALL && n->type->kind == POINTER && !n->type->signature) {
         ConstantObject *array = nullptr;
-        return invoke(n, index, nullptr, temporaries, &array) ? array : nullptr;
+        return invoke(n, index, nullptr, temporaries, &array, null_value) ? array : nullptr;
     }
     if (n->kind == CHOOSE && pointer_like(n->type)) {
         int64_t test;
-        return expression(n->left, &test) ? array_position(test ? n->right : n->third, index, temporaries) : nullptr;
+        return expression(n->left, &test) ? array_position(test ? n->right : n->third, index, temporaries, null_value) : nullptr;
     }
     if (n->kind == DEREF && (scalar_array(n->type) || record_element(n->type))) {
         ConstantObject *array = array_position(n->left, index, temporaries);
@@ -14905,7 +14908,7 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
         *index = 0;
         return row(array->root_array(), n->type, offset);
     }
-    if (n->kind == ADDR && n->left->kind == DEREF) return array_position(n->left->left, index, temporaries);
+    if (n->kind == ADDR && n->left->kind == DEREF) return array_position(n->left->left, index, temporaries, null_value);
     if (n->kind == ADDR && n->left->type->kind < VOID_TYPE) {
         Node *source = n->left;
         if (source->kind == VAR && source->symbol && source->symbol->is_constexpr &&
@@ -14929,9 +14932,14 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
     if ((n->kind == ADD || n->kind == SUB) && n->type->kind == POINTER) {
         bool right = pointer_like(n->right->type);
         Node *step = right ? n->left : n->right;
-        ConstantObject *array = array_position(right ? n->right : n->left, index, temporaries);
+        bool empty = false;
+        ConstantObject *array = array_position(right ? n->right : n->left, index, temporaries, &empty);
         int64_t amount;
-        if (!array || !expression(step, &amount) || amount < -array->count || amount > array->count ||
+        if (!array) {
+            if (empty && null_value && expression(step, &amount) && !amount) *null_value = true;
+            return nullptr;
+        }
+        if (!expression(step, &amount) || amount < -array->count || amount > array->count ||
             (amount < 0 && unsigned_integer(step->type))) return nullptr;
         *index += n->kind == SUB ? -amount : amount;
         return *index >= 0 && *index <= array->count ? array : nullptr;
@@ -14951,6 +14959,7 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
         cell = frame->receiver->fields;
         while (cell && cell->slot != n->value) cell = cell->next;
     }
+    if (cell && !cell->array && !cell->target && null_value && scalar_pointer(n->type)) *null_value = true;
     if (!cell || !cell->array || cell->array->root_array()->expired) return nullptr;
     *index = cell->value;
     return cell->array;
@@ -14987,12 +14996,13 @@ bool ConstantEvaluation::bind_address(Node *n, ConstantCell *cell, Arena *storag
     if (--budget < 0) return false;
     if (n->kind == NUM && !n->value) return true;
     if (pointer_like(n->type)) {
-        cell->array = array_position(n, &cell->value, storage);
-        if (cell->array) return true;
+        bool empty = false;
+        cell->array = array_position(n, &cell->value, storage, &empty);
+        if (cell->array || empty) return true;
     }
     if (frame && n->kind == VAR && !n->symbol && n->type->kind == POINTER) {
         ConstantCell *source = frame->cell(n->value, false);
-        if (!source) return false;
+        if (!source || source->array) return false;
         cell->target = source->target;
         return true;
     }
@@ -15022,7 +15032,7 @@ bool ConstantEvaluation::bind_address(Node *n, ConstantCell *cell, Arena *storag
 }
 
 bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target, Arena *storage,
-                                ConstantObject **array_output) {
+                                ConstantObject **array_output, bool *null_output) {
     Symbol *sym = n->symbol;
     // An indirect call carries the pointer's signature for ABI and
     // noexcept, but only the proven target supplies a constexpr body.
@@ -15130,6 +15140,11 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
     if (flow != EVAL_RETURN) return false;
     // Scope exit has already invalidated local arrays. Check before
     // releasing this frame, never exposing a callee's storage to its caller.
+    if (array_output && callee.returned_null) {
+        if (!null_output || sym->returns_reference) return false;
+        *null_output = true;
+        return true;
+    }
     if (array_output) return *array_output && (!sym->returns_reference || *result < (*array_output)->count) &&
                              !(*array_output)->root_array()->expired &&
                              (*array_output)->root_array()->array_owner != &callee.storage;
@@ -15285,8 +15300,8 @@ int ConstantEvaluation::step(Node *n, int64_t *result) {
     case RETURN:
         if (frame->array_output) {
             if (n->right) return EVAL_ERROR;
-            *frame->array_output = array_position(n->left, result);
-            return *frame->array_output ? EVAL_RETURN : EVAL_ERROR;
+            *frame->array_output = array_position(n->left, result, nullptr, &frame->returned_null);
+            return *frame->array_output || frame->returned_null ? EVAL_RETURN : EVAL_ERROR;
         }
         if (frame->output) {
             if (n->right) return EVAL_ERROR;
@@ -15327,8 +15342,10 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
         if (!c || c->immutable) return false;
         int64_t index = 0;
         if (n->kind == ASSIGN) {
-            ConstantObject *array = array_position(n->right, &index);
-            if (!array) return false;
+            bool empty = false;
+            ConstantObject *array = array_position(n->right, &index, nullptr, &empty);
+            if (!array && !empty) return false;
+            c->target = nullptr;
             c->array = array;
         } else if (c->array && !c->array->root_array()->expired && (n->kind == PREINC || n->kind == POSTINC)) {
             index = c->value + n->value;
@@ -15402,6 +15419,15 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
 bool ConstantEvaluation::expression(Node *n, int64_t *result) {
     if (!n || --budget < 0) return false;
     if (n->kind == REINTERPRET) return false;
+    if (n->kind == CONVERT && n->type->kind == BOOL_TYPE && scalar_pointer(n->left->type)) {
+        Arena scratch = {};
+        bool empty = false;
+        int64_t index;
+        ConstantObject *range = array_position(n->left, &index, &scratch, &empty);
+        if (!range && !empty) return false;
+        *result = !empty;
+        return true;
+    }
     if (n->kind == CONVERT && n->type->kind == BOOL_TYPE && n->left->type->signature) {
         Symbol *target = nullptr;
         if (!resolve_address(n->left, &target)) return false;
@@ -16005,6 +16031,17 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
             if (!data_address(global, offset, root->array_symbol,
                               array->row_offset + (int)index * type->base->size)) return nullptr;
             return node(BLOCK);
+        }
+        if (null_value) {
+            Arena *arena = global ? &unit->persistent : &temporary;
+            ConstantAddress *address = (ConstantAddress *)arena->alloc(sizeof(ConstantAddress));
+            if (!address) return bad("out of memory");
+            *address = {};
+            if (global) {
+                if (global->is_constexpr) global->constant_address = address;
+                return node(BLOCK);
+            }
+            locals->constant_address = address;
         }
         if (array && array->root_array()->array_symbol) {
             Symbol *source = array->root_array()->array_symbol;
