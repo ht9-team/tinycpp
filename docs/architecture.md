@@ -22,6 +22,8 @@ Node::lexical_scope 区分源码作用域与初始化用的节点组。ConstantE
 
 静态常量数组及静态初始化列表的后备数组保留 array_symbol。指向它们的常量指针只保存符号与下标，在写入 ELF 重定位时换算到字节偏移。函数和普通指针共享 ConstantAddress 存储，函数解析只读取带签名的记录。自动数组的地址不能用于初始化 constexpr 指针。tests/cxx17/inline.h 以 third_limit 指向静态成员数组的第三项，CI 用 readelf 核实绝对重定位和 8 字节加数，交叉链接验证真实地址。GCC constexpr-array13.C 检查指针下溢，constexpr-array-ptr、constexpr-array-ptr4 和 constexpr-array3.C 各配独立驱动。constexpr-array.C 没有验证原始汇编扫描条件，constexpr-array18.C 原文分配后未释放，只检查语法。
 
+多维标量数组的每个子数组在求值期间拥有自己的起始字节偏移、类型和长度。行视图由一次求值共用的 Arena 分配，跨 constexpr 调用时始终检查原数组的生命周期。两个指针相减要求同一原数组和同一行。读取和 ELF 重定位都用行偏移加行内下标乘标量宽度，尾后位置不能移到相邻行读取。tests/cxx17/constexpr-array.cpp 验证三维数组、零填充、局部循环、行指针及 typedef 字符数组，GCC constexpr-array21.C 补充递归字符串长度和负偏移回退。
+
 ## 常量 Lambda
 
 按实例判断调用运算符能否参与常量求值。显式 constexpr 在解析阶段检查局部静态变量、未初始化标量及 goto，隐式候选遇到这些语句后仅保留运行时代码。可求值函数体随编译单元保存。普通调用和已知函数地址的间接调用复用同一求值器。

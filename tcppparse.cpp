@@ -143,9 +143,14 @@ struct ConstantObject {
     ConstantObject *elements;
     int count;
     bool constructing, live_closure, expired;
+    ConstantObject *array_root; // a subarray shares the complete object's lifetime
+    Type *array_type;
+    int row_offset; // absolute byte offset of this row in the complete object
     Symbol *array_symbol; // origin of static data relocations
     Arena *array_owner; // transient backing storage must outlive any returned iterator
     ConstantReceiver *enclosing;
+
+    ConstantObject *root_array() { return array_root ? array_root : this; }
 
     bool store(Arena *storage, int offset, int64_t value, Field *bits = nullptr) {
         ConstantCell *field = (ConstantCell *)storage->alloc(sizeof(ConstantCell));
@@ -219,7 +224,12 @@ static bool scalar_pointer(Type *type) {
 }
 
 static bool scalar_array(Type *type) {
-    return type->kind == ARRAY && type->extent > 0 && type->base->kind < VOID_TYPE;
+    if (type->kind != ARRAY) return false;
+    while (type->kind == ARRAY) {
+        if (type->extent <= 0) return false;
+        type = type->base;
+    }
+    return type->kind < VOID_TYPE;
 }
 
 static bool integer_record(Type *type, int depth = 0) {
@@ -5342,6 +5352,7 @@ Type *Parser::typedef_declarator(Type *type, Token *name, bool *reference, bool 
         }
         *name = tok;
         next();
+        if (is("[") && !*reference) return array(type, 1);
         if (!is("(")) return type;
     }
     bool ref = *reference, rv = *rvalue;
@@ -11989,6 +12000,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
             locals->constant_object = constant_record(&temporary, *initial, locals->slot);
             if (!locals->constant_object) return bad("expected constant aggregate initializer");
             if (type->kind == ARRAY) {
+                locals->constant_object->array_type = type;
                 locals->constant_object->count = type->extent;
                 // Keep the emitted stores for runtime. During constant evaluation
                 // the validated initializer denotes one immutable array.
@@ -13732,6 +13744,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                 if (!sym->constant_object) return fail("out of memory");
                 if (type->kind == ARRAY) {
                     sym->constant_object->array_symbol = sym;
+                    sym->constant_object->array_type = type;
                     sym->constant_object->count = type->extent;
                     sym->constant_object->constructing = true;
                 }
@@ -14176,6 +14189,20 @@ enum ConstantFlow { EVAL_ERROR, EVAL_NEXT, EVAL_RETURN, EVAL_BREAK, EVAL_CONTINU
 struct ConstantEvaluation {
     ConstantFrame *frame;
     int budget, depth;
+    Arena *views;
+
+    // A view may be returned through several calls but never outlives
+    // the evaluation. No caller or callee frame owns the view itself.
+    ConstantObject *row(ConstantObject *root, Type *type, int offset) {
+        ConstantObject *view = (ConstantObject *)views->alloc(sizeof(ConstantObject));
+        if (!view) return nullptr;
+        view->array_root = root;
+        view->array_type = type;
+        view->row_offset = offset;
+        view->count = type->extent;
+        return view;
+    }
+
     bool expression(Node *n, int64_t *result);
     bool resolve_address(Node *n, Symbol **address);
     bool bind_address(Node *n, ConstantCell *cell, Arena *storage);
@@ -14193,7 +14220,8 @@ struct ConstantEvaluation {
 };
 
 static bool evaluate(Node *n, int64_t *result) {
-    ConstantEvaluation evaluation = {nullptr, 100000, 0};
+    Arena views = {};
+    ConstantEvaluation evaluation = {nullptr, 100000, 0, &views};
     return evaluation.expression(n, result);
 }
 
@@ -14276,7 +14304,8 @@ bool ConstantEvaluation::initialize(ConstantObject *object, Arena *storage, Node
 }
 
 static ConstantObject *constant_record(Arena *storage, Node *init, int slot) {
-    ConstantEvaluation evaluation = {nullptr, 100000, 0};
+    Arena views = {};
+    ConstantEvaluation evaluation = {nullptr, 100000, 0, &views};
     ConstantObject *o = (ConstantObject *)storage->alloc(sizeof(ConstantObject));
     return o && evaluation.initialize(o, storage, init, slot) ? o : nullptr;
 }
@@ -14356,7 +14385,10 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
         Symbol *array = n->constant_address->target;
         if (!array || !scalar_array(array->type)) return nullptr;
         *index = n->constant_address->index;
-        return array->constant_object;
+        if (array->type->base->kind != ARRAY) return array->constant_object;
+        Type *inner = array->type;
+        while (inner->base->kind == ARRAY) inner = inner->base;
+        return row(array->constant_object, inner, n->constant_address->row_offset);
     }
     if (n->kind == VAR && scalar_array(n->type)) {
         ConstantObject *array = frame && !n->symbol ? frame->record(n->value) : nullptr;
@@ -14370,7 +14402,17 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
         int64_t test;
         return expression(n->left, &test) ? array_position(test ? n->right : n->third, index, temporaries) : nullptr;
     }
-    if (n->kind == DEREF && scalar_array(n->type)) return array_position(n->left, index, temporaries);
+    if (n->kind == DEREF && scalar_array(n->type)) {
+        ConstantObject *array = array_position(n->left, index, temporaries);
+        if (!array || !array->array_type) return nullptr;
+        // A reference to an array already denotes the whole bound array.
+        if (same_unqualified_type(array->array_type, n->type)) return array;
+        if (*index >= array->count || !same_unqualified_type(array->array_type->base, n->type))
+            return nullptr;
+        int offset = array->row_offset + (int)*index * n->type->size;
+        *index = 0;
+        return row(array->root_array(), n->type, offset);
+    }
     if (n->kind == ADDR && n->left->kind == DEREF) return array_position(n->left->left, index, temporaries);
     if (n->kind == ADDR && scalar_array(n->left->type)) return array_position(n->left, index, temporaries);
     if ((n->kind == PREINC || n->kind == POSTINC) && n->type->kind == POINTER) {
@@ -14405,7 +14447,7 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
         cell = frame->receiver->fields;
         while (cell && cell->slot != n->value) cell = cell->next;
     }
-    if (!cell || !cell->array || cell->array->expired) return nullptr;
+    if (!cell || !cell->array || cell->array->root_array()->expired) return nullptr;
     *index = cell->value;
     return cell->array;
 }
@@ -14555,8 +14597,8 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
     if (flow != EVAL_RETURN) return false;
     // Scope exit has already invalidated local arrays. Check before
     // releasing this frame, never exposing a callee's storage to its caller.
-    if (array_output) return *array_output && !(*array_output)->expired &&
-                             (*array_output)->array_owner != &callee.storage;
+    if (array_output) return *array_output && !(*array_output)->root_array()->expired &&
+                             (*array_output)->root_array()->array_owner != &callee.storage;
     if (callee.output) return true;
     *result = narrowed(sym->type, *result);
     return true;
@@ -14729,7 +14771,7 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
             ConstantObject *array = array_position(n->right, &index);
             if (!array) return false;
             c->array = array;
-        } else if (c->array && !c->array->expired && (n->kind == PREINC || n->kind == POSTINC)) {
+        } else if (c->array && !c->array->root_array()->expired && (n->kind == PREINC || n->kind == POSTINC)) {
             index = c->value + n->value;
             if (index < 0 || index > c->array->count) return false;
         } else return false;
@@ -14820,7 +14862,10 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
         int64_t a, b;
         Arena temporaries = {};
         ConstantObject *array = array_position(n->left, &a, &temporaries);
-        if (!array || array_position(n->right, &b, &temporaries) != array) return false;
+        if (!array) return false;
+        ConstantObject *other = array_position(n->right, &b, &temporaries);
+        if (!other || array->root_array() != other->root_array() ||
+            array->row_offset != other->row_offset || array->count != other->count) return false;
         if (n->kind == SUB) *result = a - b;
         else if (n->kind == LT) *result = a < b;
         else if (n->kind == LE) *result = a <= b;
@@ -14861,15 +14906,16 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
         ConstantObject *array = array_position(n->left, &index, &temporaries);
         if (array) {
             if (index >= array->count) return false;
-            for (ConstantCell *f = array->fields; f; f = f->next) {
-                if (f->slot == index * n->type->size) {
+            ConstantObject *root = array->root_array();
+            for (ConstantCell *f = root->fields; f; f = f->next) {
+                if (f->slot == array->row_offset + index * n->type->size) {
                     *result = f->value;
                     return true;
                 }
             }
             // Only after the initializer finishes do omitted elements
             // denote zero. Forward reads during initialization are invalid.
-            if (array->constructing) return false;
+            if (root->constructing) return false;
             *result = 0;
             return true;
         }
@@ -15358,19 +15404,20 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
          locals && locals->slot == slot && locals->type == type && !locals->reference)) {
         // Only named static storage can provide a link-time address. Keep
         // element positions until the ELF relocation needs a byte addend.
-        ConstantEvaluation evaluation = {nullptr, 100000, 0};
+        Arena views = {};
+        ConstantEvaluation evaluation = {nullptr, 100000, 0, &views};
         Arena scratch = {};
         int64_t index;
         ConstantObject *array = evaluation.array_position(n, &index, &scratch);
-        if (array && array->array_symbol) {
-            Symbol *source = array->array_symbol;
+        if (array && array->root_array()->array_symbol) {
+            Symbol *source = array->root_array()->array_symbol;
             Arena *arena = global ? &unit->persistent : &temporary;
             ConstantAddress *address = (ConstantAddress *)arena->alloc(sizeof(ConstantAddress));
             if (!address) return bad("out of memory");
-            *address = {source, (int)index};
+            *address = {source, (int)index, array->row_offset};
             if (global) {
                 global->constant_address = address;
-                if (!data_address(global, offset, source, address->index * source->type->base->size))
+                if (!data_address(global, offset, source, address->row_offset + address->index * type->base->size))
                     return nullptr;
                 return node(BLOCK);
             }

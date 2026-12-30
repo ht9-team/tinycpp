@@ -53,7 +53,7 @@ struct FriendAccess {
 // A known callback (possibly null), or an element of a static array.
 struct ConstantAddress {
     Symbol *target;
-    int index;
+    int index, row_offset;
 };
 
 struct Symbol {

@@ -1039,6 +1039,8 @@ clang_array_bound = False
 for row in array_rows:
     if row["name"] in {"constexpr-array5.C", "constexpr-array13.C", "constexpr-ptrsub2.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"expected rejection of an invalid array position: {row}")
+    if row["name"] in {"constexpr-array13.C", "constexpr-array20.C", "constexpr-array21.C"}:
+        print("GCC array diagnostic", row["name"], row["diagnostics"][2:], flush=True)
     if row["name"] == "constexpr-array14.C" and row["accepted"] == [True, False, True, True]:
         # Clang can treat the in-class bound as unknown while instantiating
         # Holder<int>. Check the specific note before recording a difference.
@@ -1070,6 +1072,7 @@ print("GCC constexpr array runtime OK", name, flush=True)
 for name, body in {
     "constexpr-array-ptr.C": "int data[]={11,22,42}; return var!=1 || get(data)!=42;",
     "constexpr-array-ptr4.C": "const int b[]={1,2}; return !answer || has_neg(b,IsNegative{});",
+    "constexpr-array21.C": "return s!=a[0] || t!=s || len(a[1])!=6 || len(a[2])!=9;",
     "constexpr-array3.C": "foo(); C c(42); return c.c!=42;",
 }.items():
     driver = checkout / f"exercise-{name}"

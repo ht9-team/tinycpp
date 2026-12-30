@@ -35,6 +35,32 @@ constexpr const char *tail = &label[2];
 static_assert(*middle == 11 && finish[-3] == 24 && finish - middle == 4);
 static_assert(tail[0] == 'c' && tail[-2] == 'a' && tail[1] == 0);
 
+constexpr int grid[][3] = {{4, 6}, {12, 20}, {}};
+constexpr int cube[2][2][2] = {{{2, 3}, {}}, {{5}, {7, 11}}};
+constexpr bool flags[1][1] = {{true}};
+typedef const char Word[6];
+constexpr Word words[] = {"one", "two", "three"};
+constexpr const char *suffix = (words + 2)[-1] + 1;
+constexpr const int *row_at(int i) { return grid[i]; }
+constexpr const int *last = row_at(1) + 1;
+constexpr const int *corner = &cube[1][1][1];
+static_assert(sizeof(grid) == 9 * sizeof(int) && flags[0][0]);
+static_assert(grid[2][1] == 0 && cube[1][0][1] == 0 && cube[0][0][1] == 3);
+static_assert(*corner == 11 && corner[-1] == 7 && corner - cube[1][1] == 1);
+static_assert(last[-1] == 12 && last[0] == 20 && last[1] == 0);
+static_assert(suffix[0] == 'w' && suffix[1] == 'o' && suffix[2] == 0);
+static_assert(sum(grid[0], grid[0] + 3) + sum(row_at(1), grid[1] + 3) == 42);
+constexpr int matrix_sum() {
+    constexpr int data[2][3] = {{10, 12}, {1, 2, 17}};
+    int total = 0;
+    for (int i = 0; i < 2; ++i) {
+        const int *p = offset(data[i], 0);
+        while (p != data[i] + 3) total += *p++;
+    }
+    return total;
+}
+static_assert(matrix_sum() == 42);
+
 constexpr int search(int key) {
     constexpr int data[] = {7, 12, 23, 42};
     const int *p = offset(data, 0);
@@ -99,6 +125,9 @@ template<class T> constexpr int captured() {
 static_assert(captured<int>() == 24 && captured<short>() == 24);
 
 int main() {
+    if (matrix_sum() != 42 || last != grid[1] + 1 || *last != 20) return 8;
+    if (corner != cube[1][1] + 1 || *corner != 11 || suffix != words[1] + 1) return 9;
+    if (!flags[0][0] || *suffix != 'w' || grid[2][1] != 0) return 10;
     constexpr auto local = finish - 3;
     static constexpr const int *saved = weights + 1;
     static_assert(local[0] == 24 && saved[0] == 11);
