@@ -642,6 +642,7 @@ constant_drivers = {
     "constexpr-lambda19.C": None,
     "constexpr-lambda20.C": None,
     "constexpr-lambda21.C": "return A<0>::e != 0 || A<1>::E::e != 0;",
+    "constexpr-lambda22.C": "return foo<int>() != 5 || foo<long>() != 5;",
     "constexpr-lambda23.C": None,
     "constexpr-lambda26.C": "baz(A{});",
 }
@@ -1033,7 +1034,7 @@ if len(syntax) != 573 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 297 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 298 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1054,7 +1055,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 198 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 199 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

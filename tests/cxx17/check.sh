@@ -1232,6 +1232,27 @@ for code in 'int &f(); int *f();' 'int &f(){return 42;}' \
 done
 echo 'Reference returns, expression sequencing, indirect calls and unnamed parameters OK'
 
+cp "$root/tests/cxx17/constexpr-array.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    if ! "$compiler" -std=c++17 constexpr-array.cpp -o constant-array; then
+        nl -ba constexpr-array.cpp
+        exit 1
+    fi
+    timeout 5 ./constant-array
+done
+for code in \
+    'constexpr int a[]={1,2}; static_assert(a[2]==0);' \
+    'constexpr int a[]={1,2}; static_assert(a[-1]==0);' \
+    'constexpr int get(const int *p){return p[-2];} constexpr int a[]={1,2}; static_assert(get(a+3)==2);' \
+    'int n; void f(){constexpr int a[]={n};}' \
+    'void f(){constexpr int a[]={1,2}; a[0]=3;}' \
+    'constexpr int f(int i){constexpr int a[]={1,2}; return [&]{return a[i];}();} static_assert(f(2)==0);'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Constant arrays, bounded cursors, reference captures and diagnostics OK'
+
 cp "$root/tests/cxx17/constexpr-lambda.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     if ! "$compiler" -std=c++17 constexpr-lambda.cpp -o constant-lambda; then

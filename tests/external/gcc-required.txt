@@ -165,6 +165,7 @@ cpp1z/constexpr-lambda19.C
 cpp1z/constexpr-lambda2.C
 cpp1z/constexpr-lambda20.C
 cpp1z/constexpr-lambda21.C
+cpp1z/constexpr-lambda22.C
 cpp1z/constexpr-lambda23.C
 cpp1z/constexpr-lambda26.C
 cpp1z/constexpr-lambda3.C

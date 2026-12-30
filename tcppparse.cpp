@@ -90,6 +90,7 @@ struct ConstantCell {
     bool immutable;
     Symbol *callback;
     Field *key; // overlapping bit-fields and union members need more than an offset
+    ConstantObject *array; // for an array cursor, value is an element index
 };
 
 static int64_t bit_value(Field *bits, int64_t value) {
@@ -147,7 +148,7 @@ struct ConstantObject {
     bool store(Arena *storage, int offset, int64_t value, Field *bits = nullptr) {
         ConstantCell *field = (ConstantCell *)storage->alloc(sizeof(ConstantCell));
         if (!field) return false;
-        *field = {offset, bit_value(bits, value), fields, nullptr, true, nullptr, bits};
+        *field = {offset, bit_value(bits, value), fields, nullptr, true, nullptr, bits, nullptr};
         fields = field;
         return true;
     }
@@ -157,7 +158,7 @@ struct ConstantObject {
     bool append(Arena *storage, int offset, ConstantObject *part) {
         if (!part || part->elements || part->constructing || part->enclosing) return false;
         for (ConstantCell *c = part->fields; c; c = c->next)
-            if (c->target || !store(storage, offset + c->slot, c->value, c->key)) return false;
+            if (c->target || c->array || !store(storage, offset + c->slot, c->value, c->key)) return false;
         return true;
     }
 
@@ -209,6 +210,10 @@ static bool abstract_object(Type *type) {
     for (VirtualSlot *v = type->info->slots; v; v = v->next)
         if (v->method->pure) return true;
     return false;
+}
+
+static bool scalar_array(Type *type) {
+    return type->kind == ARRAY && type->extent > 0 && type->base->kind < VOID_TYPE;
 }
 
 static bool integer_record(Type *type, int depth = 0) {
@@ -11966,9 +11971,15 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
         } else implicit_constexpr = false;
         if (!required && (floating(type) || type->kind == MEMBER_POINTER)) locals->constant_value = nullptr;
         if (!required) locals->constant_function = nullptr;
-        if (required && type->kind == RECORD) {
+        if (required && (type->kind == RECORD || scalar_array(type))) {
             locals->constant_object = constant_record(&temporary, *initial, locals->slot);
             if (!locals->constant_object) return bad("expected constant aggregate initializer");
+            if (type->kind == ARRAY) {
+                locals->constant_object->count = type->extent;
+                // Keep the emitted stores for runtime. During constant evaluation
+                // the validated initializer denotes one immutable array.
+                (*initial)->constant_object = locals->constant_object;
+            }
         } else if (required && !locals->constant_value && !locals->constant_function) return bad("expected constant initializer");
         if (!schedule(object, 0))
             return nullptr;
@@ -13034,7 +13045,7 @@ bool Parser::top_level() {
         return ok && semi();
     }
     if (required && ((!reference && type->kind > VOID_TYPE && type->kind != MEMBER_POINTER &&
-                     !type->signature && !literal_record(type)) || matches(name, "main")))
+                     !type->signature && !scalar_array(type) && !literal_record(type)) || matches(name, "main")))
         return fail("expected constexpr integer declaration");
     if (owner || type->kind == FUNCTION_TYPE || (is("(") && !direct_global(type)))
         return specified ? fail("alignment on function declaration") : declarator(type, name, owner, false, false, internal, external,
@@ -13059,7 +13070,7 @@ bool Parser::top_level() {
     }
     for (;;) {
         if (required) {
-            if (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER && !type->signature && !integer_record(type)) return fail("expected constexpr integer, callback or record");
+            if (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER && !type->signature && !scalar_array(type) && !integer_record(type)) return fail("expected constexpr scalar, array, callback or record");
             type = qualified_type(type, true);
             if (!type) return false;
         }
@@ -13695,11 +13706,14 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             for (int i = 0; i < type->size; ++i)
                 unit->data.data[sym->offset + i] = (unsigned char)((uint64_t)*sym->constant_value >> (8 * i));
         } else if (deduced_init || is("=") || is("{")) {
-            if (compile_time && type->kind == RECORD) {
-                take("=");
-                if (!is("{")) return fail("expected braced constant record");
+            if (compile_time && (type->kind == RECORD || scalar_array(type))) {
+                if (type->kind == RECORD) {
+                    take("=");
+                    if (!is("{")) return fail("expected braced constant record");
+                }
                 sym->constant_object = (ConstantObject *)unit->persistent.alloc(sizeof(ConstantObject));
                 if (!sym->constant_object) return fail("out of memory");
+                if (type->kind == ARRAY) sym->constant_object->count = type->extent;
                 initializing_record = sym;
             }
             global_expression = !in_class && !fn.symbol;
@@ -14127,7 +14141,7 @@ struct ConstantFrame {
         if (!create) return nullptr;
         ConstantCell *c = (ConstantCell *)storage.alloc(sizeof(ConstantCell));
         if (!c) return nullptr;
-        *c = {slot, 0, cells, nullptr, false, nullptr, nullptr};
+        *c = {slot, 0, cells, nullptr, false, nullptr, nullptr, nullptr};
         cells = c;
         return c;
     }
@@ -14141,6 +14155,7 @@ struct ConstantEvaluation {
     bool expression(Node *n, int64_t *result);
     bool resolve_address(Node *n, Symbol **address);
     bool bind_address(Node *n, ConstantCell *cell, Arena *storage);
+    ConstantObject *array_position(Node *n, int64_t *index);
     ConstantCell *dereference(Node *n);
     bool invoke(Node *n, int64_t *result, ConstantObject *target = nullptr, Arena *storage = nullptr);
     bool initialize(ConstantObject *object, Arena *storage, Node *init, int slot);
@@ -14303,6 +14318,41 @@ ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage) {
     return o && initialize(o, storage, n->left, materialized ? n->result_slot : n->value) ? o : nullptr;
 }
 
+// A pointer into an immutable array retains the initialized object and a
+// bounded element index. Its one-past position can be compared but not read.
+ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index) {
+    if (!n || --budget < 0) return nullptr;
+    *index = 0;
+    if (n->kind == VAR && scalar_array(n->type)) {
+        ConstantObject *array = frame && !n->symbol ? frame->record(n->value) : nullptr;
+        return array ? array : n->constant_object;
+    }
+    if (n->kind == DEREF && scalar_array(n->type)) return array_position(n->left, index);
+    if (n->kind == ADDR && n->left->kind == DEREF) return array_position(n->left->left, index);
+    if (n->kind == ADDR && scalar_array(n->left->type)) return array_position(n->left, index);
+    if ((n->kind == ADD || n->kind == SUB) && n->type->kind == POINTER) {
+        bool right = pointer_like(n->right->type);
+        Node *step = right ? n->left : n->right;
+        ConstantObject *array = array_position(right ? n->right : n->left, index);
+        int64_t amount;
+        if (!array || !expression(step, &amount) || amount < -array->count || amount > array->count ||
+            (amount < 0 && unsigned_integer(step->type))) return nullptr;
+        *index += n->kind == SUB ? -amount : amount;
+        return *index >= 0 && *index <= array->count ? array : nullptr;
+    }
+    if (!frame || n->type->kind != POINTER) return nullptr;
+    ConstantCell *cell = nullptr;
+    if (n->kind == VAR && !n->symbol) cell = frame->cell(n->value, false);
+    if (n->kind == MEMBER && frame->receiver && frame->receiver->live_closure &&
+        object(n->left, &frame->storage) == frame->receiver) {
+        cell = frame->receiver->fields;
+        while (cell && cell->slot != n->value) cell = cell->next;
+    }
+    if (!cell || !cell->array) return nullptr;
+    *index = cell->value;
+    return cell->array;
+}
+
 // Pointer parameters refer only to live evaluator cells. Never manufacture
 // target addresses from host pointers or from the bit pattern of an integer.
 ConstantCell *ConstantEvaluation::dereference(Node *n) {
@@ -14333,6 +14383,10 @@ bool ConstantEvaluation::resolve_address(Node *n, Symbol **address) {
 bool ConstantEvaluation::bind_address(Node *n, ConstantCell *cell, Arena *storage) {
     if (--budget < 0) return false;
     if (n->kind == NUM && !n->value) return true;
+    if (pointer_like(n->type)) {
+        cell->array = array_position(n, &cell->value);
+        if (cell->array) return true;
+    }
     if (frame && n->kind == VAR && !n->symbol && n->type->kind == POINTER) {
         ConstantCell *source = frame->cell(n->value, false);
         if (!source) return false;
@@ -14390,10 +14444,9 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
             if (!callee.receiver && arg->left->kind != VAR) return false;
             continue;
         }
-        // Binding a named array for a size query does not read its elements.
-        // Leave the slot absent so a later element read cannot see zeroes.
+        // Unknown arrays can still bind for size queries, but cannot be read.
         if (p->reference && p->type->base->kind == ARRAY && arg->kind == ADDR &&
-            arg->left->kind == VAR) continue;
+            arg->left->kind == VAR && !arg->left->constant_object) continue;
         if (p->type->kind == RECORD || (p->reference && p->type->base->kind == RECORD)) {
             ConstantObject *value = nullptr;
             if (p->abi_pointer && arg->kind == SEQUENCE && arg->right->kind == ADDR) {
@@ -14481,6 +14534,14 @@ int ConstantEvaluation::execute(Node *n, int64_t *result) {
     int64_t value = 0;
     switch (n->kind) {
     case BLOCK:
+        if (n->constant_object && n->left && n->left->kind == ZERO_FILL &&
+            scalar_array(n->left->left->type)) {
+            // Preserve distinct identities across calls and loop iterations.
+            ConstantObject *copy = (ConstantObject *)frame->storage.alloc(sizeof(ConstantObject));
+            if (!copy) return EVAL_ERROR;
+            *copy = *n->constant_object;
+            return frame->bind(n->left->left->value, copy) ? EVAL_NEXT : EVAL_ERROR;
+        }
         if (n->closure_slot) return bind_closure(n) ? EVAL_NEXT : EVAL_ERROR;
         if (n->variant && (!frame->construction ||
             !frame->receiver->store(frame->construction, n->result_slot, 0, n->variant))) return EVAL_ERROR;
@@ -14568,6 +14629,22 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
         *result = target != nullptr;
         return true;
     }
+    if (dest->kind == VAR && dest->type->kind == POINTER && !dest->type->signature) {
+        ConstantCell *c = frame->cell(dest->value, n->kind == ASSIGN);
+        if (!c || c->immutable) return false;
+        int64_t index = 0;
+        if (n->kind == ASSIGN) {
+            ConstantObject *array = array_position(n->right, &index);
+            if (!array) return false;
+            c->array = array;
+        } else if (c->array && (n->kind == PREINC || n->kind == POSTINC)) {
+            index = c->value + n->value;
+            if (index < 0 || index > c->array->count) return false;
+        } else return false;
+        c->value = index;
+        *result = 1;
+        return true;
+    }
     if (dest->type->kind >= VOID_TYPE) return false;
     ConstantObject *owner = nullptr;
     Arena *storage = frame->construction;
@@ -14646,6 +14723,20 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
             return true;
         }
     }
+    if (((n->kind >= LT && n->kind <= NE) || n->kind == SUB) &&
+        pointer_like(n->left->type) && pointer_like(n->right->type)) {
+        int64_t a, b;
+        ConstantObject *array = array_position(n->left, &a);
+        if (!array || array_position(n->right, &b) != array) return false;
+        if (n->kind == SUB) *result = a - b;
+        else if (n->kind == LT) *result = a < b;
+        else if (n->kind == LE) *result = a <= b;
+        else if (n->kind == GT) *result = a > b;
+        else if (n->kind == GE) *result = a >= b;
+        else if (n->kind == EQ) *result = a == b;
+        else *result = a != b;
+        return true;
+    }
     // member_access lowers .* to a byte displacement. Resolve only a
     // declared field of a constant receiver. Never read an arbitrary address.
     if (n->kind == DEREF && n->left->kind == ADD && n->left->left->kind == ADDR &&
@@ -14698,6 +14789,19 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
                 return true;
             }
             return false;
+        }
+        int64_t index;
+        ConstantObject *array = array_position(n->left, &index);
+        if (array) {
+            if (index >= array->count) return false;
+            *result = 0;
+            for (ConstantCell *f = array->fields; f; f = f->next) {
+                if (f->slot == index * n->type->size) {
+                    *result = f->value;
+                    break;
+                }
+            }
+            return true;
         }
         ConstantCell *target = dereference(n);
         if (!target) return false;
