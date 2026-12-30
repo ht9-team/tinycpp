@@ -602,7 +602,7 @@ tests/link/check.sh 在同一翻译单元以不同 NDEBUG 状态两次包含 cas
 
 非 inline 的静态 const 整数成员在类内求出初值，普通读取可以直接生成立即数，取地址仍引用实体符号。类外定义才分配存储并按类型宽度写入初值。static-main.cpp 与 static-lib.cpp 交叉链接验证负 64 位初值和地址唯一性。GCC 的 variadic11.C 用递归计数决定数组长度，属于 32 份独立变参模板语法调查。
 
-array_expansions 识别标量数组顶层的展开项。省略长度时每个模式对书写项数的修正为包长减一。初始化时复用 arguments 按源顺序重放表达式，再由 initializer 做窄化及长度检查。同步使用类模板和成员模板的包时先核对长度，再逐项绑定。sizeof... 查询、嵌套调用的省略号不参与外层计数。class-packs.cpp 验证空包、复合表达式和模板实例隔离，GCC variadic-init.C 运行上游 main。
+array_expansions 识别标量数组顶层的展开项。省略长度时每个模式对书写项数的修正为包长减一。初始化时复用 arguments 按源顺序重放表达式，再由 initializer 做窄化及长度检查。同步使用类模板和成员模板的包时先核对长度，再逐项绑定。sizeof... 查询、嵌套调用的省略号不参与外层计数。class-packs.cpp 验证空包、复合表达式和模板实例隔离，GCC variadic-init.C 运行上游 main。pack-bound.cpp 保留类内数组推断长度的静态断言，Clang++ 若拒绝，只接受一条带有未知数组边界说明的错误。显式长度、函数内推断长度和空包仍要求三方通过。
 
 ### 别名模板与类内类型
 

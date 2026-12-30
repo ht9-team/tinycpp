@@ -196,7 +196,7 @@ static_assert(sizeof(*before_specialization) == sizeof(long));
 
 template<int... Values> struct Lookup {
     static constexpr int data[sizeof...(Values)] = {Values...};
-    static constexpr int twice[] = {0, (2 * Values)..., -1};
+    static constexpr int twice[2 + sizeof...(Values)] = {0, (2 * Values)..., -1};
 };
 static_assert(Lookup<19, 23>::data[0] + Lookup<19, 23>::data[1] == 42);
 static_assert(Lookup<10, 11>::twice[1] + Lookup<10, 11>::twice[2] == 42);

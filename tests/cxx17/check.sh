@@ -2248,6 +2248,18 @@ for code in 'struct B{}; template<class... T> struct X:T...{}; X<B,B> x;' \
 done
 echo 'Base pack expansion, template initializers and ambiguous member rejection OK'
 
+cp "$root/tests/cxx17/pack-bound.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    status=0
+    timeout 10 "$compiler" -std=c++17 pack-bound.cpp -o pack-bound 2>log || status=$?
+    if test "$compiler" = clang++ && test "$status" = 1 &&
+       grep -Fq 'array without known bound' log && test "$(grep -c 'error:' log)" = 1; then
+        echo "Clang reports unknown array bound during pack expansion"
+        continue
+    fi
+    test "$status" = 0 || { cat log >&2; exit 1; }
+    timeout 5 ./pack-bound
+done
 cp "$root/tests/cxx17/class-packs.cpp" .
 "$tcpp" -I "$root/libcxx/include" -std=c++17 class-packs.cpp -o class-packs
 timeout 5 ./class-packs
