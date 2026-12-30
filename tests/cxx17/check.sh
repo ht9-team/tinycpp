@@ -2572,6 +2572,31 @@ for code in 'int h(int); void f(){double (*p)(double)=h;}' \
 done
 echo 'Floating literals, constexpr, arithmetic, unordered comparisons and mixed SysV ABI OK'
 
+cp "$root"/tests/cxx17/nullptr-*.cpp .
+for file in nullptr-main nullptr-lib; do
+    if ! "$tcpp" -I "$root/libcxx/include" -I "$root/include" -std=c++17 -c "$file.cpp" -o "$file.o"; then
+        "$tcpp" -I "$root/libcxx/include" -I "$root/include" -E "$file.cpp" | nl -ba | tail -90
+        exit 1
+    fi
+    g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "gcc-$file.o"
+    clang++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "clang-$file.o"
+done
+for app in nullptr-main.o gcc-nullptr-main.o clang-nullptr-main.o; do
+    for lib in nullptr-lib.o gcc-nullptr-lib.o clang-nullptr-lib.o; do
+        echo "Checking nullptr_t ABI $app $lib"
+        g++ "$app" "$lib" -o null-app
+        timeout 5 ./null-app
+    done
+done
+"$tcpp" nullptr-main.o nullptr-lib.o -o null-app
+timeout 5 ./null-app
+for code in 'int x=nullptr;' 'bool x=nullptr;' 'auto x=nullptr+1;' 'auto x=+nullptr;' \
+    'decltype(nullptr) n=1;' 'void f(){auto n=nullptr; ++n;}' 'auto x=nullptr<nullptr;' \
+    'void f(int); void test(){f(nullptr);}' 'template<int N> struct A{}; A<nullptr> a;'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'nullptr_t ABI, conversion side effects and overloads OK'
 cp "$root"/tests/cxx17/data-members* .
 for file in data-members-main data-members-lib; do
     "$tcpp" -I "$root/libcxx/include" -std=c++17 -c "$file.cpp" -o "$file.o"

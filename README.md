@@ -8,6 +8,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[空指针类型与重载](tests/cxx17/nullptr-main.cpp) 支持 `std::nullptr_t`、`decltype(nullptr)`、`auto n = nullptr;` 和 `template<auto V>`。调用 `select_null(nullptr)` 时优先匹配 nullptr_t 形参，调用 `select_null(0)` 时优先匹配 int。提供 is_null_pointer、is_scalar、is_fundamental、is_compound 及其 _v 形式。运行 `tcpp -std=c++17 -I include -I libcxx/include tests/cxx17/nullptr-lib.cpp -run tests/cxx17/nullptr-main.cpp`。
+
 [类型特征](tests/libcxx/traits.cpp) 新增 `is_signed`、`is_unsigned`、`is_object`、`is_void`、`is_array` 和对应的 `_v` 写法。支持 `using Rows = const int[][3];` 和 `std::is_array_v<int[]>`。对 Rows，`rank_v` 为 2，`extent_v` 在第 0 维为 0，在第 1 维为 3。去掉一层的 `remove_extent_t` 得到 `const int[3]`，去掉全部维度的 `remove_all_extents_t` 得到 `const int`。未知外层长度可用于类型判断，不能直接用于 sizeof 或无初值的 new。定义对象时可用初值确定长度，例如 `using Row = int[]; Row a{42}, b{19, 23};`。两个数组分别有一个和两个元素，Row 仍为未知长度。执行 `tcpp -std=c++17 -I libcxx/include -run tests/libcxx/traits.cpp`。
 
 [动态数组](tests/cxx17/allocation.cpp) 支持 `new int[n]{19, 23}`、指针和浮点元素及参数包展开。初值按顺序执行，未列出的元素清零。常量长度不足时编译报错，动态长度不足时当前无异常运行时返回空指针。暂不支持带非空列表的多维数组或类数组。运行 `tcpp -std=c++17 -run tests/cxx17/allocation.cpp`。
@@ -448,6 +450,6 @@ GCC cpp1z 另选 class-deduction1 至 30，结果见 deduction.json。第 5、6 
 
 [位域布局对照](tests/external/bitfields.py) 遍历 64 位单元内的全部起始位、可用宽度和两种符号，共 4,160 种布局。G++、Clang++ 和两代 TinyCPP 分别核对自增前后的内存字节、表达式旧值和字段新值。每个编译器检查 16,640 项，清单保存在 `bitfields.json`。
 
-[类型特征对照](tests/external/traits.py) 枚举 756 个对象类型组合、42 个数组及不完整类型等组合、160 个函数相关组合、36 个成员指针相关组合、108 个类和联合体相关组合，216 个固定底层类型的枚举组合和 72 个按值域推导底层类型的枚举组合。函数组合还检查偏特化选择、结果类型和参数包。每个编译器分别核对 20,170 条静态断言，预期值和类型清单写入 `traits.json`。
+[类型特征对照](tests/external/traits.py) 枚举 798 个对象类型组合、42 个数组及不完整类型等组合、160 个函数相关组合、36 个成员指针相关组合、108 个类和联合体相关组合，216 个固定底层类型的枚举组合和 72 个按值域推导底层类型的枚举组合。函数组合还检查偏特化选择、结果类型和参数包。每个编译器分别核对 26,612 条静态断言，预期值和类型清单写入 `traits.json`。
 
 [浮点按位对照](tests/external/floating.py) 使用固定种子。对每种浮点宽度，G++、Clang++、普通 TinyCPP 和独立 TinyCPP 各核对 1,248 个字面量的原始位模式和 512 项运行时算术结果。舍入边界按相邻浮点数的精确十进制中点构造，汇总写入 `floating.json`。

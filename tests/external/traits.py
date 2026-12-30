@@ -22,8 +22,12 @@ def spelling(base, qualifiers):
     return text
 
 
-def categories(*, obj=True, array=False, void=False, signed=False, unsigned=False):
-    return dict(is_object=obj, is_array=array, is_void=void, is_signed=signed, is_unsigned=unsigned)
+def categories(*, obj=True, array=False, void=False, signed=False, unsigned=False,
+               null=False, pointer=False, enum=False, member=False):
+    fundamental = signed or unsigned or void or null
+    return dict(is_null_pointer=null, is_scalar=signed or unsigned or null or pointer or enum or member,
+                is_fundamental=fundamental, is_compound=not fundamental,
+                is_object=obj, is_array=array, is_void=void, is_signed=signed, is_unsigned=unsigned)
 
 
 def cases(base):
@@ -34,12 +38,13 @@ def cases(base):
                 original = unreferenced + ref
                 scalar = not ref and not depth
                 unsigned = base.startswith("unsigned") or base in ("bool", "char16_t", "char32_t")
+                numeric = scalar and base not in ("Record", "Null")
                 yield original, {
-                    **categories(obj=not ref, signed=scalar and not unsigned and base != "Record",
-                                 unsigned=scalar and unsigned),
-                    "is_integral": scalar and base not in ("float", "double", "Record"),
+                    **categories(obj=not ref, signed=numeric and not unsigned, unsigned=numeric and unsigned,
+                                 null=scalar and base == "Null", pointer=not ref and depth > 0),
+                    "is_integral": numeric and base not in ("float", "double"),
                     "is_floating_point": scalar and base in ("float", "double"),
-                    "is_arithmetic": scalar and base != "Record",
+                    "is_arithmetic": numeric,
                     "is_function": False,
                     "is_const": not ref and cv[-1],
                     "is_pointer": not ref and depth > 0,
@@ -67,10 +72,10 @@ def assertions(t, expected):
 records = []
 with tempfile.TemporaryDirectory() as directory:
     src = Path(directory) / "traits.cpp"
-    for base in ("bool", "char", "short", "int", "unsigned long long", "float", "double", "Record",
+    for base in ("bool", "char", "short", "int", "unsigned long long", "float", "double", "Record", "Null",
                  "wchar_t", "char16_t", "char32_t", "signed char", "unsigned char", "unsigned short",
                  "unsigned int", "long", "unsigned long", "long long"):
-        lines = ["#include <type_traits>", "struct Record { int x; };"]
+        lines = ["#include <type_traits>", "struct Record { int x; };", "using Null = decltype(nullptr);"]
         for t, expected in cases(base):
             records.append(dict(type=t, expected=expected))
             lines.extend(assertions(t, expected))
@@ -91,7 +96,7 @@ with tempfile.TemporaryDirectory() as directory:
         lines.append(f"using {alias} = {base};")
         for suffix in ("", " &", " &&", " *", " *const"):
             name = alias + suffix
-            expected = categories(obj="&" not in suffix, array=not suffix)
+            expected = categories(obj="&" not in suffix, array=not suffix, pointer="*" in suffix)
             shape = [] if suffix else dimensions
             expected.update(rank=len(shape), remove_extent=name if suffix else element + "".join(bounds[1:]),
                             remove_all_extents=name if suffix else element)
@@ -102,7 +107,7 @@ with tempfile.TemporaryDirectory() as directory:
     for name in ("void", "const void", "void *", "const void *", "void *const", "const void *const",
                  "Forward", "const Forward", "Forward &", "Forward &&", "Forward *", "const Forward *"):
         void = name in ("void", "const void")
-        expected = categories(obj=not void and "&" not in name, void=void)
+        expected = categories(obj=not void and "&" not in name, void=void, pointer="*" in name)
         records.append(dict(type=name, expected=expected))
         lines.extend(assertions(name, expected))
     src.write_text("\n".join(lines) + "\n")
@@ -127,7 +132,7 @@ with tempfile.TemporaryDirectory() as directory:
         lines = ["#include <type_traits>", declaration]
         for prefix, suffix in product(("", "const "), ("", " &", " &&", " *", " *const", " **")):
             t = prefix + "Code" + suffix
-            expected = {**categories(obj="&" not in suffix), "is_enum": not suffix, "is_integral": False, "is_arithmetic": False,
+            expected = {**categories(obj="&" not in suffix, enum=not suffix, pointer="*" in suffix), "is_enum": not suffix, "is_integral": False, "is_arithmetic": False,
                         "is_class": False}
             if not suffix:
                 expected["underlying_type"] = base
@@ -158,7 +163,7 @@ with tempfile.TemporaryDirectory() as directory:
                              f"static constexpr int tag = {tag}; using result = R; "
                              "using params = Parts<A...>; };")
         for index, suffix in enumerate(wrappers):
-            expected = {**categories(obj="*" in suffix), "is_integral": False, "is_floating_point": False, "is_arithmetic": False,
+            expected = {**categories(obj="*" in suffix, pointer="*" in suffix), "is_integral": False, "is_floating_point": False, "is_arithmetic": False,
                         "is_function": not suffix, "is_pointer": "*" in suffix,
                         "is_reference": "&" in suffix, "is_const": suffix.endswith("const"),
                         "remove_pointer": "Fn" if "*" in suffix else "Fn" + suffix}
@@ -179,7 +184,7 @@ with tempfile.TemporaryDirectory() as directory:
                  f"using Member = {field} Owner::*;"]
         for suffix in ("", " const", " &", " &&", " *", " *const"):
             member = "*" not in suffix and "&" not in suffix
-            expected = {**categories(obj="&" not in suffix), "is_integral": False, "is_floating_point": False, "is_arithmetic": False,
+            expected = {**categories(obj="&" not in suffix, member=member, pointer="*" in suffix), "is_integral": False, "is_floating_point": False, "is_arithmetic": False,
                         "is_member_pointer": member, "is_member_object_pointer": member,
                         "is_pointer": "*" in suffix, "is_reference": "&" in suffix,
                         "is_const": suffix.endswith("const"), "is_function": False,
@@ -205,7 +210,7 @@ with tempfile.TemporaryDirectory() as directory:
             name = prefix + base + suffix
             plain = not suffix
             expected = {
-                **categories(obj="&" not in suffix),
+                **categories(obj="&" not in suffix, pointer="*" in suffix),
                 "is_class": plain and base != "Variant",
                 "is_union": plain and base == "Variant",
                 "is_final": plain and base in ("Sealed", "Reader", "Owner"),
@@ -221,7 +226,7 @@ with tempfile.TemporaryDirectory() as directory:
         subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
 count = sum(len(record["expected"]) for record in records)
-if len(records) != 1390 or count != 20170:
+if len(records) != 1432 or count != 26612:
     raise RuntimeError("incomplete trait matrix")
 out = root / "build/comparison/traits.json"
 out.parent.mkdir(parents=True, exist_ok=True)

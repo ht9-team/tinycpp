@@ -4,7 +4,7 @@
 struct Token;
 struct Field;
 struct Symbol;
-enum TypeKind { INT_TYPE, UINT_TYPE, CHAR_TYPE, SCHAR_TYPE, UCHAR_TYPE, SHORT_TYPE, USHORT_TYPE, BOOL_TYPE, LONG_TYPE, ULONG_TYPE, LLONG_TYPE, ULLONG_TYPE, WCHAR_TYPE, CHAR16_TYPE, CHAR32_TYPE, UNSCOPED_ENUM, FLOAT_TYPE, DOUBLE_TYPE, SCOPED_ENUM, VOID_TYPE, POINTER, ARRAY, RECORD, FUNCTION_TYPE, MEMBER_POINTER };
+enum TypeKind { INT_TYPE, UINT_TYPE, CHAR_TYPE, SCHAR_TYPE, UCHAR_TYPE, SHORT_TYPE, USHORT_TYPE, BOOL_TYPE, LONG_TYPE, ULONG_TYPE, LLONG_TYPE, ULLONG_TYPE, WCHAR_TYPE, CHAR16_TYPE, CHAR32_TYPE, UNSCOPED_ENUM, FLOAT_TYPE, DOUBLE_TYPE, SCOPED_ENUM, VOID_TYPE, NULLPTR_TYPE, POINTER, ARRAY, RECORD, FUNCTION_TYPE, MEMBER_POINTER };
 
 struct VirtualSlot {
     Symbol *method;
@@ -54,6 +54,7 @@ extern Type float_type;
 extern Type double_type;
 bool floating(Type *type);
 extern Type void_type;
+extern Type nullptr_type;
 extern Type const_int_type;
 extern Type const_char_type;
 bool enum_type(Type *type);

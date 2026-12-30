@@ -108,6 +108,11 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
     // Array cv is inherited from the element. Encode it only after A<N>_
     // and avoid introducing a second qualified-array substitution.
     if (t->kind == ARRAY) qualified = false;
+    if (!qualified && t->kind == NULLPTR_TYPE) {
+        *p++ = 'D';
+        *p++ = 'n';
+        return p;
+    }
     if (!qualified && t->kind == WCHAR_TYPE) {
         *p++ = 'w';
         return p;

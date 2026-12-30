@@ -1015,7 +1015,7 @@ struct Parser {
     Type *member_pointer(Type *owner, Type *field);
     Node *member_access(Node *object, Node *offset, bool arrow);
     Node *member_address(Type *owner, Token name);
-    Node *null_member(Type *type);
+    Node *null_member(Type *type, Node *source = nullptr);
     int expansion_source(Token part);
     bool array_expansions(int *extra);
     Type *array(Type *base, int level = 0, bool identity = false);
@@ -1759,7 +1759,7 @@ bool Parser::value_parameter_type(Generic *g, Token *name) {
         }
         type = callback(type, name);
     }
-    if (!type || (type->kind >= FLOAT_TYPE && type->kind != SCOPED_ENUM && type->kind != POINTER && type->kind != MEMBER_POINTER))
+    if (!type || (type->kind >= FLOAT_TYPE && type->kind != SCOPED_ENUM && type->kind != NULLPTR_TYPE && type->kind != POINTER && type->kind != MEMBER_POINTER))
         return fail("expected integral or pointer template parameter");
     g->value_type = qualified_type(type, false);
     return g->value_type != nullptr;
@@ -3266,7 +3266,7 @@ bool Parser::type_key(Type *type, Token *key) {
         part.length = 9;
         return combine(key, *key, part) && combine(key, *key, *type->name);
     }
-    part.text = &"0123456789ABwsqUFDCV"[(int)type->kind];
+    part.text = &"0123456789ABwsqUFDCVZ"[(int)type->kind];
     return combine(key, *key, part);
 }
 
@@ -3292,6 +3292,10 @@ static bool static_address(Node *arg, Symbol **address) {
     arg = function_operand(arg);
     if (arg->kind == VAR && arg->type->signature && arg->constant_address) {
         *address = arg->constant_address->target;
+        return true;
+    }
+    if (arg->kind == VAR && arg->type->kind == NULLPTR_TYPE && arg->constant_value) {
+        *address = nullptr;
         return true;
     }
     if (arg->kind == NUM && !arg->value && !floating(arg->type) && arg->type->kind != MEMBER_POINTER) {
@@ -3346,7 +3350,7 @@ Type *Parser::substituted_value_type(Generic *g, Type *first, bool reference) {
     child.tok = g->value_alias;
     child.lexer = g->alias_cursor;
     Type *type = child.base_type();
-    if (!type || (type->kind >= FLOAT_TYPE && type->kind != SCOPED_ENUM && type->kind != POINTER && type->kind != MEMBER_POINTER)) {
+    if (!type || (type->kind >= FLOAT_TYPE && type->kind != SCOPED_ENUM && type->kind != NULLPTR_TYPE && type->kind != POINTER && type->kind != MEMBER_POINTER)) {
         fail("invalid substituted non-type parameter");
         return nullptr;
     }
@@ -3424,12 +3428,19 @@ Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *v
         }
         type = member_pointer(first, g->value_type);
     }
+    if (type && type->kind == NULLPTR_TYPE && !(g->dependent_value && reference)) {
+        if ((arg->type->kind != NULLPTR_TYPE && !arg->zero_literal) || !evaluate(arg, value)) {
+            fail("expected constant nullptr_t argument");
+            return nullptr;
+        }
+        return type;
+    }
     if (type && type->kind == MEMBER_POINTER && !(g->dependent_value && reference)) {
-        if (arg->null_literal) *value = -1;
-        else if (!compatible(type, arg->type) || !evaluate(arg, value)) {
+        if (!compatible(type, arg->type) || !evaluate(arg, value)) {
             fail("expected compatible constant data member pointer");
             return nullptr;
         }
+        if (arg->type->kind == NULLPTR_TYPE) *value = -1;
         return type;
     }
     if (g->automatic_value && !g->exact_value && type && type->kind == ARRAY) type = pointer(type->base);
@@ -3439,8 +3450,8 @@ Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *v
     }
     if (type && type->kind == POINTER && !(g->dependent_value && reference)) {
         if (!address || !static_address(arg, address) ||
-            (!*address && !arg->null_literal && arg->type->kind != POINTER) ||
-            (!arg->null_literal && !compatible(type, arg->type)) ||
+            (!*address && arg->type->kind != NULLPTR_TYPE && arg->type->kind != POINTER) ||
+            !compatible(type, arg->type) ||
             (*address && type->base->kind == RECORD && type->base->name != arg->type->base->name)) {
             fail("expected a compatible static address or nullptr");
             return nullptr;
@@ -3464,7 +3475,7 @@ Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *v
         arg = scalar(arg, type);
         if (!arg) return nullptr;
     }
-    if (arg->null_literal || arg->type->kind >= FLOAT_TYPE || !evaluate(arg, value)) {
+    if (arg->type->kind >= FLOAT_TYPE || !evaluate(arg, value)) {
         fail("expected integral constant template argument");
         return nullptr;
     }
@@ -7553,10 +7564,11 @@ static bool writable(Node *n) {
 }
 
 static bool member_null_constant(Node *n) {
-    return n->kind == NUM && !n->value && (n->null_literal || n->type->kind == INT_TYPE);
+    return n->type->kind == NULLPTR_TYPE || n->zero_literal;
 }
 
 static bool accepts(Type *to, Node *n) {
+    if (to->kind == NULLPTR_TYPE && n->zero_literal) return true;
     if (to->kind == MEMBER_POINTER && member_null_constant(n)) return true;
     return compatible(to, n->type) ||
            (to->kind == POINTER && n->kind == NUM && !floating(n->type) && n->type->kind != MEMBER_POINTER && n->value == 0);
@@ -7585,9 +7597,11 @@ Node *Parser::scalar(Node *input, Type *target, bool direct) {
         if (c) return lambda_pointer(input, c, target);
     }
     if (input && target->kind == MEMBER_POINTER && member_null_constant(input))
-        return null_member(target);
+        return null_member(target, input);
     if (input && input->type->kind == MEMBER_POINTER && target->kind == BOOL_TYPE)
         return binary(NE, input, null_member(input->type));
+    if (input && direct && target->kind == BOOL_TYPE && input->type->kind == NULLPTR_TYPE)
+        return convert(target, input);
     if (input && direct && target->kind == BOOL_TYPE && pointer_like(input->type)) {
         Symbol *address = nullptr;
         if (static_address(input, &address)) {
@@ -7642,7 +7656,7 @@ Node *Parser::pointer_adjust(Type *target, Node *value, int offset) {
 }
 
 Node *Parser::convert(Type *to, Node *value) {
-    if (value && to->kind == MEMBER_POINTER && member_null_constant(value)) return null_member(to);
+    if (value && to->kind == MEMBER_POINTER && member_null_constant(value)) return null_member(to, value);
     if (value && to->kind == RECORD && value->type->kind == RECORD)
         return base_object(value, to);
     if (value && to->kind == POINTER && pointer_like(value->type) &&
@@ -7699,9 +7713,17 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
     bool p = pointer_like(a->type), q = pointer_like(b->type);
     if (kind != ASSIGN && (a->type->kind == MEMBER_POINTER || b->type->kind == MEMBER_POINTER)) {
         if (kind != EQ && kind != NE) return bad("invalid data member pointer operation");
-        if (member_null_constant(a)) a = null_member(b->type);
-        if (member_null_constant(b)) b = null_member(a->type);
+        if (member_null_constant(a)) a = null_member(b->type, a);
+        if (member_null_constant(b)) b = null_member(a->type, b);
         if (!a || !b || !compatible(a->type, b->type)) return bad("incompatible data member pointers");
+        Node *test = node(kind, a, b);
+        if (test) test->type = &bool_type;
+        return test;
+    }
+    if (kind != ASSIGN && (a->type->kind == NULLPTR_TYPE || b->type->kind == NULLPTR_TYPE)) {
+        Node *other = a->type->kind == NULLPTR_TYPE ? b : a;
+        if ((kind != EQ && kind != NE) || (!pointer_like(other->type) && !member_null_constant(other)))
+            return bad("invalid operation on nullptr_t");
         Node *test = node(kind, a, b);
         if (test) test->type = &bool_type;
         return test;
@@ -8156,7 +8178,6 @@ static int conversion_rank(Parameter *param, Node *arg) {
     } else if (param->reference && !dst->read_only &&
                (!lvalue(arg) || src->read_only ||
                 (!same_unqualified_type(dst, src) && base_offset(src, dst) < 0))) return -1;
-    if (arg->null_literal) return dst->kind == POINTER || dst->kind == MEMBER_POINTER ? 3 : -1;
     if (same_unqualified_type(dst, src)) return 0;
     if (!accepts(dst, arg)) return -1;
     if (dst->kind == POINTER && pointer_like(src)) {
@@ -10219,9 +10240,9 @@ Node *Parser::pointer_cast(bool change_const) {
     if (to->kind == POINTER && pointer_like(from))
         valid = cast_pointee(to->base, from->base, change_const);
     else if (!change_const && to->kind == POINTER)
-        valid = !value->null_literal && (from->kind < FLOAT_TYPE || from->kind == SCOPED_ENUM);
+        valid = from->kind < FLOAT_TYPE || from->kind == SCOPED_ENUM;
     else if (!change_const && to->kind < UNSCOPED_ENUM)
-        valid = (pointer_like(from) || value->null_literal) ? to->size == 8 : to->kind == from->kind;
+        valid = (pointer_like(from) || from->kind == NULLPTR_TYPE) ? to->size == 8 : to->kind == from->kind;
     if (!valid) return bad(change_const ? "invalid const_cast" : "invalid reinterpret_cast");
     Node *result = node(change_const ? CONVERT : REINTERPRET, value);
     if (!result || !(result->type = qualified_type(to, false))) return nullptr;
@@ -10236,7 +10257,14 @@ static const Operator *operator_token(Token token) {
 
 // Itanium data member pointers are signed byte offsets. Offset zero
 // designates the first field, while the null representation is -1.
-Node *Parser::null_member(Type *type) {
+Node *Parser::null_member(Type *type, Node *source) {
+    // A call returning nullptr_t still has to run, even though the final
+    // offset is known. Only replace a literal with an immediate.
+    if (source && source->kind != NUM) {
+        Node *cast = node(CONVERT, source);
+        if (cast) cast->type = type;
+        return cast;
+    }
     Node *value = node(NUM);
     if (value) {
         value->type = type;
@@ -10540,7 +10568,10 @@ Node *Parser::unary() {
     }
     bool sign_test = is("__is_signed"), unsigned_test = is("__is_unsigned");
     bool array_test = is("__is_array"), void_test = is("__is_void");
-    if (sign_test || unsigned_test || array_test || void_test || is("__is_object")) {
+    bool null_test = is("__is_null_pointer"), scalar_test = is("__is_scalar");
+    bool fundamental_test = is("__is_fundamental");
+    if (sign_test || unsigned_test || array_test || void_test || null_test || scalar_test ||
+        fundamental_test || is("__is_object")) {
         next();
         if (!expect("(", "expected '(' after type trait")) return nullptr;
         bool ref = false, rv = false;
@@ -10549,11 +10580,17 @@ Node *Parser::unary() {
         // Test the original category before consulting the target's
         // representation. An enum never inherits its underlying signedness.
         bool arithmetic = type->kind < UNSCOPED_ENUM || floating(type);
+        bool null_type = type->kind == NULLPTR_TYPE;
+        bool scalar_type = arithmetic || enum_type(type) || null_type ||
+                           type->kind == POINTER || type->kind == MEMBER_POINTER;
         Node *value = node(NUM);
         if (!value) return nullptr;
         value->type = &bool_type;
         value->value = !ref && (sign_test ? arithmetic && signed_bits(type) :
                                 unsigned_test ? arithmetic && !signed_bits(type) :
+                                null_test ? null_type :
+                                scalar_test ? scalar_type :
+                                fundamental_test ? arithmetic || null_type || type->kind == VOID_TYPE :
                                 array_test ? type->kind == ARRAY :
                                 void_test ? type->kind == VOID_TYPE :
                                 type->kind != VOID_TYPE && type->kind != FUNCTION_TYPE);
@@ -10799,7 +10836,7 @@ Node *Parser::unary() {
             positive = promote_enum(scalar(positive, &int_type));
         }
         if (!positive || positive->type->kind == MEMBER_POINTER || positive->type->kind == SCOPED_ENUM ||
-            positive->type->kind == VOID_TYPE || positive->type->kind == RECORD)
+            positive->type->kind == VOID_TYPE || positive->type->kind == NULLPTR_TYPE || positive->type->kind == RECORD)
             return bad("invalid unary plus");
         positive = promote_enum(positive);
         if (!positive) return nullptr;
@@ -10827,6 +10864,7 @@ Node *Parser::unary() {
         if (!operand) return nullptr;
         if ((kind == NEG || kind == INV) && promote_bits(operand)) operand = convert(&int_type, operand);
         if (!operand) return nullptr;
+        if (operand->type->kind == NULLPTR_TYPE) return bad("invalid unary operator on nullptr_t");
         if (operand->type->kind == MEMBER_POINTER) return bad("invalid unary operator on data member pointer");
         if (enum_type(operand->type)) return bad("invalid unary operator on enum");
         if (kind == INV && floating(operand->type)) return bad("expected integer operand");
@@ -10939,7 +10977,7 @@ Node *Parser::unary() {
             if (!is("nullptr"))
                 n->type = &bool_type;
             else
-                n->null_literal = true;
+                n->type = &nullptr_type;
             next();
         }
     } else if (is("operator")) {
@@ -11250,7 +11288,7 @@ Node *Parser::postfix(Node *n) {
             next();
             return increment_method(n, change, true);
         }
-        if (!writable(n) || n->type->kind == MEMBER_POINTER || n->type->signature || n->type == &bool_type || enum_type(n->type))
+        if (!writable(n) || n->type->kind == NULLPTR_TYPE || n->type->kind == MEMBER_POINTER || n->type->signature || n->type == &bool_type || enum_type(n->type))
             return bad("increment requires a variable");
         int delta = is("--") ? -1 : 1;
         next();
@@ -11386,6 +11424,8 @@ Node *Parser::expr(int minimum) {
                         lhs->type = b;
                     else
                         return bad("incompatible conditional pointers");
+                    lhs->type = qualified_type(lhs->type, false);
+                    if (!lhs->type) return nullptr;
                     lhs->right = convert(lhs->type, yes);
                     no = convert(lhs->type, no);
                 } else {
@@ -11969,7 +12009,7 @@ Node *Parser::reference_address(Type *target, Node *value, bool rvalue) {
         address = node(ADDR, value);
     } else if ((rvalue || type->read_only) &&
                ((type->kind < VOID_TYPE && value->type->kind < VOID_TYPE) ||
-                (type->kind == POINTER && accepts(type, value)))) {
+                ((type->kind == POINTER || type->kind == NULLPTR_TYPE) && accepts(type, value)))) {
         if (fn.frame > 16777216 - type->size) return bad("excessive stack frame");
         fn.frame = align_to(fn.frame + type->size, type->align);
         Node *init = init_value(type, fn.frame, nullptr, 0, value);
@@ -12978,7 +13018,7 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required, i
         }
         if (braces && take("}")) {
             value = type->kind == MEMBER_POINTER ? null_member(type) : node(NUM);
-            if (value && enum_type(type)) value->type = type;
+            if (value && (enum_type(type) || type->kind == NULLPTR_TYPE)) value->type = type;
         } else {
             value = expr();
             if (braces && !equal && enum_type(type)) value = enum_input(type, value);
@@ -13231,7 +13271,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop, in
             }
             if (specified && reference) return bad("unsupported alignment on reference declaration");
             if (required) {
-                if (reference || (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER && !type->signature && !object_pointer(type) &&
+                if (reference || (type->kind >= VOID_TYPE && type->kind != NULLPTR_TYPE && type->kind != MEMBER_POINTER && !type->signature && !object_pointer(type) &&
                     !(persistent && initializer_list_type(type)) &&
                     !(literal_record(type) && !initializer_list_type(type)))) return bad("expected constexpr scalar or record");
                 type = qualified_type(type, true);
@@ -13264,7 +13304,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop, in
             if (!type) return nullptr;
         }
         if (required) {
-            if (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER && !type->signature &&
+            if (type->kind >= VOID_TYPE && type->kind != NULLPTR_TYPE && type->kind != MEMBER_POINTER && !type->signature &&
                 !object_pointer(type) && !scalar_array(type) && !literal_record(type) &&
                 !literal_record(record_element(type)))
                 return bad("expected constexpr scalar, array or literal record");
@@ -13508,7 +13548,7 @@ Node *Parser::case_label() {
     if (!label) return nullptr;
     if (!fallback) {
         Node *value = expr();
-        if (!evaluate(value, &label->value) || floating(value->type))
+        if (!evaluate(value, &label->value) || floating(value->type) || value->type->kind == NULLPTR_TYPE)
             return bad("expected constant case value");
         Type *target = current_switch->left->type;
         if ((target->kind == SCOPED_ENUM || value->type->kind == SCOPED_ENUM) &&
@@ -13564,7 +13604,7 @@ Node *Parser::selection() {
     ++scope;
     Node *value = scalar(selection_head(&init), &int_type);
     if (!value || floating(value->type) || value->type->kind == VOID_TYPE ||
-        value->type->kind == RECORD || pointer_like(value->type))
+        value->type->kind == RECORD || value->type->kind == NULLPTR_TYPE || pointer_like(value->type))
         return bad("expected integer switch value");
     if (!close()) return nullptr;
     Node *n = node(SWITCH, value);
@@ -14335,7 +14375,7 @@ bool Parser::top_level() {
         Type *type = exact ? expression_type(value, &ref) : deduce(value, read_only || required, false, false);
         if (ref) return fail("global references are unsupported");
         if (required) type = qualified_type(type, true);
-        if (!type || (!list && type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER &&
+        if (!type || (!list && type->kind >= VOID_TYPE && type->kind != NULLPTR_TYPE && type->kind != MEMBER_POINTER &&
                       type->kind != POINTER && type->kind != RECORD))
             return fail("expected global object initializer");
         // Do not parse a lambda twice: each expression owns a distinct type.
@@ -14487,7 +14527,7 @@ bool Parser::top_level() {
     }
     for (;;) {
         if (required) {
-            if (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER && !type->signature &&
+            if (type->kind >= VOID_TYPE && type->kind != NULLPTR_TYPE && type->kind != MEMBER_POINTER && !type->signature &&
                 !object_pointer(type) && !scalar_array(type) && !pointer_table(type) && !integer_record(type) &&
                 !literal_record(record_element(type)))
                 return fail("expected constexpr scalar, array, callback or record");
@@ -14927,7 +14967,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         for (Parameter *p = owner && !is_static ? params->next : params; p; p = p->next) {
             Type *t = p->type;
             if (t->kind == POINTER && !t->signature) t = t->base;
-            if (t->kind >= VOID_TYPE && t->kind != MEMBER_POINTER && !t->signature && !(p->reference && t->kind == ARRAY) &&
+            if (t->kind >= VOID_TYPE && t->kind != NULLPTR_TYPE && t->kind != MEMBER_POINTER && !t->signature && !(p->reference && t->kind == ARRAY) &&
                 !literal_record(t))
                 return fail("unsupported constexpr parameter");
         }
@@ -15539,9 +15579,9 @@ bool Parser::definition(Symbol *sym) {
     if (sym->infer_reference && !sym->return_known) return fail("expected return expression for auto reference");
     if (sym->infer_return) sym->return_known = true;
     if (implicit_constexpr && active_lambda &&
-        (sym->returns_reference || sym->type->kind <= VOID_TYPE || sym->type->kind == MEMBER_POINTER ||
+        (sym->returns_reference || sym->type->kind <= NULLPTR_TYPE || sym->type->kind == MEMBER_POINTER ||
          sym->type->kind == POINTER || literal_record(sym->type))) sym->is_constexpr = true;
-    if (sym->is_constexpr && !sym->returns_reference && sym->type->kind > VOID_TYPE && sym->type->kind != MEMBER_POINTER &&
+    if (sym->is_constexpr && !sym->returns_reference && sym->type->kind > NULLPTR_TYPE && sym->type->kind != MEMBER_POINTER &&
         sym->type->kind != POINTER && !literal_record(sym->type))
         return fail("expected constexpr scalar or literal record result");
     if (!fn.body || state->error.message || !resolve_branches())
@@ -15964,6 +16004,11 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
     if (null_value) {
         *null_value = false;
         Node *literal = n->kind == CONVERT && object_pointer(n->type) ? n->left : n;
+        int64_t null_bits;
+        if (literal->type->kind == NULLPTR_TYPE && expression(literal, &null_bits)) {
+            *null_value = true;
+            return nullptr;
+        }
         if (literal->kind == NUM && !literal->value &&
             (literal->type->kind < FLOAT_TYPE || object_pointer(literal->type))) {
             *null_value = true;
@@ -16149,6 +16194,10 @@ bool ConstantEvaluation::resolve_address(Node *n, Symbol **address) {
 bool ConstantEvaluation::bind_address(Node *n, ConstantCell *cell, Arena *storage) {
     if (--budget < 0) return false;
     if (n->kind == NUM && !n->value) return true;
+    if (n->type->kind == NULLPTR_TYPE) {
+        int64_t bits;
+        return expression(n, &bits);
+    }
     if (pointer_like(n->type)) {
         bool empty = false;
         cell->array = array_position(n, &cell->value, storage, &empty);
@@ -16793,6 +16842,10 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
     int64_t high = wide ? INT64_MAX : INT32_MAX;
     switch (n->kind) {
     case CONVERT:
+        if (n->type->kind == MEMBER_POINTER && n->left->type->kind == NULLPTR_TYPE) {
+            *result = -1;
+            return true;
+        }
         if (n->type->kind == VOID_TYPE || pointer_like(n->type)) return false;
         if (floating(n->type) || floating(n->left->type))
             return real_cast(n->left->type, n->type, a, result);
@@ -17014,7 +17067,11 @@ static bool decode(Token token, ObjectImage *bytes, Type *element) {
 Node *Parser::number_literal(Node *arg) {
     size_t end = 0;
     while (end < tok.length && tok.text[end] != '_') ++end;
-    if (end == tok.length) return literal(&arg->value, &arg->type) ? arg : nullptr;
+    if (end == tok.length) {
+        if (!literal(&arg->value, &arg->type)) return nullptr;
+        arg->zero_literal = !arg->value && arg->type->kind < UNSCOPED_ENUM;
+        return arg;
+    }
     if (preprocessor) return bad("user-defined literal in preprocessor condition");
     Token suffix = {TK_WORD, tok.at, tok.text + end, tok.length - end};
     Token name;
@@ -17369,7 +17426,7 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
         n = convert(type, n);
         if (!n) return nullptr;
     }
-    if (type->read_only && (type->kind < VOID_TYPE || type->kind == MEMBER_POINTER) &&
+    if (type->read_only && (type->kind < VOID_TYPE || type->kind == NULLPTR_TYPE || type->kind == MEMBER_POINTER) &&
         (global ? global->type == type : locals && locals->slot == slot && locals->type == type)) {
         int64_t value;
         if (evaluate(n, &value)) {
@@ -17528,7 +17585,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         Node *list = list_literal(type);
         return list ? init_value(type, slot, global, offset, list) : nullptr;
     }
-    if (enum_type(type) && take("{")) {
+    if ((enum_type(type) || type->kind == NULLPTR_TYPE) && take("{")) {
         // Only copy-list or subaggregate initialization reaches here.
         // An empty list value-initializes the enum, including constexpr.
         Node *value = nullptr;

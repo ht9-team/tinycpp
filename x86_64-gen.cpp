@@ -627,6 +627,10 @@ void Generator::expr(Node *n) {
         return;
     case REINTERPRET: case CONVERT:
         expr(n->left);
+        if (n->kind == CONVERT && n->type->kind == MEMBER_POINTER && n->left->type->kind == NULLPTR_TYPE) {
+            immediate(n->type, -1);
+            return;
+        }
         if (n->kind == CONVERT && n->type->kind == POINTER && n->value) {
             // A null pointer stays null even when the subobject is displaced.
             test(n->type);

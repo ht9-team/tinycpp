@@ -18,6 +18,7 @@ bool floating(Type *type) {
     return type->kind == FLOAT_TYPE || type->kind == DOUBLE_TYPE;
 }
 
+Type nullptr_type = {NULLPTR_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
 Type void_type = {VOID_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
 Type wchar_type = {WCHAR_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
 Type char16_type = {CHAR16_TYPE, 2, 2, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
@@ -157,6 +158,9 @@ int base_offset(Type *derived, Type *base) {
 bool compatible(Type *dst, Type *src) {
     if (dst->kind == VOID_TYPE || src->kind == VOID_TYPE || dst->kind == ARRAY)
         return false;
+    if (src->kind == NULLPTR_TYPE)
+        return dst->kind == NULLPTR_TYPE || dst->kind == POINTER || dst->kind == MEMBER_POINTER;
+    if (dst->kind == NULLPTR_TYPE) return false;
     if (dst->kind == MEMBER_POINTER || src->kind == MEMBER_POINTER)
         return dst->kind == src->kind && dst->name == src->name && same_type(dst->base, src->base);
     if (enum_type(dst) || src->kind == SCOPED_ENUM)
