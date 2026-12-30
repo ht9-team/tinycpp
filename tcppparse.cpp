@@ -863,6 +863,18 @@ struct Parser {
         return found;
     }
 
+    // Member declarators and names after . or -> belong to the class.
+    // Undo only a known namespace rewrite, never a template's internal key.
+    Token member_spelling(Token name) {
+        for (ScopeName *s = names; s; s = s->next) {
+            if (!s->area.length || s->function || name.text != s->qualified.text) continue;
+            name.text = s->spelling.text;
+            name.length = s->spelling.length;
+            break;
+        }
+        return name;
+    }
+
     void next() {
         if (lookahead_start) *lookahead_start = lexer;
         if (state->error.message || !next_token(&lexer, &tok, &state->error)) {
@@ -916,7 +928,17 @@ struct Parser {
                 }
                 nearest = s;
             }
-            if (nearest) tok = nearest->imported ? nearest->imported->qualified : nearest->qualified;
+            if (nearest) {
+                // An unqualified call can name a member even if a free
+                // function of the same name was seen first. Explicit N::f
+                // is folded separately below and bypasses this choice.
+                Type *owner = class_scope ? class_scope : fn.symbol ? fn.symbol->owner : nullptr;
+                bool hidden = owner && (lookup(tok, owner) || introduced(owner, tok) ||
+                                        member_template(owner, tok));
+                for (Field *f = owner ? owner->fields : nullptr; f && !hidden; f = f->next)
+                    if (same(f->name, tok) || variant_named(f, tok)) hidden = true;
+                if (!hidden) tok = nearest->imported ? nearest->imported->qualified : nearest->qualified;
+            }
         }
         // At global scope an alias has no enclosing namespace prefix.
         for (ScopeName *s = names; s; s = s->next) {
@@ -7311,7 +7333,7 @@ bool Parser::using_item(Type *owner, int access, bool require_type) {
     Type *base = unqualified_name(nullptr, nullptr);
     if (!base || !expect("::", "expected a base qualifier") || !identifier())
         return fail("expected base member name");
-    Token name = tok;
+    Token name = member_spelling(tok);
     next();
     if (matches(name, "operator") && starts_type()) {
         // A conversion-type-id ends at a comma, semicolon or ellipsis
@@ -8641,7 +8663,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 bool rvalue = !one && (alias_ref ? alias_rv : two);
                 if (reference)
                     field = pointer(field);
-                Token name = tok;
+                Token name = member_spelling(tok);
                 if (inject) {
                     name = *base->name;
                 } else if (field && take("(")) {
@@ -13343,6 +13365,7 @@ Node *Parser::unary(Type *expected) {
                     return member_address(type, op, expected);
                 }
                 bool dependent = take("template");
+                tok = member_spelling(tok);
                 Type *owner = member_owner(type, tok);
                 Generic *model = member_template(owner, tok);
                 if (model && !model->is_static) {
@@ -13556,6 +13579,7 @@ Node *Parser::unary(Type *expected) {
                 return postfix(result);
             }
             if (type->kind != RECORD || !identifier()) return bad("expected static member name");
+            tok = member_spelling(tok);
             Token member_name = tok;
             Type *declaring = member_owner(type, tok);
             if (declaring && !check_base(type, declaring)) return nullptr;
@@ -13958,7 +13982,7 @@ Node *Parser::postfix(Node *n) {
                 continue;
             }
             bool disambiguator = take("template");
-            Token name = tok;
+            Token name = member_spelling(tok);
             next();
             if (matches(name, "operator") && starts_type()) {
                 n = named_conversion(n);
@@ -17669,7 +17693,7 @@ bool Parser::top_level() {
             owner = record(name);
             if (!owner || !identifier())
                 return fail("expected member function name");
-            name = tok;
+            name = member_spelling(tok);
             next();
             if (!operator_name(&name)) return false;
         }
@@ -18602,7 +18626,7 @@ bool Parser::finish_pending() {
 
 Node *Parser::member_initializer(Node *group) {
     if (union_type(fn.symbol->owner) && group->left) return bad("multiple active union members");
-    Token name = tok;
+    Token name = member_spelling(tok);
     int index = 1;
     Field *fields = lifetime_fields(fn.symbol->owner);
     Field *field = fields;

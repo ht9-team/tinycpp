@@ -3214,6 +3214,12 @@ for code in 'struct B{int n;}; class D:B{}; int f(D &d){return d.n;}' \
 done
 echo 'Base access, pointer adjustment, inherited members, decomposition and slicing OK'
 
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 "$root"/tests/cxx17/member-spelling.cpp -o member-spelling
+    timeout 5 ./member-spelling
+done
+echo 'Member and namespace lookup with matching names OK'
+
 cp "$root"/tests/cxx17/using-operators.cpp .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 using-operators.cpp -o using-operators

@@ -43,7 +43,7 @@ jobs:
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run "tests/libcxx/$sample.cpp"
             echo "libcxx/$sample status $?"
           done
-          for sample in using-operators array-packs allocation-overloads allocation-late allocation-failure allocation class-patterns methods-constant methods-address methods-packs operator-templates conversion-templates conversion-qualified conversion-arguments conversion-bool conversion-return; do
+          for sample in member-spelling using-operators array-packs allocation-overloads allocation-late allocation-failure allocation class-patterns methods-constant methods-address methods-packs operator-templates conversion-templates conversion-qualified conversion-arguments conversion-bool conversion-return; do
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_CHECK_SHORT_BOUND -run "tests/cxx17/$sample.cpp"
             echo "$sample status $?"
           done
@@ -290,6 +290,7 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: make -j2 check CXXFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-pie" CFLAGS="-O1 -g -fsanitize=address,undefined -fno-pie" LDFLAGS="-fsanitize=address,undefined -no-pie"
       - name: Sanitize the bundled map and string implementations with host allocation tracking
+        if: ${{ !cancelled() }}
         env:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1

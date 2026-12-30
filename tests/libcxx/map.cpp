@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <map>
 #include <string>
 #include <utility>
@@ -34,6 +35,9 @@ int main() {
     assigned = copy;
     copy.clear();
     if (assigned.size() != 3 || !copy.empty()) return 7;
+    copy.swap(assigned);
+    if (!assigned.empty() || copy.find(2)->second != "two") return 14;
+    assigned.swap(copy);
     auto saved = assigned.find(2);
     Table moved(std::move(assigned));
     if (saved != moved.find(2) || (++saved)->first != 3) return 8;

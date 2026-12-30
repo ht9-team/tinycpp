@@ -8,6 +8,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[类成员与同名自由函数](tests/cxx17/member-spelling.cpp) 可以共存。例如类内的 `swap(other)` 调用成员，`std::swap(a, b)` 调用命名空间函数。运行 `tcpp -std=c++17 -run tests/cxx17/member-spelling.cpp`。
+
 [用 using 导入运算符](tests/cxx17/using-operators.cpp) 支持从多个基类导入转换函数，例如 `using Source<T>::operator T...;`，也支持按目标类型选择 `&Arithmetic::operator+`。有多个可见重载时，不能单靠 auto 推导函数地址。派生类可以公开基类的受保护运算符，其他成员和继承关系的访问权限保持不变。类模板的普通转换函数可以在类外定义。运行 `tcpp -std=c++17 -run tests/cxx17/using-operators.cpp`。尚未覆盖导入成员函数模板、多个嵌套参数包同步展开及任意复杂转换类型。
 
 [数组参数包](tests/cxx17/array-packs.cpp) 支持用 `Cell{I, 2 * I}...` 构造对象数组，也可以写 `{I, I + 1}...` 或展开指针表达式。省略数组长度时会计入展开前后的固定元素。常量表达式可以通过下标和首尾引用读取结构体成员。精简 `<array>` 增加 front、back、empty、max_size、cbegin 和 cend。运行 `tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/array-packs.cpp`。当前 std::array 仍要求长度为正，暂未覆盖整行多维数组展开。
