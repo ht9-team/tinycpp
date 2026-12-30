@@ -62,7 +62,27 @@ static_assert(Number<index_value>::value == 42);
 constexpr auto read_index = [](auto i) { return Number<i>::value; };
 static_assert(read_index(Fixed{}) == 42);
 
+template<class T> struct Operator {
+    static constexpr auto plus_two = [](T x) { return x + 2; };
+};
+static_assert(Operator<int>::plus_two(40) == 42);
+struct Init {
+    int n;
+    int original = [this] { int prior = this->n; n = 40; return prior; }();
+    int answer = [=] { return n + 2; }();
+};
+constexpr Init first{7};
+static_assert(first.n == 40 && first.original == 7 && first.answer == 42);
+struct PlainInit { int n = [this] { return 42; }(); };
+PlainInit make_plain() { return {}; }
+
 int main() {
+    (void)Operator<int>::plus_two;
+    Init a{8};
+    Init b{9};
+    if (a.n != 40 || b.n != 40 || a.original != 8 || b.original != 9) return 5;
+    if (a.answer != 42 || b.answer != 42 || make_plain().n != 42) return 6;
+    if (Operator<int>::plus_two(40) != 42 || Operator<long>::plus_two(40L) != 42) return 7;
     constexpr auto base = [](auto self, int n) -> int {
         if (n == 0) return 0;
         return n + self(self, n - 1);

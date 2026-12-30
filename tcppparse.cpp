@@ -115,11 +115,21 @@ static Field *variant_named(Field *field, Token name) {
     return nullptr;
 }
 
+// A default member initializer can borrow its aggregate for the duration
+// of one immediate lambda call. The borrow never becomes a stored address.
+struct ConstantReceiver {
+    Node *source;
+    ConstantObject *value;
+    Arena *storage;
+    int boundary, capture_offset;
+};
+
 struct ConstantObject {
     ConstantCell *fields;
     ConstantObject *elements;
     int count;
     bool constructing, live_closure;
+    ConstantReceiver *enclosing;
 
     bool store(Arena *storage, int offset, int64_t value, Field *bits = nullptr) {
         ConstantCell *field = (ConstantCell *)storage->alloc(sizeof(ConstantCell));
@@ -132,7 +142,7 @@ struct ConstantObject {
     // Copy values into the caller's arena. A returned subobject must not
     // keep any cell allocated in a callee's transient frame.
     bool append(Arena *storage, int offset, ConstantObject *part) {
-        if (!part || part->elements || part->constructing) return false;
+        if (!part || part->elements || part->constructing || part->enclosing) return false;
         for (ConstantCell *c = part->fields; c; c = c->next)
             if (c->target || !store(storage, offset + c->slot, c->value, c->key)) return false;
         return true;
@@ -6162,23 +6172,26 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     fail("virtual requires a member function");
                     return nullptr;
                 }
+                Node *member_init = nullptr;
                 if (infer) {
                     if (!is_static || (!required && !shared) || field != &void_type || !is("=")) {
                         fail("auto data member requires inline or constexpr static initializer");
                         return nullptr;
                     }
-                    Lexer saved = lexer;
-                    Token mark = tok;
+                    // Each lambda expression introduces a distinct type. Pass
+                    // the parsed initializer through to the definition once.
                     next();
-                    field = deduce(expr(), required, false, false);
-                    if (!field || field->kind >= VOID_TYPE ||
+                    bool outer = global_expression;
+                    global_expression = true;
+                    member_init = expr();
+                    global_expression = outer;
+                    field = deduce(member_init, required, false, false);
+                    if (!field || (field->kind >= VOID_TYPE && !(required && lambda_type(field) && literal_record(field))) ||
                         (inferred_member && !same_type(inferred_member, field))) {
                         fail("invalid or inconsistent static auto initializer");
                         return nullptr;
                     }
                     inferred_member = field;
-                    lexer = saved;
-                    tok = mark;
                 }
                 if (take(":")) {
                     if (reference || is_static || shared || required || aligned_member) {
@@ -6217,7 +6230,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 }
                 field = array(field);
                 if (is_static) {
-                    if (!field || same(name, *t->name) || (required && field->kind >= VOID_TYPE)) {
+                    if (!field || same(name, *t->name) || (required && field->kind >= VOID_TYPE && !member_init)) {
                         fail("invalid static data member");
                         return nullptr;
                     }
@@ -6229,7 +6242,8 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                         return nullptr;
                     }
                     if (!field || !declarator(field, name, t, true, access, false, !defined_here,
-                                              false, false, required && floating(field), defined_here, false, false, false, true))
+                                              false, false, required && (floating(field) || field->kind == RECORD),
+                                              defined_here, false, false, false, true, false, false, member_init))
                         return nullptr;
                     continue;
                 }
@@ -8308,7 +8322,8 @@ Node *Parser::lambda_pointer(Node *input, Closure *closure, Type *target) {
 }
 
 Node *Parser::lambda() {
-    if (!fn.symbol && !global_expression) return bad("expected lambda in a function or initializer");
+    if (!fn.symbol && !global_expression && !member_receiver)
+        return bad("expected lambda in a function or initializer");
     Arena *arena = &unit->persistent;
     Closure *c = (Closure *)arena->alloc(sizeof(Closure));
     Type *type = (Type *)arena->alloc(sizeof(Type));
@@ -8325,7 +8340,8 @@ Node *Parser::lambda() {
     *type = {RECORD, 0, 1, nullptr, &c->name, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0};
     c->type = type;
     c->aliases = aliases;
-    c->context = active_lambda ? active_lambda->context : fn.symbol ? fn.symbol->owner : nullptr;
+    c->context = member_receiver ? member_receiver->type :
+                 active_lambda ? active_lambda->context : fn.symbol ? fn.symbol->owner : nullptr;
     c->parent = active_lambda;
     c->pack_type = pack_type;
     c->pack_argument = pack_argument;
@@ -8349,7 +8365,7 @@ Node *Parser::lambda() {
             next();
         }
     }
-    if (!fn.symbol && defaults) return bad("non-local lambda cannot have a capture default");
+    if (!fn.symbol && !member_receiver && defaults) return bad("non-local lambda cannot have a capture default");
     if (!take("]")) {
         if (defaults && !expect(",", "expected ',' after capture default")) return nullptr;
         do {
@@ -9427,7 +9443,7 @@ Node *Parser::unary() {
                 if (result) result->type = target;
                 return result;
             }
-            if (target->kind == RECORD || operand->type->kind == RECORD ||
+            if (target->kind == RECORD || (operand->type->kind == RECORD && target->kind != VOID_TYPE) ||
                 (pointer_like(target) && floating(operand->type)) ||
                 (floating(target) && pointer_like(operand->type)) ||
                 (operand->type->kind == VOID_TYPE && target->kind != VOID_TYPE))
@@ -13632,8 +13648,8 @@ struct ConstantEvaluation {
     bool initialize(ConstantObject *object, Arena *storage, Node *init, int slot);
     ConstantObject *object(Node *n, Arena *storage);
     bool update(Node *n, int64_t *result);
-    bool bind_closure(Node *setup);
-    bool immediate_closure(Node *sequence, int64_t *result);
+    bool bind_closure(Node *setup, ConstantReceiver *enclosing = nullptr);
+    bool immediate_closure(Node *sequence, int64_t *result, ConstantReceiver *enclosing = nullptr);
     int execute(Node *n, int64_t *result);
 };
 
@@ -13709,9 +13725,14 @@ bool ConstantEvaluation::initialize(ConstantObject *object, Arena *storage, Node
         return object->append(storage, offset, this->object(assignment->right, &scratch));
     }
     int64_t value;
-    if ((dest->type->kind >= VOID_TYPE && dest->type->kind != POINTER) ||
-        !expression(assignment->right, &value) ||
-        (dest->type->kind == POINTER && value)) return false;
+    Node *input = assignment->right;
+    if (dest->type->kind >= VOID_TYPE && dest->type->kind != POINTER) return false;
+    if (!frame && dest->kind == MEMBER && input->kind == SEQUENCE &&
+        input->left->closure_slot && !input->third && constant_offset(dest->left, slot) == 0) {
+        ConstantReceiver enclosing = {dest->left, object, storage, offset, -1};
+        if (!immediate_closure(input, &value, &enclosing)) return false;
+    } else if (!expression(input, &value)) return false;
+    if (dest->type->kind == POINTER && value) return false;
     return object->store(storage, offset, narrowed(dest->type, value), dest->variant ? dest->variant : dest->bits);
 }
 
@@ -13768,6 +13789,12 @@ ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage) {
         }
         return part;
     }
+    if (n->kind == DEREF && n->left->kind == ADDR && n->type->kind == RECORD)
+        return object(n->left->left, storage);
+    if (n->kind == DEREF && n->left->kind == MEMBER && frame && frame->receiver &&
+        frame->receiver->enclosing && n->left->value == frame->receiver->enclosing->capture_offset &&
+        object(n->left->left, storage) == frame->receiver)
+        return frame->receiver->enclosing->value;
     if (n->kind == DEREF && frame && n->left->kind == VAR && !n->left->symbol) {
         if (frame->receiver && n->left->value == 8) return frame->receiver;
         return frame->record(n->left->value);
@@ -13919,7 +13946,7 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
 
 // A closure local to this evaluation owns its copied values. References
 // may only borrow cells in a live caller, never enter a serialized object.
-bool ConstantEvaluation::bind_closure(Node *setup) {
+bool ConstantEvaluation::bind_closure(Node *setup, ConstantReceiver *enclosing) {
     int slot = setup->closure_slot;
     ConstantObject *o = (ConstantObject *)frame->storage.alloc(sizeof(ConstantObject));
     if (!o || !setup->left || setup->left->kind != ZERO_FILL) return false;
@@ -13928,19 +13955,24 @@ bool ConstantEvaluation::bind_closure(Node *setup) {
     for (Node *action = setup->left->next; action; action = action->next) {
         if (!field) return false;
         if (field->reference) {
-            if (action->kind != EXPR || action->left->kind != ASSIGN ||
-                !o->store(&frame->storage, field->offset, 0) ||
-                !bind_address(action->left->right, o->fields, &frame->storage)) return false;
+            if (action->kind != EXPR || action->left->kind != ASSIGN) return false;
+            Node *address = action->left->right;
+            if (enclosing && matches(field->name, "$object") && address->kind == ADDR &&
+                address->left == enclosing->source) {
+                enclosing->capture_offset = field->offset;
+                o->enclosing = enclosing;
+            } else if (!o->store(&frame->storage, field->offset, 0) ||
+                       !bind_address(address, o->fields, &frame->storage)) return false;
         } else if (!initialize(o, &frame->storage, action, slot)) return false;
         field = field->next;
     }
     return !field && frame->bind(slot, o);
 }
 
-bool ConstantEvaluation::immediate_closure(Node *sequence, int64_t *result) {
+bool ConstantEvaluation::immediate_closure(Node *sequence, int64_t *result, ConstantReceiver *enclosing) {
     ConstantFrame local = {};
     frame = &local;
-    bool ok = bind_closure(sequence->left) && expression(sequence->right, result);
+    bool ok = bind_closure(sequence->left, enclosing) && expression(sequence->right, result);
     frame = nullptr;
     return ok;
 }
@@ -14039,23 +14071,31 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
         return true;
     }
     if (dest->type->kind >= VOID_TYPE) return false;
-    bool field = dest->kind == MEMBER && frame->receiver &&
-                 (frame->construction || frame->receiver->live_closure) &&
-                 object(dest->left, &frame->storage) == frame->receiver;
+    ConstantObject *owner = nullptr;
+    Arena *storage = frame->construction;
+    if (dest->kind == MEMBER && frame->receiver && (storage || frame->receiver->live_closure)) {
+        owner = object(dest->left, &frame->storage);
+        if (owner != frame->receiver) {
+            ConstantReceiver *outer = frame->receiver->enclosing;
+            if (!outer || owner != outer->value || dest->value >= outer->boundary) return false;
+            storage = outer->storage;
+        }
+    }
+    bool field = owner != nullptr;
     if (!field && dest->kind != VAR && dest->kind != DEREF) return false;
     int64_t rhs = n->value;
     if (n->right && !expression(n->right, &rhs)) return false;
     ConstantCell *c = nullptr;
     if (field) {
-        c = frame->receiver->fields;
+        c = owner->fields;
         Field *key = dest->variant ? dest->variant : dest->bits;
         while (c && (c->slot != dest->value || c->key != key)) {
             if (dest->variant && c->slot == dest->value) return false;
             c = c->next;
         }
-        if (!c && n->kind == ASSIGN && frame->construction) {
-            if (!frame->receiver->store(frame->construction, dest->value, 0, key)) return false;
-            c = frame->receiver->fields;
+        if (!c && n->kind == ASSIGN && storage) {
+            if (!owner->store(storage, dest->value, 0, key)) return false;
+            c = owner->fields;
         }
     } else c = dest->kind == DEREF ? dereference(dest) : frame->cell(dest->value, n->kind == ASSIGN);
     if (!c || (c->immutable && !field)) return false;
@@ -14172,6 +14212,8 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
         Arena storage = {};
         ConstantObject *o = object(n->left, &storage);
         if (!o) return false;
+        ConstantReceiver *outer = frame && frame->receiver ? frame->receiver->enclosing : nullptr;
+        if (outer && outer->value == o && n->value >= outer->boundary) return false;
         for (ConstantCell *f = o->fields; f; f = f->next) {
             if (f->slot != n->value || f->key != (n->variant ? n->variant : n->bits)) continue;
             *result = f->value;

@@ -124,6 +124,7 @@ cpp1z/constexpr-if23.C
 cpp1z/constexpr-if24.C
 cpp1z/constexpr-if25.C
 cpp1z/constexpr-if26.C
+cpp1z/constexpr-if27.C
 cpp1z/constexpr-if28.C
 cpp1z/constexpr-if29.C
 cpp1z/constexpr-if3.C
@@ -142,6 +143,7 @@ cpp1z/constexpr-lambda15.C
 cpp1z/constexpr-lambda16.C
 cpp1z/constexpr-lambda17.C
 cpp1z/constexpr-lambda18.C
+cpp1z/constexpr-lambda19.C
 cpp1z/constexpr-lambda2.C
 cpp1z/constexpr-lambda20.C
 cpp1z/constexpr-lambda23.C
@@ -211,6 +213,8 @@ cpp1z/init-statement3.C
 cpp1z/init-statement5.C
 cpp1z/init-statement7.C
 cpp1z/lambda-this2.C
+cpp1z/lambda-this4.C
+cpp1z/lambda-this6.C
 cpp1z/lambda-this7.C
 cpp1z/nested-namespace-def2.C
 cpp1z/nested-namespace-def3.C

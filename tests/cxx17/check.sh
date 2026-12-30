@@ -1157,6 +1157,9 @@ do
     reject_source "$code"
 done
 for code in \
+    'struct A{int i; int x=[]{return i;}();};' \
+    'struct A{int i; static constexpr auto f=[this]{return i;};};' \
+    'struct A{int a=[this]{return b;}(); int b=42;}; constexpr A a{};' \
     'struct I{explicit constexpr operator int() const{return 42;}}; Number<I{}> x;' \
     'struct I{operator int() const{return 42;}}; Number<I{}> x;' \
     'struct I{constexpr operator int() const{return 256;}}; Number<I{}> x;' \
