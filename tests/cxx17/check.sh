@@ -1246,25 +1246,29 @@ for code in \
     'int n; void f(){constexpr int a[]={n};}' \
     'void f(){constexpr int a[]={1,2}; a[0]=3;}' \
     'void mutate(int (&a)[2]); void f(){constexpr int a[]={1,2}; mutate(a);}' \
-    'constexpr int f(bool b){constexpr int a[]={1};const int *p=a;if(b){constexpr int x[]={2};p=x;}return *p;} static_assert(f(true)==2);' \
-    'constexpr int f(bool b){constexpr int a[]={1};const int *p=a;while(b){constexpr int x[]={2};p=x;break;}return *p;} static_assert(f(true)==2);' \
     'constexpr int f(int i){constexpr int a[]={1,2}; return [&]{return a[i];}();} static_assert(f(2)==0);'
 do
     echo "$code" >bad.cpp
     reject_source "$code"
 done
-# Forming a + 3 is already out of bounds for two elements, even if the
-# callee later subtracts two. GCC may fold the offsets before diagnosing it.
-echo 'constexpr int get(const int *p){return p[-2];} constexpr int a[]={1,2}; static_assert(get(a+3)==2);' >bad.cpp
-for compiler in "$tcpp" clang++ g++; do
-    set -- -std=c++17 -fsyntax-only bad.cpp
-    if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
-    status=0
-    timeout 10 "$compiler" "$@" >out 2>log || status=$?
-    echo "constexpr intermediate out-of-range pointer $compiler status=$status"
-    if test "$compiler" = g++ && test "$status" = 0; then continue; fi
-    test "$status" = 1 || { cat log >&2; exit 1; }
-    if test "$compiler" = "$tcpp"; then grep -Fq '[ERROR]' log; fi
+# In these cases GCC can accept an invalid intermediate position or
+# a read after scope exit. Keep its status visible for every case.
+for code in \
+    'constexpr int f(bool b){constexpr int a[]={1};const int *p=a;if(b){constexpr int x[]={2};p=x;}return *p;} static_assert(f(true)==2);' \
+    'constexpr int f(bool b){constexpr int a[]={1};const int *p=a;while(b){constexpr int x[]={2};p=x;break;}return *p;} static_assert(f(true)==2);' \
+    'constexpr int get(const int *p){return p[-2];} constexpr int a[]={1,2}; static_assert(get(a+3)==2);'
+do
+    echo "$code" >bad.cpp
+    for compiler in "$tcpp" clang++ g++; do
+        set -- -std=c++17 -fsyntax-only bad.cpp
+        if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
+        status=0
+        timeout 10 "$compiler" "$@" >out 2>log || status=$?
+        echo "constexpr pointer check $compiler status=$status for $code"
+        if test "$compiler" = g++ && test "$status" = 0; then continue; fi
+        test "$status" = 1 || { cat log >&2; exit 1; }
+        if test "$compiler" = "$tcpp"; then grep -Fq '[ERROR]' log; fi
+    done
 done
 echo 'Constant arrays, bounded cursors, reference captures and diagnostics OK'
 
