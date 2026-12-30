@@ -89,6 +89,10 @@ static void classify_fields(Type *type, int offset, int *integer, int *sse) {
     }
 }
 
+bool union_type(Type *type) {
+    return type->kind == RECORD && type->info && type->info->is_union;
+}
+
 bool polymorphic(Type *type) {
     return type->info && type->info->count;
 }
@@ -96,7 +100,7 @@ bool polymorphic(Type *type) {
 // Direct and indirect empty bases share storage with unrelated objects.
 // A named field is a real subobject even when its own type is empty.
 bool empty_class(Type *type) {
-    if (type->kind != RECORD || polymorphic(type) || (type->info && type->info->bit_extent)) return false;
+    if (type->kind != RECORD || union_type(type) || polymorphic(type) || (type->info && type->info->bit_extent)) return false;
     for (Field *f = type->fields; f; f = f->next)
         if (f->name.length || !empty_class(f->type)) return false;
     return true;

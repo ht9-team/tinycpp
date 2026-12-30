@@ -33,6 +33,7 @@ struct Node {
     bool base_subobject; // implicit base path, not a new object expression
     bool mixed_bits; // conditional glvalue with different storage layouts
     Field *bits; // bit-field glvalue, including a structured binding
+    Field *variant; // union member selected by a constant expression
     Type *calculation_type; // promoted operands for compound assignment
     Type *declared_type; // only unparenthesized names and member access
 };

@@ -234,6 +234,43 @@ for compiler in "$tcpp" g++ clang++; do
 done
 echo 'Runtime default members, receiver binding, abstract bases and override order OK'
 
+cp "$root"/tests/cxx17/unions* .
+for unit in unions-main unions-lib; do
+    if ! "$tcpp" -std=c++17 -I "$root/libcxx/include" -c "$unit.cpp" -o "$unit.o"; then
+        nl -ba "$unit.cpp"
+        nl -ba unions.h
+        exit 1
+    fi
+    g++ -std=c++17 -pedantic-errors -c "$unit.cpp" -o "gcc-$unit.o"
+    clang++ -std=c++17 -pedantic-errors -c "$unit.cpp" -o "clang-$unit.o"
+done
+for main in unions-main.o gcc-unions-main.o clang-unions-main.o; do
+    for lib in unions-lib.o gcc-unions-lib.o clang-unions-lib.o; do
+        echo "Checking unions $main $lib"
+        g++ "$main" "$lib" -o variants
+        timeout 5 ./variants || { status=$?; echo "unions returned $status"; exit "$status"; }
+    done
+done
+"$tcpp" unions-main.o unions-lib.o -o variants
+timeout 5 ./variants
+while IFS= read -r code; do
+    echo "Checking invalid union $code"
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done <<'INVALID'
+union X { int a; int b; }; X x{1,2};
+union X { int a; long b; }; constexpr X x{1}; static_assert(x.b == 1);
+union X { int a; int b; }; constexpr X x{2}; static_assert(x.b == 2);
+union X { int a; long b; X():a(1),b(2){} };
+union X { int a = 1; int b = 2; };
+union X { virtual void f(); };
+union X { int &r; };
+union X {}; struct D : X {};
+struct B {}; union X : B {};
+union X; struct X { int a; };
+union X { int a; }; void f(X &u) { auto &[a] = u; }
+union X { int a; int b; constexpr X() {} };
+INVALID
 cp "$root"/tests/cxx17/bitfields* .
 clang++ -std=c++17 -pedantic-errors -fsyntax-only bitfields-conditional.cpp
 clang++ -std=c++17 -pedantic-errors -fsyntax-only bitfields-chain.cpp

@@ -15,7 +15,7 @@ struct ClassInfo {
     VirtualSlot *slots;
     Symbol *table, *descriptor;
     int count;
-    bool sealed, local;
+    bool sealed, local, is_union;
     int bit_extent; // occupied bytes, including unnamed padding fields
 };
 
@@ -59,6 +59,7 @@ bool same_type(Type *a, Type *b);
 bool indirect_result(Type *type);
 int vector_mask(Type *type);
 bool polymorphic(Type *type);
+bool union_type(Type *type);
 bool empty_class(Type *type);
 int register_bytes(Type *type);
 bool pointer_like(Type *type);

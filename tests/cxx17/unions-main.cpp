@@ -1,0 +1,46 @@
+#include "unions.h"
+#include <type_traits>
+static_assert(std::is_union_v<const Number> && !std::is_class_v<Number>);
+static_assert(!std::is_union_v<Number &> && !std::is_base_of_v<Number, Number>);
+static_assert(std::is_trivial_v<Number>);
+constexpr Number answer{42};
+static_assert(answer.integer == 42);
+constexpr Bits flags{6};
+static_assert(flags.a == 6);
+union Defaulted { int i; long l = 17; };
+union Chosen {
+    int i;
+    long l;
+    constexpr explicit Chosen(int n) : l(n + 1) {}
+};
+constexpr Chosen selected(41);
+static_assert(selected.l == 42);
+struct Wrapper { char tag; Number payload; };
+static_assert(sizeof(Wrapper) == 16 && alignof(Wrapper) == 8);
+int main() {
+    Number n{21};
+    if (n.twice() != 42 || answer.integer != 42) return 1;
+    Number r = to_real(n);
+    if (r.real != 21.5 || n.integer != 21) return 2;
+    if (reinterpret_cast<unsigned long>(&n.integer) != reinterpret_cast<unsigned long>(&n.real)) return 3;
+    n = r;
+    if (n.real != 21.5) return 4;
+    Real f{20.5};
+    Real g = scale(f);
+    if (g.d != 41.0 || f.d != 20.5) return 5;
+    Block b{{17, 25}};
+    Block moved = translate(b);
+    if (moved.point.x != 19 || moved.point.y != 23 || b.point.x != 17) return 6;
+    Bits bits{7};
+    replace(bits);
+    if (bits.b != -7 || flags.a != 6) return 7;
+    Defaulted a{};
+    Defaulted other{19};
+    if (a.l != 17 || other.i != 19 || selected.l != 42) return 8;
+    Wrapper w{4, {38}};
+    if (w.tag + w.payload.integer != 42) return 9;
+    union Local { int n; long value; };
+    Local local{41};
+    ++local.n;
+    return local.n != 42;
+}

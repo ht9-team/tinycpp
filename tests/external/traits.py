@@ -127,16 +127,17 @@ with tempfile.TemporaryDirectory() as directory:
              "struct StillAbstract : Interface {};",
              "struct Reader final : Interface { int read() const override {return 1;} };",
              "struct Managed { virtual ~Managed() = default; };",
-             "struct Owner final : Managed {};"]
-    for base in ("Empty", "Sealed", "Dynamic", "Interface", "StillAbstract", "Reader", "Managed", "Owner"):
+             "struct Owner final : Managed {};", "union Variant { int i; double d; };"]
+    for base in ("Empty", "Sealed", "Dynamic", "Interface", "StillAbstract", "Reader", "Managed", "Owner", "Variant"):
         for prefix, suffix in product(("", "const "), ("", " &", " &&", " *", " *const", " **")):
             name = prefix + base + suffix
             plain = not suffix
             expected = {
-                "is_class": plain,
+                "is_class": plain and base != "Variant",
+                "is_union": plain and base == "Variant",
                 "is_final": plain and base in ("Sealed", "Reader", "Owner"),
                 "is_abstract": plain and base in ("Interface", "StillAbstract"),
-                "is_polymorphic": plain and base not in ("Empty", "Sealed"),
+                "is_polymorphic": plain and base not in ("Empty", "Sealed", "Variant"),
                 "has_virtual_destructor": plain and base in ("Managed", "Owner"),
             }
             records.append(dict(type=name, expected=expected))
@@ -147,7 +148,7 @@ with tempfile.TemporaryDirectory() as directory:
         subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
 count = sum(len(record["expected"]) for record in records)
-if len(records) != 628 or count != 6632:
+if len(records) != 640 or count != 6800:
     raise RuntimeError("incomplete trait matrix")
 out = root / "build/comparison/traits.json"
 out.parent.mkdir(parents=True, exist_ok=True)

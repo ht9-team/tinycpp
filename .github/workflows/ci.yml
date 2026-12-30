@@ -75,7 +75,7 @@ jobs:
           cp -R libc libcxx examples cmake dist/
           mkdir -p dist/tests/{abi,libcxx,cxx17}
           cp tests/cxx17/{allocation,protected,special-members,constant-constructors,range-lifetime,iterators,value-abi-main,value-abi-lib}.cpp tests/cxx17/value-abi.h dist/tests/cxx17/
-          cp tests/cxx17/bitfields* tests/cxx17/runtime-members.cpp tests/cxx17/typeid* tests/cxx17/dynamic* tests/cxx17/virtual* tests/cxx17/result-abi* tests/cxx17/alignment*.cpp tests/cxx17/alignment.h tests/cxx17/range.cpp dist/tests/cxx17/
+          cp tests/cxx17/unions* tests/cxx17/bitfields* tests/cxx17/runtime-members.cpp tests/cxx17/typeid* tests/cxx17/dynamic* tests/cxx17/virtual* tests/cxx17/result-abi* tests/cxx17/alignment*.cpp tests/cxx17/alignment.h tests/cxx17/range.cpp dist/tests/cxx17/
           cp tests/abi/{storage,library}.cpp dist/tests/abi/
           cp tests/libcxx/main.cpp dist/tests/libcxx/
           cp tests/embed.c dist/tests/
@@ -87,6 +87,7 @@ jobs:
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/value-abi-lib.cpp -run tests/cxx17/value-abi-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/result-abi-lib.cpp -run tests/cxx17/result-abi-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/alignment-lib.cpp -run tests/cxx17/alignment-main.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/unions-lib.cpp -run tests/cxx17/unions-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/bitfields-lib.cpp -run tests/cxx17/bitfields-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/bitfields-conditional.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/bitfields-chain.cpp

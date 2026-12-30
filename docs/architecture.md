@@ -2,6 +2,12 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## 具名联合体
+
+`ClassInfo::is_union` 保留联合体标签，所有非静态字段从偏移零开始。布局取最大字段长度并满足最大对齐，位域各自从最低位开始。按值传递时合并同一八字节内所有可能成员的 SysV 分类。平凡复制搬运对象表示。显式聚合初值只初始化首个具名成员，空列表可使用一个默认成员初值。构造函数最多选择一个成员。常量求值用字段身份区分同一偏移的不同标量，拒绝读取非活动成员。匿名成员注入、非平凡变体及嵌套聚合变体的常量求值待补。
+
+验收由 tests/cxx17/unions-main.cpp 和 unions-lib.cpp 覆盖三种编译器的九种调用组合。tests/external/cpp17.py 另外调查九份 GCC constexpr-union 原例。
+
 ## 数组的类型身份
 
 `Type::extent` 保存数组外层元素数。对 `typeid` 中的数组，元素类可以只有前置声明，最外层也可省略长度。此时 `size` 可以为零，类型名编码仍逐维读取 `extent`，省略的长度编码为零。显式零长度、缺失的内层长度和 void 元素仍拒绝。普通数组对象和 sizeof 路径继续要求可确定的存储大小。跨翻译单元回归在一侧只声明元素类，在另一侧补全定义，再比较描述符。
@@ -520,7 +526,7 @@ __has_include 在 #if 和 #elif 里收集配对括号中的头名，复用 #incl
 
 精简 type_traits 通过普通模板实现引用、指针、const 判断和移除。tests/libcxx/traits.cpp 用两套宿主标准库接口与自研头文件编译同一组断言。tests/cxx17/class-patterns.cpp 检查定义顺序、显式特化优先级、单项参数包和多项回退。
 
-tests/external/traits.py 在 CI 按八种基础类型、零至两层指针、每层独立的 const 和三种引用形式生成 336 个类型。每个类型检查九项判断和三项移除操作。预期结果由声明的层次直接构造，G++ 和 Clang++ 使用宿主头文件，两代 TinyCPP 使用自研头文件。另为 32 种函数签名各生成五种指针与引用组合。再加入 36 种成员指针组合和 96 种类、常量、指针与引用组合。四方分别对相同的预期执行 6,632 条静态断言，结果随对照制品发布。
+tests/external/traits.py 在 CI 按八种基础类型、零至两层指针、每层独立的 const 和三种引用形式生成 336 个类型。每个类型检查九项判断和三项移除操作。预期结果由声明的层次直接构造，G++ 和 Clang++ 使用宿主头文件，两代 TinyCPP 使用自研头文件。另为 32 种函数签名各生成五种指针与引用组合。再加入 36 种成员指针组合和 108 种类、联合体、常量、指针与引用组合。四方分别对相同的预期执行 6,800 条静态断言，结果随对照制品发布。
 
 ### 非虚基类子对象
 
@@ -642,7 +648,7 @@ tests/cxx17/data-members-main.cpp 和 data-members-lib.cpp 由三个编译器各
 
 非类型模板参数支持 `template<int Point::*M = nullptr>`、`template<class C, int C::*M>`、`template<class T, T M>` 和自动推导包。依赖类名在实例化时绑定。特化键包含所属类、字段类型和偏移，首字段偏移 0 与空值 −1 分开编码。普通指针转换不会把首字段当作空地址。
 
-常量解释器对 `fixed.*M` 先计算偏移，再匹配接收对象已声明的字段并沿用常量对象的字段读取路径。拒绝空值、可变字段和非常量接收对象。普通 const 成员指针不具备 constexpr 资格。类型特征区分成员指针、引用和指向成员指针的普通指针，空值的非零存储表示不改变平凡性。tests/external/traits.py 用四种编译器配置各验证 628 种类型和 6,632 条断言。
+常量解释器对 `fixed.*M` 先计算偏移，再匹配接收对象已声明的字段并沿用常量对象的字段读取路径。拒绝空值、可变字段和非常量接收对象。普通 const 成员指针不具备 constexpr 资格。类型特征区分成员指针、引用和指向成员指针的普通指针，空值的非零存储表示不改变平凡性。tests/external/traits.py 用四种编译器配置各验证 640 种类型和 6,800 条断言。
 
 ### 无名类和舍弃分支的成员访问
 
@@ -914,7 +920,7 @@ tests/cxx17/global-bindings.cpp 检查嵌套字段偏移、数组副本、初始
 
 ### GCC 语法调查汇总
 
-tests/external/cpp17.py 按上游目录与文件名去重，将 494 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。members.json 保留 nsdmi1 至 17、nsdmi-defer1 至 6 和五份专项输入。对递归初值要求四方拒绝。nsdmi10.C 要求两代编译器明确诊断外层类尚未完成。只有实际需要缺省字段的构造才触发该检查。base_type 在解析限定类型后合并前后 const，重复限定报错，指针自身的 const 仍由 stars 处理。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
+tests/external/cpp17.py 按上游目录与文件名去重，将 503 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。members.json 保留 nsdmi1 至 17、nsdmi-defer1 至 6 和五份专项输入。对递归初值要求四方拒绝。nsdmi10.C 要求两代编译器明确诊断外层类尚未完成。只有实际需要缺省字段的构造才触发该检查。base_type 在解析限定类型后合并前后 const，重复限定报错，指针自身的 const 仍由 stars 处理。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
 
 ## 未求值操作数与函数原型
 

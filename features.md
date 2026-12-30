@@ -168,7 +168,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
-- 2026-12-30　扩展位域布局（in progress）。支持最多 127 位的声明宽度，按底层类型保留有效位。允许在不同位域和普通变量中选择左值并写回。验收见 tests/cxx17/bitfields-conditional.cpp、bitfields-main.cpp 和 bitfields-lib.cpp。
+- 2026-12-30　具名联合体（in progress）。支持重叠布局、标量活动成员的常量求值、平凡复制、位域、构造和 is_union。验收见 tests/cxx17/unions-*.cpp、check.sh、GCC constexpr-union 和 tests/external/traits.py。
+- 2026-12-30　扩展位域布局（implemented，CI 52660162628）。支持最多 127 位的声明宽度，按底层类型保留有效位。允许在不同位域和普通变量中选择左值并写回。验收见 tests/cxx17/bitfields-conditional.cpp、bitfields-main.cpp 和 bitfields-lib.cpp。
 - 2026-12-30　数组类型查询（implemented，CI 52659110384）。独立保存数组维度，在 typeid 中保留未知外层长度及不完整元素类的身份。验收使用 tests/cxx17/typeid-*.cpp、check.sh、GCC typeid5.C。
 - 2026-12-30　局部静态常量类对象（implemented，CI 52658568986）。复用全局常量构造和序列化路径。支持通过结构化引用读取常量字段，按具名成员识别参与分解的基类。验收见 tests/cxx17/static-local.cpp、check.sh 和 GCC decomp36.C。
 - 2026-12-30　C++17 位域（implemented，CI 52658171444）。增加 SysV x86-64 布局、带符号读写、按位更新、常量对象、结构化绑定和非法取址诊断。验收见 tests/cxx17/bitfields-*.cpp、check.sh、GCC typeid12.C。超出类型宽度的声明和异构条件左值写回待补。

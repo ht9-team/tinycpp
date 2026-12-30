@@ -138,7 +138,7 @@ def survey(suite, cases, report, includes=()):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = {"members.json": "cpp0x default member initializers", "typeid.json": "rtti typeid", "dynamic.json": "rtti dynamic_cast",
+    label = {"unions.json": "cpp0x constexpr unions", "members.json": "cpp0x default member initializers", "typeid.json": "rtti typeid", "dynamic.json": "rtti dynamic_cast",
              "overrides.json": "cpp0x override and virtual", "virtual.json": "inherit virtual",
              "alignment.json": "cpp0x alignment", "noexcept.json": "cpp1z exception specifications", "namespaces.json": "cpp1z namespaces and using", "deduction.json": "cpp1z class deduction", "initlists.json": "cpp0x constexpr initializer lists", "folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture",
              "nontype-auto.json": "cpp1z nontype-auto", "elision.json": "cpp1z copy elision"}.get(report, suite)
@@ -808,7 +808,24 @@ for row in member_rows:
         exercise(i, name, checkout / f"members-{name}-{i}", source)
     print("GCC member runtime OK", name, flush=True)
 
-if len(syntax) != 494 or not runtime.keys() <= syntax.keys():
+union_cases = ["constexpr-union"] + [f"constexpr-union{i}" for i in range(2, 9)] + ["constexpr-union7a"]
+union_rows = survey("cpp0x", union_cases, "unions.json")
+checkout = sources / "cpp0x"
+for row in union_rows:
+    name = row["name"]
+    if name in {"constexpr-union.C", "constexpr-union2.C", "constexpr-union8.C"} and row["status"] != "all-rejected":
+        raise SystemExit(f"invalid constexpr union accepted: {row}")
+    if name != "constexpr-union3.C":
+        continue
+    if row["status"] != "accepted":
+        raise SystemExit(f"lost constexpr union coverage: {row}")
+    source = checkout / "invoke-union3.cpp"
+    source.write_text('#include "constexpr-union3.C"\nstatic_assert(f.x==0); int main(){return f.x;}\n')
+    for i in range(len(compilers)):
+        exercise(i, name, checkout / f"union-{i}", source)
+    print("GCC constexpr union runtime OK", name, flush=True)
+
+if len(syntax) != 503 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 counts = dict(sorted(Counter(syntax.values()).items()))
 print("GCC syntax total", len(syntax), counts)
@@ -820,7 +837,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 144 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 145 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())
