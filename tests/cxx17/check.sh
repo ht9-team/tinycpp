@@ -1245,6 +1245,12 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./constant-array
 done
 for code in \
+    'template<int I,int J> int f(); int n=f<1>();' \
+    'template<int I,int J> struct A{}; A<1,2,3> a;' \
+    'template<int I,int I> struct A{};' \
+    'template<int I,unsigned char J> struct A{}; A<1,300> a;' \
+    'enum E{x}; enum F{y}; template<E I,E J> void f(); void g(){f<x,y>();}' \
+    'template<int I,int J> struct A; template<int I,long J> struct A{};' \
     'constexpr int x=42; static_assert(*(&x+1)==42);' \
     'constexpr int x=42; static_assert(*(&x-1)==42);' \
     'constexpr char c="tiny"[5];' \

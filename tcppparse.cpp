@@ -458,7 +458,8 @@ struct Generic {
     bool replaced, exact_value, outside;
     Guide *guides;
 
-    bool has_other_type() { return extent ? trailing_type.length != 0 : second.length != 0; }
+    bool two_values() { return value_tail && second.length; }
+    bool has_other_type() { return extent ? trailing_type.length != 0 : second.length && !value_tail; }
     Token other_type() {
         if (extent) return trailing_type;
         return second;
@@ -600,6 +601,8 @@ struct Parser {
     bool template_condition(Generic *g, Lexer start);
     bool template_constant(Generic *g);
     bool explicit_instantiation(bool external);
+    PackItem *second_value(Generic *g, bool omitted, Type *first, int64_t number, Symbol *target);
+    bool bind_second_value(Generic *g, PackItem *item);
     bool explicit_arguments(Generic *g, FunctionBinding *args);
     bool deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter *declared, bool taking_address);
     bool candidate_signature(CallCandidate *choice);
@@ -1483,7 +1486,8 @@ Type *Parser::default_argument(TemplateDefault *source, Type *first, bool first_
     }
     child.lexer = source->cursor;
     child.next();
-    Type *result = value ? child.template_value(g, first, first_ref, value, address) : child.type_id(ref, rv);
+    Generic *parameter = first_value && g->two_values() ? g->value_tail : g;
+    Type *result = value ? child.template_value(parameter, first, first_ref, value, address) : child.type_id(ref, rv);
     if (!result || child.tok.text != source->end) {
         fail("invalid template default");
         return nullptr;
@@ -1745,19 +1749,27 @@ bool Parser::generic_definition(Type *owner, int access) {
             else return fail("expected type parameter after value");
             if (!save_default(&g->second_default, g)) return false;
         } else {
-            // A fixed value and a value pack have independent conversion rules.
+            // Each fixed parameter or pack has its own conversion rules.
             Generic *tail = (Generic *)unit->persistent.alloc(sizeof(Generic));
             if (!tail) return fail("out of memory");
             tail->value_parameter = true;
             Token name = {};
-            if (!value_parameter_type(tail, &name) || name.length || !take("..."))
-                return fail("expected trailing non-type template pack");
-            if (identifier()) {
-                if (same(tok, param)) return fail("repeated template parameter");
-                g->pack = tok;
-                next();
-            } else g->pack = {TK_WORD, tok.at, "$tail", 5};
+            if (!value_parameter_type(tail, &name)) return false;
+            bool variadic = !name.length && take("...");
+            if (!name.length) {
+                if (identifier()) {
+                    name = tok;
+                    next();
+                } else if (is(">") || (!variadic && is("="))) name = {TK_WORD, tok.at, "$tail", 5};
+                else return fail("expected second non-type parameter");
+            }
+            if (same(name, param)) return fail("repeated template parameter");
             g->value_tail = tail;
+            if (variadic) g->pack = name;
+            else {
+                g->second = name;
+                if (!save_default(&g->second_default, g)) return false;
+            }
         }
     } else if (!g->first_pack && take(",")) {
         if (take("template")) {
@@ -2277,6 +2289,13 @@ bool Parser::nested_pattern(Generic *g, Pattern *p) {
     return false;
 }
 
+static bool same_value_tail(Generic *a, Generic *b) {
+    Generic *x = a->value_tail, *y = b->value_tail;
+    if (!x || !y) return x == y;
+    return x->automatic_value == y->automatic_value && x->exact_value == y->exact_value &&
+           x->auto_pointers == y->auto_pointers && (x->automatic_value || same_type(x->value_type, y->value_type));
+}
+
 bool Parser::merge_template(Generic *g, Generic *prior) {
     if (!prior->forward || prior->model_pack != g->model_pack || prior->value_parameter != g->value_parameter ||
         prior->automatic_value != g->automatic_value || prior->exact_value != g->exact_value ||
@@ -2290,11 +2309,7 @@ bool Parser::merge_template(Generic *g, Generic *prior) {
         !prior->second.length != !g->second.length || !prior->trailing_type.length != !g->trailing_type.length ||
         !prior->exception_parameter.length != !g->exception_parameter.length)
         return fail("conflicting template declaration");
-    if (g->value_tail && (!prior->value_tail ||
-        g->value_tail->automatic_value != prior->value_tail->automatic_value ||
-        (!g->value_tail->automatic_value &&
-         !same_type(g->value_tail->value_type, prior->value_tail->value_type))))
-        return fail("conflicting template pack type");
+    if (!same_value_tail(g, prior)) return fail("conflicting trailing template parameter");
     if ((prior->first_default && g->first_default) || (prior->second_default && g->second_default))
         return fail("repeated default template argument");
     if (!g->first_default) g->first_default = prior->first_default;
@@ -2303,7 +2318,7 @@ bool Parser::merge_template(Generic *g, Generic *prior) {
 }
 
 static bool same_template_head(Generic *a, Generic *b) {
-    return !a->trailing_type.length == !b->trailing_type.length &&
+    return same_value_tail(a, b) && !a->trailing_type.length == !b->trailing_type.length &&
            !a->exception_parameter.length == !b->exception_parameter.length &&
            a->ellipsis == b->ellipsis && a->value_parameter == b->value_parameter && a->automatic_value == b->automatic_value &&
            a->exact_value == b->exact_value && a->auto_pointers == b->auto_pointers && a->extent == b->extent &&
@@ -3154,6 +3169,7 @@ Symbol *Parser::substitute_function(Generic *g, FunctionBinding *args, bool decl
         *param = {name, args->value, child.enumerators, args->value_type, args->address};
         child.enumerators = param;
     }
+    if (g->two_values() && !child.bind_second_value(g, args->items)) return nullptr;
     child.names = names;
     child.area = g->area;
     child.generics = generics;
@@ -3250,6 +3266,30 @@ bool Parser::explicit_instantiation(bool external) {
     return template_call(g, &request) && semi();
 }
 
+// With two fixed values and no pack, items holds exactly one typed
+// argument. Its name is bound directly, without any pack expansion.
+PackItem *Parser::second_value(Generic *g, bool omitted, Type *first, int64_t number, Symbol *target) {
+    PackItem *arg = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
+    if (!arg) {
+        fail("out of memory");
+        return nullptr;
+    }
+    if (omitted)
+        arg->type = default_argument(g->second_default, nullptr, false, false, nullptr, nullptr,
+                                     &arg->value, &arg->address, first, number, target);
+    else arg->type = template_value(g->value_tail, nullptr, false, &arg->value, &arg->address);
+    return arg->type ? arg : nullptr;
+}
+
+bool Parser::bind_second_value(Generic *g, PackItem *item) {
+    if (!item || item->next) return fail("expected a second template value");
+    Enumerator *e = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
+    if (!e) return fail("out of memory");
+    *e = {g->second, item->value, enumerators, item->type, item->address};
+    enumerators = e;
+    return true;
+}
+
 bool Parser::explicit_arguments(Generic *g, FunctionBinding *args) {
     Type *type = nullptr, *second = nullptr;
     Type *value_type = nullptr;
@@ -3264,7 +3304,7 @@ bool Parser::explicit_arguments(Generic *g, FunctionBinding *args) {
             type = type_id(&ref, &rv);
             if (!type) return false;
         }
-        if (g->value_tail && !is(">") && !is(">>")) {
+        if (g->value_tail && g->pack.length && !is(">") && !is(">>")) {
             value_type = template_value(g, type, ref, &value, &address);
             if (!value_type) return false;
         }
@@ -3277,7 +3317,10 @@ bool Parser::explicit_arguments(Generic *g, FunctionBinding *args) {
             if (g->value_parameter || g->extent) {
                 value_type = template_value(g, type, ref, &value, &address);
                 if (!value_type) return false;
-                if (g->has_other_type() && take(",")) {
+                if (g->two_values() && take(",")) {
+                    items = second_value(g, false, value_type, value, address);
+                    if (!items) return false;
+                } else if (g->has_other_type() && take(",")) {
                     second = type_id(&second_ref, &second_rv);
                     if (!second) return false;
                 }
@@ -3303,7 +3346,7 @@ bool Parser::explicit_arguments(Generic *g, FunctionBinding *args) {
 bool Parser::function_pattern_key(Generic *g, Token *key) {
     char head[5];
     head[0] = g->value_parameter ? 'N' : 'T';
-    head[1] = g->extent ? 'N' : g->second.length ? 'T' : '_';
+    head[1] = g->extent || g->two_values() ? 'N' : g->second.length ? 'T' : '_';
     head[2] = g->trailing_type.length ? 'T' : g->exception_parameter.length ? 'B' : g->first_pack ? 'P' : g->pack.length ? 'p' : '_';
     head[3] = g->exact_value ? 'D' : g->automatic_value ? 'A' : '_';
     head[4] = g->dependent_member ? 'M' : g->dependent_pointer ? 'P' : g->dependent_value ? 'V' : '_';
@@ -3311,6 +3354,12 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
     if (!combine(key, *key, part) || (g->value_type && !type_key(g->value_type, key)) ||
         (g->alias_pattern.length && !combine(key, *key, g->alias_pattern))) return false;
     if (g->auto_pointers && !value_key(key, g->auto_pointers, nullptr)) return false;
+    if (g->two_values()) {
+        Generic *tail = g->value_tail;
+        Token mode = {TK_WORD, tok.at, tail->exact_value ? "D" : tail->automatic_value ? "A" : "N", 1};
+        if (!combine(key, *key, mode) || (tail->value_type && !type_key(tail->value_type, key)) ||
+            (tail->auto_pointers && !value_key(key, tail->auto_pointers, nullptr))) return false;
+    }
     for (Pattern *p = g->parameters; p; p = p->next) {
         head[0] = p->fixed ? 'F' : p->nested_pack ? 'N' : p->wrapper ? (p->second ? 'W' : 'C') :
                   p->second ? 'U' : 'T';
@@ -3569,7 +3618,12 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
         value_type = default_argument(fallback, type, ref, rv, nullptr, nullptr, &value, &address);
         if (!value_type) return false;
     }
-    if (!second && !g->extent && g->second_default) {
+    if (g->two_values() && !items) {
+        if (!value_type || !g->second_default) return fail("missing second non-type template argument");
+        items = second_value(g, true, value_type, value, address);
+        if (!items) return false;
+    }
+    if (!second && g->has_other_type() && g->second_default && !g->extent) {
         second = default_argument(g->second_default, type, ref, rv, &second_ref, &second_rv,
                                   nullptr, nullptr, value_type, value, address);
         if (!second) return false;
@@ -3594,6 +3648,8 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
         if (!type_key(value_type, &unique) || !value_key(&unique, value, address))
             return false;
     }
+    if (g->two_values() && (!type_key(items->type, &unique) ||
+        !value_key(&unique, items->value, items->address))) return false;
     if (g->pack.length && !pack_key(g, items, &unique)) return false;
     *args = {unique, type, second, value_type, ref, rv, second_ref, second_rv,
              items, count, value, address, nullptr};
@@ -4275,6 +4331,11 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             if (!end) return nullptr;
         }
         if (!pack_key(g, items, &unique)) return nullptr;
+    } else if (g->two_values()) {
+        items = binding && binding->items ? binding->items :
+                second_value(g, omitted || binding, value_type, bound, address);
+        if (!items || !type_key(items->type, &unique) || !value_key(&unique, items->value, items->address))
+            return nullptr;
     } else if ((g->value_parameter && !g->second.length) || g->extent) {
         if (omitted) {
             TemplateDefault *fallback = g->value_parameter ? g->first_default : g->second_default;
@@ -4578,6 +4639,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         *count = {name, bound, g->captured_values, value_type, address};
         child.enumerators = count;
     }
+    if (g->two_values() && !child.bind_second_value(g, items)) return nullptr;
     if (second && !child.type_alias(g->second, second, second_ref, second_rv)) return nullptr;
     if (arg && !child.type_alias(g->parameter, arg, ref, rv)) return nullptr;
     if (g->pack.length && !child.bind_pack(g, items, count)) return nullptr;
@@ -9851,7 +9913,7 @@ Node *Parser::unary() {
         }
         bool template_value = instantiating &&
             ((instantiating->value_parameter && same(name, instantiating->parameter)) ||
-             (instantiating->extent && same(name, instantiating->second)) ||
+             ((instantiating->extent || instantiating->two_values()) && same(name, instantiating->second)) ||
              (instantiating->exception_parameter.length && same(name, instantiating->exception_parameter)) ||
              (instantiating->callback_parameter.length && same(name, instantiating->callback_parameter)));
         Symbol *sym = local || implicit || template_value ? nullptr : lookup(name);

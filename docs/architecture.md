@@ -16,6 +16,8 @@ Node::lexical_scope 区分源码作用域与初始化用的节点组。ConstantE
 
 常量指针返回由 ConstantFrame::array_output 传递数组身份，整数结果仅表示下标。调用完成后先结束局部对象的生存期，在销毁求值帧之前检查结果是否仍有效。可以返回静态数组或调用方传入的有效位置，不能把地址作为整数常量。tests/cxx17/constexpr-array.cpp 的 search 和 select_item 验证嵌套调用、条件返回值和尾后位置。暂未支持任意地址和引用返回的常量求值。
 
+当两个非类型形参都固定时，Generic::value_tail 保存第二个形参的声明类型，second 保存名字，pack 保持为空。第二个实参借用 items 中一个节点保存类型、值和可选目标符号，绑定时直接按名字注册，不展开参数包。默认实参在原始声明的作用域中重放，先绑定第一个值。实例键包含两项各自的类型和值。GCC constexpr-array20.C 用两个枚举实参索引二维 bool 数组，保留上游 main 直接运行。
+
 函数模板的类型、值、类型排列保留中间的长度名，新增 trailing_type 标明独立的最后一个类型名。FunctionBinding 分别绑定两个类型与非类型值。读取显式前缀、匹配形参和重放函数使用同一位置规则，声明合并和实例键也区分第三个参数。tests/libcxx/array-bound.cpp 用函数指针、函数对象和不同累加结果类型验证，check.sh 对长度不符、重复名字和类型冲突分别要求三方拒绝。
 
 精简 iterator 头的原生数组重载返回常量指针，数组长度仍由模板推导。tests/libcxx/array-bound.cpp 在局部和全局数组上验证距离、反向偏移与首地址。GCC 14.2 的 constexpr-arrays.json 覆盖 27 份 constexpr-array、10 份 constexpr-array-ptr 和 2 份 constexpr-ptrsub，固定修订没有 constexpr-array16.C。保留原文的方言标记，不调用 DejaGNU，只比较 C++17 结果。数组负下标与向前越界两个反例要求四方拒绝。constexpr-array-ptr3.C 保留静态断言，运行时传入不同符号组合，检查数组引用转指针后调用函数指针。

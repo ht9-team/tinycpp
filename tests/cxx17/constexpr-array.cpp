@@ -73,6 +73,20 @@ static_assert(*corner == 11 && corner[-1] == 7 && corner - cube[1][1] == 1);
 static_assert(last[-1] == 12 && last[0] == 20 && last[1] == 0);
 static_assert(suffix[0] == 'w' && suffix[1] == 'o' && suffix[2] == 0);
 static_assert(sum(grid[0], grid[0] + 3) + sum(row_at(1), grid[1] + 3) == 42);
+enum Index { first_row, second_row };
+template<Index R, Index C> constexpr int at_grid() { return grid[R][C]; }
+static_assert(at_grid<first_row, second_row>() == 6);
+static_assert(at_grid<second_row, first_row>() == 12);
+template<int A, int B = A + 1> constexpr int combine() { return 10 * A + B; }
+static_assert(combine<4, 2>() == 42 && combine<4>() == 45);
+template<int R, int C = R + 1> struct Shape;
+template<int X, int Y> struct Shape {
+    static constexpr int area = X * Y;
+};
+static_assert(Shape<6>::area == 42 && Shape<6, 3>::area == 18);
+template<auto A, auto B> constexpr int widths() { return sizeof(A) * 10 + sizeof(B); }
+static_assert(widths<1, 1L>() == 48 && widths<1L, 1>() == 84);
+
 constexpr int matrix_sum() {
     constexpr int data[2][3] = {{10, 12}, {1, 2, 17}};
     int total = 0;
@@ -148,6 +162,8 @@ template<class T> constexpr int captured() {
 static_assert(captured<int>() == 24 && captured<short>() == 24);
 
 int main() {
+    if (at_grid<second_row, second_row>() != 20 || combine<4,2>() != 42) return 14;
+    if (Shape<6>::area != 42 || Shape<5,6>::area != 30 || widths<1,1L>() != 48) return 15;
     if (*single != 42 || after_single != &answer + 1) return 11;
     if (member_ptr != &entry.value || *entry.address() != 42) return 12;
     if (piece != text + 4 || length(piece) != 3 || embedded[2] != 'b') return 13;

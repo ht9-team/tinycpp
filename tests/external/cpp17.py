@@ -1071,6 +1071,11 @@ for i in range(len(compilers)):
     exercise(i, name, checkout / f"array-member-{i}", driver, skip=i == 1 and clang_array_bound)
 print("GCC constexpr array runtime OK", name, flush=True)
 
+name = "constexpr-array20.C"
+for i in range(len(compilers)):
+    exercise(i, name, checkout / f"enum-array-{i}", checkout / name)
+print("GCC constexpr array runtime OK", name, flush=True)
+
 for name, body in {
     "constexpr-array-ptr.C": "int data[]={11,22,42}; return var!=1 || get(data)!=42;",
     "constexpr-array-ptr2.C": "const int b[]={3,4}; return !answer || has_neg(b,IsNegative<int>{});",
