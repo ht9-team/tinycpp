@@ -20,7 +20,11 @@ reject_source() {
             set -- -I "$root/libcxx/include" "$@"
         fi
         timeout 10 "$compiler" "$@" >out 2>log || status=$?
-        if test "$compiler" = "$tcpp"; then grep -Fq '[ERROR]' log; fi
+        if test "$compiler" = "$tcpp" && ! grep -Fq '[ERROR]' log; then
+            cat log >&2
+            echo "missing diagnostic for $description" >&2
+            exit 1
+        fi
         if test "$compiler" = clang++ && test "$description" = 'int operator"" _x(char, ...);' && test "$status" = 0; then
             echo 'Clang++ accepts a variadic literal operator declaration'
             continue
@@ -2637,6 +2641,57 @@ do
     reject_source "$code"
 done
 echo 'Data member pointers, null values, projection folds and nine ABI combinations OK'
+
+# Collect independent compile, link and execution failures in one CI run.
+cp "$root"/tests/cxx17/methods* .
+methods_failed=0
+for file in methods-main methods-lib methods-template; do
+    "$tcpp" -I "$root/libcxx/include" -std=c++17 -c "$file.cpp" -o "$file.o" || methods_failed=1
+    g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "gcc-$file.o" || methods_failed=1
+    clang++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "clang-$file.o" || methods_failed=1
+done
+methods_run() {
+    echo "Checking member function pointers $*"
+    if "$@" -o methods-app && timeout 5 ./methods-app; then
+        return 0
+    else
+        echo "Failed member function pointer combination ($?) $*" >&2
+        methods_failed=1
+    fi
+}
+for app in methods-main.o gcc-methods-main.o clang-methods-main.o; do
+    for lib in methods-lib.o gcc-methods-lib.o clang-methods-lib.o; do
+        methods_run g++ "$app" "$lib"
+    done
+done
+methods_run "$tcpp" methods-main.o methods-lib.o
+methods_run "$tcpp" methods-template.o
+methods_run g++ gcc-methods-template.o
+methods_run clang++ clang-methods-template.o
+for code in \
+    'struct A{int f();}; int (*p)()=&A::f;' \
+    'struct A{int f();}; int A::*p=&A::f;' \
+    'struct A{int n;}; int (A::*p)()=&A::n;' \
+    'struct A{int f();}; struct B{}; int (B::*p)()=&A::f;' \
+    'struct A{int f();}; int (A::*p)() noexcept=&A::f;' \
+    'struct A{int f() const;}; int (A::*p)()=&A::f;' \
+    'struct A{int f() = delete;}; auto p=&A::f;' \
+    'class A{int f();}; auto p=&A::f;' \
+    'struct A{int f(); int f(int);}; auto p=&A::f;' \
+    'struct A{int f(int x=0);}; int g(A a){return (a.*&A::f)();}' \
+    'struct A{int f();}; int g(const A &a){return (a.*&A::f)();}' \
+    'struct A{int f() &&;}; int g(A a){return (a.*&A::f)();}' \
+    'struct A{int f() &;}; int g(){return (A{}.*&A::f)();}' \
+    'struct A{int f();}; struct B{}; int g(B b){return (b.*&A::f)();}' \
+    'struct A{int f();}; void g(A a){a.*&A::f;}' \
+    'struct A{int f();}; struct D:private A{}; int (D::*p)()=&A::f;' \
+    'struct A{int f();}; struct B:A{}; struct C:A{}; struct D:B,C{}; int (D::*p)()=&A::f;'
+do
+    echo "$code" >bad.cpp
+    (reject_source "$code") || methods_failed=1
+done
+test "$methods_failed" = 0
+echo 'Member function pointers, nine ABI combinations, self-link, templates and diagnostics OK'
 
 cp "$root"/tests/cxx17/function-types* .
 for file in function-types-main function-types-lib; do

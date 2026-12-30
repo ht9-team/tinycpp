@@ -136,7 +136,7 @@ struct Generator {
             pair(0x48, 0x8b);
             emit(0x85);
             word(-result_pointer);
-        } else if (n->kind == TEMPORARY || (n->kind == CALL && n->type->kind == RECORD)) {
+        } else if (n->kind == TEMPORARY || n->kind == METHOD_VALUE || (n->kind == CALL && aggregate_abi(n->type))) {
             expr(n);
         } else if (n->kind == DEREF) {
             expr(n->left);
@@ -161,7 +161,7 @@ struct Generator {
             bind(&end);
         } else if (n->kind == ASSIGN || n->kind == COMPOUND || n->kind == PREINC) {
             expr(n);
-            if (n->type->kind != RECORD && n->type->kind != ARRAY) {
+            if (!aggregate_abi(n->type) && n->type->kind != ARRAY) {
                 pair(0x48, 0x89);
                 emit(0xc8); // the scalar store left the destination in rcx
             }
@@ -242,7 +242,7 @@ struct Generator {
             return;
         }
         t = representation(t);
-        if (t->kind == ARRAY || t->kind == RECORD)
+        if (t->kind == ARRAY || aggregate_abi(t))
             return;
         if (t->size == 2) {
             pair(0x0f, t->kind == SHORT_TYPE ? 0xbf : 0xb7);
@@ -447,8 +447,9 @@ void Generator::call(Node *n) {
             int slot = arg->abi_slot;
             if (slot < -8) continue;
             if (slot < 0 && -slot > vectors) vectors = -slot;
-            if (slot >= 6 && slot - 5 > stack) stack = slot - 5;
-            if (slot >= count && slot < 6) count = slot + 1;
+            int end = slot + (method_pointer(arg->type) ? 2 : 1);
+            if (slot >= 6 && end - 6 > stack) stack = end - 6;
+            if (slot >= 0 && slot < 6 && end > count) count = end;
         }
     }
     // C++17 sequences the callee before its arguments. Protect the
@@ -474,7 +475,7 @@ void Generator::call(Node *n) {
         if (pos < -8) continue; // empty argument, still evaluated above
         if (pos < 0) pos = count - 1 - pos;
         else if (pos >= 6) pos += count + vectors - 6;
-        if (arg->type->kind == RECORD) {
+        if (aggregate_abi(arg->type)) {
             pair(0x48, 0x89);
             emit(0xc6); // mov rsi, rax
             int remaining = arg->abi_slot < 6 ? register_bytes(arg->type) : arg->type->size;
@@ -622,11 +623,72 @@ void Generator::expr(Node *n) {
         load(n);
         return;
     }
+    case METHOD_VALUE:
+        if (n->left) expr(n->left); // preserve a nullptr_t operand's side effects
+        if (n->symbol && !n->symbol->virtual_slot) {
+            pair(0x48, 0x8d);
+            emit(0x05);
+            relocate(n->symbol, 2);
+        } else {
+            immediate(&long_type, n->symbol ? 1 + 8 * (n->symbol->virtual_slot - 1) : 0);
+        }
+        pair(0x48, 0x89);
+        emit(0x85);
+        word(-n->result_slot);
+        pair(0x48, 0xc7);
+        emit(0x85);
+        word(8 - n->result_slot);
+        word(0);
+        local_address(n->result_slot);
+        return;
+    case METHOD_TARGET: {
+        // Finish the receiver and the member pointer before evaluating
+        // explicit arguments. Both indirect and direct targets use this slot.
+        address(n->left);
+        emit(0x50);
+        ++depth;
+        expr(n->right);
+        emit(0x59);
+        --depth;
+        pair(0x48, 0x03);
+        pair(0x48, 8); // add rcx,[rax+8] (signed this adjustment)
+        pair(0x48, 0x89);
+        emit(0x8d);
+        word(-n->result_slot);
+        pair(0x48, 0x8b);
+        emit(0x00); // mov rax,[rax]
+        Label direct = {};
+        pair(0xa8, 1);
+        jump(&direct, 0x84);
+        pair(0x48, 0x8b);
+        emit(0x09); // mov rcx,[rcx] (vptr)
+        pair(0x48, 0x8b);
+        pair(0x44, 0x01);
+        emit(0xff); // mov rax,[rcx+rax-1]
+        bind(&direct);
+        return;
+    }
     case NUM:
         immediate(n->type, n->value);
         return;
     case REINTERPRET: case CONVERT:
         expr(n->left);
+        if (n->kind == CONVERT && method_pointer(n->type) && n->result_slot) {
+            pair(0x48, 0x8b);
+            emit(0x08); // mov rcx,[rax]
+            pair(0x48, 0x89);
+            emit(0x8d);
+            word(-n->result_slot);
+            pair(0x48, 0x8b);
+            pair(0x40, 8);
+            pair(0x48, 0x05);
+            word(n->value);
+            pair(0x48, 0x89);
+            emit(0x85);
+            word(8 - n->result_slot);
+            local_address(n->result_slot);
+            return;
+        }
         if (n->kind == CONVERT && n->type->kind == MEMBER_POINTER && n->left->type->kind == NULLPTR_TYPE) {
             immediate(n->type, -1);
             return;
@@ -678,7 +740,7 @@ void Generator::expr(Node *n) {
         }
         address(n);
         load(n);
-        if (n->kind == MEMBER && n->type->kind != RECORD && n->type->kind != ARRAY) {
+        if (n->kind == MEMBER && !aggregate_abi(n->type) && n->type->kind != ARRAY) {
             Node *base = n->left;
             while (base->kind == MEMBER) base = base->left;
             if (base->kind == SEQUENCE && base->result_slot) cleanup_result(base->third);
@@ -687,7 +749,7 @@ void Generator::expr(Node *n) {
     case CALL:
         call(n);
         if (floating(n->type)) xmm(n->type, true);
-        if (n->type->kind == RECORD) {
+        if (aggregate_abi(n->type)) {
             if (!n->symbol->indirect_return) {
                 // Return banks advance independently (RAX/RDX, XMM0/XMM1).
                 int mask = vector_mask(n->type);
@@ -721,7 +783,7 @@ void Generator::expr(Node *n) {
         address(n->left);
         --depth;
         emit(0x59); // pop rcx
-        if (n->type->kind == RECORD || n->type->kind == ARRAY) {
+        if (aggregate_abi(n->type) || n->type->kind == ARRAY) {
             pair(0x48, 0x89);
             emit(0xc7); // mov rdi, rax
             pair(0x48, 0x89);
@@ -825,6 +887,31 @@ void Generator::expr(Node *n) {
         return;
     }
     default: break;
+    }
+    if ((n->kind == EQ || n->kind == NE) && method_pointer(n->left->type)) {
+        // Snapshot both words before evaluating the other operand. A null
+        // member pointer's adjustment word has no specified value.
+        expr(n->left);
+        pair(0xff, 0x70);
+        emit(8);
+        pair(0xff, 0x30);
+        depth += 2;
+        expr(n->right);
+        emit(0x59);
+        emit(0x5a);
+        depth -= 2;
+        Label done = {};
+        pair(0x48, 0x3b);
+        emit(0x08); // cmp rcx,[rax]
+        jump(&done, 0x85);
+        pair(0x48, 0x85);
+        emit(0xc9);
+        jump(&done, 0x84);
+        pair(0x48, 0x3b);
+        pair(0x50, 8); // cmp rdx,[rax+8]
+        bind(&done);
+        boolean(n->kind == EQ ? 0x94 : 0x95);
+        return;
     }
     expr(n->left);
     emit(0x50); // save lhs
@@ -949,8 +1036,8 @@ void Generator::statement(Node *n) {
         statement(n->third);
         expr(n->left);
         Type *result = n->left->type;
-        bool small = result->kind == RECORD && !indirect_result(result);
-        if (result->kind == RECORD) {
+        bool small = aggregate_abi(result) && !indirect_result(result);
+        if (aggregate_abi(result)) {
             // Copy before running cleanups. Never read past a short record,
             // even if the source ends at a page boundary.
             pair(0x48, 0x89);
@@ -1180,7 +1267,7 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
         int offset = 0;
         for (Parameter *param = symbol->params; param; param = param->next) {
             Type *type = param->abi_pointer ? param->abi_pointer : param->type;
-            bool record = type->kind == RECORD;
+            bool record = aggregate_abi(type);
             int words = (type->size + 7) / 8;
             if (record)
                 offset = align_to(offset, type->align > 8 ? type->align : 8) + 8 * words;
@@ -1223,6 +1310,9 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
         g.pair(0x31, 0xc0); // implicit return 0 for main
         g.finish_frame();
     }
+    // The low address bit tags virtual member pointers. Keep every
+    // function boundary even, including after whole-function layout passes.
+    if (unit->text.size & 1) g.emit(0x90);
     symbol->size = unit->text.size - symbol->offset;
     return !g.failed && g.depth == 0;
 }

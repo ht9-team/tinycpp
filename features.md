@@ -86,18 +86,19 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **结果**　[工作流](.github/workflows/ci.yml) 交付纯静态 Linux CLI 和三个宿主平台的静态内核包。支持 `--version`、`--verison`、`-h`、`-d` 和 `-color`。
 - **实现**　普通版和扩展版独立构建。Linux 发布型 CLI 超过 20 MiB 时才使用 UPX，随后执行校验和回归。检测构建独立启用 ASan、LeakSanitizer、UBSan。
-- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 23 类各 1,000 轮失败恢复测试及 ELF 重定位检查。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
+- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 24 类各 1,000 轮失败恢复测试及 ELF 重定位检查。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
 
 ### F12 外部测试集与差分验证 · implemented
 
 - **范围**　引入 Writing a C Compiler 前九章与 GCC 14.2 的六个 C++ 回归用例。记录正例、反例、参考编译器差异和不支持的输入。
 - **验收**　tests/external/run.py 对照 GCC、Clang，比较普通版与独立版对象，运行并核对结果。上游源码仅供 CI 测试。[第一轮修复后的 Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/52485617863/job/162370727894) 对照通过 270 个正例与 186 个反例。后续增加 6 个 C++ 专属反例、64 个模板组合及布局版复验。
-- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 697 份源码，其中 266 份运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
+- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 697 份源码，其中 267 份运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
 
 ### F13 自研 C++17 语法与构建 · in progress
 
 - **验收进度**　[0.226.1 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52747767384) 中，697 份 GCC 源码有 380 份共同接受、189 份共同拒绝、37 份参考分歧、91 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 382 份必过项，分别通过 266 份运行样例。262 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **后续验收**　优先跟踪成员函数指针的调用与跨编译器 ABI、模板偏序和依赖名、异常展开与析构、虚继承及 long double。每项增加独立正反例、运行结果和自举检查。对照中的 GNU 扩展与 C++17 标准功能分开评估。
+- **成员函数指针（进行中）**　[方法调用](tests/cxx17/methods-main.cpp) 与[模板参数](tests/cxx17/methods-template.cpp) 覆盖双字表示、重载取址、判空、虚调用、签名限定、跨基类调整和按值传递。验收包含九种交叉链接、独立链接、类型特征、GCC eval-order3.C 和 1,000 轮失败恢复。
+- **后续验收**　优先跟踪成员函数指针的重载与常量求值、模板偏序和依赖名、异常展开与析构、虚继承及 long double。每项增加独立正反例、运行结果和自举检查。对照中的 GNU 扩展与 C++17 标准功能分开评估。
 - **目标**　共享内核完成 C++17 标准语法、语义和可运行的代码生成，持续验证自举与常见构建系统。宿主 GCC 和 Clang 仅作开发和对照工具。
 - **构建**　[包内 CMake 工具链](cmake/TinyCPP.cmake)、[多文件 Make](https://github.com/ht9-team/tinycpp/actions/runs/52492512503)、[CMake/Ninja 与 CTest](https://github.com/ht9-team/tinycpp/actions/runs/52494746891/job/162401507814)、普通 ar、-L/-l、-std=c++17、-fsyntax-only、@FILE 响应文件、顺序 -D/-U、[传递依赖和增量构建](https://github.com/ht9-team/tinycpp/actions/runs/52495730389/job/162404775979)。
 - **语言**　LP64 整数、static_assert、基础 auto 与左值引用、static_cast、条件声明、if constexpr、64 位 switch、[范围循环与结构化绑定](https://github.com/ht9-team/tinycpp/actions/runs/52495251479/job/162403183472)、基础重载、[整数 constexpr 函数](https://github.com/ht9-team/tinycpp/actions/runs/52498760446/job/162414979560)、[inline、弱符号与属性](https://github.com/ht9-team/tinycpp/actions/runs/52499282703/job/162416733781)。[限定枚举与跨编译器 ABI](https://github.com/ht9-team/tinycpp/actions/runs/52499976786/job/162419091838) 后增加[单类型参数函数模板和 auto 返回推导](https://github.com/ht9-team/tinycpp/actions/runs/52500611560/job/162421265020)。[局部 Lambda、泛型参数和最小 abort 运行时](https://github.com/ht9-team/tinycpp/actions/runs/52501773980) 已通过自举和两份 GCC 原始运行样例。新增宏字符串化、拼接、可变参数、跨行调用与宏头名，见 [宏回归](https://github.com/ht9-team/tinycpp/actions/runs/52502697378)。增加引用返回、局部函数指针 typedef、匿名形参、左值和求值顺序测试，[7 份 GCC 运行样例通过](https://github.com/ht9-team/tinycpp/actions/runs/52503459427)。新增 [noexcept 声明、查询及单向函数指针转换](https://github.com/ht9-team/tinycpp/actions/runs/52503993150)。[decltype、decltype(auto)、左值引用别名与尾置返回](https://github.com/ht9-team/tinycpp/actions/runs/52504578417) 后，增加双类型推导、整数及 auto 非类型实参和未选中调用的延迟实例化。[修复 GCC decomp47 暴露的数组引用编码问题](https://github.com/ht9-team/tinycpp/actions/runs/52505875692)，将原始运行回归增至 10 份。[命名空间函数、变量、单名 using 与精简算法对照](https://github.com/ht9-team/tinycpp/actions/runs/52506470906) 后，接入[成员范围、auto&& 左值折叠和类型特征](https://github.com/ht9-team/tinycpp/actions/runs/52507191194)。[多维数组、行指针、行引用与省略花括号的数组初始化](https://github.com/ht9-team/tinycpp/actions/runs/52508503239) 后，扩展[函数式转换与平凡临时对象，并隔离类模板与函数模板定义环境](https://github.com/ht9-team/tinycpp/actions/runs/52509360818)。[静态成员、跨文件共享存储及常量求值](https://github.com/ht9-team/tinycpp/actions/runs/52510475928) 通过，GCC 原始运行回归扩至 11 份。

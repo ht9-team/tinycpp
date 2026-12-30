@@ -62,6 +62,8 @@ Type *representation(Type *t);
 bool unsigned_integer(Type *t);
 bool signed_bits(Type *type);
 bool same_type(Type *a, Type *b);
+bool method_pointer(Type *type);
+bool aggregate_abi(Type *type);
 bool indirect_result(Type *type);
 int vector_mask(Type *type);
 bool polymorphic(Type *type);

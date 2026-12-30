@@ -179,6 +179,13 @@ static const char allocation_ok[] =
 static const char allocation_error[] =
     "int f(int n){int *p=new int[n]{19,23,0.5}; delete[] p; return 0;}";
 
+static const char method_ok[] =
+    "struct C{int n; int f(int x)const{return n+x;}};"
+    "int test(const C &c){int (C::*p)(int)const=&C::f; return (c.*p)(22);}";
+static const char method_error[] =
+    "struct C{int n; int f(int x){return n+x;}};"
+    "int test(const C &c){int (C::*p)(int)=&C::f; return (c.*p)(22);}";
+
 static const char null_ok[] =
     "using N=decltype(nullptr); int pick(int*){return 1;} int pick(N){return 42;}"
     "int test(){auto n=nullptr; return pick(n);}";
@@ -286,5 +293,8 @@ int main() {
     status = recovery(plain, enabled, a, b, {null_ok, sizeof(null_ok)-1}, {null_error, sizeof(null_error)-1}, 69);
     if (status) return status;
     puts("1000 nullptr overload failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {method_ok, sizeof(method_ok)-1}, {method_error, sizeof(method_error)-1}, 72);
+    if (status) return status;
+    puts("1000 member function pointer failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

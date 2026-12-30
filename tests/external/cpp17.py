@@ -487,7 +487,7 @@ required = {"auto1.C", "decomp1.C", "decomp11.C", "decomp7.C", "cplusplus.C", "c
             "fallthrough1.C", "fallthrough2.C", "init-statement5.C", "constexpr-if18.C",
             "init-statement3.C", "init-statement7.C"}
 runtime_cases = ["constexpr-if20.C", "constexpr-if27.C", "constexpr-if24.C", "constexpr-if35.C", "decomp9.C", "decomp58.C", "decomp36.C", "decomp57.C", "decomp12.C", "decomp27.C", "range-for1.C", "eval-order2.C", "eval-order9.C", "eval-order10.C", "eval-order11.C", "constexpr-if1.C", "constexpr-if22.C", "constexpr-if26.C", "constexpr-if37.C", "init-statement3.C", "init-statement7.C", "decomp1.C", "decomp5.C", "decomp7.C", "decomp8.C", "decomp19.C", "decomp47.C", "decomp48.C", "decomp49.C", "decomp56.C"] + [
-    f"eval-order{i}.C" for i in range(4, 9)]
+    f"eval-order{i}.C" for i in range(3, 9)]
 required.update(runtime_cases)
 required.update({"decomp13.C", "decomp15.C", "decomp34.C", "decomp31.C", "decomp17.C", "decomp23.C", "decomp29.C"})
 required.add("constexpr-if33.C")
@@ -1322,7 +1322,7 @@ if len(syntax) != 697 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 382 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 383 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1375,7 +1375,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 266 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 267 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

@@ -112,6 +112,10 @@ template<class T> struct is_member_pointer {
 template<class T> struct is_member_object_pointer {
     static constexpr bool value = __is_member_object_pointer(T);
 };
+template<class T> struct is_member_function_pointer {
+    static constexpr bool value = __is_member_function_pointer(T);
+};
+template<class T> inline constexpr bool is_member_function_pointer_v = is_member_function_pointer<T>::value;
 template<class T> inline constexpr bool is_member_pointer_v = is_member_pointer<T>::value;
 template<class T> inline constexpr bool is_member_object_pointer_v = is_member_object_pointer<T>::value;
 template<class T> struct has_virtual_destructor : bool_constant<__has_virtual_destructor(T)> {};

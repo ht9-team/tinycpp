@@ -77,7 +77,7 @@ jobs:
           cp tests/cxx17/{allocation,protected,special-members,constant-constructors,range-lifetime,iterators,value-abi-main,value-abi-lib}.cpp tests/cxx17/value-abi.h dist/tests/cxx17/
           cp tests/cxx17/enum.h tests/cxx17/enum.cpp tests/cxx17/enum-main.cpp tests/cxx17/enum-local.cpp tests/cxx17/enum-member.cpp tests/cxx17/enum-inferred.cpp dist/tests/cxx17/
           cp tests/cxx17/function-specializations.cpp tests/cxx17/template-references.cpp tests/cxx17/decltype-pack.cpp dist/tests/cxx17/
-          cp tests/cxx17/nullptr-*.cpp tests/cxx17/using-list.cpp dist/tests/cxx17/
+          cp tests/cxx17/methods* tests/cxx17/nullptr-*.cpp tests/cxx17/using-list.cpp dist/tests/cxx17/
           cp tests/cxx17/literals-*.cpp tests/cxx17/literals.h dist/tests/cxx17/
           cp tests/cxx17/unicode-*.cpp tests/cxx17/unicode.h dist/tests/cxx17/
           cp tests/cxx17/lambda-pointer*.cpp tests/cxx17/constexpr-lambda.cpp tests/cxx17/constexpr-array.cpp tests/cxx17/utf8.cpp dist/tests/cxx17/
@@ -88,6 +88,9 @@ jobs:
           cp tests/embed.c dist/tests/
           cp README.md dist/
           cd dist
+          timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/methods-lib.cpp -run tests/cxx17/methods-main.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -run tests/cxx17/methods-template.cpp
+          echo 'Packaged member function pointers and template arguments OK'
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include tests/cxx17/nullptr-lib.cpp -run tests/cxx17/nullptr-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/using-list.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/abi/buffer-format.cpp >buffer.log

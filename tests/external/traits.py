@@ -179,13 +179,18 @@ with tempfile.TemporaryDirectory() as directory:
         for cmd in compilers.values():
             subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
-    for field in ("int", "const int", "double", "Record", "int *", "int *const"):
+    fields = ["int", "const int", "double", "Record", "int *", "int *const"]
+    methods = ["int(int)" + cv + ref + spec
+               for cv, ref, spec in product(("", " const"), (" &", " &&"), ("", " noexcept"))]
+    for field in fields + methods:
+        method = field in methods
         lines = ["#include <type_traits>", "struct Owner {};", "struct Record {};",
-                 f"using Member = {field} Owner::*;"]
+                 f"using Field = {field};", "using Member = Field Owner::*;"]
         for suffix in ("", " const", " &", " &&", " *", " *const"):
             member = "*" not in suffix and "&" not in suffix
             expected = {**categories(obj="&" not in suffix, member=member, pointer="*" in suffix), "is_integral": False, "is_floating_point": False, "is_arithmetic": False,
-                        "is_member_pointer": member, "is_member_object_pointer": member,
+                        "is_member_pointer": member, "is_member_object_pointer": member and not method,
+                        "is_member_function_pointer": member and method,
                         "is_pointer": "*" in suffix, "is_reference": "&" in suffix,
                         "is_const": suffix.endswith("const"), "is_function": False,
                         "is_trivial": "&" not in suffix}
@@ -226,7 +231,7 @@ with tempfile.TemporaryDirectory() as directory:
         subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
 count = sum(len(record["expected"]) for record in records)
-if len(records) != 1432 or count != 26612:
+if len(records) != 1480 or count != 27608:
     raise RuntimeError("incomplete trait matrix")
 out = root / "build/comparison/traits.json"
 out.parent.mkdir(parents=True, exist_ok=True)

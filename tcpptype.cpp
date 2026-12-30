@@ -97,7 +97,7 @@ static void classify_fields(Type *type, int offset, int *integer, int *sse) {
     } else if (floating(type)) {
         *sse |= 1 << (offset / 8);
     } else {
-        *integer |= 1 << (offset / 8);
+        *integer |= (method_pointer(type) ? 3 : 1) << (offset / 8);
     }
 }
 
@@ -135,6 +135,15 @@ int vector_mask(Type *type) {
     return sse & ~integer;
 }
 
+bool method_pointer(Type *type) {
+    return type && type->kind == MEMBER_POINTER && type->base->kind == FUNCTION_TYPE;
+}
+
+// Expressions of these types carry an address, including small register returns.
+bool aggregate_abi(Type *type) {
+    return type->kind == RECORD || method_pointer(type);
+}
+
 bool indirect_result(Type *type) {
     return type->kind == RECORD && type->size > 16;
 }
@@ -161,6 +170,8 @@ bool compatible(Type *dst, Type *src) {
     if (src->kind == NULLPTR_TYPE)
         return dst->kind == NULLPTR_TYPE || dst->kind == POINTER || dst->kind == MEMBER_POINTER;
     if (dst->kind == NULLPTR_TYPE) return false;
+    if (method_pointer(dst) && method_pointer(src))
+        return base_offset(dst->member_of, src->member_of) >= 0 && compatible(dst->base, src->base);
     if (dst->kind == MEMBER_POINTER || src->kind == MEMBER_POINTER)
         return dst->kind == src->kind && dst->name == src->name && same_type(dst->base, src->base);
     if (enum_type(dst) || src->kind == SCOPED_ENUM)
