@@ -162,6 +162,7 @@ cpp1z/elide5.C
 cpp1z/elide6.C
 cpp1z/eval-order10.C
 cpp1z/eval-order11.C
+cpp1z/eval-order2.C
 cpp1z/eval-order4.C
 cpp1z/eval-order5.C
 cpp1z/eval-order6.C

@@ -6,10 +6,33 @@ namespace std {
 class string {
     char *data_;
     size_t size_;
+    // Keep the old buffer alive while reading a substring of ourselves.
+    bool splice(size_t pos, size_t count, const char *text, size_t n) {
+        if (!text || pos > size_) return false;
+        if (count > size_ - pos) count = size_ - pos;
+        size_t keep = size_ - count;
+        if (n >= SIZE_MAX - keep) return false;
+        char *next = (char *)malloc(keep + n + 1);
+        if (!next) return false;
+        if (pos) memcpy(next, data_, pos);
+        if (n) memcpy(next + pos, text, n);
+        if (keep > pos) memcpy(next + pos + n, data_ + pos + count, keep - pos);
+        next[keep + n] = 0;
+        free(data_);
+        data_ = next;
+        size_ = keep + n;
+        return true;
+    }
 public:
+    static constexpr size_t npos = SIZE_MAX;
     string(const char *s = nullptr) : data_(nullptr), size_(0) {
         if (s) assign(s);
     }
+    string(const string &other) : data_(nullptr), size_(0) { copy_from(other); }
+    string(string &&other) : data_(nullptr), size_(0) { move_from(other); }
+    string &operator=(const string &other) { copy_from(other); return *this; }
+    string &operator=(string &&other) { move_from(other); return *this; }
+    string &operator=(const char *text) { assign(text); return *this; }
     ~string() { clear(); }
     void clear() {
         free(data_);
@@ -28,31 +51,38 @@ public:
         return data_;
     }
     char &operator[](size_t i) { return data_[i]; }
-    bool assign(const char *s) {
-        if (!s) return false;
-        size_t n = strlen(s);
-        char *p = (char *)malloc(n + 1);
-        if (!p) return false;
-        memcpy(p, s, n + 1);
-        free(data_);
-        data_ = p;
-        size_ = n;
-        return true;
+    size_t find(const char *text, size_t pos = 0) const {
+        if (!text || pos > size_) return npos;
+        size_t n = strlen(text);
+        if (!n) return pos;
+        if (n > size_ - pos) return npos;
+        for (size_t i = pos; i <= size_ - n; ++i) {
+            if (data_[i] == text[0] && memcmp(data_ + i, text, n) == 0) return i;
+        }
+        return npos;
     }
-    bool append(const char *s) {
-        if (!s) return false;
-        size_t n = strlen(s);
-        if (n >= SIZE_MAX - size_) return false;
-        char *p = (char *)malloc(size_ + n + 1);
-        if (!p) return false;
-        if (size_) memcpy(p, data_, size_);
-        memcpy(p + size_, s, n + 1);
-        free(data_);
-        data_ = p;
-        size_ += n;
-        return true;
+    string &replace(size_t pos, size_t count, const char *text) {
+        if (text) splice(pos, count, text, strlen(text));
+        return *this;
     }
-    bool copy_from(const string &source) { return assign(source.c_str()); }
+    bool operator==(const char *text) const {
+        return text && size_ == strlen(text) && (!size_ || memcmp(data_, text, size_) == 0);
+    }
+    bool operator==(const string &other) const {
+        return size_ == other.size_ && (!size_ || memcmp(data_, other.data_, size_) == 0);
+    }
+    bool operator!=(const char *text) const { return !(*this == text); }
+    bool operator!=(const string &other) const { return !(*this == other); }
+    bool assign(const char *s) { return s && splice(0, size_, s, strlen(s)); }
+    bool append(const char *s) { return s && splice(size_, 0, s, strlen(s)); }
+    string &operator+=(const char *text) { append(text); return *this; }
+    string &operator+=(const string &other) {
+        splice(size_, 0, other.c_str(), other.size_);
+        return *this;
+    }
+    bool copy_from(const string &source) {
+        return this == &source || splice(0, size_, source.c_str(), source.size_);
+    }
     void move_from(string &source) {
         if (this == &source) return;
         clear();

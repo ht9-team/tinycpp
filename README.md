@@ -289,9 +289,11 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 [模板参数默认值](tests/cxx17/template-defaults.cpp) 支持类模板、别名模板、变量模板和函数模板。可写 `template<class T = int, class U = T>` 和 `template<class T, unsigned N = sizeof(T)>`。函数先推导实参，缺少的参数再取默认值。前置声明和定义可分别提供不同位置的默认值。
 
-[类型模板示例](tests/cpp/generic.cpp) 展示命名空间、类模板和按需实例化。[命名空间示例](tests/cxx17/namespaces.cpp) 包含重复打开命名空间、函数重载、全局对象、类型别名和 [using 声明列表](tests/cxx17/using-list.cpp)。可用 `using lib::value, lib::sum;` 一次引入多个名字。具名命名空间可再导出这些声明。支持在命名空间作用域声明 `namespace api = lib::detail;`，可通过别名访问之后新增的成员。暂不合并来自不同命名空间的同名重载集。支持 C++17 的 `namespace calc::detail { ... }` 和逐层嵌套写法，普通函数与变量可跨 TinyCPP 和 G++ 目标文件链接。暂不支持匿名及内联命名空间、using namespace 和完整的名字隐藏规则。支持一个类型参数，另可带第二个类型、整型或 auto 参数及其尾部参数包，也支持单个整型或 auto 非类型形参。支持整型 constexpr 变量模板以及 template<class T, T N> 依赖整数形参。[类模板匹配示例](tests/cxx17/class-patterns.cpp) 覆盖匿名参数、前置声明和 X<T,T>、X<T *>、X<T *const>、X<const T>、X<T &>、X<T &&> 形式的偏特化。[递归类型列表](tests/cxx17/class-packs.cpp) 通过 `X<Head, Tail...>` 分离首项，以 `template<> struct X<>` 终止递归。类内可以为静态 const 整数指定常量初值，取地址仍须提供类外定义。支持命名空间级别名模板、类内 using 和 typedef、`typename T::value_type` 及依赖包长度的整型默认实参。尚不支持一般偏序或完整的依赖名查找。
+[类型模板示例](tests/cpp/generic.cpp) 展示命名空间、类模板和按需实例化。[命名空间示例](tests/cxx17/namespaces.cpp) 包含重复打开命名空间、函数重载、全局对象、类型别名和 [using 声明列表](tests/cxx17/using-list.cpp)。可用 `using lib::value, lib::sum;` 一次引入多个名字。具名命名空间可再导出这些声明。支持在命名空间作用域声明 `namespace api = lib::detail;`，可通过别名访问之后新增的成员。暂不合并来自不同命名空间的同名重载集。支持 C++17 的 `namespace calc::detail { ... }` 和逐层嵌套写法，普通函数与变量可跨 TinyCPP 和 G++ 目标文件链接。支持匿名命名空间的重开和内部链接。暂不支持内联命名空间、using namespace 和完整的名字隐藏规则。支持一个类型参数，另可带第二个类型、整型或 auto 参数及其尾部参数包，也支持单个整型或 auto 非类型形参。支持整型 constexpr 变量模板以及 template<class T, T N> 依赖整数形参。[类模板匹配示例](tests/cxx17/class-patterns.cpp) 覆盖匿名参数、前置声明和 X<T,T>、X<T *>、X<T *const>、X<const T>、X<T &>、X<T &&> 形式的偏特化。[递归类型列表](tests/cxx17/class-packs.cpp) 通过 `X<Head, Tail...>` 分离首项，以 `template<> struct X<>` 终止递归。类内可以为静态 const 整数指定常量初值，取地址仍须提供类外定义。支持命名空间级别名模板、类内 using 和 typedef、`typename T::value_type` 及依赖包长度的整型默认实参。尚不支持一般偏序或完整的依赖名查找。
 
 ## 精简 C++ 库
+
+[字符串示例](tests/libcxx/string.cpp) 覆盖 `find`、`npos`、`replace`、`+=`、相等比较、深拷贝和移动。可写 `s.replace(0, 6, "").replace(s.find("gamma"), 5, "end");`。第二次查找使用第一次替换后的内容。替换文本可以指向原字符串内部。精简库不抛异常，替换位置越界或分配失败时保留原值。运行 `tcpp -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/string.cpp`。
 
 `libcxx/include` 提供 new、string、vector、array、utility 中的 pair、make_pair、swap、接收具名对象的 move 和 forward 及六个 C 包装头子集。[类型特征示例](tests/libcxx/traits.cpp) 覆盖 type_traits 的 is_same、is_class、is_trivial、is_const、is_pointer、is_reference、is_lvalue_reference、is_rvalue_reference 与对应的 _v 变量模板，remove_const、remove_pointer、remove_reference 与对应的 _t 别名，以及 integral_constant 的 value 成员，make_pair 只支持平凡值。[算法示例](tests/libcxx/algorithm.cpp) 覆盖 algorithm 的 min、max、clamp、find、fill、copy、reverse、sort 和 numeric 的 accumulate、iota。当前以普通整数和指针区间为主。示例见 [vector 与 string](tests/libcxx/main.cpp)。支持引用参数和类内返回引用的下标运算符。[普通动态分配](tests/cxx17/allocation.cpp) 无需包含 <new>，例如 `int *p = new int{42}; delete p;`。支持单对象构造实参、聚合列表、从同类或可访问的派生类对象直接初始化（如 `new Pair(flag ? a : b)` 和 `Pair(*p).right`）、带初始化的 const 对象、括号内类型、空列表或空括号初始化数组，以及 delete/delete[]。无自定义构造函数的聚合可写成 `Pair({20,22})`、`Pair p({20,22});` 和 `new Pair({20,22})`。例如 `auto rows = new int[n][3]{};` 的外层长度可在运行时计算，内层长度必须是常量，支持多维类数组的默认构造、默认成员初值和逆序析构，也可用行类型别名分配。自带链接器可直接运行 `tcpp -run tests/cxx17/allocation.cpp`。数组非空初始化列表、定位 new 和自定义分配运算符尚未支持。分配失败返回空指针或 false。[容器范围示例](tests/libcxx/ranges.cpp) 演示 array、vector 和 string 的指针区间与算法组合。vector 支持整数等平凡元素，非平凡元素须实现 copy_from、move_from 和 clear。[嵌套容器示例](tests/libcxx/nested.cpp) 演示 array 和 pair 中 string 成员的默认构造、赋值和清理。暂不兼容完整标准库的隐式拷贝、迭代器、异常及分配器。
 
@@ -301,9 +303,9 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 ## 外部测试
 
-下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 153 份，部分需要附加驱动。
+下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 154 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 248 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 249 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 

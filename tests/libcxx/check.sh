@@ -5,7 +5,7 @@ bin=${TCPP_PLAIN:-$root/build/plain/tcpp}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
-for example in lifetime nested array main; do
+for example in lifetime nested array string main; do
     src="$root/tests/libcxx/$example.cpp"
     if ! "$bin" -I "$root/include" -I "$root/libcxx/include" -c "$src" -o demo.o; then
         "$bin" -I "$root/include" -I "$root/libcxx/include" -E "$src" | nl -ba
@@ -19,10 +19,12 @@ done
 grep -Fx TinyCPP native
 echo 'Dynamic array lifetime, vector<string>, copy, move and allocation failure OK'
 for compiler in g++ clang++; do
+    "$compiler" -std=c++17 -pedantic-errors "$root/tests/libcxx/string.cpp" -o reference
+    timeout 5 ./reference
     "$compiler" -std=c++17 -pedantic-errors "$root/tests/libcxx/nested.cpp" -o nested
     timeout 5 ./nested
 done
-echo 'Global and automatic string subobjects in array and pair OK'
+echo 'String find, aliased replace, chained calls, copy, move and nested object ownership OK'
 src="$root/tests/libcxx/algorithm.cpp"
 for compiler in g++ clang++; do
     "$compiler" -std=c++17 -pedantic-errors "$src" -o reference

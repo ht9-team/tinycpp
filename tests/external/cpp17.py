@@ -27,6 +27,8 @@ compilers = ["g++", "clang++", root / "build/plain/tcpp", root / "build/standalo
 
 def compiler_flags(index, name):
     flags = ["-std=c++17"]
+    if index >= 2 and name == "eval-order2.C":
+        flags += ["-I", root / "include", "-I", root / "libcxx/include", "-DTCPP_FREESTANDING"]
     if index >= 2 and (name.startswith(("constexpr-initlist", "typeid", "nsdmi12")) or
                        name in {"alignof7.C", "alignof8.C", "virtual8.C", "fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
                                 "class-deduction16.C", "class-deduction17.C", "decomp12.C", "decomp17.C", "decomp23.C", "decomp29.C"}):
@@ -437,7 +439,7 @@ required = {"auto1.C", "decomp1.C", "decomp11.C", "decomp7.C", "cplusplus.C", "c
             "constexpr-if29.C", "constexpr-if6.C", "constexpr-if7.C", "init-statement1.C",
             "fallthrough1.C", "fallthrough2.C", "init-statement5.C", "constexpr-if18.C",
             "init-statement3.C", "init-statement7.C"}
-runtime_cases = ["decomp9.C", "decomp58.C", "decomp36.C", "decomp57.C", "decomp12.C", "decomp27.C", "range-for1.C", "eval-order9.C", "eval-order10.C", "eval-order11.C", "constexpr-if1.C", "constexpr-if22.C", "constexpr-if26.C", "constexpr-if37.C", "init-statement3.C", "init-statement7.C", "decomp1.C", "decomp5.C", "decomp7.C", "decomp8.C", "decomp19.C", "decomp47.C", "decomp48.C", "decomp49.C", "decomp56.C"] + [
+runtime_cases = ["decomp9.C", "decomp58.C", "decomp36.C", "decomp57.C", "decomp12.C", "decomp27.C", "range-for1.C", "eval-order2.C", "eval-order9.C", "eval-order10.C", "eval-order11.C", "constexpr-if1.C", "constexpr-if22.C", "constexpr-if26.C", "constexpr-if37.C", "init-statement3.C", "init-statement7.C", "decomp1.C", "decomp5.C", "decomp7.C", "decomp8.C", "decomp19.C", "decomp47.C", "decomp48.C", "decomp49.C", "decomp56.C"] + [
     f"eval-order{i}.C" for i in range(4, 9)]
 required.update(runtime_cases)
 required.update({"decomp13.C", "decomp15.C", "decomp34.C", "decomp31.C", "decomp17.C", "decomp23.C", "decomp29.C"})
@@ -492,7 +494,8 @@ for name in runtime_cases + ["auto1.C", "fold1.C", "fold-lambda.C", "constexpr-i
     print("GCC cpp1z runtime checking", name, flush=True)
     for i, compiler in enumerate(compilers):
         program = checkout / f"selection-{i}"
-        exercise(i, name, program, source, extra)
+        support = [root / "libc/linux.cpp"] if i >= 2 and name == "eval-order2.C" else extra
+        exercise(i, name, program, source, support)
     print("GCC cpp1z runtime OK", name)
 
 # decomp17 binds a reference to a temporary and is syntax-only.
@@ -860,7 +863,7 @@ if len(syntax) != 503 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 248 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 249 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -881,7 +884,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 153 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 154 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

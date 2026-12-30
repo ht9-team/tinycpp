@@ -78,7 +78,7 @@ jobs:
           cp tests/cxx17/{tuple,tuple-custom,tuple-global,indexed-specialization}.cpp dist/tests/cxx17/
           cp tests/cxx17/unions* tests/cxx17/bitfields* tests/cxx17/runtime-members.cpp tests/cxx17/typeid* tests/cxx17/dynamic* tests/cxx17/virtual* tests/cxx17/result-abi* tests/cxx17/alignment*.cpp tests/cxx17/alignment.h tests/cxx17/range.cpp dist/tests/cxx17/
           cp tests/abi/{storage,library}.cpp dist/tests/abi/
-          cp tests/libcxx/main.cpp dist/tests/libcxx/
+          cp tests/libcxx/{main,string}.cpp dist/tests/libcxx/
           cp tests/embed.c dist/tests/
           cp README.md dist/
           cd dist
@@ -106,6 +106,7 @@ jobs:
           ./tcpp-standalone -I include -DTCPP_FREESTANDING libc/linux.cpp -run tests/abi/storage.cpp
           ./tcpp-standalone -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/main.cpp >vector.log
           grep -Fx TinyCPP vector.log
+          ./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/string.cpp
           rm totals.log vector.log
           sha256sum {plain,passes}/tcpp tcpp-stage3 tcpp-standalone > SHA256SUMS
           sha256sum -c SHA256SUMS
@@ -155,6 +156,13 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: make -j2 check CXXFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-pie" CFLAGS="-O1 -g -fsanitize=address,undefined -fno-pie" LDFLAGS="-fsanitize=address,undefined -no-pie"
+      - name: Sanitize the bundled string implementation with host allocation tracking
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          g++ -std=c++17 -nostdinc++ -I libcxx/include -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -no-pie tests/libcxx/string.cpp -o build/string-sanitized
+          timeout 15 build/string-sanitized
       - name: Exercise shared configuration, persistence and synchronization with sanitizers
         env:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
