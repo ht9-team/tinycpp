@@ -1172,7 +1172,7 @@ struct Parser {
     Node *storage(bool create, bool global = false);
     Node *destroy_prefix(Node *object, Node *index, Node *count);
     Symbol *global_storage(Token name);
-    Node *deallocate(Type *element, bool global, bool array, Node *ptr, int width);
+    Node *deallocate(Type *element, bool global, bool array, Node *ptr, int width, bool rollback = false);
     Node *placement_cleanup(Type *element, bool global, bool array, Node *allocation, Node *ptr);
     bool standard_exceptions();
     Node *runtime_call(const char *name, Node *a, Node *b = nullptr, Node *c = nullptr);
@@ -11122,10 +11122,11 @@ Node *Parser::placement_cleanup(Type *element, bool global, bool array, Node *al
     if (selected->arity == 2 && !selected->params->next->reference &&
         selected->params->next->type->kind == ULONG_TYPE)
         return bad("placement new selects a usual sized deallocation function");
-    if (selected->deferred_body && !instantiate_member(selected)) return nullptr;
-    request_storage(unit, selected);
     if (selected->owner && (!check_base(element, selected->owner) ||
                             !accessible(selected->owner, selected->access))) return nullptr;
+    if (!ptr) return nullptr;
+    if (selected->deferred_body && !instantiate_member(selected)) return nullptr;
+    request_storage(unit, selected);
     Node *release = node(CALL);
     if (!release) return nullptr;
     release->symbol = selected;
@@ -11159,7 +11160,7 @@ Node *Parser::placement_cleanup(Type *element, bool global, bool array, Node *al
 
 // For a class-specific delete prefer the unsized form. A sized delete
 // receives the complete object size, or the original array request size.
-Node *Parser::deallocate(Type *element, bool global, bool array, Node *ptr, int width) {
+Node *Parser::deallocate(Type *element, bool global, bool array, Node *ptr, int width, bool rollback) {
     Token key = {TK_WORD, tok.at, array ? "@da" : "@dl", 3};
     Symbol *head = global ? nullptr : member_symbol(element, key);
     Symbol *release = nullptr;
@@ -11173,9 +11174,11 @@ Node *Parser::deallocate(Type *element, bool global, bool array, Node *ptr, int 
             if (s->arity == 2 && !s->params->next->reference && s->params->next->type->kind == ULONG_TYPE)
                 release = s;
         }
-        if (!release) return bad("no usual class deallocation function");
-    } else release = global_storage(key);
-    if (!release) return nullptr;
+        if (!release) return rollback ? nullptr : bad("no usual class deallocation function");
+        if (release->deleted) return bad("deleted deallocation function");
+        if (!accessible(release->owner, release->access)) return nullptr;
+    } else if (ptr) release = global_storage(key);
+    if (!ptr || !release) return nullptr;
     Node *arg = node(CONVERT, array ? runtime_call("__tcpp_raw", ptr) : ptr);
     if (!arg || !arg->left) return nullptr;
     arg->type = release->params->type;
@@ -11489,30 +11492,31 @@ Node *Parser::storage(bool create, bool global) {
         zero->next = body->left->next;
         body->left->next = zero;
     }
-    if (create && body->left->next) {
-        Node *release = nullptr;
-        if (placement) {
-            Node *raw = array && !borrowed ? runtime_call("__tcpp_raw", ptr) : ptr;
-            if (!raw) return nullptr;
-            release = placement_cleanup(element, global, array, allocation, raw);
-        } else {
-            Node *call = deallocate(element, global, array, ptr, ptr->type->base->size);
-            if (!call) return nullptr;
-            release = node(EXPR, call);
-        }
-        if (state->error.message) return nullptr;
-        if (partial) {
-            partial->next = release;
-            release = node(BLOCK, partial);
-        }
-        Node *actions = node(BLOCK, body->left->next);
-        if (release) actions = node(ROLLBACK_SCOPE, actions, release);
-        // A nonthrowing allocator can return null even for a nonzero count.
-        body->left->next = node(IF, ptr, actions);
-        if (!body->left->next) return nullptr;
-    }
     Node *result = nullptr;
     if (create) {
+        // Lookup and access checks apply even to "new X" with a trivial
+        // default constructor. A null cleanup operand requests lookup only.
+        Node *cleanup_ptr = body->left->next ? ptr : nullptr;
+        Node *release = nullptr;
+        if (placement) {
+            if (cleanup_ptr && array && !borrowed) cleanup_ptr = runtime_call("__tcpp_raw", ptr);
+            release = placement_cleanup(element, global, array, allocation, cleanup_ptr);
+        } else {
+            Node *call = deallocate(element, global, array, cleanup_ptr, ptr->type->base->size, true);
+            if (call) release = node(EXPR, call);
+        }
+        if (state->error.message) return nullptr;
+        if (body->left->next) {
+            if (partial) {
+                partial->next = release;
+                release = node(BLOCK, partial);
+            }
+            Node *actions = node(BLOCK, body->left->next);
+            if (release) actions = node(ROLLBACK_SCOPE, actions, release);
+            // A nonthrowing allocator can return null even for a nonzero count.
+            body->left->next = node(IF, ptr, actions);
+            if (!body->left->next) return nullptr;
+        }
         // The hidden slot is an lvalue, but a new-expression is a prvalue.
         result = node(CONVERT, ptr);
     } else {

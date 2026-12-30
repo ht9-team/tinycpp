@@ -3278,6 +3278,10 @@ for code in \
     'struct X { static void *operator new[](unsigned long, int); }; X *p=new X[1];' \
     'struct X { void *operator new(unsigned long)=delete; }; X *p=new X;' \
     'struct X { void operator delete(void *)=delete; }; void f(X *p){delete p;}' \
+    'class X { void operator delete(void *); }; X *f(){return new X;}' \
+    'class X { void operator delete[](void *); }; X *f(){return new X[3];}' \
+    'class X { void operator delete(void *,unsigned long); }; X *f(){return new X;}' \
+    'struct X { void *operator new(unsigned long,int); private: void operator delete(void*,int); }; X *f(){return new(1) X;}' \
     'class X { void operator delete[](void *); }; void f(X *p){delete[] p;}' \
     'struct X { void operator delete(void *, int); }; void f(X *p){delete p;}' \
     'struct X { void *operator new[](unsigned long,int); private: void operator delete[](void*,int); public: X(); }; void f(){new(1) X[4];}'

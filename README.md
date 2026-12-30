@@ -10,7 +10,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [替换动态分配函数](tests/cxx17/replace-main.cpp) 支持全局和类内的 `operator new`、`operator new[]`、`operator delete`、`operator delete[]`，以及类内带大小的释放函数。可跨文件提供全局替换定义。运行 `tcpp -std=c++17 tests/cxx17/replace-lib.cpp -run tests/cxx17/replace-main.cpp`。单对象不再带 TinyCPP 的数组头，**升级到 0.248.0 时须重新编译参与分配和释放的目标文件与静态库**。数组仍使用 TinyCPP 专用布局。
 
-[分配重载示例](tests/cxx17/allocation-overloads.cpp) 覆盖构造失败、显式 `::new` 与 `::delete`、`new(std::nothrow)` 和异常回退。运行 `tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-overloads.cpp`。当前不支持超对齐分配、new_handler 和完整的全局带大小释放选择规则。
+[分配重载示例](tests/cxx17/allocation-overloads.cpp) 覆盖构造失败、私有释放函数的访问检查、显式 `::new` 与 `::delete`、`new(std::nothrow)` 和异常回退。运行 `tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-overloads.cpp`。当前不支持超对齐分配、new_handler 和完整的全局带大小释放选择规则。
 
 [类模板静态回调与默认成员](tests/cxx17/lambda-members-main.cpp) 支持用无捕获 Lambda 初始化函数指针。形如 `template<class T> T (*Pipeline<T>::apply)(T) = [](T n) { return n + n; };` 的定义可以放在头文件里。相同特化在不同源文件中共享可写的回调槽。单个翻译单元内，同一默认成员初始化器的 Lambda 在多个对象间共享函数地址和函数内静态变量。运行 `tcpp -std=c++17 tests/cxx17/lambda-members-lib.cpp -run tests/cxx17/lambda-members-main.cpp`。暂未覆盖跨文件默认 Lambda 身份、类模板静态引用和带参数包的类外定义。
 

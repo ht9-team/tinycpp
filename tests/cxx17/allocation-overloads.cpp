@@ -47,7 +47,21 @@ struct Absent {
     ~Absent() { ++destroyed; }
 };
 
+class GlobalOnly {
+    void operator delete(void *);
+    void operator delete[](void *);
+public:
+    int value;
+};
+
 int main() {
+    GlobalOnly *one = ::new GlobalOnly;
+    GlobalOnly *row = ::new GlobalOnly[2];
+    one->value = 42;
+    row[1].value = one->value;
+    if (row[1].value != 42) return 13;
+    ::delete one;
+    ::delete[] row;
     Cell *single = new Cell;
     if ((void *)single != area || requested != sizeof(Cell) || single->id != 1) return 1;
     delete single;

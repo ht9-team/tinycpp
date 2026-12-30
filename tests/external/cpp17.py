@@ -246,7 +246,7 @@ allocation_rows = survey("init", allocation_cases, "allocation.json")
 for row in allocation_rows:
     if row["name"] in {"delete1.C", "delete2.C", "new1.C", "new2.C", "new3.C", "new4.C", "new5.C", "new11.C", "new8.C", "new9.C", "new10.C", "new12.C", "new14.C", "new15.C", "new16.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost new-expression coverage: {row}")
-    if row["name"] in {"new7.C", "delete3.C", "delete5.C"} and row["status"] != "all-rejected":
+    if row["name"] in {"new7.C", "delete3.C", "delete4.C", "delete5.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid allocation declaration not rejected: {row}")
 checkout = sources / "init"
 for name in ("new16.C", "new5.C", "new11.C", "delete2.C"):
