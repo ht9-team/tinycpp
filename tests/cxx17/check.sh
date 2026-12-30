@@ -1002,12 +1002,7 @@ for code in 'int x=Code::next;' 'Code x=250;' 'Code x=Status::ok;' \
     'bool b=Code::ok == Status::ok;' 'switch(Code::ok){case 250:break;}' \
     'Code x=Code::ok; ++x;' 'while(Flag::low){}' 'static_assert(Code::ok);'; do
     printf '#include "enum.h"\nint main(){ %s }\n' "$code" >bad.cpp
-    for compiler in "$tcpp" g++ clang++; do
-        if "$compiler" -std=c++17 -fsyntax-only bad.cpp >out 2>log; then
-            echo "unexpected acceptance by $compiler of $code" >&2
-            exit 1
-        fi
-    done
+    reject_source "$code"
 done
 for code in 'enum class Bad : unsigned char { x=256 };' \
     'enum class A { a [[fallthrough]] };' 'enum class Bad : unsigned char { x=255, y };' 'enum class Bad {x,x};'; do
