@@ -8204,7 +8204,8 @@ Node *Parser::scalar(Node *input, Type *target, bool direct) {
     if (result && target->kind == MEMBER_POINTER && null_constant(result)) return null_member(target, result);
     if (result && target->kind == BOOL_TYPE && result->type->kind == MEMBER_POINTER)
         return binary(NE, result, null_member(result->type));
-    if (result && target->kind == BOOL_TYPE && pointer_like(result->type)) return convert(target, result);
+    if (result && target->kind == BOOL_TYPE &&
+        (pointer_like(result->type) || (direct && result->type->kind == NULLPTR_TYPE))) return convert(target, result);
     return result;
 }
 
@@ -8839,6 +8840,9 @@ bool Parser::conversion_method(Node *input, Type *target, bool direct, Conversio
         }
         value.type = s->type;
         int rank = target ? standard_rank(&destination, &value) : 0;
+        // [conv.bool] permits nullptr_t to bool in direct initialization
+        // (including contextual bool), never in argument passing.
+        if (direct && target && target->kind == BOOL_TYPE && s->type->kind == NULLPTR_TYPE) rank = 3;
         if (rank < 0) continue;
         int object = s->is_const && !input->type->read_only ? 1 : 0;
         if (!lvalue(input) && s->ref_qualifier == 'R') object += 2;

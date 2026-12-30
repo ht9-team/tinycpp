@@ -2530,7 +2530,6 @@ for code in \
     'struct A{explicit operator int*() const;}; void f(int*); void test(A a){f(a);}' \
     'struct A{operator int*() &&;}; void f(int*); void test(A a){f(a);}' \
     'struct A{operator const int*();}; void f(int*); void test(A a){f(a);}' \
-    'struct A{operator decltype(nullptr)();}; void f(bool); void test(A a){f(a);}' \
     'struct A{operator int*();operator long*();}; void test(A a){*a;}' \
     'struct A{explicit operator int*();}; int test(A a){return a[0];}' \
     'struct A{int *p;}; int test(A a){return *a;}' \
@@ -2538,6 +2537,33 @@ for code in \
 do
     echo "$code" >bad.cpp
     reject_source "$code"
+done
+# N4659 [conv.bool], [dcl.init] and [over.match.conv]. Record which
+# direction each reference compiler accepts. TinyCPP must diagnose the
+# copy-initialization and execute direct initialization with side effects.
+for compiler in "$tcpp" g++ clang++; do
+    set -- -std=c++17
+    if test "$compiler" != "$tcpp"; then set -- "$@" -pedantic-errors; fi
+    status=0
+    timeout 10 "$compiler" "$@" -DPASS_ARGUMENT -fsyntax-only conversion-bool.cpp >out 2>log || status=$?
+    echo "nullptr_t conversion to bool argument $compiler status $status"
+    if test "$compiler" = "$tcpp"; then
+        test "$status" = 1 && grep -Fq 'no viable scalar conversion' log || { cat log >&2; exit 1; }
+    elif test "$status" -gt 1; then
+        cat log >&2
+        exit 1
+    fi
+    status=0
+    timeout 10 "$compiler" "$@" conversion-bool.cpp -o conversion-bool >out 2>log || status=$?
+    echo "nullptr_t conversion to direct bool $compiler status $status"
+    if test "$status" = 0; then
+        timeout 5 ./conversion-bool
+    elif test "$compiler" = "$tcpp" || test "$status" -ne 1; then
+        cat log >&2
+        exit 1
+    else
+        head -n 3 log
+    fi
 done
 echo 'Scalar conversion ABI, single user conversion, constructor selection and lifetime OK'
 
