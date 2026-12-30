@@ -441,8 +441,10 @@ inherit/virtual7.C
 inherit/virtual8.C
 inherit/virtual9.C
 init/delete1.C
+init/delete2.C
 init/new1.C
 init/new10.C
+init/new11.C
 init/new12.C
 init/new14.C
 init/new15.C
@@ -450,6 +452,7 @@ init/new16.C
 init/new2.C
 init/new3.C
 init/new4.C
+init/new5.C
 init/new6.C
 init/new8.C
 init/new9.C

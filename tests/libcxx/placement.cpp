@@ -43,5 +43,12 @@ int main() {
     int side = 0;
     Optional *absent = new (3) Optional(++side);
     if (absent != nullptr || side != 0) return 5;
+    for (int i = 16; i < 48; ++i) buf[i] = 85;
+    int *row = ::new (once(p)) int[4]{19,23};
+    if ((void *)row != p || calls != 3 || row[0]+row[1] != 42 || row[2] || row[3]) return 8;
+    if (buf[15] != 7 || buf[32] != 85 || buf[48] != 9) return 9;
+    Pair *pairs = new (p) Pair[2]();
+    if ((void *)pairs != p || pairs[1].x || pairs[0].y != 23 || pairs[1].y != 23) return 10;
+    if (buf[15] != 7 || buf[32] != 85 || buf[48] != 9) return 11;
     return 0;
 }

@@ -53,7 +53,7 @@ static const char abort_source[] =
     "  for (;;) {}\n"
     "}\n";
 
-// The fallback allocator is linked as a pair. A program with its own
+// The fallback allocator is linked as a family. A program with its own
 // allocator must supply its matching deallocator. Anonymous pages start zeroed.
 static const char allocation_source[] =
     "extern \"C\" long __tcpp_syscall(long, long, long, long, long, long, long);\n"
@@ -65,6 +65,7 @@ static const char allocation_source[] =
     "  unsigned long *base = (unsigned long *)addr;\n"
     "  *base = bytes; return base + 2;\n"
     "}\n"
+    "extern \"C\" void *malloc(unsigned long size) { return calloc(1, size); }\n"
     "extern \"C\" void free(void *p) {\n"
     "  if (!p) return;\n"
     "  unsigned long *base = (unsigned long *)p - 2;\n"

@@ -447,8 +447,8 @@ bool link_linux(ObjectImage *objects, size_t count, bool no_runtime,
             return false;
 
     ObjectImage runtime = {}, abort_runtime = {}, allocation_runtime = {};
-    if (!no_runtime && l.needed("calloc") && l.needed("free") &&
-        !l.find("malloc") && !l.find("realloc")) {
+    if (!no_runtime && (l.needed("calloc") || l.needed("malloc") || l.needed("free")) &&
+        !l.find("malloc") && !l.find("calloc") && !l.find("free") && !l.find("realloc")) {
         TCPPState compiler = {};
         if (!tcpp_compile(&compiler, {allocation_source, sizeof(allocation_source) - 1},
                           &allocation_runtime) || !l.add(&allocation_runtime))

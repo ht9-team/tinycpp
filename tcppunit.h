@@ -122,6 +122,7 @@ struct ConversionFunction {
 
 struct Unit {
     Arena persistent;
+    Symbol *storage_ops[8]; // requested global scalar, array and nothrow operators
     Symbol *exceptions; // shared pending and currently caught object pointers
     Symbol *symbols, *bindings; // decomposition names have no separate ELF storage
     Type *records;

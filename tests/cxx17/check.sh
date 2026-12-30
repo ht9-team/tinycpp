@@ -3243,6 +3243,50 @@ for members in 'using B::n; int n;' 'int n; using B::n;'; do
 done
 echo 'Member using-declarations, access changes, overload sets and base pack expansion OK'
 
+cp "$root"/tests/cxx17/replace-*.cpp "$root"/tests/cxx17/allocation-overloads.cpp "$root"/tests/cxx17/allocation-late.cpp .
+for compiler in "$tcpp" g++ clang++; do
+    set -- -pedantic-errors
+    if test "$compiler" = "$tcpp"; then set -- -I "$root/include" -I "$root/libcxx/include"; fi
+    for sample in allocation-overloads allocation-late; do
+        if ! "$compiler" -std=c++17 "$@" "$sample.cpp" -o "$sample"; then
+            if test "$compiler" = "$tcpp"; then "$compiler" "$@" -E "$sample.cpp" | nl -ba; fi
+            exit 1
+        fi
+        timeout 5 "./$sample" || { status=$?; echo "$sample $compiler returned $status"; exit "$status"; }
+    done
+    "$compiler" -std=c++17 "$@" -c replace-lib.cpp -o replace-lib.o
+    "$compiler" -std=c++17 "$@" -c replace-main.cpp -o replace-main.o
+    for order in 'replace-main.o replace-lib.o' 'replace-lib.o replace-main.o'; do
+        "$compiler" $order -o replace
+        timeout 5 ./replace || { status=$?; echo "replace $compiler $order returned $status"; exit "$status"; }
+    done
+    if test "$compiler" = "$tcpp"; then
+        for op in _Znwm _Znam _ZdlPv _ZdaPv; do
+            nm replace-main.o | grep -F " W $op"
+            nm replace-lib.o | grep -F " T $op"
+        done
+        cc -no-pie -fsanitize=address replace-main.o replace-lib.o -o replace-host
+        ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 timeout 5 ./replace-host
+    fi
+done
+for code in \
+    'void *operator new[](int);' \
+    'int *operator new(unsigned long);' \
+    'void operator delete[](int *);' \
+    'int operator delete(void *);' \
+    'void *operator new(unsigned long &);' \
+    'struct X { static void *operator new[](unsigned long, int); }; X *p=new X[1];' \
+    'struct X { void *operator new(unsigned long)=delete; }; X *p=new X;' \
+    'struct X { void operator delete(void *)=delete; }; void f(X *p){delete p;}' \
+    'class X { void operator delete[](void *); }; void f(X *p){delete[] p;}' \
+    'struct X { void operator delete(void *, int); }; void f(X *p){delete p;}' \
+    'struct X { void *operator new[](unsigned long,int); private: void operator delete[](void*,int); public: X(); }; void f(){new(1) X[4];}'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'C++17 scalar and array replacements, sized delete, nothrow and rollback OK'
+
 cp "$root"/tests/cxx17/allocation.cpp .
 for compiler in g++ clang++; do
     "$compiler" -std=c++17 -pedantic-errors allocation.cpp -o allocation

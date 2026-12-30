@@ -8,6 +8,10 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[替换动态分配函数](tests/cxx17/replace-main.cpp) 支持全局和类内的 `operator new`、`operator new[]`、`operator delete`、`operator delete[]`，以及类内带大小的释放函数。可跨文件提供全局替换定义。运行 `tcpp -std=c++17 tests/cxx17/replace-lib.cpp -run tests/cxx17/replace-main.cpp`。单对象不再带 TinyCPP 的数组头，**升级到 0.248.0 时须重新编译参与分配和释放的目标文件与静态库**。数组仍使用 TinyCPP 专用布局。
+
+[分配重载示例](tests/cxx17/allocation-overloads.cpp) 覆盖构造失败、显式 `::new` 与 `::delete`、`new(std::nothrow)` 和异常回退。运行 `tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-overloads.cpp`。当前不支持超对齐分配、new_handler 和完整的全局带大小释放选择规则。
+
 [类模板静态回调与默认成员](tests/cxx17/lambda-members-main.cpp) 支持用无捕获 Lambda 初始化函数指针。形如 `template<class T> T (*Pipeline<T>::apply)(T) = [](T n) { return n + n; };` 的定义可以放在头文件里。相同特化在不同源文件中共享可写的回调槽。单个翻译单元内，同一默认成员初始化器的 Lambda 在多个对象间共享函数地址和函数内静态变量。运行 `tcpp -std=c++17 tests/cxx17/lambda-members-lib.cpp -run tests/cxx17/lambda-members-main.cpp`。暂未覆盖跨文件默认 Lambda 身份、类模板静态引用和带参数包的类外定义。
 
 [volatile 与 const volatile](tests/cxx17/methods-cv-main.cpp) 支持限定对象、数组、指针、引用、成员函数和成员函数指针。按值形参的顶层限定不区分重载，函数体内保留形参的声明类型。`auto copy = v;` 去掉顶层限定，`auto &ref = v;` 保留限定。精简 `<type_traits>` 提供 is_volatile、remove_volatile、remove_cv 及其简写。运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/methods-cv-lib.cpp -run tests/cxx17/methods-cv-main.cpp`。暂未覆盖 volatile 结构化绑定、所有 auto 返回类型及复杂嵌套声明符。volatile 不提供原子性和线程同步。
@@ -369,7 +373,7 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 
 各平台内核包包含 `libtcpp.h` 和 `libtcpp.a`。使用 `tcpp_compile_buffer` 从内存编译，调用方负责输入与输出缓冲区。详见 [C 调用示例](tests/embed.c) 和 [架构与接口](docs/architecture.md)。各平台使用相同的编译目标与配置模型。
 
-详见 [功能进度](features.md) 和 [CI 工作流](.github/workflows/ci.yml)。[0.7.0 验收记录](https://github.com/ht9-team/tinycpp/actions/runs/52480469036) 包括自举、30 万次同进程编译、跨平台静态库、Windows 窗口、Android 模拟器与 HTTPS WebDAV。[内存回归](tests/repeat.cpp) 另对构造模板特化、联合体非活动成员读取、常量对象自引用、动态数组初值、成员函数指针、次表、RTTI、虚基类构造、显式析构和类模板静态回调等 43 类输入各做 1,000 轮失败与恢复，每次核对错误状态、空输出和成功后生成的 ELF 字节。ASan、LeakSanitizer 和 UBSan 只能覆盖实际执行的路径。
+详见 [功能进度](features.md) 和 [CI 工作流](.github/workflows/ci.yml)。[0.7.0 验收记录](https://github.com/ht9-team/tinycpp/actions/runs/52480469036) 包括自举、30 万次同进程编译、跨平台静态库、Windows 窗口、Android 模拟器与 HTTPS WebDAV。[内存回归](tests/repeat.cpp) 另对构造模板特化、联合体非活动成员读取、常量对象自引用、动态数组初值、成员函数指针、次表、RTTI、虚基类构造、显式析构、类模板静态回调和分配函数替换等 44 类输入各做 1,000 轮失败与恢复，每次核对错误状态、空输出和成功后生成的 ELF 字节。ASan、LeakSanitizer 和 UBSan 只能覆盖实际执行的路径。
 
 自举探针还检查生成的 ELF 未定义符号，并用静态宿主单独运行内存模块的分配、扩容与析构用例。
 
@@ -437,7 +441,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 [类型模板示例](tests/cpp/generic.cpp) 展示命名空间、类模板和按需实例化。[命名空间示例](tests/cxx17/namespaces.cpp) 包含重复打开命名空间、函数重载、全局对象、类型别名和 [using 声明列表](tests/cxx17/using-list.cpp)。可用 `using lib::value, lib::sum;` 一次引入多个名字。具名命名空间可再导出这些声明。支持在命名空间作用域声明 `namespace api = lib::detail;`，可通过别名访问之后新增的成员。暂不合并来自不同命名空间的同名重载集。支持 C++17 的 `namespace calc::detail { ... }` 和逐层嵌套写法，普通函数与变量可跨 TinyCPP 和 G++ 目标文件链接。支持匿名命名空间的重开和内部链接。暂不支持内联命名空间、using namespace 和完整的名字隐藏规则。支持一个类型参数，另可带第二个类型、整型或 auto 参数及其尾部参数包，也支持单个整型或 auto 非类型形参。支持整型 constexpr 变量模板以及 template<class T, T N> 依赖整数形参。[类模板匹配示例](tests/cxx17/class-patterns.cpp) 覆盖匿名参数、前置声明和 X<T,T>、X<T *>、X<T *const>、X<const T>、X<T &>、X<T &&> 形式的偏特化。[递归类型列表](tests/cxx17/class-packs.cpp) 通过 `X<Head, Tail...>` 分离首项，以 `template<> struct X<>` 终止递归。类内可以为静态 const 整数指定常量初值，取地址仍须提供类外定义。支持命名空间级别名模板、类内 using 和 typedef、`typename T::value_type` 及依赖包长度的整型默认实参。尚不支持一般偏序或完整的依赖名查找。
 
-[定位 new 示例](tests/libcxx/placement.cpp) 使用 `#include <new>` 和 `new (p) T(args...)` 在调用方提供的内存中构造单个对象。用 `::new (p) T` 可指定全局分配函数。精简 `<new>` 通过 `<cstddef>` 提供大小类型，单用定位分配不会引入堆分配函数。调用方负责提供足够大小、正确对齐的存储并管理对象生命周期。构造失败时，匹配的定位释放函数会收到原地址和已求值的定位参数。暂不支持定位数组、替换普通分配函数和需要延长非平凡临时对象生命周期的定位实参。
+[定位 new 示例](tests/libcxx/placement.cpp) 使用 `#include <new>` 和 `new (p) T(args...)` 在调用方提供的内存中构造单个对象。用 `::new (p) T` 可指定全局分配函数。精简 `<new>` 通过 `<cstddef>` 提供大小类型，单用定位分配不会引入堆分配函数。调用方负责提供足够大小、正确对齐的存储并管理对象生命周期。构造失败时，匹配的定位释放函数会收到原地址和已求值的定位参数。标准数组定位写法 `::new (p) int[4]{19,23}` 从 p 开始构造，不预留数组头。暂不支持需要延长非平凡临时对象生命周期的定位实参。
 
 [显式析构示例](tests/cxx17/virtual-destroy.cpp) 在同一缓冲区内复用存储。p->~Base() 保留虚派发，p->Base::~Base() 只调用指定基类的析构函数，两者都由调用方管理存储。也支持别名形式的标量伪析构和通过中间基类限定函数。运行示例可用以下命令。
 
@@ -449,7 +453,7 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 [字符串示例](tests/libcxx/string.cpp) 覆盖 `find`、`npos`、`replace`、`+=`、相等比较、深拷贝和移动。可写 `s.replace(0, 6, "").replace(s.find("gamma"), 5, "end");`。第二次查找使用第一次替换后的内容。替换文本可以指向原字符串内部。精简 string 在替换位置越界或分配失败时保留原值。运行 `tcpp -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/string.cpp`。
 
-`libcxx/include` 提供 new、string、vector、array、utility 中的 pair、make_pair、swap、接收具名对象的 move 和 forward 及六个 C 包装头子集。[类型特征示例](tests/libcxx/traits.cpp) 覆盖 type_traits 的 is_same、is_class、is_trivial、is_const、is_pointer、is_reference、is_lvalue_reference、is_rvalue_reference 与对应的 _v 变量模板，remove_const、remove_pointer、remove_reference 与对应的 _t 别名，以及 integral_constant 的 value 成员，make_pair 只支持平凡值。[算法示例](tests/libcxx/algorithm.cpp) 覆盖 algorithm 的 min、max、clamp、find、fill、copy、reverse、sort 和 numeric 的 accumulate、iota。当前以普通整数和指针区间为主。示例见 [vector 与 string](tests/libcxx/main.cpp)。支持引用参数和类内返回引用的下标运算符。[普通动态分配](tests/cxx17/allocation.cpp) 无需包含 <new>，例如 `int *p = new int{42}; delete p;`。支持单对象构造实参、聚合列表、从同类或可访问的派生类对象直接初始化（如 `new Pair(flag ? a : b)` 和 `Pair(*p).right`）、带初始化的 const 对象、括号内类型、空列表或空括号初始化数组，以及 delete/delete[]。无自定义构造函数的聚合可写成 `Pair({20,22})`、`Pair p({20,22});` 和 `new Pair({20,22})`。例如 `auto rows = new int[n][3]{};` 的外层长度可在运行时计算，内层长度必须是常量，支持多维类数组的默认构造、默认成员初值和逆序析构，也可用行类型别名分配。自带链接器可直接运行 `tcpp -run tests/cxx17/allocation.cpp`。类数组的非空初始化列表、数组定位 new 和替换普通分配运算符尚未支持。精简 vector 的 reserve 捕获分配异常并返回 false，原有数据保持不变。[容器范围示例](tests/libcxx/ranges.cpp) 演示 array、vector 和 string 的指针区间与算法组合。vector 支持整数等平凡元素，非平凡元素须实现 copy_from、move_from 和 clear。[嵌套容器示例](tests/libcxx/nested.cpp) 演示 array 和 pair 中 string 成员的默认构造、赋值和清理。暂不兼容完整标准库的隐式拷贝、迭代器、异常及分配器。
+`libcxx/include` 提供 new、string、vector、array、utility 中的 pair、make_pair、swap、接收具名对象的 move 和 forward 及六个 C 包装头子集。[类型特征示例](tests/libcxx/traits.cpp) 覆盖 type_traits 的 is_same、is_class、is_trivial、is_const、is_pointer、is_reference、is_lvalue_reference、is_rvalue_reference 与对应的 _v 变量模板，remove_const、remove_pointer、remove_reference 与对应的 _t 别名，以及 integral_constant 的 value 成员，make_pair 只支持平凡值。[算法示例](tests/libcxx/algorithm.cpp) 覆盖 algorithm 的 min、max、clamp、find、fill、copy、reverse、sort 和 numeric 的 accumulate、iota。当前以普通整数和指针区间为主。示例见 [vector 与 string](tests/libcxx/main.cpp)。支持引用参数和类内返回引用的下标运算符。[普通动态分配](tests/cxx17/allocation.cpp) 无需包含 <new>，例如 `int *p = new int{42}; delete p;`。支持单对象构造实参、聚合列表、从同类或可访问的派生类对象直接初始化（如 `new Pair(flag ? a : b)` 和 `Pair(*p).right`）、带初始化的 const 对象、括号内类型、空列表或空括号初始化数组，以及 delete/delete[]。无自定义构造函数的聚合可写成 `Pair({20,22})`、`Pair p({20,22});` 和 `new Pair({20,22})`。例如 `auto rows = new int[n][3]{};` 的外层长度可在运行时计算，内层长度必须是常量，支持多维类数组的默认构造、默认成员初值和逆序析构，也可用行类型别名分配。自带链接器可直接运行 `tcpp -run tests/cxx17/allocation.cpp`。类数组的非空初始化列表尚未支持。精简 vector 的 reserve 捕获分配异常并返回 false，原有数据保持不变。[容器范围示例](tests/libcxx/ranges.cpp) 演示 array、vector 和 string 的指针区间与算法组合。vector 支持整数等平凡元素，非平凡元素须实现 copy_from、move_from 和 clear。[嵌套容器示例](tests/libcxx/nested.cpp) 演示 array 和 pair 中 string 成员的默认构造、赋值和清理。暂不兼容完整标准库的隐式拷贝、迭代器、异常及分配器。
 
 ```sh
 ./tcpp-standalone -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/main.cpp
@@ -465,9 +469,9 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 329 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 332 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 482 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 485 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 

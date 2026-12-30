@@ -1171,7 +1171,9 @@ struct Parser {
     Node *destroy_named(Node *object, bool qualified);
     Node *storage(bool create, bool global = false);
     Node *destroy_prefix(Node *object, Node *index, Node *count);
-    Node *placement_cleanup(Type *element, bool global, Node *allocation, Node *ptr);
+    Symbol *global_storage(Token name);
+    Node *deallocate(Type *element, bool global, bool array, Node *ptr, int width);
+    Node *placement_cleanup(Type *element, bool global, bool array, Node *allocation, Node *ptr);
     bool standard_exceptions();
     Node *runtime_call(const char *name, Node *a, Node *b = nullptr, Node *c = nullptr);
     Node *statement();
@@ -7911,6 +7913,14 @@ Symbol *Parser::operator_lookup(Token name, Generic **model) {
     return lookup(name);
 }
 
+static bool allocation_name(Token name) {
+    return matches(name, "@nw") || matches(name, "@na");
+}
+
+static bool deallocation_name(Token name) {
+    return matches(name, "@dl") || matches(name, "@da");
+}
+
 bool Parser::operator_name(Token *name, bool importing) {
     if (!matches(*name, "operator")) return true;
     if (tok.kind == TK_QUOTED) {
@@ -7925,9 +7935,13 @@ bool Parser::operator_name(Token *name, bool importing) {
         }
         return literal_name(name, suffix);
     }
-    if (take("new")) name->text = "@nw";
-    else if (take("delete")) name->text = "@dl";
-    else if (take("[")) {
+    if (is("new") || is("delete")) {
+        bool allocate = is("new");
+        next();
+        bool array = take("[");
+        if (array && !expect("]", "expected ']' in allocation operator")) return false;
+        name->text = allocate ? (array ? "@na" : "@nw") : (array ? "@da" : "@dl");
+    } else if (take("[")) {
         if (!expect("]", "expected ']' after operator[")) return false;
         name->text = "@ix";
     } else if (take("(")) {
@@ -7953,7 +7967,7 @@ bool Parser::free_operator_name(Token *name) {
         return true;
     }
     if (!area.length) return true;
-    if (matches(*name, "@nw") || matches(*name, "@dl"))
+    if (allocation_name(*name) || deallocation_name(*name))
         return fail("allocation functions must be global or class members");
     Token resume = tok;
     tok = *name;
@@ -8594,7 +8608,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     return nullptr;
                 }
                 if (!operator_name(&name)) return nullptr;
-                if (matches(name, "@nw") || matches(name, "@dl")) is_static = true;
+                if (allocation_name(name) || deallocation_name(name)) is_static = true;
                 if (nested_definition && is("(")) {
                     fail("cannot define a class in a function return type");
                     return nullptr;
@@ -10603,12 +10617,15 @@ Node *Parser::mixed_call(Symbol *head, Node *object) {
     return finish_call(best, object, raw, false, false, true);
 }
 
+static void request_storage(Unit *unit, Symbol *sym);
+
 Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, bool converting, bool selected, MemberUsing *via, Node *callee) {
     if ((sym->overload || sym->hidden_friend) && !selected) {
         sym = choose_overload(sym, object, raw, converting);
         if (!sym) return nullptr;
     }
     if (sym->deleted) return bad("use of deleted function");
+    if (!unevaluated && !discarded) request_storage(unit, sym);
     if (converting && sym->direct_only) return bad("implicit conversion requires a non-explicit constructor");
     if (via) {
         if (!accessible(via->owner, via->access, object ? access_object(object) : nullptr)) return nullptr;
@@ -10783,36 +10800,90 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
     return n;
 }
 
-// The language operators need no header. Parse their private helpers once
-// in an independent parser, using the same ELF unit as the requesting code.
-// Host-linked objects and standalone executables share the same array cookie.
-static const char storage_source[] =
+static bool parse_fragment(TCPPState *state, Source source, Unit *unit);
+
+// Global replacements may occur after their first use. Emit fallback
+// definitions only after the whole translation unit has been parsed.
+// Process wrappers before their dependencies, and delete last because
+// synthesizing the standard exceptions also creates deleting destructors.
+static const char *storage_declarations[] = {
+    "void *operator new(unsigned long);", "void operator delete(void *) noexcept;",
+    "void *operator new[](unsigned long);", "void operator delete[](void *) noexcept;"
+};
+static const char *storage_definitions[] = {
+    "__builtin_tcpp_standard_exceptions;\n"
+    "namespace std { class bad_alloc; }\n"
     "extern \"C\" void *calloc(unsigned long, unsigned long);\n"
+    "inline void *operator new(unsigned long n) {\n"
+    "  void *p = calloc(1, n ? n : 1UL); if (!p) throw std::bad_alloc(); return p;\n"
+    "}\n",
     "extern \"C\" void free(void *);\n"
-    "static void *__tcpp_try_allocate(unsigned long count, unsigned long width) noexcept {\n"
-    "  if (!width || count > ((~0UL >> 1) - 16) / width) return nullptr;\n"
-    "  unsigned long *p = (unsigned long *)calloc(1, 16 + count * width);\n"
-    "  if (!p) return nullptr;\n"
-    "  *p = count; return p + 2;\n"
-    "}\n"
-    "static unsigned long __tcpp_array_bound(unsigned long n, unsigned long required) {\n"
+    "inline void operator delete(void *p) noexcept { free(p); }\n",
+    "inline void *operator new[](unsigned long n) { return ::operator new(n); }\n",
+    "inline void operator delete[](void *p) noexcept { ::operator delete(p); }\n",
+    "namespace std { struct nothrow_t; }\n"
+    "inline void *operator new(unsigned long n, const std::nothrow_t &) noexcept {\n"
+    "  try { return ::operator new(n); } catch (...) { return nullptr; }\n"
+    "}\n",
+    "namespace std { struct nothrow_t; }\n"
+    "inline void operator delete(void *p, const std::nothrow_t &) noexcept { ::operator delete(p); }\n",
+    "namespace std { struct nothrow_t; }\n"
+    "inline void *operator new[](unsigned long n, const std::nothrow_t &) noexcept {\n"
+    "  try { return ::operator new[](n); } catch (...) { return nullptr; }\n"
+    "}\n",
+    "namespace std { struct nothrow_t; }\n"
+    "inline void operator delete[](void *p, const std::nothrow_t &) noexcept { ::operator delete[](p); }\n"
+};
+
+static int storage_index(Token name) {
+    return matches(name, "@nw") ? 0 : matches(name, "@dl") ? 1 : matches(name, "@na") ? 2 : 3;
+}
+
+static void request_storage(Unit *unit, Symbol *sym) {
+    if (sym->owner || sym->defined || (!allocation_name(sym->name) && !deallocation_name(sym->name))) return;
+    int index = storage_index(sym->name);
+    if (sym->arity == 2) {
+        Parameter *tag = sym->params->next;
+        if (!tag->reference || tag->rvalue || !tag->type->base->read_only ||
+            !tag->type->base->name || !matches(*tag->type->base->name, "std$nothrow_t")) return;
+        index += 4;
+    } else if (sym->arity != 1) return;
+    unit->storage_ops[index] = sym;
+}
+
+Symbol *Parser::global_storage(Token name) {
+    for (Symbol *s = lookup(name); s; s = s->overload)
+        if (s->arity == 1) return s;
+    const char *code = storage_declarations[storage_index(name)];
+    if (!parse_fragment(state, {code, strlen(code)}, unit)) return nullptr;
+    return lookup(name);
+}
+
+// Only arrays have a cookie. Store row count separately from the raw
+// address supplied to operator delete[]. No heap calls for placement alone.
+static const char storage_source[] =
+    "static unsigned long __tcpp_array_bound(unsigned long n, unsigned long required) noexcept {\n"
     "  return n < required ? ~0UL : n;\n"
+    "}\n"
+    "static unsigned long __tcpp_capacity(unsigned long count, unsigned long width) noexcept {\n"
+    "  return count > ((~0UL >> 1) - 16) / width ? 0UL : 16 + count * width;\n"
+    "}\n"
+    "static void *__tcpp_array_data(void *p, unsigned long n) noexcept {\n"
+    "  if (!p) return nullptr; *(unsigned long *)p = n; return (unsigned long *)p + 2;\n"
     "}\n"
     "static unsigned long __tcpp_count(const void *p) noexcept {\n"
     "  if (!p) return 0; return *((const unsigned long *)p - 2);\n"
     "}\n"
-    "static void __tcpp_release(void *p) noexcept { if (p) free((unsigned long *)p - 2); }\n";
+    "static void *__tcpp_raw(void *p) noexcept { return (unsigned long *)p - 2; }\n"
+    "static void __tcpp_zero(void *p, unsigned long bytes) noexcept {\n"
+    "  if (p) for (unsigned long i=0; i<bytes; ++i) ((unsigned char *)p)[i]=0;\n"
+    "}\n";
 
-// Keep throwing allocation separate from the raw helpers. Defining the
-// standard exception classes itself emits deleting destructors.
 static const char checked_allocation_source[] =
     "__builtin_tcpp_standard_exceptions;\n"
-    "namespace std { class bad_alloc; class bad_array_new_length; }\n"
-    "static void *__tcpp_allocate(unsigned long count, unsigned long width) {\n"
-    "  void *p = __tcpp_try_allocate(count, width);\n"
-    "  if (p) return p;\n"
-    "  if (!width || count > ((~0UL >> 1) - 16) / width) throw std::bad_array_new_length();\n"
-    "  throw std::bad_alloc();\n"
+    "namespace std { class bad_array_new_length; }\n"
+    "static unsigned long __tcpp_checked_size(unsigned long bytes) {\n"
+    "  if (!bytes) throw std::bad_array_new_length(); return bytes;\n"
     "}\n";
 
 // The signed parent index encodes both ancestry and edge access. First
@@ -10890,7 +10961,7 @@ bool Parser::standard_exceptions() {
     Type *known = record(key);
     if (known && known->size) return true;
     Source source = {standard_exception_source, sizeof(standard_exception_source) - 1};
-    return parse_unit(state, source, unit);
+    return parse_fragment(state, source, unit);
 }
 
 static const char checked_ref_source[] =
@@ -10963,16 +11034,13 @@ Node *Parser::runtime_call(const char *name, Node *a, Node *b, Node *c) {
     Symbol *sym = lookup(key);
     if (!sym) {
         Source source = {storage_source, sizeof(storage_source) - 1};
-        if (matches(key, "__tcpp_allocate")) {
-            Token raw = {TK_WORD, tok.at, "__tcpp_try_allocate", sizeof("__tcpp_try_allocate") - 1};
-            if (!lookup(raw) && !parse_unit(state, source, unit)) return nullptr;
+        if (matches(key, "__tcpp_checked_size"))
             source = {checked_allocation_source, sizeof(checked_allocation_source) - 1};
-        }
         if (!strncmp(name, "__tcpp_eh_", 10)) source = {exception_source, sizeof(exception_source) - 1};
         if (matches(key, "__tcpp_dynamic")) source = {cast_source, sizeof(cast_source) - 1};
         if (matches(key, "__tcpp_checked_ref")) source = {checked_ref_source, sizeof(checked_ref_source) - 1};
         if (matches(key, "__tcpp_typeid")) source = {typeid_source, sizeof(typeid_source) - 1};
-        if (!parse_unit(state, source, unit)) return nullptr;
+        if (!parse_fragment(state, source, unit)) return nullptr;
         sym = lookup(key);
     }
     if (!sym || sym->arity != (c ? 3 : b ? 2 : 1) || !a)
@@ -11032,8 +11100,8 @@ Node *Parser::destroy_prefix(Node *object, Node *index, Node *count) {
 // Match the selected placement function by parameter types, without
 // overload conversions. Save the lowered arguments in evaluation order:
 // the cleanup must never evaluate the user's placement expressions again.
-Node *Parser::placement_cleanup(Type *element, bool global, Node *allocation, Node *ptr) {
-    Token key = {TK_WORD, tok.at, "@dl", 3};
+Node *Parser::placement_cleanup(Type *element, bool global, bool array, Node *allocation, Node *ptr) {
+    Token key = {TK_WORD, tok.at, array ? "@da" : "@dl", 3};
     Symbol *head = global ? nullptr : member_symbol(element, key);
     if (!head) head = lookup(key);
     Symbol *selected = nullptr;
@@ -11051,6 +11119,11 @@ Node *Parser::placement_cleanup(Type *element, bool global, Node *allocation, No
     }
     if (!selected) return nullptr;
     if (selected->deleted) return bad("deleted placement deallocation function");
+    if (selected->arity == 2 && !selected->params->next->reference &&
+        selected->params->next->type->kind == ULONG_TYPE)
+        return bad("placement new selects a usual sized deallocation function");
+    if (selected->deferred_body && !instantiate_member(selected)) return nullptr;
+    request_storage(unit, selected);
     if (selected->owner && (!check_base(element, selected->owner) ||
                             !accessible(selected->owner, selected->access))) return nullptr;
     Node *release = node(CALL);
@@ -11084,6 +11157,39 @@ Node *Parser::placement_cleanup(Type *element, bool global, Node *allocation, No
     return node(EXPR, release);
 }
 
+// For a class-specific delete prefer the unsized form. A sized delete
+// receives the complete object size, or the original array request size.
+Node *Parser::deallocate(Type *element, bool global, bool array, Node *ptr, int width) {
+    Token key = {TK_WORD, tok.at, array ? "@da" : "@dl", 3};
+    Symbol *head = global ? nullptr : member_symbol(element, key);
+    Symbol *release = nullptr;
+    if (head) {
+        if (!check_base(element, head->owner)) return nullptr;
+        for (Symbol *s = head; s; s = s->overload) {
+            if (s->arity == 1) {
+                release = s;
+                break;
+            }
+            if (s->arity == 2 && !s->params->next->reference && s->params->next->type->kind == ULONG_TYPE)
+                release = s;
+        }
+        if (!release) return bad("no usual class deallocation function");
+    } else release = global_storage(key);
+    if (!release) return nullptr;
+    Node *arg = node(CONVERT, array ? runtime_call("__tcpp_raw", ptr) : ptr);
+    if (!arg || !arg->left) return nullptr;
+    arg->type = release->params->type;
+    if (release->arity == 2) {
+        Node *bytes = node(NUM);
+        if (!bytes) return nullptr;
+        bytes->type = &ulong_type;
+        bytes->value = width;
+        arg->next = array ? runtime_call("__tcpp_capacity", runtime_call("__tcpp_count", ptr), bytes) : bytes;
+        if (!arg->next) return nullptr;
+    }
+    return finish_call(release, nullptr, arg, false, false, true);
+}
+
 // Materialize a pointer and element index in the current frame. Synthesize
 // ordinary statements so constructor calls use the normal ABI and alignment.
 Node *Parser::storage(bool create, bool global) {
@@ -11091,6 +11197,8 @@ Node *Parser::storage(bool create, bool global) {
     Type *element = nullptr, *result_type = nullptr;
     int per_row = 1;
     Node *value = nullptr, *placement = nullptr, *items = nullptr;
+    Node *allocation = nullptr, *rows = nullptr, *clear = nullptr;
+    bool borrowed = false, value_init = false;
     if (create) {
         bool grouped = take("("), ref = false, rv = false;
         if (grouped && (!starts_type() || type_expression(true))) {
@@ -11142,6 +11250,7 @@ Node *Parser::storage(bool create, bool global) {
         if (array && evaluate(length, &extent) &&
             (uint64_t)extent > (((uint64_t)-1 >> 1) - 16) / (uint64_t)result_type->base->size)
             return bad("array allocation exceeds target object size");
+        value_init = array && (is("(") || is("{"));
         if (array && take("(")) {
             if (!close()) return nullptr;
         } else if (array && take("{")) {
@@ -11169,22 +11278,58 @@ Node *Parser::storage(bool create, bool global) {
         Node *width = node(NUM);
         if (!width) return nullptr;
         width->value = result_type->base->size;
-        Token key = {TK_WORD, tok.at, "@nw", 3};
-        Symbol *allocate = !global && !array ? member_symbol(element, key) : nullptr;
+        Token key = {TK_WORD, tok.at, array ? "@na" : "@nw", 3};
+        Symbol *allocate = global ? nullptr : member_symbol(element, key);
         if (allocate && !check_base(element, allocate->owner)) return nullptr;
-        if (placement) {
-            if (array) return bad("placement array allocation is unsupported");
-            if (!allocate) allocate = lookup(key);
-            if (!allocate) return bad("no matching placement operator new");
-            width->type = &ulong_type;
-            width->next = placement;
-            Node *call = finish_call(allocate, nullptr, width);
-            if (!call) return nullptr;
-            value = node(CONVERT, call);
-        } else {
-            if (allocate) return bad("class placement operator hides ordinary operator new");
-            value = runtime_call("__tcpp_allocate", length, width);
+        if (!allocate) allocate = placement ? lookup(key) : global_storage(key);
+        if (!allocate) return bad("no matching allocation function");
+        width->type = &ulong_type;
+        // Resolve overloads before deciding whether this is the standard
+        // non-allocating placement form. Its result has no array overhead.
+        Node *bytes = array ? hidden(&ulong_type) : width;
+        if (!bytes) return nullptr;
+        Node *argument = node(CONVERT, bytes);
+        if (!argument) return nullptr;
+        argument->type = &ulong_type;
+        argument->next = placement;
+        allocation = finish_call(allocate, nullptr, argument, false, false, !placement && !allocate->owner);
+        if (!allocation) return nullptr;
+        value = allocation;
+        if (array) {
+            Symbol *op = allocation->symbol;
+            Parameter *extra = op->params->next;
+            borrowed = !op->owner && op->arity == 2 && !extra->reference &&
+                       extra->type->kind == POINTER && extra->type->base == &void_type;
+            rows = hidden(&ulong_type);
+            if (!rows) return nullptr;
+            Node *count = binary(ASSIGN, rows, length);
+            Node *capacity = runtime_call("__tcpp_capacity", rows, width);
+            if (!count || !capacity) return nullptr;
+            if (!op->nonthrowing) capacity = runtime_call("__tcpp_checked_size", capacity);
+            Node *save = binary(ASSIGN, bytes, capacity);
+            if (!save) return nullptr;
+            if (borrowed) {
+                Node *overhead = node(NUM);
+                if (!overhead) return nullptr;
+                overhead->value = 16;
+                argument->left = binary(SUB, bytes, overhead);
+                if (!argument->left) return nullptr;
+            } else value = runtime_call("__tcpp_array_data", allocation, rows);
+            if (!value) return nullptr;
+            if (op->nonthrowing) {
+                value = node(CHOOSE, bytes, value);
+                if (!value || !(value->third = node(NUM))) return nullptr;
+                value->type = op->type;
+            }
+            value = sequence_before(save, value);
+            if (!value) return nullptr;
+            value = sequence_before(count, value);
+            if (value_init && !special(element, true) && !constructor_template(element)) {
+                clear = binary(MUL, rows, width);
+                if (!clear) return nullptr;
+            }
         }
+        value = node(CONVERT, value);
         if (value) value->type = result_type->base->kind == ARRAY ? result_type : pointer(element);
     } else {
         array = take("[");
@@ -11194,12 +11339,11 @@ Node *Parser::storage(bool create, bool global) {
             return bad("delete requires an object pointer");
         // C++17 permits an incomplete class here when its eventual definition
         // has a trivial destructor and no class-specific deallocation function.
-        if (!value->type->base->size && value->type->base->kind == RECORD)
-            return runtime_call("__tcpp_release", value);
-        if (!value->type->base->size) return bad("delete requires a typed pointer");
+        if (!value->type->base->size && value->type->base->kind != RECORD)
+            return bad("delete requires a typed pointer");
         element = value->type->base;
         while (element->kind == ARRAY) element = element->base;
-        per_row = value->type->base->size / element->size;
+        if (element->size) per_row = value->type->base->size / element->size;
     }
     if (!value || !value->type || fn.frame > 16777184) return nullptr;
     Node *ptr = node(VAR), *idx = node(VAR), *body = node(BLOCK);
@@ -11220,8 +11364,23 @@ Node *Parser::storage(bool create, bool global) {
         object->type = element;
         Node *invoke = call(method, object, true);
         if (!invoke) return nullptr;
-        invoke->virtual_slot = method->virtual_slot + 1;
-        body->left->next = node(IF, ptr, node(EXPR, invoke));
+        invoke->virtual_slot = method->virtual_slot + (global ? 0 : 1);
+        Node *action = node(EXPR, invoke);
+        if (!action) return nullptr;
+        if (global) {
+            // Save the complete address before destruction changes vptrs.
+            Node *top = runtime_call("__tcpp_dynamic", ptr, node(NUM), node(NUM));
+            Node *saved = top ? hidden(top->type) : nullptr;
+            Node *capture = node(EXPR, binary(ASSIGN, saved, top));
+            Node *release = saved ? deallocate(element, true, false, saved, element->size) : nullptr;
+            if (!capture || !saved || !release) return nullptr;
+            Node *drop = node(EXPR, release);
+            capture->next = node(ROLLBACK_SCOPE, action, drop);
+            if (!drop || !capture->next) return nullptr;
+            capture->next->next = drop;
+            action = node(BLOCK, capture);
+        }
+        body->left->next = node(IF, ptr, action);
         Node *seq = node(SEQUENCE, body, node(NUM));
         if (seq) seq->type = &void_type;
         return seq;
@@ -11250,8 +11409,7 @@ Node *Parser::storage(bool create, bool global) {
             if (!*tail) return nullptr;
             tail = &(*tail)->next;
         }
-        body->left->next = node(IF, ptr, group);
-        if (!body->left->next) return nullptr;
+        body->left->next = group;
     } else if (create && !array && (method || has_template || is("(") || is("{") ||
                              has_defaults(element) || needs_constructor(element, 0))) {
         // Keep argument evaluation inside the allocation-success branch.
@@ -11266,7 +11424,7 @@ Node *Parser::storage(bool create, bool global) {
             else {
                 init = fill_defaults(element, object, node(BLOCK));
                 // Caller-provided storage has not been zeroed by calloc.
-                if (init && placement && parens) {
+                if (init && parens) {
                     Node *zero = node(ZERO_FILL, object);
                     if (!zero) return nullptr;
                     zero->next = init;
@@ -11286,11 +11444,11 @@ Node *Parser::storage(bool create, bool global) {
             init = node(EXPR, binary(ASSIGN, object, input));
         }
         if (!init) return nullptr;
-        body->left->next = node(IF, ptr, init);
-        if (!body->left->next) return nullptr;
+        body->left->next = init;
     } else if (create ? (has_defaults(element) || needs_constructor(element, 0))
                       : nontrivial(element, 0)) {
-        Node *limit = runtime_call("__tcpp_count", ptr);
+        Node *limit = create ? rows : array ? runtime_call("__tcpp_count", ptr) : node(NUM);
+        if (!array && limit) limit->value = 1;
         if (!limit) return nullptr;
         Node *first = ptr;
         if (ptr->type->base->kind == ARRAY) {
@@ -11325,23 +11483,52 @@ Node *Parser::storage(bool create, bool global) {
             if (!body->left->next) return nullptr;
         }
     }
-    if (create && body->left->next) {
-        Node *release = placement ? placement_cleanup(element, global, value->left, ptr)
-                                  : node(EXPR, runtime_call("__tcpp_release", ptr));
-        if (state->error.message || (!placement && !release)) return nullptr;
-        if (release) {
-            if (partial) {
-                partial->next = release;
-                release = node(BLOCK, partial);
-                if (!release) return nullptr;
-            }
-            body->left->next = node(ROLLBACK_SCOPE, body->left->next, release);
-            if (!body->left->next) return nullptr;
-        }
+    if (create && clear) {
+        Node *zero = node(EXPR, runtime_call("__tcpp_zero", ptr, clear));
+        if (!zero) return nullptr;
+        zero->next = body->left->next;
+        body->left->next = zero;
     }
-    // The hidden slot is an lvalue. Expose only the pointer value, so
-    // a new-expression never binds to a writable pointer reference.
-    Node *result = create ? node(CONVERT, ptr) : runtime_call("__tcpp_release", ptr);
+    if (create && body->left->next) {
+        Node *release = nullptr;
+        if (placement) {
+            Node *raw = array && !borrowed ? runtime_call("__tcpp_raw", ptr) : ptr;
+            if (!raw) return nullptr;
+            release = placement_cleanup(element, global, array, allocation, raw);
+        } else {
+            Node *call = deallocate(element, global, array, ptr, ptr->type->base->size);
+            if (!call) return nullptr;
+            release = node(EXPR, call);
+        }
+        if (state->error.message) return nullptr;
+        if (partial) {
+            partial->next = release;
+            release = node(BLOCK, partial);
+        }
+        Node *actions = node(BLOCK, body->left->next);
+        if (release) actions = node(ROLLBACK_SCOPE, actions, release);
+        // A nonthrowing allocator can return null even for a nonzero count.
+        body->left->next = node(IF, ptr, actions);
+        if (!body->left->next) return nullptr;
+    }
+    Node *result = nullptr;
+    if (create) {
+        // The hidden slot is an lvalue, but a new-expression is a prvalue.
+        result = node(CONVERT, ptr);
+    } else {
+        Node *call = deallocate(element, global, array, ptr, ptr->type->base->size);
+        if (!call) return nullptr;
+        Node *release = node(EXPR, call);
+        Node *actions = body->left->next;
+        if (actions) {
+            actions = node(ROLLBACK_SCOPE, actions, release);
+            if (!actions) return nullptr;
+            actions->next = release;
+        }
+        body->left->next = node(IF, ptr, node(BLOCK, actions ? actions : release));
+        result = node(NUM);
+        if (result) result->type = &void_type;
+    }
     if (!result) return nullptr;
     if (create) result->type = result_type;
     Node *seq = node(SEQUENCE, body, result);
@@ -12729,6 +12916,7 @@ Node *Parser::function_use(Symbol *sym, Type *expected) {
 Node *Parser::function_address(Symbol *sym, Type *qualifier, MemberUsing *via) {
     if (sym->hidden_friend) return bad("hidden friend requires an associated argument");
     if (sym->deleted) return bad("address of deleted function");
+    if (!unevaluated && !discarded) request_storage(unit, sym);
     if (sym->owner && !sym->is_static) {
         if (!qualifier) return bad("member address requires a qualified name");
         return method_address(qualifier, sym, nullptr);
@@ -12991,6 +13179,15 @@ Node *Parser::unary(Type *expected) {
         Lexer look = lexer;
         Token keyword;
         if (!next_token(&look, &keyword, &state->error)) return nullptr;
+        if (matches(keyword, "operator")) {
+            lexer = look;
+            next();
+            Token name = keyword;
+            if (!operator_name(&name)) return nullptr;
+            if ((allocation_name(name) || deallocation_name(name)) && !global_storage(name)) return nullptr;
+            Symbol *op = lookup(name);
+            return op ? postfix(function_use(op, expected)) : bad("unknown global operator");
+        }
         if (matches(keyword, "new") || matches(keyword, "delete")) {
             lexer = look;
             next();
@@ -13308,6 +13505,7 @@ Node *Parser::unary(Type *expected) {
         next();
         if (starts_type()) return postfix(named_conversion(lexical_object()));
         if (!operator_name(&name)) return nullptr;
+        if ((allocation_name(name) || deallocation_name(name)) && !global_storage(name)) return nullptr;
         Generic *model = nullptr;
         Symbol *function = operator_lookup(name, &model);
         if (model && (model->operator_template || is("<") || !function)) n = template_call(model);
@@ -17878,7 +18076,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         next();
         if (is("&") || is("&&")) return fail("multiple ref-qualifiers");
     }
-    bool nonthrowing = prototype_type ? prototype_type->nonthrowing : destructor;
+    bool nonthrowing = prototype_type ? prototype_type->nonthrowing : destructor || deallocation_name(name);
     if (arity >= 0 && (is("noexcept") || is("throw") || is("->"))) {
         Type *prior_object = signature_object, *prior_scope = class_scope;
         if (owner) class_scope = owner;
@@ -17911,18 +18109,17 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     if (arity >= 0 && type->kind == RECORD && type != owner && type != grantor && !type->size)
         return fail("expected complete record result");
     if (conversion && (arity || variadic)) return fail("conversion function cannot take arguments");
-    if (matches(name, "@nw") || matches(name, "@dl")) {
-        // Only placement overloads are supported. Ordinary allocation still
-        // uses a private header and must never call a placement deallocator.
-        bool allocation = matches(name, "@nw");
-        if (arity < 2 || c_linkage || (internal && !owner) || compile_time || infer ||
+    if (allocation_name(name) || deallocation_name(name)) {
+        bool allocation = allocation_name(name);
+        if (arity < 1 || c_linkage || (internal && !owner) || compile_time || infer ||
             returns_reference || variadic || !params || params->reference || params->has_default ||
-            params->next->has_default || (owner && !is_static))
-            return fail("expected a placement allocation or deallocation function");
+            (params->next && params->next->has_default) || (owner && !is_static))
+            return fail("invalid allocation or deallocation function");
         Type *address = allocation ? type : params->type;
         if (address->kind != POINTER || address->base->kind != VOID_TYPE || address->base->read_only ||
+            address->base->is_volatile || (!owner && allocation && arity == 1 && nonthrowing) ||
             (allocation ? params->type->kind != ULONG_TYPE : type->kind != VOID_TYPE))
-            return fail("invalid placement function signature");
+            return fail("invalid allocation function signature");
     } else {
         Token op = name;
         if (instantiating && instantiating->operator_template && same(name, instance_name))
@@ -18695,7 +18892,7 @@ bool Parser::emit_function(Function *function) {
     return true;
 }
 
-bool parse_unit(TCPPState *state, Source source, Unit *unit) {
+static bool parse_fragment(TCPPState *state, Source source, Unit *unit) {
     Parser p = {};
     p.lexer = {source, 0, {1, 1}};
     p.state = state;
@@ -18709,6 +18906,19 @@ bool parse_unit(TCPPState *state, Source source, Unit *unit) {
         p.temporary.clear();
     }
     return !state->error.message;
+}
+
+bool parse_unit(TCPPState *state, Source source, Unit *unit) {
+    if (!parse_fragment(state, source, unit)) return false;
+    int order[8] = {6, 7, 4, 5, 2, 3, 0, 1};
+    for (int i = 0; i < 8; ++i) {
+        int index = order[i];
+        Symbol *sym = unit->storage_ops[index];
+        if (!sym || sym->defined) continue;
+        const char *code = storage_definitions[index];
+        if (!parse_fragment(state, {code, strlen(code)}, unit) || !sym->defined) return false;
+    }
+    return true;
 }
 
 // Evaluate integers in target widths. Use unsigned arithmetic for raw bits
@@ -20460,10 +20670,13 @@ Symbol *Parser::deleting_entry(Symbol *dtor) {
     invoke->type = &void_type;
     invoke->value = 1;
     Node *first = node(EXPR, invoke);
-    Node *release = runtime_call("__tcpp_release", self);
+    Node *release = deallocate(dtor->owner, false, false, self, dtor->owner->size);
     if (!first || !release) return nullptr;
     invoke->unwind = release->unwind = nullptr; // independent wrapper frame
-    first->next = node(EXPR, release);
+    Node *drop = node(EXPR, release);
+    first = node(ROLLBACK_SCOPE, first, drop);
+    if (!first || !drop) return nullptr;
+    first->next = drop;
     Function wrapper = {entry, node(BLOCK, first), 8, 0, 0};
     if (!first->next || !wrapper.body || !emit_function(&wrapper)) {
         fail("cannot emit deleting destructor");

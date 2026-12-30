@@ -294,6 +294,12 @@ static const char callback_ok[] = CALLBACK_CASE "n;};int test(){return C<int>::f
 static const char callback_error[] = CALLBACK_CASE "n+1L;};int test(){return C<int>::f(42);}";
 #undef CALLBACK_CASE
 
+#define REPLACEMENT_CASE "int read(){int *p=new int(42);int n=*p;delete p;return n;}" \
+    "alignas(16) char buf[16];void *operator new(unsigned long){return buf;}"
+static const char replacement_ok[] = REPLACEMENT_CASE "void operator delete(void*)noexcept{}";
+static const char replacement_error[] = REPLACEMENT_CASE "void operator delete(int*)noexcept{}";
+#undef REPLACEMENT_CASE
+
 #define OP_CASE "struct A{int n;};template<class T> int operator+(A a,T x){return a.n+x.value;}"
 static const char op_ok[] = OP_CASE
     "struct B{int value;};int test(){A a{20};B b{22};return a+b;}";
@@ -496,5 +502,9 @@ int main() {
                       {callback_error, sizeof(callback_error)-1}, 129);
     if (status) return status;
     puts("1000 template callback failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {replacement_ok, sizeof(replacement_ok)-1},
+                      {replacement_error, sizeof(replacement_error)-1}, 132);
+    if (status) return status;
+    puts("1000 replacement allocation failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

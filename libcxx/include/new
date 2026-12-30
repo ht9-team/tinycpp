@@ -2,16 +2,23 @@
 #define TCPP_NEW
 #include <cstddef>
 
-// TinyCPP completes these declarations on use. Including only the two
+// TinyCPP completes the exception declarations on use. Including the
 // placement functions below does not require any heap routines.
 namespace std {
 class exception;
 class bad_alloc;
 class bad_array_new_length;
+struct nothrow_t {};
+inline constexpr nothrow_t nothrow{};
 }
 
-// Ordinary new and delete are language operators. Their implementation
-// is supplied on demand, including in translation units without this header.
+// Declarations alone do not pull in a heap or exception runtime.
+void *operator new(size_t, const std::nothrow_t &) noexcept;
+void *operator new[](size_t, const std::nothrow_t &) noexcept;
+void operator delete(void *, const std::nothrow_t &) noexcept;
+void operator delete[](void *, const std::nothrow_t &) noexcept;
 inline void *operator new(size_t, void *storage) noexcept { return storage; }
 inline void operator delete(void *, void *) noexcept {}
+inline void *operator new[](size_t, void *storage) noexcept { return storage; }
+inline void operator delete[](void *, void *) noexcept {}
 #endif

@@ -86,18 +86,19 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **结果**　[工作流](.github/workflows/ci.yml) 交付纯静态 Linux CLI 和三个宿主平台的静态内核包。支持 `--version`、`--verison`、`-h`、`-d` 和 `-color`。
 - **实现**　普通版和扩展版独立构建。Linux 发布型 CLI 超过 20 MiB 时才使用 UPX，随后执行校验和回归。检测构建独立启用 ASan、LeakSanitizer、UBSan。
-- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 43 类各 1,000 轮失败恢复测试及 ELF 重定位检查。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
+- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 44 类各 1,000 轮失败恢复测试及 ELF 重定位检查。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
 
 ### F12 外部测试集与差分验证 · implemented
 
 - **范围**　引入 Writing a C Compiler 前九章与 GCC 14.2 的六个 C++ 回归用例。记录正例、反例、参考编译器差异和不支持的输入。
 - **验收**　tests/external/run.py 对照 GCC、Clang，比较普通版与独立版对象，运行并核对结果。上游源码仅供 CI 测试。[第一轮修复后的 Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/52485617863/job/162370727894) 对照通过 270 个正例与 186 个反例。后续增加 6 个 C++ 专属反例、64 个模板组合及布局版复验。
-- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 767 份源码，其中 327 份要求运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
+- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 767 份源码，其中 332 份要求运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
 
 ### F13 自研 C++17 语法与构建 · in progress
 
-- **验收进度**　[0.246.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52840805341) 中，767 份 GCC 源码有 479 份共同接受、202 份共同拒绝、38 份参考分歧、48 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 480 份必过项，分别通过 327 份运行样例。322 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **类模板静态回调与默认成员（进行中）**　[跨文件用例](tests/cxx17/lambda-members-main.cpp) 覆盖类外定义、按需实例化、静态数据共享、Lambda 入口和非平凡对象传递。后续扩展跨文件默认 Lambda 身份和依赖声明符。
+- **验收进度**　[0.247.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52844510260) 中，767 份 GCC 源码有 480 份共同接受、202 份共同拒绝、38 份参考分歧、47 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 482 份必过项，分别通过 329 份运行样例。324 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **可替换分配与释放函数（进行中）**　[跨单元替换](tests/cxx17/replace-main.cpp) 核对普通与数组分配、全局限定、多继承释放及链接次序。[类内重载](tests/cxx17/allocation-overloads.cpp) 验证带大小的释放与构造失败。后续补齐超对齐、new_handler 与全局带大小的释放规则。
+- **类模板静态回调与默认成员（已验证子集）**　[跨文件用例](tests/cxx17/lambda-members-main.cpp) 覆盖类外定义、按需实例化、静态数据共享、Lambda 入口和非平凡对象传递。后续扩展跨文件默认 Lambda 身份和依赖声明符。
 - **volatile 限定（已验证子集）**　[跨文件用例](tests/cxx17/methods-cv-main.cpp) 检查变量、引用、指针、成员函数、类型变换、模板模式和虚调用。后续扩展结构化绑定、自动返回类型及更复杂的偏序。
 - **成员函数指针的参数包推导（已验证子集）**　[运行示例](tests/cxx17/methods-packs.cpp) 分解所属类与返回类型，按成员限定选择重载。依赖的回调异常说明在候选替换时求值。后续扩展嵌套回调与复杂依赖表达式。
 - **返回值的隐式移动（已验证子集）**　[类结果示例](tests/cxx17/conversion-return.cpp) 验证按值形参、间接传参、局部变量及只接受左值的回退。按替换后的签名筛选构造函数模板，支持一元偏特化的前置声明。后续扩展隐式特殊成员和异常对象的移动选择。
@@ -108,7 +109,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 - **运算符模板（已验证子集）**　[运行对照](tests/cxx17/operator-templates.cpp) 覆盖成员和非成员运算符、普通重载竞争、依赖返回值和双类型实参推导。复用实例缓存和转换排序。下一步扩展嵌套类型推导和关联查找。
 - **静态常量对象与成员函数表（已验证子集）**　[类内回调表](tests/cxx17/methods-constant.cpp) 保存符号和接收者位移，复用现有常量求值和 ELF 重定位。[跨文件对照](tests/cxx17/methods-main.cpp) 检查次基类、虚方法及空指针。后续补齐嵌套聚合和联合体成员。
 - **依赖返回类型与偏特化（已验证子集）**　[重载示例](tests/libcxx/sfinae.cpp) 在函数体实例化前检查返回类型。[双类型偏特化](tests/cxx17/class-patterns.cpp) 支持固定一端、另一端保留类型和引用。仍需扩展表达式替换及偏序。
-- **动态分配异常（已验证子集）**　[跨文件构造失败](tests/cxx17/exception-allocation-main.cpp) 验证已构造前缀的逆序清理、嵌套分配和定位释放。[分配计数](tests/cxx17/allocation-failure.cpp) 区分资源耗尽与长度错误。后续补齐定位数组、替换分配以及异常存储耗尽时的处理。
+- **动态分配异常（已验证子集）**　[跨文件构造失败](tests/cxx17/exception-allocation-main.cpp) 验证已构造前缀的逆序清理、嵌套分配和定位释放。[分配计数](tests/cxx17/allocation-failure.cpp) 区分资源耗尽与长度错误。后续补齐异常存储耗尽时的处理。
 - **运行时类型异常（已验证子集）**　[跨文件捕获](tests/cxx17/exception-rtti-main.cpp) 验证无头文件的引用转换、空多态解引用、基类捕获、重抛与虚函数调用。加入 GCC typeid10.C，复用现有单线程异常实现。
 - **类异常与函数 try 块（已验证子集）**　[对象生命周期](tests/cxx17/exception-objects-main.cpp) 检查不可复制对象、跨文件析构、按值捕获、失败回退及构造函数处理器。后续补齐数组及复杂临时对象的清理。
 - **异常传播（已验证）**　[跨文件用例](tests/cxx17/exception-main.cpp) 覆盖单线程传播、嵌套重抛、按类型分派、逆序清理和静态初始化重试。采用自有调用约定。
@@ -191,6 +192,9 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+
+- 2026-12-31　动态分配重载与替换（in progress，0.248.0）。拆分单对象和数组存储，新增定位数组、nothrow、类内带大小释放及第 44 类恢复检查。GCC init/new5.C、new11.C、delete2.C 纳入语法和运行清单，门槛分别为 485 份和 332 份。
+- 2026-12-31　[0.247.0 静态回调验收](https://github.com/ht9-team/tinycpp/actions/runs/52844510260) 七项通过。静态 CLI 1,421,480 字节，独立版 1,888,256 字节。两代均通过 329 份 GCC 运行样例，完成 30 万次编译及 43 类各 1,000 轮失败恢复。
 
 - 2026-12-31　类模板静态回调和默认成员（in progress，0.247.0）。新增跨文件运行用例、11 个拒绝用例及第 43 类恢复检查。将 GCC lambda-conv7.C 和 lambda-conv13.C 纳入语法与运行门槛，分别增至 482 份和 329 份。
 - 2026-12-31　[0.246.0 volatile 限定验收](https://github.com/ht9-team/tinycpp/actions/runs/52840805341) 七项通过。静态 CLI 1,417,384 字节，独立版 1,880,064 字节。四方各通过 31,544 条类型断言，完成 30 万次编译及 42 类各 1,000 轮失败恢复。
