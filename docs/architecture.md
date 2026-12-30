@@ -2,6 +2,12 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## 数组初始化中的参数包
+
+Parser::array 在分配存储前扫描顶层子句。array_expansions 按每个包的实际长度修正省略的数组界限，空包抵消一个书写子句。扫描只读词法状态，不执行表达式。多维数组的内层花括号由该层的初始化器处理。
+
+Parser::initializer 向 arguments 传入同一个数组元素类型。展开时每个模式按位置重放，裸花括号按元素类型执行复制列表初始化，带类名的表达式保留自己的构造规则。元素按源顺序交给已有的构造、转换和常量求值逻辑。tests/cxx17/array-packs.cpp 核对非空和空展开、推导长度、指针与副作用次序。GCC constexpr-initlist9.C 覆盖函数模板和普通函数里的常量数组返回值。尚未实现数组行作为整个展开单元，也未实现 std::array 的零长度特化。
+
 ## 运算符模板
 
 function_template 保存运算符编码和形参模式。operator_pattern 先检查非依赖的参数个数、默认实参和成员限制，实例化时再由 operator_parameters 校验具体类型。ClassArguments 保留主模板的两个类型及引用限定，deduce_call 按 Pair<T,U> 或 Pair<U,T> 的顺序绑定，重复出现时要求类型与引用一致。

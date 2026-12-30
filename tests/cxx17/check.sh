@@ -2800,6 +2800,24 @@ for code in 'struct B{}; template<class... T> struct X:T...{}; X<B,B> x;' \
 done
 echo 'Base pack expansion, template initializers and ambiguous member rejection OK'
 
+cp "$root/tests/cxx17/array-packs.cpp" .
+"$tcpp" -I "$root/include" -I "$root/libcxx/include" -std=c++17 array-packs.cpp -o array-packs
+timeout 5 ./array-packs
+for compiler in g++ clang++; do
+    "$compiler" -pedantic-errors -std=c++17 array-packs.cpp -o reference-array-packs
+    timeout 5 ./reference-array-packs
+done
+for code in \
+    'struct A{int x;};template<int... I> void f(){A a[1]={A{I}...};} void g(){f<1,2>();}' \
+    'struct A{int x;};struct B{int x;};template<int... I> void f(){A a[]={B{I}...};} void g(){f<1>();}' \
+    'template<int... I> void f(const int *p){int *a[]={(p+I)...};} void g(){f<0,1>(nullptr);}' \
+    'template<int... I> void f(){unsigned char a[]={I...};} void g(){f<1,256>();}' \
+    'struct A{int x;};template<int... I> void f(){A a[]={A{I}...};} void g(){f<>();}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Array pack bounds, records, pointers and evaluation order OK'
+
 cp "$root/tests/cxx17/pack-bound.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     status=0

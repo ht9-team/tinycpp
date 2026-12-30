@@ -43,7 +43,7 @@ jobs:
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run "tests/libcxx/$sample.cpp"
             echo "libcxx/$sample status $?"
           done
-          for sample in allocation-overloads allocation-late allocation-failure allocation class-patterns methods-constant methods-address methods-packs operator-templates conversion-templates conversion-qualified conversion-arguments conversion-bool conversion-return; do
+          for sample in array-packs allocation-overloads allocation-late allocation-failure allocation class-patterns methods-constant methods-address methods-packs operator-templates conversion-templates conversion-qualified conversion-arguments conversion-bool conversion-return; do
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_CHECK_SHORT_BOUND -run "tests/cxx17/$sample.cpp"
             echo "$sample status $?"
           done
@@ -70,7 +70,7 @@ jobs:
               timeout 15 build/plain/tcpp -std=c++17 -I libcxx/include -fsyntax-only build/diagnostic.cpp
             echo "$sample syntax status $?"
           done
-          for sample in init/new5 init/new11 init/delete2 cpp1z/noexcept-type8 cpp0x/nullptr{21,33,34,35} inherit/virtual{8,9,15a} inherit/thunk7 rtti/dyncast3 rtti/typeid10 inherit/covariant{3,4,17,18}; do
+          for sample in cpp0x/constexpr-initlist9 init/new5 init/new11 init/delete2 cpp1z/noexcept-type8 cpp0x/nullptr{21,33,34,35} inherit/virtual{8,9,15a} inherit/thunk7 rtti/dyncast3 rtti/typeid10 inherit/covariant{3,4,17,18}; do
             url="https://raw.githubusercontent.com/gcc-mirror/gcc/$revision/gcc/testsuite/g++.dg/$sample.C"
             support=()
             if test "$sample" = inherit/virtual8; then support=(-DTCPP_FREESTANDING libc/linux.cpp); fi
@@ -129,7 +129,7 @@ jobs:
           cp build/standalone/tcpp2 dist/tcpp-standalone
           cp -R libc libcxx examples cmake dist/
           mkdir -p dist/tests/{abi,libcxx,cxx17}
-          cp tests/cxx17/{replace-lib,replace-main,allocation-overloads,allocation-late,allocation,protected,special-members,constant-constructors,range-lifetime,iterators,value-abi-main,value-abi-lib}.cpp tests/cxx17/value-abi.h dist/tests/cxx17/
+          cp tests/cxx17/{replace-lib,replace-main,array-packs,allocation-overloads,allocation-late,allocation,protected,special-members,constant-constructors,range-lifetime,iterators,value-abi-main,value-abi-lib}.cpp tests/cxx17/value-abi.h dist/tests/cxx17/
           cp tests/cxx17/exception-{lib,main}.cpp tests/cxx17/exception.h tests/cxx17/exception-objects* tests/cxx17/exception-rtti* tests/cxx17/exception-allocation* tests/cxx17/allocation-failure.cpp dist/tests/cxx17/
           cp tests/cxx17/enum.h tests/cxx17/enum.cpp tests/cxx17/enum-main.cpp tests/cxx17/enum-local.cpp tests/cxx17/enum-member.cpp tests/cxx17/enum-inferred.cpp dist/tests/cxx17/
           cp tests/cxx17/function-specializations.cpp tests/cxx17/template-references.cpp tests/cxx17/decltype-pack.cpp dist/tests/cxx17/
@@ -199,6 +199,7 @@ jobs:
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/virtual-base-lib.cpp -run tests/cxx17/virtual-base-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include tests/cxx17/exception-allocation-lib.cpp -run tests/cxx17/exception-allocation-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/replace-lib.cpp -run tests/cxx17/replace-main.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -run tests/cxx17/array-packs.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-overloads.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-late.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-failure.cpp

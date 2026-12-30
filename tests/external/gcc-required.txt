@@ -47,6 +47,7 @@ cpp0x/constexpr-initlist4.C
 cpp0x/constexpr-initlist5.C
 cpp0x/constexpr-initlist6.C
 cpp0x/constexpr-initlist8.C
+cpp0x/constexpr-initlist9.C
 cpp0x/constexpr-nullptr-1.C
 cpp0x/constexpr-pmf1.C
 cpp0x/constexpr-pmf2.C

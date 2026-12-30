@@ -784,7 +784,7 @@ struct Parser {
     Node *template_address(CallCandidate *pending_choices, Symbol *ordinary, Type *expected, Type *qualifier);
     Node *function_address(Symbol *sym, Type *qualifier = nullptr, MemberUsing *via = nullptr);
     bool arguments(Node **out, const char *end, Symbol *sym = nullptr, Parameter *hint = nullptr,
-                   bool *expanded = nullptr);
+                   bool *expanded = nullptr, Type *element = nullptr);
     bool pack_name(Token name);
     Closure *outer_pack(Token name);
     PackItem **read_pack(Generic *g, Type *first, bool ref, PackItem **tail, int *count);
@@ -6750,7 +6750,7 @@ Type *Parser::array(Type *base, int level, bool identity) {
         Lexer saved = lexer;
         Token mark = tok;
         take("=");
-        if (base->kind < VOID_TYPE) array_expansions(&count);
+        if (base->kind != ARRAY) array_expansions(&count);
         if (character_type(base) && tok.kind == TK_QUOTED && tok.text[tok.length - 1] == '"') {
             ObjectImage bytes = {};
             Type *element = nullptr;
@@ -10158,7 +10158,7 @@ bool Parser::pack_name(Token name) {
 // Expand a trailing ellipsis in one argument before overload selection or
 // template deduction. Keep the argument nodes in source order, including
 // the zero-argument case, and leave nested calls to their own parser.
-bool Parser::arguments(Node **out, const char *end, Symbol *sym, Parameter *hint, bool *expanded) {
+bool Parser::arguments(Node **out, const char *end, Symbol *sym, Parameter *hint, bool *expanded, Type *element) {
     if (take(end)) return true;
     do {
         Token first = tok;
@@ -10208,8 +10208,11 @@ bool Parser::arguments(Node **out, const char *end, Symbol *sym, Parameter *hint
                 }
                 if (sym && sym->overload && is("{"))
                     return fail("overloaded braced argument is unsupported");
-                Node *arg = hint && hint->type->kind == RECORD && is("{") ?
-                            temporary_record(hint->type) : expr(1, hint && (!sym || !sym->overload) ? hint->type : nullptr);
+                // Array clauses share one target, even when a single
+                // pattern expands to several braced class initializers.
+                Type *target = element ? element : hint && (!sym || !sym->overload) ? hint->type : nullptr;
+                Node *arg = target && target->kind == RECORD && is("{") ?
+                            temporary_record(target, element != nullptr) : expr(1, target);
                 if (!arg) return false;
                 if (expansion && (!is("...") || lexer.offset != resume.offset))
                     return fail("invalid argument pack pattern");
@@ -21346,9 +21349,9 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         return init_value(type, slot, global, offset, value);
     }
     ClassInit expanded = {};
-    if (!parsed && type->kind == ARRAY && type->base->kind < VOID_TYPE && array_expansions(nullptr)) {
+    if (!parsed && type->kind == ARRAY && type->base->kind != ARRAY && array_expansions(nullptr)) {
         next();
-        if (!arguments(&expanded.args, "}", nullptr, nullptr)) return nullptr;
+        if (!arguments(&expanded.args, "}", nullptr, nullptr, nullptr, type->base)) return nullptr;
         parsed = &expanded;
     }
     bool elided = flat || (!parsed && level && type->kind == ARRAY && !string && !is("{"));
@@ -21513,7 +21516,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         } else if (input) {
             if (wide_character(element) && !list_integer(element, input))
                 return bad("narrowing character initializer");
-            if (parsed == &expanded && !list_integer(element, input))
+            if (parsed == &expanded && element->kind < SCOPED_ENUM && !list_integer(element, input))
                 return bad("narrowing array pack initializer");
             if ((floating(element) || floating(input->type)) && !list_integer(element, input))
                 return bad("narrowing floating-point initializer");

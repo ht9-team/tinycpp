@@ -768,7 +768,7 @@ lambda_suite("cpp1z", receiver_cases, "lambda-this.json", receiver_drivers, set(
 list_cases = ["constexpr-initlist"] + [f"constexpr-initlist{i}" for i in range(2, 12)] + ["constexpr-initlist11a"]
 list_rows = survey("cpp0x", list_cases, "initlists.json")
 for row in list_rows:
-    if row["name"] in {"constexpr-initlist.C", "constexpr-initlist2.C", "constexpr-initlist3.C", "constexpr-initlist4.C", "constexpr-initlist5.C", "constexpr-initlist6.C", "constexpr-initlist8.C", "constexpr-initlist10.C", "constexpr-initlist11.C"} and row["status"] != "accepted":
+    if row["name"] in {"constexpr-initlist.C", "constexpr-initlist2.C", "constexpr-initlist3.C", "constexpr-initlist4.C", "constexpr-initlist5.C", "constexpr-initlist6.C", "constexpr-initlist8.C", "constexpr-initlist9.C", "constexpr-initlist10.C", "constexpr-initlist11.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost static list constant evaluation: {row}")
     if row["name"] == "constexpr-initlist7.C" and (row["status"] != "all-rejected" or
             not all("function parameter is not a constant initializer" in d for d in row["diagnostics"][2:])):
@@ -814,6 +814,10 @@ driver.write_text('#include "constexpr-initlist6.C"\n'
 for i, compiler in enumerate(compilers):
     exercise(i, "constexpr-initlist6.C", driver.with_name(f"reset-{i}"), driver)
 print("GCC cpp0x runtime OK constexpr-initlist6.C")
+
+for i in range(len(compilers)):
+    exercise(i, "constexpr-initlist9.C", driver.with_name(f"grid-{i}"), driver.with_name("constexpr-initlist9.C"))
+print("GCC cpp0x runtime OK constexpr-initlist9.C")
 
 driver = sources / "cpp0x" / "ellipsis-list.cpp"
 driver.write_text('#include "constexpr-initlist10.C"\n'
@@ -1592,7 +1596,7 @@ if len(syntax) != 767 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 485 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 486 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1647,7 +1651,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 332 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 333 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

@@ -300,6 +300,12 @@ static const char replacement_ok[] = REPLACEMENT_CASE "void operator delete(void
 static const char replacement_error[] = REPLACEMENT_CASE "void operator delete(int*)noexcept{}";
 #undef REPLACEMENT_CASE
 
+#define ARRAY_PACK_CASE "struct P{int n;};template<int... I>int read(){P a[2]={P{I}...};" \
+    "return a[0].n+a[1].n;}int test(){return read<"
+static const char array_pack_ok[] = ARRAY_PACK_CASE "19,23>();}";
+static const char array_pack_error[] = ARRAY_PACK_CASE "19,23,1>();}";
+#undef ARRAY_PACK_CASE
+
 #define OP_CASE "struct A{int n;};template<class T> int operator+(A a,T x){return a.n+x.value;}"
 static const char op_ok[] = OP_CASE
     "struct B{int value;};int test(){A a{20};B b{22};return a+b;}";
@@ -506,5 +512,9 @@ int main() {
                       {replacement_error, sizeof(replacement_error)-1}, 132);
     if (status) return status;
     puts("1000 replacement allocation failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {array_pack_ok, sizeof(array_pack_ok)-1},
+                      {array_pack_error, sizeof(array_pack_error)-1}, 135);
+    if (status) return status;
+    puts("1000 array pack failure/recovery cycles, identical ELF objects OK");
     return 0;
 }
