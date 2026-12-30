@@ -773,6 +773,11 @@ member_drivers = {
     "nsdmi-const1.C": "int main(){ g = 42; return s.v != 0 || S{}.v != 42; }",
     "nsdmi2.C": "int main(){ B x; return x.a1.i + x.a2.i + x.a3.i != 6; }",
     "nsdmi4.C": None,
+    "nsdmi5.C": None,
+    "nsdmi8.C": None,
+    "nsdmi13.C": "int main(){ A x; if (x.p != &x) return 1; foo(); return 0; }",
+    "nsdmi-defer3.C": "int main(){ return a1.t != 42; }",
+    "nsdmi-array2.C": "int main(){ f(); auto v = StaticVector<3>::create(); return v._M_elems[2].value_ != 0; }",
     "nsdmi7.C": "int A::b = 20; int main(){ A x, y; x.c += 22; return y.c != 42 || &x.c != &A::b; }",
     "nsdmi-array1.C": "int count; s1::s1(){ ++count; } int main(){return count != 2;}",
     "nsdmi-aggr1.C": "int main(){ X x; return x.a.data[0] != 1 || x.a.data[1] != 2; }",
@@ -811,7 +816,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 136 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 141 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

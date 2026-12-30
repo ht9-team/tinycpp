@@ -180,6 +180,7 @@ struct PendingDefault {
     size_t end;
     Field *field;
     PendingDefault *next;
+    bool dependent;
 };
 
 struct PendingBody {
@@ -824,6 +825,9 @@ struct Parser {
     bool schedule(Node *object, int level, bool base = false);
     Node *base_action(Node *call_node);
     bool defer_member(PendingDefault *entry, Field *field);
+    DefaultExpression *save_context(Lexer start, Token first, size_t end);
+    void restore_context(DefaultExpression *saved);
+    bool instantiate_constructor(Symbol *method);
     bool member_default(Field *field);
     Node *fill_defaults(Type *type, Node *object, Node *group, int slot = 0, Symbol *global = nullptr,
                    int offset = 0, int skip = 0, int level = 0, bool list = false);
@@ -2899,6 +2903,8 @@ bool Parser::explicit_instantiation(bool external) {
         if (!g || g->forward || g->alias_template) return fail("expected defined class template");
         Type *type = instantiate(g);
         if (!type || !semi()) return false;
+        for (Symbol *m = unit->symbols; m; m = m->next)
+            if (m->owner == type && m->deferred_constructor && !instantiate_constructor(m)) return false;
         for (ExplicitClass *item = explicit_classes; item; item = item->next)
             if (item->type == type) return fail("duplicate explicit class instantiation");
         ExplicitClass *entry = (ExplicitClass *)unit->persistent.alloc(sizeof(ExplicitClass));
@@ -5740,6 +5746,8 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             }
             bool infer = take("auto");
             bool alias_ref = false, alias_rv = false;
+            bool dependent_type = instantiating && !instantiating->function && !instantiating->pack.length &&
+                                  same(instance_name, *t->name) && same(tok, instantiating->parameter);
             Type *base = infer ? &void_type : base_type(&alias_ref, &alias_rv);
             if (!base)
                 return nullptr;
@@ -5880,6 +5888,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                         return nullptr;
                     }
                     if (!defer_member(entry, f)) return nullptr;
+                    entry->dependent = dependent_type && field->kind == RECORD;
                     *last_default = entry;
                     last_default = &entry->next;
                 }
@@ -5939,13 +5948,35 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             Token following = tok;
             Type *outer_check = checking_defaults;
             checking_defaults = class_scope = t;
+            bool lazy = false;
             for (PendingDefault *d = defaults; d; d = d->next) {
+                if (d->dependent) {
+                    d->field->initializer = save_context(d->cursor, d->first, d->end);
+                    if (!d->field->initializer) return nullptr;
+                    lazy = true;
+                    continue;
+                }
                 lexer = d->cursor;
                 tok = d->first;
                 if (!member_default(d->field)) return nullptr;
                 if (lexer.offset != d->end) {
                     fail("invalid default member initializer");
                     return nullptr;
+                }
+            }
+            // The default can be ill-formed for this specialization but
+            // unused by the selected constructor. Keep its overload set,
+            // instantiate each body only if selected or explicitly required.
+            if (lazy) {
+                PendingBody **link = &pending;
+                while (*link != outer_bodies) {
+                    PendingBody *body = *link;
+                    Symbol *method = body->symbol;
+                    if (method->owner == t && method->constructor) {
+                        method->deferred_constructor = save_context(body->lexer, body->first, 0);
+                        if (!method->deferred_constructor) return nullptr;
+                        *link = body->next;
+                    } else link = &body->next;
                 }
             }
             checking_defaults = outer_check;
@@ -7079,22 +7110,48 @@ Node *Parser::indirect_call(Node *callee) {
     return finish_call(sig, nullptr, raw, false, false, true, nullptr, callee);
 }
 
+DefaultExpression *Parser::save_context(Lexer start, Token first, size_t end) {
+    DefaultExpression *saved = (DefaultExpression *)unit->persistent.alloc(sizeof(DefaultExpression));
+    if (!saved) {
+        fail("out of memory");
+        return nullptr;
+    }
+    *saved = {start, first, area, instance_name, end, aliases, enumerators,
+              names, imports, generics, lexical, instantiating, class_scope};
+    return saved;
+}
+
+void Parser::restore_context(DefaultExpression *saved) {
+    lexer = saved->cursor;
+    tok = saved->first;
+    aliases = saved->aliases;
+    enumerators = saved->enumerators;
+    names = saved->names;
+    imports = saved->imports;
+    generics = saved->generics;
+    lexical = saved->lexical;
+    instantiating = saved->instantiating;
+    instance_name = saved->instance;
+    area = saved->area;
+}
+
+bool Parser::instantiate_constructor(Symbol *method) {
+    if (template_depth >= 32) return fail("excessive constructor instantiation depth");
+    Parser child = {};
+    child.unit = unit;
+    child.state = state;
+    child.template_depth = template_depth + 1;
+    child.restore_context(method->deferred_constructor);
+    method->deferred_constructor = nullptr;
+    return child.definition(method) && child.finish_pending();
+}
+
 Node *Parser::default_expression(DefaultExpression *saved, Node *object, Node *dest) {
     if (template_depth >= 32) return bad("excessive default argument nesting");
     Parser child = {};
     child.state = state;
     child.unit = unit;
-    child.lexer = saved->cursor;
-    child.tok = saved->first;
-    child.aliases = saved->aliases;
-    child.enumerators = saved->enumerators;
-    child.names = saved->names;
-    child.imports = saved->imports;
-    child.generics = saved->generics;
-    child.lexical = saved->lexical;
-    child.instantiating = saved->instantiating;
-    child.instance_name = saved->instance;
-    child.area = saved->area;
+    child.restore_context(saved);
     child.class_scope = saved->owner;
     child.member_receiver = object;
     child.template_depth = template_depth + 1;
@@ -7144,6 +7201,8 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
         if (!via && !accessible(sym->owner, sym->access, access_object(object))) return nullptr;
         if (!accepts_object(sym, object))
             return bad("member function cannot bind to this object");
+        if (sym->deferred_constructor && !unevaluated && !discarded && !instantiate_constructor(sym))
+            return nullptr;
         args = node(ADDR, object);
         if (!args) return nullptr;
         args->type = param->type;
@@ -8044,7 +8103,7 @@ static bool list_integer(Type *target, Node *value) {
 // Find the next declarator without binding names. A less-than comparison
 // must not consume its following comma as a template argument separator.
 bool Parser::defer_member(PendingDefault *entry, Field *field) {
-    *entry = {lexer, tok, 0, field, nullptr};
+    *entry = {lexer, tok, 0, field, nullptr, false};
     field->has_default = true;
     take("=");
     bool list = is("{");
@@ -8136,11 +8195,8 @@ bool Parser::member_default(Field *field) {
             field->initial = 0;
         } else if (aggregate || field->reference || !evaluate(convert(type, value), &field->initial) ||
                    (type->kind == POINTER && field->initial)) {
-            DefaultExpression *saved = (DefaultExpression *)unit->persistent.alloc(sizeof(DefaultExpression));
-            if (!saved) return fail("out of memory");
-            *saved = {cursor, first, area, instance_name, lexer.offset, aliases, enumerators,
-                      names, imports, generics, lexical, instantiating, class_scope};
-            field->initializer = saved;
+            field->initializer = save_context(cursor, first, lexer.offset);
+            if (!field->initializer) return false;
         } else field->initial = narrowed(type, field->initial);
     } else if (field->reference) return fail("empty reference member initializer");
     else if (type->kind == MEMBER_POINTER) field->initial = -1;
@@ -9127,6 +9183,12 @@ Node *Parser::postfix(Node *n) {
 // With no declared constructors, T(arg) in C++17 copies or moves a
 // single class operand. Arbitrary parenthesized aggregate lists are C++20.
 Node *Parser::record_operand(Node *object) {
+    // T({a,b}) supplies one braced argument to the implicit transfer
+    // constructor. This does not enable C++20 aggregate T(a,b).
+    if (is("{")) {
+        Node *init = subobject_initializer(object);
+        return init && close() ? init : nullptr;
+    }
     Node *source = expr();
     if (!source || !close()) return nullptr;
     if (source->type->kind != RECORD) return bad("expected class object for copy initialization");
@@ -10663,9 +10725,12 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
             if (!*tail) return nullptr;
             tail = &(*tail)->next;
         } else if (take("(")) {
-            Node *value = scalar(expr(), type, true);
-            if (!value || !close()) return nullptr;
-            *tail = init_value(type, locals->slot, nullptr, 0, value);
+            if (type->kind == RECORD && is("{")) *tail = record_operand(object);
+            else {
+                Node *value = scalar(expr(), type, true);
+                if (!value || !close()) return nullptr;
+                *tail = init_value(type, locals->slot, nullptr, 0, value);
+            }
             if (!*tail) return nullptr;
             tail = &(*tail)->next;
         } else if (take("=") || is("{")) {
@@ -11840,11 +11905,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                             return fail("invalid default argument");
                         if (reference || pt->kind == RECORD ||
                             !evaluate(convert(pt, default_arg), &(*tail)->default_value)) {
-                            DefaultExpression *saved = (DefaultExpression *)unit->persistent.alloc(sizeof(DefaultExpression));
-                            if (!saved) return fail("out of memory");
-                            *saved = {cursor, first, area, instance_name, lexer.offset, aliases, enumerators,
-                                      names, imports, generics, lexical, instantiating, class_scope};
-                            (*tail)->default_expression = saved;
+                            (*tail)->default_expression = save_context(cursor, first, lexer.offset);
+                            if (!(*tail)->default_expression) return false;
                         } else if (pt->kind == POINTER && (*tail)->default_value)
                             return fail("invalid pointer default");
                         (*tail)->has_default = true;

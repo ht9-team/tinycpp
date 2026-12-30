@@ -193,6 +193,9 @@ struct A { int x = (A(), 42); };
 struct A { int x = 2, y = x < 3, 42; };
 struct A { int &r = f(); int f(); };
 struct A { int &r{}; };
+struct V {}; template<class T> struct A { T x = T(42); A(){} A(T value):x(value){} }; A<V> a;
+struct V {}; template<class T> struct A { T x = T(42); A(){} }; template struct A<V>;
+struct Point { int x,y; }; void f() { Point p({1,2,3}); }
 struct A { struct B { int n = 42; }; void f(B const &b = B()); };
 int const const x = 1;
 const int const x = 2;

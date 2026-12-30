@@ -92,6 +92,13 @@ struct Enclosing {
     int read(Nested const &v = Nested{21}) { return v.n; }
 };
 int read_const(int const *p) { return *p; }
+struct Plain { int n; };
+template<class T> struct Dependent {
+    T item = T(42);
+    Dependent() {}
+    Dependent(T other) : item(other) {}
+};
+struct Point { int x, y; };
 int main() {
     if (serial != 1 || global.first != 1 || global.twice != 2 || global.address != &global.first) return 1;
     Row rows[2];
@@ -145,5 +152,14 @@ int main() {
     Enclosing outer;
     Enclosing::Nested const nested{};
     if (outer.read() != 21 || read_const(&nested.n) != 42) return 23;
+    Dependent<Plain> passed{Plain{21}};
+    Dependent<Value> defaulted;
+    Dependent<Value> repeated;
+    if (passed.item.n != 21 || defaulted.item.n != 42 || repeated.item.n != 42) return 24;
+    Point local_point({20, 22});
+    Point *heap_point = new Point({19, 23});
+    int sum = heap_point->x + heap_point->y;
+    delete heap_point;
+    if (sum != 42 || local_point.y != 22 || Point({17, 25}).x != 17) return 25;
     return 0;
 }
