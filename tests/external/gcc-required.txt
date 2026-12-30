@@ -363,6 +363,11 @@ inherit/access1.C
 inherit/access4.C
 inherit/access7.C
 inherit/access9.C
+inherit/covariant1.C
+inherit/covariant13.C
+inherit/covariant19.C
+inherit/covariant2.C
+inherit/thunk8.C
 inherit/using1.C
 inherit/using2.C
 inherit/using7.C

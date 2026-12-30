@@ -852,6 +852,12 @@ override_cases = [f"override{i}" for i in range(1, 5)] + [
 ] + [f"constexpr-virtual{i}" for i in range(2, 7)]
 override_rows = survey("cpp0x", override_cases, "overrides.json")
 for row in override_rows:
+    if row["name"] in {"nsdmi-virtual1.C", "nsdmi-virtual1a.C"}:
+        if row["status"] != "accepted":
+            raise SystemExit(f"lost shared member initializer coverage: {row}")
+        for i in range(len(compilers)):
+            exercise(i, row["name"], sources / "cpp0x" / f"shared-{i}", sources / "cpp0x" / row["name"])
+        print("GCC shared base initializer runtime OK", row["name"], flush=True)
     if row["name"] == "nsdmi-virtual2.C" and row["status"] != "accepted":
         raise SystemExit(f"lost virtual member initializer coverage: {row}")
     if row["name"] == "constexpr-virtual6.C":
@@ -875,6 +881,8 @@ checkout = sources / "inherit"
 virtual_drivers = {
     "virtual5.C": None,
     "virtual6.C": "int seen; void A::B(){++seen;} B::B(){} int main(){C c; A &a=c; a.B(); return seen!=1;}",
+    "virtual9.C": None,
+    "virtual15a.C": None,
     "virtual11.C": "int main(){return foo(17,25)!=42;}",
     "virtual14.C": None,
     "virtual15.C": None,
@@ -894,15 +902,14 @@ for row in virtual_rows:
         exercise(i, name, checkout / f"dispatch-{name}-{i}", source)
     print("GCC inherit virtual runtime OK", name, flush=True)
 
-# Keep the virtual-base probes visible even before their layouts are
-# implemented. thunk11 is a multi-file fixture outside this single-file set.
+# thunk11 is a multi-file fixture outside this single-file set.
 covariant_cases = [f"covariant{i}" for i in range(1, 24)] + [f"thunk{i}" for i in range(1, 11)]
 covariant_rows = survey("inherit", covariant_cases, "covariant.json")
 for row in covariant_rows:
     name = row["name"]
     if name in {"covariant12.C", "covariant14.C", "covariant23.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid covariant declaration: {row}")
-    if name not in {"covariant2.C", "covariant13.C"}:
+    if name not in {"covariant2.C", "covariant3.C", "covariant4.C", "covariant13.C", "covariant17.C", "covariant18.C"}:
         continue
     if row["status"] != "accepted":
         raise SystemExit(f"lost covariant return coverage: {row}")
@@ -1386,7 +1393,7 @@ if len(syntax) != 744 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 399 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 404 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1439,7 +1446,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 276 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 284 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

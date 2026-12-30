@@ -130,6 +130,20 @@ struct Generator {
         word(field_key(n));
     }
 
+    void adjust_base(int slot, int delta) {
+        if (slot) {
+            pair(0x4c, 0x8b);
+            emit(0x18); // mov r11, [rax]
+            pair(0x49, 0x03);
+            emit(0x83); // add rax, [r11 - (slot + 2) * 8]
+            word(-8 * (slot + 2));
+        }
+        if (delta) {
+            pair(0x48, 0x05);
+            word(delta);
+        }
+    }
+
     void address(Node *n) {
         if (n->kind == RESULT_OBJECT) {
             if (!result_pointer) failed = true;
@@ -142,8 +156,7 @@ struct Generator {
             expr(n->left);
         } else if (n->kind == MEMBER) {
             address(n->left);
-            pair(0x48, 0x05);
-            word(n->value);
+            adjust_base(n->base_slot, n->value);
         } else if (n->kind == SEQUENCE) {
             statement(n->left);
             address(n->right);
@@ -503,6 +516,11 @@ void Generator::call(Node *n) {
         pair(0x48, 0x89);
         pair(0x04, 0x24); // first staged argument is the result buffer
     }
+    if (n->construction) {
+        expr(n->construction);
+        pair(0x49, 0x89);
+        emit(0xc2); // mov r10, rax (base construction context)
+    }
     if (n->right) {
         pair(0x4c, 0x8b);
         pair(0x9c, 0x24);
@@ -693,12 +711,13 @@ void Generator::expr(Node *n) {
             immediate(n->type, -1);
             return;
         }
-        if (n->kind == CONVERT && n->type->kind == POINTER && n->value) {
+        if (n->kind == CONVERT && n->type->kind == POINTER && (n->value || n->base_slot)) {
             // A null pointer stays null even when the subobject is displaced.
             test(n->type);
-            pair(0x74, 6);
-            pair(0x48, 0x05);
-            word(n->value);
+            Label done = {};
+            jump(&done, 0x84);
+            adjust_base(n->base_slot, n->value);
+            bind(&done);
             return;
         }
         if (representation(n->type)->kind != BOOL_TYPE && (floating(n->type) || floating(n->left->type))) {
@@ -1079,15 +1098,18 @@ void Generator::statement(Node *n) {
         finish_frame();
         break;
     }
-    case ZERO_FILL:
+    case ZERO_FILL: {
         address(n->left);
         pair(0x48, 0x89);
         emit(0xc7); // mov rdi, rax
         emit(0xb9);
-        word(n->left->type->size);
+        Type *zero_type = n->left->type;
+        word(n->left->base_subobject && zero_type->info && zero_type->info->virtuals
+             ? zero_type->info->nonvirtual_size : zero_type->size);
         pair(0x31, 0xc0);
         pair(0xf3, 0xaa); // rep stosb
         break;
+    }
     case EXPR:
         expr(n->left);
         break;
@@ -1218,7 +1240,7 @@ static void virtual_thunk(Generator *g, Node *entry) {
         g->emit(target->indirect_return ? 0xc6 : 0xc7); // add rsi/rdi, imm32
         g->word((uint32_t)entry->value);
     }
-    if (!entry->left->value) {
+    if (!entry->left->value && !entry->left->base_slot) {
         g->emit(0xe9);
         g->relocate(target, 4);
         return;
@@ -1247,8 +1269,7 @@ static void virtual_thunk(Generator *g, Node *entry) {
     g->pair(0x48, 0x85);
     g->emit(0xc0); // test rax, rax
     g->jump(&done, 0x84);
-    g->pair(0x48, 0x05);
-    g->word((uint32_t)entry->left->value);
+    g->adjust_base(entry->left->base_slot, entry->left->value);
     g->bind(&done);
     g->emit(0xc3);
 }
@@ -1257,6 +1278,14 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
     Generator g = {unit, &unit->text, nullptr, 0, 0, 0, false, nullptr};
     Symbol *symbol = fn->symbol;
     symbol->offset = unit->text.size;
+    if (symbol->context_slot) {
+        // Complete entry loads its own table. The base entry skips these
+        // eight bytes, preserving the context supplied by the caller.
+        g.pair(0x4c, 0x8d);
+        g.emit(0x15); // lea r10, [rip+context]
+        g.relocate(symbol->owner->info->table, 2);
+        g.emit(0x90);
+    }
     Node *first = fn->body->left;
     if (first && first->kind == VIRTUAL_THUNK) {
         virtual_thunk(&g, first);
@@ -1288,6 +1317,11 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
             g.pair(0x48, 0x81);
             g.emit(0xec);
             g.word((frame + 15) & ~15);
+        }
+        if (symbol->context_slot) {
+            g.pair(0x4c, 0x89);
+            g.emit(0x95);
+            g.word(-symbol->context_slot); // mov [rbp-slot], r10
         }
         if (g.incoming_frame) {
             g.pair(0x4c, 0x89);

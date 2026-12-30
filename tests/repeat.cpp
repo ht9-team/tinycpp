@@ -197,6 +197,16 @@ static const char multiple_error[] = MULTIPLE_CASE
     "struct D:A,B{long g()override;};";
 #undef MULTIPLE_CASE
 
+// Leave both construction tables and return adjustments in the failed unit.
+#define SHARED_CASE "struct A{virtual A *f(){return this;}};" \
+    "struct B:virtual A{B(){} B *f()override{return this;}};" \
+    "struct C:virtual A{C *f()override{return this;}};" \
+    "struct D:B,C{D *f()override{return this;}};" \
+    "int read(){D d; A *p=&d; return p->f()==p;}"
+static const char shared_ok[] = SHARED_CASE;
+static const char shared_error[] = SHARED_CASE "struct Conflict:B,C{};";
+#undef SHARED_CASE
+
 static const char null_ok[] =
     "using N=decltype(nullptr); int pick(int*){return 1;} int pick(N){return 42;}"
     "int test(){auto n=nullptr; return pick(n);}";
@@ -310,5 +320,8 @@ int main() {
     status = recovery(plain, enabled, a, b, {multiple_ok, sizeof(multiple_ok)-1}, {multiple_error, sizeof(multiple_error)-1}, 75);
     if (status) return status;
     puts("1000 secondary dispatch and RTTI failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {shared_ok, sizeof(shared_ok)-1}, {shared_error, sizeof(shared_error)-1}, 78);
+    if (status) return status;
+    puts("1000 virtual base construction failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

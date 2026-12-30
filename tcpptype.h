@@ -4,12 +4,16 @@
 struct Token;
 struct Field;
 struct Symbol;
+struct Type;
 enum TypeKind { INT_TYPE, UINT_TYPE, CHAR_TYPE, SCHAR_TYPE, UCHAR_TYPE, SHORT_TYPE, USHORT_TYPE, BOOL_TYPE, LONG_TYPE, ULONG_TYPE, LLONG_TYPE, ULLONG_TYPE, WCHAR_TYPE, CHAR16_TYPE, CHAR32_TYPE, UNSCOPED_ENUM, FLOAT_TYPE, DOUBLE_TYPE, SCOPED_ENUM, VOID_TYPE, NULLPTR_TYPE, POINTER, ARRAY, RECORD, FUNCTION_TYPE, MEMBER_POINTER };
 
 struct VirtualSlot {
     Symbol *method;
     VirtualSlot *next;
-    int adjustment; // byte delta from this subobject to the final overrider
+    Type *region; // owning virtual base, or null for the nonvirtual part
+    int adjustment; // final overrider offset within that region
+    bool conflict;
+    Type *promised; // original slot result for a covariant return
     int result_delta; // from the final return type to the original slot return type
 };
 
@@ -17,16 +21,18 @@ struct DispatchTable {
     VirtualSlot *slots;
     DispatchTable *next;
     int count, offset, address_point;
+    Type *region, *view; // virtual storage owner and static vptr layout
 };
 
 struct ClassInfo {
     DispatchTable primary;
     Symbol *table, *descriptor;
+    Field *virtuals; // unique shared subobjects in construction order
+    int virtual_count, nonvirtual_size, contexts;
     bool sealed, local, is_union, anonymous;
     int bit_extent; // occupied bytes, including unnamed padding fields
 };
 
-struct Type;
 struct Type {
     TypeKind kind;
     int size, align;
@@ -74,11 +80,14 @@ bool aggregate_abi(Type *type);
 bool indirect_result(Type *type);
 int vector_mask(Type *type);
 bool polymorphic(Type *type);
+bool has_vptr(Type *type);
+Field *virtual_base(Type *type, Type *base);
+Field *shared_origin(Type *type, Type *base);
 bool union_type(Type *type);
 bool empty_class(Type *type);
 int register_bytes(Type *type);
 bool pointer_like(Type *type);
-// Byte displacement of a public nonvirtual base, -1 for no path, -2 for ambiguity.
+// Complete-object displacement, -1 for no path, -2 for ambiguity.
 int base_offset(Type *derived, Type *base);
 bool compatible(Type *dst, Type *src);
 int align_to(int bytes, int alignment);

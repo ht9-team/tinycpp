@@ -316,7 +316,7 @@ static bool scalar_array(Type *type) {
 }
 
 static bool integer_record(Type *type, int depth = 0) {
-    if (!type || type->kind != RECORD || !type->size || polymorphic(type) || depth > 64) return false;
+    if (!type || type->kind != RECORD || !type->size || has_vptr(type) || depth > 64) return false;
     for (Field *f = type->fields; f; f = f->next) {
         // An inactive array has no elements to evaluate or serialize.
         Type *part = f->type;
@@ -1055,7 +1055,7 @@ struct Parser {
     Node *type_information();
     Type *unqualified_identity(Type *type);
     Symbol *type_descriptor(Type *type);
-    bool describe_bases(Symbol *desc, Type *type, int start, int *index, int offset, int parent);
+    bool describe_bases(Symbol *desc, Type *type, int start, int *index, int64_t offset, int parent, Type *layout);
     Node *descriptor_address(Type *type);
     bool dependent_receiver(Node *n);
     Node *postfix(Node *n);
@@ -1117,7 +1117,11 @@ struct Parser {
     bool virtual_result(Symbol *prior, Symbol *method, int *delta);
     bool emit_function(Function *function);
     Symbol *deleting_entry(Symbol *dtor);
-    Symbol *adjusted_entry(Symbol *target, int delta, int result_delta = 0);
+    Symbol *adjusted_entry(Symbol *target, int delta, int result_delta = 0, int result_slot = 0);
+    Symbol *table_group(Type *type, Type *layout, int origin);
+    Node *construction_context(Node *object);
+    Node *context_word(Node *context, int index);
+    Node *complete_action(Node *object, Node *action);
     Node *install_table(Type *type, Node *object);
     bool parameter_slots(Symbol *sym);
     bool indirect_parameter(Type *type, int level);
@@ -1139,7 +1143,10 @@ struct Parser {
     Node *base_object(Node *object, Type *base, bool granted = false);
     Node *pointer_adjust(Type *target, Node *value, int offset);
     bool base_pattern(bool initializer, Lexer *end, bool *expand, bool importing = false);
-    bool add_base(Type *type, int access, int *size, int *extent);
+    bool add_base(Type *type, int access, bool shared, int *size, int *extent);
+    bool add_shared(Type *owner, Type *base, Type *primary);
+    bool inherit_tables(Type *owner, Field *base, DispatchTable **last);
+    bool finish_layout(Type *type, int size);
     Node *member_initializer(Node *group);
     bool base_list(Type *type, int default_access, int *size, int *extent);
     Node *call(Symbol *sym, Node *object, bool implicit = false);
@@ -6439,7 +6446,7 @@ static int class_offset(Type *owner, Type *part, int start, int alignment, Field
     int pos = align_to(start, alignment);
     for (;;) {
         Field *f = owner->fields;
-        while (f && !address_conflict(f->type, f->offset, part, pos)) f = f->next;
+        while (f && (f->sharing < 0 || !address_conflict(f->type, f->offset, part, pos))) f = f->next;
         if (!f && (!primary || !address_conflict(primary->type, 0, part, pos))) return pos;
         pos += alignment;
     }
@@ -6449,8 +6456,9 @@ static int class_offset(Type *owner, Type *part, int start, int alignment, Field
 // subobject may start immediately after the last data-bearing member.
 int Parser::base_bytes(Type *type) {
     if (empty_class(type)) return 0;
+    if (type->info && type->info->virtuals) return type->info->nonvirtual_size;
     if (type->fields && type->fields->name.length && !nontrivial(type, 0)) return type->size;
-    int end = polymorphic(type) ? 8 : 0;
+    int end = has_vptr(type) ? 8 : 0;
     if (type->info && type->info->bit_extent > end) end = type->info->bit_extent;
     for (Field *f = type->fields; f; f = f->next) {
         if (f->bit_width) continue;
@@ -6499,7 +6507,7 @@ bool Parser::base_pattern(bool initializer, Lexer *end, bool *expand, bool impor
     }
 }
 
-bool Parser::add_base(Type *type, int access, int *size, int *extent) {
+bool Parser::add_base(Type *type, int access, bool shared, int *size, int *extent) {
     Type *base = base_type();
     if (!base || base->kind != RECORD || !base->size || base->read_only)
         return fail("expected a complete base class");
@@ -6507,16 +6515,119 @@ bool Parser::add_base(Type *type, int access, int *size, int *extent) {
     if (base->info && base->info->sealed) return fail("cannot derive from a final class");
     for (Field *f = type->fields; f; f = f->next)
         if (base->name == f->type->name) return fail("duplicate direct base class");
-    int bytes = base_bytes(base);
-    int offset = class_offset(type, base, bytes ? *size : 0, base->align);
+    int bytes = shared ? 0 : base_bytes(base);
+    int offset = shared ? 0 : class_offset(type, base, bytes ? *size : 0, base->align);
     if (offset > 16777216 - base->size) return fail("base class layout too large");
     Field *part = (Field *)unit->persistent.alloc(sizeof(Field));
     if (!part) return fail("out of memory");
-    *part = {{}, base, offset, type->fields, access, false, false, false, false, 0, nullptr, nullptr, 0, 0};
+    *part = {{}, base, offset, type->fields, access, false, false, false, false, 0, nullptr, nullptr, 0, 0, 0, 0};
+    part->sharing = shared ? -1 : 0;
     type->fields = part;
     if (base->align > type->align) type->align = base->align;
     if (bytes) *size = offset + bytes;
-    if (offset + base->size > *extent) *extent = offset + base->size;
+    if (!shared && offset + base->size > *extent) *extent = offset + base->size;
+    return true;
+}
+
+static Field *lifetime_fields(Type *type) {
+    return type->info && type->info->virtuals ? type->info->virtuals : type->fields;
+}
+
+// Construction order is depth-first, left to right. A primary base must
+// retain its original vbase slot numbers even when it is declared later.
+bool Parser::add_shared(Type *owner, Type *base, Type *primary) {
+    if (virtual_base(owner, base)) return true;
+    ClassInfo *info = owner->info;
+    Field **tail = &info->virtuals;
+    while (*tail) tail = &(*tail)->next;
+    Field *part = (Field *)unit->persistent.alloc(sizeof(Field));
+    if (!part) return fail("out of memory");
+    part->type = base;
+    Field *known = primary ? virtual_base(primary, base) : nullptr;
+    part->sharing = known ? known->sharing : ++info->virtual_count;
+    *tail = part;
+    return true;
+}
+
+// Clone only the nonvirtual portion of each subobject. The virtual
+// regions are added separately, exactly once for the whole object.
+bool Parser::inherit_tables(Type *owner, Field *base, DispatchTable **last) {
+    if (!has_vptr(base->type)) return true;
+    Type *region = base->sharing > 0 ? base->type : nullptr;
+    for (DispatchTable *src = &base->type->info->primary; src; src = src->next) {
+        if (src->region) continue;
+        int offset = base->offset + src->offset;
+        DispatchTable *dest = &owner->info->primary;
+        if (region || offset) {
+            dest = (DispatchTable *)unit->persistent.alloc(sizeof(DispatchTable));
+            if (!dest) return fail("out of memory");
+            (*last)->next = dest;
+            *last = dest;
+            dest->view = src->view;
+        }
+        dest->offset = offset;
+        dest->region = region;
+        dest->count = src->count;
+        VirtualSlot **tail = &dest->slots;
+        for (VirtualSlot *v = src->slots; v; v = v->next) {
+            *tail = (VirtualSlot *)unit->persistent.alloc(sizeof(VirtualSlot));
+            if (!*tail) return fail("out of memory");
+            **tail = *v;
+            (*tail)->next = nullptr;
+            (*tail)->region = region;
+            (*tail)->adjustment += base->offset;
+            tail = &(*tail)->next;
+        }
+    }
+    return true;
+}
+
+// Compare the final overriders arriving along every path to a shared
+// vptr. Distinct occurrences of the same method still need a unique this.
+static void merge_overrides(Type *type, Field *base) {
+    if (!has_vptr(base->type)) return;
+    for (DispatchTable *src = &base->type->info->primary; src; src = src->next) {
+        if (!src->region) continue;
+        DispatchTable *table = &type->info->primary;
+        while (table && (table->region != src->region || table->offset != src->offset)) table = table->next;
+        if (!table) continue;
+        VirtualSlot *to = table->slots;
+        for (VirtualSlot *v = src->slots; v; v = v->next) {
+            Type *region = v->region ? v->region : base->sharing > 0 ? base->type : nullptr;
+            int delta = v->adjustment + (v->region ? 0 : base->offset);
+            if (v->method == to->method) {
+                if (region != to->region || delta != to->adjustment) to->conflict = true;
+            } else if (base_offset(v->method->owner, to->method->owner) != -1) {
+                to->method = v->method;
+                to->region = region;
+                to->adjustment = delta;
+                to->result_delta = v->result_delta;
+            } else if (base_offset(to->method->owner, v->method->owner) == -1) to->conflict = true;
+            to = to->next;
+        }
+    }
+}
+
+bool Parser::finish_layout(Type *type, int size) {
+    ClassInfo *info = type->info;
+    if (info && info->virtuals) {
+        info->nonvirtual_size = size;
+        Field *last = nullptr;
+        for (Field *f = info->virtuals; f; f = f->next) {
+            size = align_to(size, f->type->align);
+            f->offset = size;
+            int bytes = base_bytes(f->type);
+            if (size > 16777216 - f->type->size) return fail("virtual base layout too large");
+            size += bytes ? bytes : 1;
+            last = f;
+        }
+        last->next = type->fields;
+        for (Field *f = info->virtuals; f && !f->name.length; f = f->next) {
+            if (f->sharing < 0) f->offset = virtual_base(type, f->type)->offset;
+            else if (f->type->info && f->type->info->virtuals) f->context_index = ++info->contexts;
+        }
+    }
+    type->size = align_to(size ? size : 1, type->align);
     return true;
 }
 
@@ -6526,9 +6637,11 @@ bool Parser::add_base(Type *type, int access, int *size, int *extent) {
 bool Parser::prepare_dispatch(Type *type, bool sealed, int *size, int *extent) {
     Field *base = type->fields;
     Field *primary = nullptr;
-    for (Field *f = base; f; f = f->next)
-        if (polymorphic(f->type)) primary = f;
-    bool dynamic = primary != nullptr;
+    bool dynamic = false;
+    for (Field *f = base; f; f = f->next) {
+        if (f->sharing < 0 || has_vptr(f->type)) dynamic = true;
+        if (!f->sharing && has_vptr(f->type)) primary = f;
+    }
     if (!dynamic) {
         Lexer scan = lexer;
         Token part = tok;
@@ -6562,67 +6675,59 @@ bool Parser::prepare_dispatch(Type *type, bool sealed, int *size, int *extent) {
         ordered = part;
     }
     *size = primary ? base_bytes(primary->type) : 8;
-    *extent = primary ? primary->type->size : 8;
+    *extent = primary ? align_to(*size, primary->type->align) : 8;
+    info->primary.view = type;
+    if (primary) info->virtual_count = primary->type->info->virtual_count;
     type->fields = nullptr;
     if (primary) primary->offset = 0;
     Field *reserved = primary;
     while (ordered) {
         Field *part = ordered;
         ordered = part->next;
-        if (part != primary) {
+        Type *main_base = primary ? primary->type : nullptr;
+        if (part->type->info)
+            for (Field *v = part->type->info->virtuals; v && v->sharing > 0; v = v->next)
+                if (!add_shared(type, v->type, main_base)) return false;
+        if (part->sharing < 0) {
+            if (!add_shared(type, part->type, main_base)) return false;
+        } else if (part != primary) {
             int bytes = base_bytes(part->type);
             int pos = class_offset(type, part->type, bytes ? *size : 0, part->type->align, reserved);
             if (pos > 16777216 - part->type->size) return fail("base class layout too large");
             part->offset = pos;
             if (bytes) *size = pos + bytes;
-            if (pos + part->type->size > *extent) *extent = pos + part->type->size;
+            int end = pos + (bytes ? align_to(bytes, part->type->align) : 1);
+            if (end > *extent) *extent = end;
         }
         if (part == primary) reserved = nullptr;
         part->next = type->fields;
         type->fields = part;
     }
-    if (!primary) return true;
     DispatchTable *last = &info->primary;
-    for (Field *f = type->fields; f; f = f->next) {
-        if (!polymorphic(f->type)) continue;
-        for (DispatchTable *src = &f->type->info->primary; src; src = src->next) {
-            int offset = f->offset + src->offset;
-            DispatchTable *dest = &info->primary;
-            if (offset) {
-                last->next = (DispatchTable *)unit->persistent.alloc(sizeof(DispatchTable));
-                if (!last->next) return fail("out of memory");
-                dest = last->next;
-                last = dest;
-            }
-            dest->offset = offset;
-            dest->count = src->count;
-            VirtualSlot **tail = &dest->slots;
-            for (VirtualSlot *v = src->slots; v; v = v->next) {
-                *tail = (VirtualSlot *)unit->persistent.alloc(sizeof(VirtualSlot));
-                if (!*tail) return fail("out of memory");
-                (*tail)->method = v->method;
-                (*tail)->adjustment = v->adjustment;
-                (*tail)->result_delta = v->result_delta;
-                tail = &(*tail)->next;
-            }
-        }
-    }
+    for (Field *f = type->fields; f; f = f->next)
+        if (!f->sharing && !inherit_tables(type, f, &last)) return false;
+    for (Field *f = info->virtuals; f; f = f->next)
+        if (!inherit_tables(type, f, &last)) return false;
+    for (Field *f = info->virtuals; f; f = f->next) merge_overrides(type, f);
+    for (Field *f = type->fields; f; f = f->next)
+        if (!f->sharing) merge_overrides(type, f);
     return true;
 }
 
 bool Parser::base_list(Type *type, int default_access, int *size, int *extent) {
     do {
         int access = default_access;
+        bool shared = take("virtual");
         if (take("public")) access = MEMBER_PUBLIC;
         else if (take("private")) access = MEMBER_PRIVATE;
         else if (take("protected")) access = MEMBER_PROTECTED;
-        if (is("virtual")) return fail("virtual inheritance is unsupported");
+        if (!shared) shared = take("virtual");
         Lexer start = lexer, end = lexer;
         Token first = tok;
         bool expand = false;
         if (pack_type.length && !base_pattern(false, &end, &expand)) return false;
         if (!expand) {
-            if (!add_base(type, access, size, extent)) return false;
+            if (!add_base(type, access, shared, size, extent)) return false;
             continue;
         }
         for (PackItem *item = pack; item; item = item->next) {
@@ -6630,7 +6735,7 @@ bool Parser::base_list(Type *type, int default_access, int *size, int *extent) {
             lexer = start;
             tok = first;
             if (same(first, pack_type)) tok = item->type_name;
-            if (!add_base(type, access, size, extent)) return false;
+            if (!add_base(type, access, shared, size, extent)) return false;
             if (!is("...") || lexer.offset != end.offset) return fail("invalid base pack pattern");
         }
         expanding = nullptr;
@@ -6873,7 +6978,7 @@ bool Parser::bit_field(Type *owner, Type *type, Token name, int access, bool wri
     Field *f = (Field *)unit->persistent.alloc(sizeof(Field));
     if (!f) return fail("out of memory");
     *f = {name, type, start / 8, owner->fields, access, false, false, writable_field, false, 0,
-          nullptr, nullptr, start % 8, type->kind == BOOL_TYPE ? 1 : width > unit_bits ? unit_bits : width};
+          nullptr, nullptr, 0, 0, start % 8, type->kind == BOOL_TYPE ? 1 : width > unit_bits ? unit_bits : width};
     owner->fields = f;
     if (alignment > owner->align) owner->align = alignment;
     return true;
@@ -7521,7 +7626,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     fail("class layout too large");
                     return nullptr;
                 }
-                *f = {name, field, offset, t->fields, access, reference, rvalue, mutable_field, false, 0, nullptr, nullptr, 0, 0};
+                *f = {name, field, offset, t->fields, access, reference, rvalue, mutable_field, false, 0, nullptr, nullptr, 0, 0, 0, 0};
                 if (is("=") || is("{")) {
                     if (overlap && defaults) {
                         fail("multiple default union initializers");
@@ -7551,7 +7656,6 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             fail("alignment weaker than natural class alignment");
             return nullptr;
         }
-        t->size = align_to(size ? size : 1, t->align);
         // Aggregate initialization follows declaration order.
         Field *first = nullptr;
         while (t->fields) {
@@ -7561,6 +7665,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             first = field;
         }
         t->fields = first;
+        if (!finish_layout(t, size)) return nullptr;
         // const references in an earlier method declaration were formed
         // before the class had its final size and declaration-order fields.
         for (QualifiedRecord *q = unit->incomplete; q; q = q->next) {
@@ -7570,6 +7675,14 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             }
         }
         if (polymorphic(t) && !implicit_overrides(t)) return nullptr;
+        if (t->info && t->info->virtuals) {
+            for (DispatchTable *table = &t->info->primary; table; table = table->next)
+                for (VirtualSlot *v = table->slots; v; v = v->next)
+                    if (v->conflict) {
+                        fail("no unique final overrider for virtual base");
+                        return nullptr;
+                    }
+        }
         // A friend can take its enclosing class by value while its layout
         // is still pending. Reclassify its ABI slots after completing it.
         for (Symbol *s = unit->symbols; s; s = s->next) {
@@ -7671,7 +7784,7 @@ static bool copies_reference(Type *type, Node *value) {
 
 // Data member pointers require a nonzero null representation. Both kinds are trivial.
 static bool has_defaults(Type *t, bool storage) {
-    if (t->kind == MEMBER_POINTER || polymorphic(t)) return storage;
+    if (t->kind == MEMBER_POINTER || has_vptr(t)) return storage;
     if (t->kind == ARRAY) return has_defaults(t->base, storage);
     if (t->kind != RECORD) return false;
     for (Field *f = t->fields; f; f = f->next)
@@ -7767,7 +7880,9 @@ Node *Parser::base_object(Node *object, Type *base, bool granted) {
     if (!part) return nullptr;
     part->type = object->type->read_only ? qualified_type(base, true) : base;
     if (!part->type) return nullptr;
-    part->value = offset;
+    Field *shared = shared_origin(object->type, base);
+    if (shared) part->base_slot = shared->sharing;
+    part->value = shared ? offset - shared->offset : offset;
     part->base_subobject = true;
     part->xvalue = !lvalue(object);
     return part;
@@ -7777,7 +7892,10 @@ Node *Parser::pointer_adjust(Type *target, Node *value, int offset) {
     Node *cast = node(CONVERT, value);
     if (cast) {
         cast->type = target;
-        cast->value = offset;
+        Field *shared = target->kind == POINTER && pointer_like(value->type)
+                        ? shared_origin(value->type->base, target->base) : nullptr;
+        if (shared) cast->base_slot = shared->sharing;
+        cast->value = shared ? offset - shared->offset : offset;
     }
     return cast;
 }
@@ -7787,7 +7905,7 @@ Node *Parser::convert(Type *to, Node *value) {
     if (value && method_pointer(to) && method_pointer(value->type) && to->name != value->type->name) {
         Type *derived = to->member_of, *base = value->type->member_of;
         int offset = base_offset(derived, base);
-        if (offset < 0 || !check_base(derived, base)) return bad("invalid member pointer base conversion");
+        if (offset < 0 || shared_origin(derived, base) || !check_base(derived, base)) return bad("invalid member pointer base conversion");
         Node *cast = pointer_adjust(to, value, offset);
         Node *slot = hidden(to);
         if (!cast || !slot) return nullptr;
@@ -7889,7 +8007,7 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
     if (kind == ASSIGN) {
         if (a->type->kind == RECORD && reference_fields(a->type))
             return bad("assignment deleted for reference member");
-        if (polymorphic(a->type)) {
+        if (has_vptr(a->type)) {
             if (!writable(a) || !accepts(a->type, b)) return bad("incompatible class assignment");
             b = base_object(b, a->type);
             if (!b) return nullptr;
@@ -8071,6 +8189,10 @@ Node *Parser::receiver() {
     if (!object)
         return nullptr;
     object->type = fn.symbol->owner;
+    if (fn.symbol->context_slot) {
+        object->construction = stored_part(&ulong_type, fn.symbol->context_slot, nullptr, 0);
+        if (!object->construction) return nullptr;
+    }
     if (fn.symbol->is_const) {
         // A captured receiver type may outlive this method's AST.
         object->type = qualified_type(object->type, true);
@@ -8205,6 +8327,11 @@ Type *Parser::member_owner(Type *type, Token name) {
         Type *candidate = member_owner(f->type, name);
         if (!candidate) continue;
         if (found && found->name != candidate->name) {
+            if (shared_origin(found, candidate)) continue;
+            if (shared_origin(candidate, found)) {
+                found = candidate;
+                continue;
+            }
             fail("ambiguous inherited member");
             return nullptr;
         }
@@ -9142,21 +9269,34 @@ static const char cast_source[] =
     "  void **type = reinterpret_cast<void **>(table[-1]);\n"
     "  if (!type || type[1] != (void *)type || !type[0]) return nullptr;\n"
     "  long *rows = (long *)type[0];\n"
-    "  long src = 0, dest = 0, count = 0;\n"
+    "  long *primary = *(long **)top;\n"
+    "  void *dest = nullptr, *enclosing = nullptr;\n"
+    "  bool visible = false, accessible = false, many = false, ambiguous = false;\n"
     "  for (long i = 0; rows[i]; i += 3) {\n"
-    "    if (rows[i] == reinterpret_cast<long>(source) && top + rows[i+1] == p) src = i+1;\n"
-    "    if (rows[i] == reinterpret_cast<long>(target)) { dest = i+1; ++count; }\n"
+    "    long slot = rows[i+1] >> 32;\n"
+    "    char *at = top + (unsigned)rows[i+1];\n"
+    "    if (slot) at = at + primary[-2-slot];\n"
+    "    bool src = rows[i] == reinterpret_cast<long>(source) && at == p;\n"
+    "    bool match = rows[i] == reinterpret_cast<long>(target);\n"
+    "    if (!src && !match) continue;\n"
+    "    if (match) { if (dest && dest != at) many = true; dest = at; }\n"
+    "    long path = i+1;\n"
+    "    while (path > 0) {\n"
+    "      if (src && rows[path-1] == reinterpret_cast<long>(target)) {\n"
+    "        long v = rows[path] >> 32;\n"
+    "        char *owner = top + (unsigned)rows[path];\n"
+    "        if (v) owner = owner + primary[-2-v];\n"
+    "        if (enclosing && enclosing != owner) ambiguous = true;\n"
+    "        enclosing = owner;\n"
+    "      }\n"
+    "      path = rows[path+1];\n"
+    "    }\n"
+    "    if (!path && src) visible = true;\n"
+    "    if (!path && match) accessible = true;\n"
     "  }\n"
-    "  if (!src) return nullptr;\n"
-    "  while (src > 0) {\n"
-    "    if (rows[src-1] == reinterpret_cast<long>(target)) return top + rows[src];\n"
-    "    src = rows[src+1];\n"
-    "  }\n"
-    "  if (src < 0 || count != 1) return nullptr;\n"
-    "  long path = dest;\n"
-    "  while (path > 0) path = rows[path+1];\n"
-    "  if (path < 0) return nullptr;\n"
-    "  return top + rows[dest];\n"
+    "  if (enclosing && !ambiguous) return enclosing;\n"
+    "  if (visible && accessible && !many) return dest;\n"
+    "  return nullptr;\n"
     "}\n";
 
 // Until exceptions are available a null polymorphic dereference ends
@@ -9545,7 +9685,7 @@ bool Parser::capture(Closure *closure, Token name, bool reference, bool automati
     if (type->size > 16777216 - offset) return fail("excessive closure size");
     Field *f = (Field *)unit->persistent.alloc(sizeof(Field));
     if (!f) return fail("out of memory");
-    *f = {name, type, offset, owner->fields, true, reference, false, false, false, 0, nullptr, nullptr, 0, 0};
+    *f = {name, type, offset, owner->fields, true, reference, false, false, false, 0, nullptr, nullptr, 0, 0, 0, 0};
     owner->fields = f;
     owner->size = offset + type->size;
     if (owner->align < type->align) owner->align = type->align;
@@ -10944,6 +11084,7 @@ Node *Parser::unary(Type *expected) {
             if (!ptr || !source) return nullptr;
             Node *address = nullptr;
             int down = base_offset(target, value->type);
+            if (down >= 0 && shared_origin(target, value->type)) return bad("static downcast through virtual base");
             if (down >= 0 && !check_base(target, value->type)) return nullptr;
             if (!value->bits && (lvalue(value) || (rv && value->xvalue)) &&
                 (compatible(ptr, source) || (down >= 0 && (!value->type->read_only || target->read_only)))) {
@@ -10970,6 +11111,7 @@ Node *Parser::unary(Type *expected) {
             int up = base_offset(operand->type->base, target->base);
             int down = base_offset(target->base, operand->type->base);
             if (up >= 0 && !check_base(operand->type->base, target->base)) return nullptr;
+            if (down >= 0 && shared_origin(target->base, operand->type->base)) return bad("static downcast through virtual base");
             if (down >= 0 && !check_base(target->base, operand->type->base)) return nullptr;
             if (up >= 0 || down >= 0)
                 return postfix(pointer_adjust(target, operand, up >= 0 ? up : -down));
@@ -11193,6 +11335,18 @@ Node *Parser::unary(Type *expected) {
                 (floating(target) && pointer_like(operand->type)) ||
                 (operand->type->kind == VOID_TYPE && target->kind != VOID_TYPE))
                 return bad("unsupported cast");
+            if (target->kind == POINTER && target->base->kind == RECORD &&
+                pointer_like(operand->type) && operand->type->base->kind == RECORD) {
+                Type *from = operand->type->base;
+                int up = base_offset(from, target->base);
+                if (up >= 0) return pointer_adjust(target, operand, up);
+                int down = base_offset(target->base, from);
+                if (up == -2 || down == -2) return bad("ambiguous base class cast");
+                if (down >= 0) {
+                    if (shared_origin(target->base, from)) return bad("downcast through virtual base");
+                    return pointer_adjust(target, operand, -down);
+                }
+            }
             Node *cast = node(CONVERT, operand);
             if (cast)
                 cast->type = target;
@@ -11788,7 +11942,7 @@ bool Parser::nontrivial(Type *type, int level, bool trait) {
         return nontrivial(type->base, level + 1, trait);
     if (type->kind != RECORD)
         return false;
-    if (polymorphic(type) || constructor_template(type)) return true;
+    if (has_vptr(type) || constructor_template(type)) return true;
     for (Symbol *s = special(type, true); s; s = s->overload)
         if (!trait || (!s->defaulted && !s->deleted) || s->defaulted_late) return true;
     Symbol *dtor = special(type, false);
@@ -11815,7 +11969,7 @@ bool Parser::needs_constructor(Type *type, int level) {
     if (level > 64) return true;
     if (type->kind == ARRAY) return needs_constructor(type->base, level + 1);
     if (type->kind != RECORD) return false;
-    if (polymorphic(type) || special(type, true) || constructor_template(type)) return true;
+    if (has_vptr(type) || special(type, true) || constructor_template(type)) return true;
     for (Field *f = type->fields; f; f = f->next)
         if (f->initializer || needs_constructor(f->type, level + 1)) return true;
     return false;
@@ -11847,12 +12001,23 @@ Node *Parser::direct_base(Node *object, Field *field) {
         if (union_type(object->type)) part->variant = field;
         part->base_subobject = !field->name.length && field->type->kind == RECORD &&
                                object->type->kind == RECORD;
+        if (field->context_index) {
+            part->construction = context_word(construction_context(object), field->context_index);
+            if (!part->construction) return nullptr;
+        }
     }
     return part;
 }
 
 Node *Parser::base_action(Node *call_node) {
     if (!call_node) return nullptr;
+    Type *owner = call_node->symbol->owner;
+    if (owner->info && owner->info->virtuals) {
+        Node *arg = call_node->left;
+        if (!arg || arg->kind != ADDR || !arg->left || !arg->left->construction)
+            return bad("missing base construction context");
+        call_node->construction = arg->left->construction;
+    }
     call_node->symbol = base_entry(unit, call_node->symbol);
     if (!call_node->symbol) return bad("cannot allocate base entry");
     return node(EXPR, call_node);
@@ -11873,7 +12038,7 @@ bool Parser::trivial_assignment(Type *type, int level) {
     if (type->kind == ARRAY) return trivial_assignment(type->base, level + 1);
     if (type->kind != RECORD) return true;
     Token key = {TK_WORD, tok.at, "@aS", 3};
-    if (polymorphic(type) || lookup(key, type) || special(type, false)) return false;
+    if (has_vptr(type) || lookup(key, type) || special(type, false)) return false;
     for (Symbol *s = special(type, true); s; s = s->overload)
         if (transfer_parameter(s) && s->params->next->rvalue) return false;
     for (Field *f = type->fields; f; f = f->next)
@@ -11892,8 +12057,8 @@ Node *Parser::copy_fields(Node *dest, Node *source, bool assign, int level) {
     bool array = type->kind == ARRAY;
     int count = array ? type->size / type->base->size : 0;
     if (count > 1024) return bad("too many array elements in member copy");
-    Field *field = type->fields;
-    bool install = !assign && polymorphic(type);
+    Field *field = lifetime_fields(type);
+    bool install = !assign && has_vptr(type);
     for (int i = 0; array ? i < count : field || install; ++i) {
         if (install && (!field || field->name.length)) {
             *tail = install_table(type, dest);
@@ -11908,12 +12073,16 @@ Node *Parser::copy_fields(Node *dest, Node *source, bool assign, int level) {
             item.offset = i * type->base->size;
             field = &item;
         }
+        if (field->sharing < 0 || (field->sharing > 0 && dest->base_subobject)) {
+            field = field->next;
+            continue;
+        }
         if (assign && (field->reference || field->type->read_only))
             return bad("assignment deleted for reference or const member");
         if (field->rvalue && (!source->xvalue || source->type->read_only))
             return bad("copy deleted for rvalue reference member");
-        Node *to = direct_base(dest, field);
-        Node *from = direct_base(source, field);
+        Node *to = assign && field->sharing > 0 ? base_object(dest, field->type, true) : direct_base(dest, field);
+        Node *from = field->sharing > 0 ? base_object(source, field->type, true) : direct_base(source, field);
         if (!to || !from) return nullptr;
         if (source->type->read_only && !field->mutable_field && !field->reference) {
             from->type = qualified_type(from->type, true);
@@ -11921,6 +12090,7 @@ Node *Parser::copy_fields(Node *dest, Node *source, bool assign, int level) {
         }
         from->xvalue = source->xvalue;
         *tail = copy_part(to, from, assign, !array && !field->name.length, level + 1);
+        if (!assign && field->sharing > 0) *tail = complete_action(dest, *tail);
         if (!*tail) return nullptr;
         tail = &(*tail)->next;
         field = field->next;
@@ -12067,8 +12237,12 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
     }
     Node **link = &group->left;
     if (!object) while (*link) link = &(*link)->next;
-    Field *field = type->fields;
-    bool install = polymorphic(type);
+    Field *field = lifetime_fields(type);
+    if (!object && type->info && type->info->virtuals) {
+        object = stored_part(type, slot, global, offset);
+        if (!object) return nullptr;
+    }
+    bool install = has_vptr(type);
     for (int i = 0; array ? i < count : field || install; ++i) {
         // During the base constructor the base table is active. Switch
         // before evaluating even the first member initializer.
@@ -12083,11 +12257,23 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
         }
         Field *f = field;
         if (field) field = field->next;
-        if (i < skip) continue;
+        if (i < skip || (f && (f->sharing < 0 || (f->sharing > 0 && object->base_subobject)))) continue;
         if (*link && (*link)->value == i + 1) {
+            if (f && f->sharing > 0 && object->construction) {
+                Node *prior = *link;
+                Node *following = prior->next;
+                prior->next = nullptr;
+                *link = complete_action(object, prior);
+                if (!*link) return nullptr;
+                (*link)->value = i + 1;
+                (*link)->next = following;
+            }
             link = &(*link)->next;
             continue;
         }
+        // An abstract class can never be responsible for constructing
+        // a virtual base. It need not have a viable default initializer.
+        if (f && f->sharing > 0 && abstract_object(type)) continue;
         Type *part = array ? type->base : f->type;
         int pos = array ? i * part->size : f->offset;
         bool base = f && !f->name.length;
@@ -12109,7 +12295,7 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
         }
         Node *dest = nullptr;
         if (object) {
-            dest = node(MEMBER, object);
+            dest = base ? direct_base(object, f) : node(MEMBER, object);
             if (!dest) return nullptr;
             dest->type = part;
             dest->value = pos;
@@ -12182,6 +12368,7 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
                 return bad("omitted element selects an explicit constructor");
             init = base ? base_action(invoke) : node(EXPR, invoke);
         } else init = fill_defaults(part, dest, node(BLOCK), slot, global, offset + pos, 0, level + 1, list);
+        if (f && f->sharing > 0) init = complete_action(object, init);
         if (!init) return nullptr;
         init->value = i + 1;
         init->next = *link;
@@ -12224,15 +12411,11 @@ bool Parser::schedule(Node *object, int level, bool base) {
         cleanups = action;
     } else {
         if (union_type(type)) return true;
-        for (Field *f = type->fields; f; f = f->next) {
-            if (!nontrivial(f->type, level + 1))
+        for (Field *f = lifetime_fields(type); f; f = f->next) {
+            if (f->sharing < 0 || (base && f->sharing > 0) || !nontrivial(f->type, level + 1))
                 continue;
-            Node *field = node(MEMBER, object);
-            if (!field)
-                return false;
-            field->type = f->type;
-            field->value = f->offset;
-            field->base_subobject = !f->name.length;
+            Node *field = direct_base(object, f);
+            if (!field) return false;
             if (!schedule(field, level + 1, !f->name.length))
                 return false;
         }
@@ -14854,7 +15037,7 @@ bool Parser::indirect_parameter(Type *type, int level) {
     if (level > 64) return true;
     if (type->kind == ARRAY) return indirect_parameter(type->base, level + 1);
     if (type->kind != RECORD) return false;
-    if (polymorphic(type)) return true;
+    if (has_vptr(type)) return true;
     Symbol *dtor = special(type, false);
     if (dtor && (!dtor->defaulted || dtor->defaulted_late)) return true;
     bool declared = false, available = false;
@@ -14989,6 +15172,8 @@ bool Parser::virtual_result(Symbol *prior, Symbol *method, int *delta) {
 }
 
 bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool overrides, bool sealed) {
+    if (method->constructor && method->is_constexpr && method->owner->info && method->owner->info->virtuals)
+        return fail("constexpr constructor cannot have virtual bases");
     if (method->constructor)
         return (!declared_virtual && !overrides && !sealed) || fail("constructor cannot be virtual");
     ClassInfo *info = method->owner->info;
@@ -15017,13 +15202,20 @@ bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool override
             if (prior->nonthrowing && !method->nonthrowing) return fail("looser virtual exception specification");
             int delta = 0;
             if (!virtual_result(prior, method, &delta)) return fail("incompatible virtual return type");
-            if (delta && method->variadic) return fail("variadic covariant result adjustment is unsupported");
+            Type *result = method->type->kind == POINTER ? method->type->base : nullptr;
+            if (result && result->kind == RECORD && result->name == method->owner->name)
+                result = method->owner;
+            bool dynamic_result = result && shared_origin(result, v->promised->base);
+            if ((delta || dynamic_result) && method->variadic)
+                return fail("variadic covariant result adjustment is unsupported");
             // Several slots can refer to the same overrider with different
             // return types. Only an unadjusted primary slot can be reused.
             v->result_delta += delta;
-            if (!t->offset && !v->result_delta) method->virtual_slot = prior->virtual_slot;
+            if (!t->region && !t->offset && !v->result_delta && !dynamic_result) method->virtual_slot = prior->virtual_slot;
             v->method = method;
-            v->adjustment = -t->offset;
+            v->adjustment = 0;
+            v->region = nullptr;
+            v->conflict = false;
             found = true;
         }
     }
@@ -15040,6 +15232,7 @@ bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool override
         *slot = (VirtualSlot *)unit->persistent.alloc(sizeof(VirtualSlot));
         if (!*slot) return fail("out of memory");
         (*slot)->method = method;
+        (*slot)->promised = method->type;
         method->virtual_slot = ++info->primary.count;
         if (method->destructor) ++info->primary.count;
     }
@@ -15626,7 +15819,7 @@ Node *Parser::member_initializer(Node *group) {
     if (union_type(fn.symbol->owner) && group->left) return bad("multiple active union members");
     Token name = tok;
     int index = 1;
-    Field *fields = fn.symbol->owner->fields;
+    Field *fields = lifetime_fields(fn.symbol->owner);
     Field *field = fields;
     while (field && (!field->name.length || (!same(field->name, name) && !variant_named(field, name)))) {
         field = field->next;
@@ -15659,12 +15852,17 @@ Node *Parser::member_initializer(Node *group) {
             if (fn.symbol->is_constexpr && !target->is_constexpr && !target->defaulted)
                 return bad("constexpr constructor delegates to a non-constexpr constructor");
             fn.symbol->delegates_to = target;
+            if (fn.symbol->context_slot) {
+                if (!base_action(invoke)) return nullptr;
+            }
             group->left = action;
             return group;
         }
         index = 1;
         field = fields;
-        while (field && !field->name.length && field->type->name != base->name) {
+        if (base_offset(fn.symbol->owner, base) == -2 && virtual_base(fn.symbol->owner, base))
+            return bad("ambiguous virtual base initializer");
+        while (field && !field->name.length && (field->sharing < 0 || field->type->name != base->name)) {
             field = field->next;
             ++index;
         }
@@ -15680,7 +15878,7 @@ Node *Parser::member_initializer(Node *group) {
         bool empty_parens = is("(") && next_token(&ahead, &end, &state->error) && matches(end, ")");
         if (constructor_template(field->type)) init = construct(ctor, part, false, true);
         else if (ctor) init = base_action(call(ctor, part));
-        else if (polymorphic(field->type) || (empty_parens && !empty_class(field->type))) {
+        else if (has_vptr(field->type) || (empty_parens && !empty_class(field->type))) {
             // Initialize in place. A base may be abstract or contain members
             // that retain their own address, even without a user constructor.
             bool list = take("{");
@@ -15829,6 +16027,11 @@ bool Parser::definition(Symbol *sym) {
         p->local_slot = locals->slot;
     }
     fn.symbol = sym;
+    if ((sym->constructor || sym->destructor) && sym->owner->info && sym->owner->info->virtuals) {
+        Node *context = hidden(&ulong_type);
+        if (!context || !table_group(sym->owner, sym->owner, 0)) return false;
+        sym->context_slot = context->value;
+    }
     if (sym->variadic) {
         fn.frame = align_to(fn.frame, 16) + 176;
         fn.save_area = fn.frame;
@@ -15861,9 +16064,10 @@ bool Parser::definition(Symbol *sym) {
         int index = 0;
         if (union_type(sym->owner) && sym->is_constexpr && sym->owner->fields && !initial->left)
             return fail("constexpr union constructor must select a member");
-        for (Field *field = sym->owner->fields; field; field = field->next) {
+        for (Field *field = lifetime_fields(sym->owner); field; field = field->next) {
             if (sym->delegates_to || union_type(sym->owner)) break;
             ++index;
+            if (field->sharing < 0 || (field->sharing > 0 && abstract_object(sym->owner))) continue;
             bool required = sym->is_constexpr && (field->type->kind < VOID_TYPE || scalar_array(field->type) ||
                             record_element(field->type) || anonymous_union(field));
             if (!required && !field->reference && !reference_fields(field->type)) continue;
@@ -15875,17 +16079,23 @@ bool Parser::definition(Symbol *sym) {
     if (!sym->defaulted && !expect("{", "expected '{' or ';'"))
         return false;
     if (sym->destructor) {
-        if (polymorphic(sym->owner)) {
+        if (has_vptr(sym->owner)) {
             initial = install_table(sym->owner, receiver());
             if (!initial) return false;
         }
-        for (Field *f = sym->owner->fields; f; f = f->next) {
+        for (Field *f = lifetime_fields(sym->owner); f; f = f->next) {
             if (union_type(sym->owner)) break;
-            if (!nontrivial(f->type, 0))
-                continue;
-            Node *field = f->name.length ? member(receiver(), f->name) : direct_base(receiver(), f);
-            if (!field || !schedule(field, 0, !f->name.length))
-                return false;
+            if (f->sharing < 0 || !nontrivial(f->type, 0)) continue;
+            Node *stop = cleanups;
+            Node *self = receiver();
+            Node *field = f->name.length ? member(self, f->name) : direct_base(self, f);
+            if (!field || !schedule(field, 0, !f->name.length)) return false;
+            if (f->sharing > 0 && cleanups != stop) {
+                Node *guard = complete_action(self, cleanup(stop));
+                if (!guard) return false;
+                guard->next = stop;
+                cleanups = guard;
+            }
         }
     }
     fn.body = sym->defaulted ? node(BLOCK) : block();
@@ -16832,7 +17042,7 @@ int ConstantEvaluation::step(Node *n, int64_t *result) {
     switch (n->kind) {
     case BLOCK:
         if (frame->construction && n->left && n->left->kind == ZERO_FILL &&
-            n->left->left->base_subobject && !polymorphic(n->left->left->type))
+            n->left->left->base_subobject && !has_vptr(n->left->left->type))
             return initialize(frame->receiver, frame->construction, n, 0) ? EVAL_NEXT : EVAL_ERROR;
         if (n->constant_object && n->left && n->left->kind == ZERO_FILL &&
             n->constant_object->array_type == n->left->left->type) {
@@ -17709,9 +17919,9 @@ static void data_word(Unit *unit, size_t pos, uint64_t value) {
         unit->data.data[pos + i] = (unsigned char)(value >> (8 * i));
 }
 
-// Each row holds a type identity, byte offset and signed one-based word
-// index of its parent. Repeated bases have distinct rows and addresses.
-bool Parser::describe_bases(Symbol *desc, Type *type, int start, int *index, int offset, int parent) {
+// Retain each path for access checks. The high word selects the shared
+// region, the low word is an offset within it. Paths may alias at runtime.
+bool Parser::describe_bases(Symbol *desc, Type *type, int start, int *index, int64_t offset, int parent, Type *layout) {
     int row = *index;
     *index += 3;
     int pos = start + 8 * row;
@@ -17719,9 +17929,12 @@ bool Parser::describe_bases(Symbol *desc, Type *type, int start, int *index, int
     if (!identity || !data_address(desc, pos, identity, 0)) return false;
     data_word(unit, desc->offset + pos + 8, offset);
     data_word(unit, desc->offset + pos + 16, (uint64_t)parent);
-    for (Field *f = type->fields; f && !f->name.length; f = f->next)
-        if (!describe_bases(desc, f->type, start, index, offset + f->offset,
-                            f->access ? -(row + 1) : row + 1)) return false;
+    for (Field *f = type->fields; f && !f->name.length; f = f->next) {
+        int64_t location = offset + f->offset;
+        if (f->sharing < 0) location = (int64_t)virtual_base(layout, f->type)->sharing << 32;
+        if (!describe_bases(desc, f->type, start, index, location,
+                            f->access ? -(row + 1) : row + 1, layout)) return false;
+    }
     return true;
 }
 
@@ -17760,7 +17973,7 @@ Symbol *Parser::type_descriptor(Type *type) {
     // The implementation-defined name follows the object in the same data.
     desc->size = 24 + key.length + 1;
     int start = align_to(desc->size, 8);
-    if (polymorphic(type)) {
+    if (has_vptr(type)) {
         int count = subobject_count(type);
         if (!count) {
             fail("too many RTTI subobjects");
@@ -17777,18 +17990,18 @@ Symbol *Parser::type_descriptor(Type *type) {
     if (info) info->descriptor = desc;
     memcpy(unit->data.data + desc->offset + 24, key.text, key.length);
     if (!data_address(desc, 8, desc, 0) || !data_address(desc, 16, desc, 24)) return nullptr;
-    if (polymorphic(type)) {
+    if (has_vptr(type)) {
         int index = 0;
         if (!data_address(desc, 0, desc, start) ||
-            !describe_bases(desc, type, start, &index, 0, 0)) return nullptr;
+            !describe_bases(desc, type, start, &index, 0, 0, type)) return nullptr;
     }
     return desc;
 }
 
 // Each inherited address point uses its own physical slot order. A
 // derived override may have a different slot number in the primary table.
-Symbol *Parser::adjusted_entry(Symbol *target, int delta, int result_delta) {
-    if (!delta && !result_delta) return target;
+Symbol *Parser::adjusted_entry(Symbol *target, int delta, int result_delta, int result_slot) {
+    if (!delta && !result_delta && !result_slot) return target;
     Symbol *entry = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
     if (!entry) {
         fail("out of memory");
@@ -17803,6 +18016,7 @@ Symbol *Parser::adjusted_entry(Symbol *target, int delta, int result_delta) {
     Node *jump = node(VIRTUAL_THUNK, node(NUM));
     if (!jump || !jump->left) return nullptr;
     jump->left->value = result_delta;
+    jump->left->base_slot = result_slot;
     jump->symbol = target;
     jump->value = delta;
     Function wrapper = {entry, node(BLOCK, jump), 0, 0, 0};
@@ -17812,62 +18026,145 @@ Symbol *Parser::adjusted_entry(Symbol *target, int delta, int result_delta) {
     return entry;
 }
 
+// The complete object supplies the physical addresses. During construction
+// a base uses its own overriders and RTTI with that same physical layout.
+static int region_offset(Type *layout, int origin, Type *region) {
+    return region ? virtual_base(layout, region)->offset - origin : 0;
+}
+
+Symbol *Parser::table_group(Type *type, Type *layout, int origin) {
+    ClassInfo *info = type->info;
+    bool complete = type->name == layout->name;
+    if (complete && info->table) return info->table;
+    Symbol *table = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+    if (!table) {
+        fail("out of memory");
+        return nullptr;
+    }
+    Token prefix = {TK_WORD, tok.at, "$vtable", 7};
+    if (!combine(&table->name, prefix, *type->name)) return nullptr;
+    table->link_name = table->name.text;
+    table->defined = true;
+    table->internal = true;
+    table->arity = -1;
+    table->type = &ulong_type;
+    table->offset = data_offset(unit, table->type, 8);
+    if (info->virtuals) {
+        table->size = 8 * (1 + info->contexts);
+        for (DispatchTable *t = &info->primary; t; t = t->next) table->size += 8;
+    }
+    for (DispatchTable *t = &info->primary; t; t = t->next) {
+        int prefix_bytes = 16 + 8 * t->view->info->virtual_count;
+        t->address_point = table->size + prefix_bytes;
+        table->size += prefix_bytes + 8 * t->count;
+    }
+    if (!unit->data.resize(table->offset + table->size)) {
+        fail("virtual table too large");
+        return nullptr;
+    }
+    table->next = unit->symbols;
+    unit->symbols = table;
+    if (complete) info->table = table;
+    if (info->virtuals) {
+        data_word(unit, table->offset, complete);
+        for (Field *f = info->virtuals; f && !f->name.length; f = f->next) {
+            if (!f->context_index || (!complete && f->sharing > 0)) continue;
+            Symbol *child = table_group(f->type, layout, origin + f->offset);
+            if (!child || !data_address(table, 8 * f->context_index, child, 0)) return nullptr;
+        }
+    }
+    Symbol *descriptor = type_descriptor(type);
+    if (!descriptor) return nullptr;
+    int address_index = info->contexts + 1;
+    for (DispatchTable *t = &info->primary; t; t = t->next) {
+        int pos = t->address_point;
+        int here = region_offset(layout, origin, t->region) + t->offset;
+        if (info->virtuals && !data_address(table, 8 * address_index++, table, pos)) return nullptr;
+        for (Field *f = t->view->info->virtuals; f && f->sharing > 0; f = f->next) {
+            int delta = region_offset(layout, origin, f->type) - here;
+            data_word(unit, table->offset + pos - 16 - 8 * f->sharing, (uint64_t)delta);
+        }
+        data_word(unit, table->offset + pos - 16, (uint64_t)(-here));
+        if (!data_address(table, pos - 8, descriptor, 0)) return nullptr;
+        for (VirtualSlot *v = t->slots; v; v = v->next) {
+            Symbol *target = v->method;
+            int offset = pos;
+            pos += target->destructor ? 16 : 8;
+            if (target->pure || target->deleted) continue;
+            int delta = region_offset(layout, origin, v->region) + v->adjustment - here;
+            int result = v->result_delta, slot = 0;
+            if (target->type->kind == POINTER && target->type->base->kind == RECORD) {
+                Type *from = target->type->base, *to = v->promised->base;
+                Field *shared = shared_origin(from, to);
+                if (shared) {
+                    slot = shared->sharing;
+                    result = base_offset(from, to) - shared->offset;
+                }
+            }
+            Symbol *entry = adjusted_entry(target, delta, result, slot);
+            if (!entry || !data_address(table, offset, entry, 0)) return nullptr;
+            if (target->destructor) {
+                entry = deleting_entry(target);
+                if (!entry) return nullptr;
+                entry = adjusted_entry(entry, delta);
+                if (!entry || !data_address(table, offset + 8, entry, 0)) return nullptr;
+            }
+        }
+    }
+    return table;
+}
+
+Node *Parser::construction_context(Node *object) {
+    if (object->construction) return object->construction;
+    Symbol *table = table_group(object->type, object->type, 0);
+    if (!table) return nullptr;
+    Node *address = node(ADDR, stored_part(&ulong_type, 0, table, 0));
+    if (!address || !address->left || !(address->type = pointer(&ulong_type))) return nullptr;
+    return address;
+}
+
+Node *Parser::context_word(Node *context, int index) {
+    if (!context) return nullptr;
+    Node *data = node(DEREF, context);
+    Node *word = node(MEMBER, data);
+    if (!data || !word) return nullptr;
+    data->type = &ulong_type;
+    word->type = &ulong_type;
+    word->value = index * 8;
+    return word;
+}
+
+Node *Parser::complete_action(Node *object, Node *action) {
+    if (!object || !action) return nullptr;
+    if (!object->construction) return action;
+    Node *test = context_word(object->construction, 0);
+    return test ? node(IF, test, action) : nullptr;
+}
+
 Node *Parser::install_table(Type *type, Node *object) {
     if (!object) return nullptr;
     ClassInfo *info = type->info;
-    if (!info->table) {
-        Symbol *table = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
-        if (!table) return bad("out of memory");
-        Token prefix = {TK_WORD, tok.at, "$vtable", 7};
-        if (!combine(&table->name, prefix, *type->name)) return nullptr;
-        table->link_name = table->name.text;
-        table->defined = true;
-        table->internal = true;
-        table->arity = -1;
-        table->type = &ulong_type;
-        table->offset = data_offset(unit, table->type, 8);
-        for (DispatchTable *t = &info->primary; t; t = t->next) {
-            t->address_point = table->size + 16;
-            table->size += 16 + 8 * t->count;
-        }
-        if (!unit->data.resize(table->offset + table->size)) return bad("virtual table too large");
-        Symbol *descriptor = type_descriptor(type);
-        if (!descriptor) return nullptr;
-        for (DispatchTable *t = &info->primary; t; t = t->next) {
-            int pos = t->address_point;
-            data_word(unit, table->offset + pos - 16, (uint64_t)(-t->offset));
-            if (!data_address(table, pos - 8, descriptor, 0)) return nullptr;
-            for (VirtualSlot *v = t->slots; v; v = v->next) {
-                Symbol *target = v->method;
-                int offset = pos;
-                pos += target->destructor ? 16 : 8;
-                if (target->pure || target->deleted) continue;
-                Symbol *entry = adjusted_entry(target, v->adjustment, v->result_delta);
-                if (!entry || !data_address(table, offset, entry, 0)) return nullptr;
-                if (target->destructor) {
-                    entry = deleting_entry(target);
-                    if (!entry) return nullptr;
-                    entry = adjusted_entry(entry, v->adjustment);
-                    if (!entry || !data_address(table, offset + 8, entry, 0)) return nullptr;
-                }
-            }
-        }
-        table->next = unit->symbols;
-        unit->symbols = table;
-        info->table = table;
-    }
+    Node *context = info->virtuals ? construction_context(object) : nullptr;
+    if (info->virtuals && !context) return nullptr;
+    if (!context && !table_group(type, type, 0)) return nullptr;
     Node *group = node(BLOCK);
     if (!group) return nullptr;
     Node **tail = &group->left;
+    int index = info->contexts + 1;
     for (DispatchTable *t = &info->primary; t; t = t->next) {
-        Node *entry = stored_part(&ulong_type, 0, info->table, t->address_point);
-        Node *address = node(ADDR, entry);
+        Node *address = nullptr;
+        if (context) address = context_word(context, index++);
+        else {
+            Node *entry = stored_part(&ulong_type, 0, info->table, t->address_point);
+            if (!entry) return nullptr;
+            address = node(ADDR, entry);
+            if (!address || !(address->type = pointer(&ulong_type))) return nullptr;
+        }
         Node *header = node(MEMBER, object);
-        if (!entry || !address || !header) return nullptr;
-        address->type = pointer(&ulong_type);
-        if (!address->type) return nullptr;
+        if (!address || !header) return nullptr;
         header->type = address->type;
         header->value = t->offset;
+        if (t->region) header->base_slot = virtual_base(type, t->region)->sharing;
         Node *store = node(ASSIGN, header, address);
         if (!store) return nullptr;
         store->type = address->type;
@@ -18231,7 +18528,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
                 return init_value(type, slot, global, offset, input);
             }
         }
-        if (polymorphic(type)) return bad("polymorphic class is not an aggregate");
+        if (has_vptr(type)) return bad("polymorphic class is not an aggregate");
         Type *element = type;
         Field *bits = field && field->bit_width ? field : nullptr;
         Field *variant = union_type(type) ? field : nullptr;

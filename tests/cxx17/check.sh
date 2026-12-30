@@ -471,6 +471,38 @@ struct X { int x : 4; }; void f(X &x) { auto &[a] = x; int *p = &a; }
 struct X { int x : 4; }; void f(X &x) { int &v = reinterpret_cast<int &>(x.x); }
 INVALID
 cp "$root"/tests/cxx17/virtual* .
+for unit in virtual-base-main virtual-base-lib; do
+    "$tcpp" -std=c++17 -I "$root/libcxx/include" -c "$unit.cpp" -o "$unit.o" ||
+        { nl -ba "$unit.cpp"; nl -ba virtual-base.h; exit 1; }
+done
+for host in "$tcpp" g++ clang++; do
+    echo "Checking virtual bases with $host"
+    if test "$host" = "$tcpp"; then
+        "$host" virtual-base-main.o virtual-base-lib.o -o shared
+        timeout 5 ./shared || { status=$?; echo "shared returned $status"; exit "$status"; }
+        "$host" virtual-base-lib.o virtual-base-main.o -o shared
+    else
+        "$host" -std=c++17 -pedantic-errors virtual-base-main.cpp virtual-base-lib.cpp -o shared
+    fi
+    timeout 5 ./shared || { status=$?; echo "shared returned $status"; exit "$status"; }
+done
+echo 'Virtual diamond, construction dispatch, covariant results and shared RTTI OK'
+while IFS= read -r code; do
+    echo "Checking invalid virtual base $code"
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done <<'INVALID'
+struct A { virtual void f(); }; struct B : virtual A { void f(); }; struct C : virtual A { void f(); }; struct D : B,C {};
+struct A {}; struct B : virtual A {}; B *down(A *p) { return static_cast<B *>(p); }
+struct A {}; struct B : virtual A {}; B &down(A &p) { return static_cast<B &>(p); }
+struct A {}; struct B : virtual A {}; B *down(A *p) { return (B *)p; }
+struct A { void f(); }; struct B : virtual A {}; void (B::*p)() = &A::f;
+struct A {}; struct B : virtual A {}; struct C : B {}; C *down(B *p) { return dynamic_cast<C *>(p); }
+struct A {}; struct B : virtual A { constexpr B() {} };
+struct A {}; struct B : private virtual A {}; A *up(B *p) { return p; }
+struct A {}; struct B : virtual A, virtual A {};
+struct A {}; struct B : virtual A {}; struct C : A {}; struct D : B, C {}; A *up(D *p) { return p; }
+INVALID
 "$tcpp" -std=c++17 -I "$root/libcxx/include" virtual-delete.cpp -o lifetime
 timeout 5 ./lifetime
 for host in g++ clang++; do

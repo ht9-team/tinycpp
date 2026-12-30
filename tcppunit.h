@@ -30,6 +30,7 @@ struct Field {
     int64_t initial;
     Field *referent;
     DefaultExpression *initializer;
+    int sharing, context_index; // -1 virtual edge, positive vbase slot, zero ordinary
     int bit_shift, bit_width; // LSB within the first byte and number of value bits
 };
 
@@ -97,6 +98,7 @@ struct Symbol {
     bool tuple_binding, tuple_reference, tuple_rvalue; // declared element type, independent of its address slot
     int virtual_slot; // one-based, zero for nonvirtual members
     bool pure, sealed;
+    int context_slot; // saved construction table for a virtual-base constructor or destructor
 };
 
 struct Relocation {

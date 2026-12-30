@@ -36,6 +36,8 @@ struct Node {
     bool deferred_member; // dependent member in a discarded template arm
     bool value_initialized; // a defaulted constructor invoked after zero-initialization
     bool this_pointer; // the receiver address of a member initializer or constructor
+    int base_slot; // vbase displacement word before the vtable address point
+    Node *construction; // selected construction table for base initialization
     bool base_subobject; // implicit base path, not a new object expression
     bool mixed_bits; // conditional glvalue with different storage layouts
     Field *bits; // bit-field glvalue, including a structured binding

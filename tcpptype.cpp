@@ -106,13 +106,20 @@ bool union_type(Type *type) {
 }
 
 bool polymorphic(Type *type) {
-    return type->info && type->info->primary.count;
+    if (!type->info) return false;
+    for (DispatchTable *t = &type->info->primary; t; t = t->next)
+        if (t->count) return true;
+    return false;
+}
+
+bool has_vptr(Type *type) {
+    return type->info && (type->info->primary.count || type->info->virtuals);
 }
 
 // Direct and indirect empty bases share storage with unrelated objects.
 // A named field is a real subobject even when its own type is empty.
 bool empty_class(Type *type) {
-    if (type->kind != RECORD || union_type(type) || polymorphic(type) || (type->info && type->info->bit_extent)) return false;
+    if (type->kind != RECORD || union_type(type) || has_vptr(type) || (type->info && type->info->bit_extent)) return false;
     for (Field *f = type->fields; f; f = f->next)
         if (f->name.length || !empty_class(f->type)) return false;
     return true;
@@ -152,13 +159,41 @@ bool pointer_like(Type *t) {
     return t->kind == POINTER || t->kind == ARRAY;
 }
 
-int base_offset(Type *derived, Type *base) {
+static int fixed_base(Type *derived, Type *base) {
     if (derived->kind != RECORD || base->kind != RECORD) return -1;
     if (derived->name == base->name) return 0;
     int result = -1;
     for (Field *f = derived->fields; f && !f->name.length; f = f->next) {
-        int offset = base_offset(f->type, base);
+        if (f->sharing < 0) continue;
+        int offset = fixed_base(f->type, base);
         if (offset == -2 || (offset >= 0 && result >= 0)) return -2;
+        if (offset >= 0) result = f->offset + offset;
+    }
+    return result;
+}
+
+Field *virtual_base(Type *type, Type *base) {
+    if (type->info)
+        for (Field *f = type->info->virtuals; f && f->sharing > 0; f = f->next)
+            if (f->type->name == base->name) return f;
+    return nullptr;
+}
+
+// Visit each shared region once. A nonvirtual descendant of a virtual
+// base follows the same runtime displacement, plus its own fixed offset.
+Field *shared_origin(Type *type, Type *base) {
+    if (type->info && base->kind == RECORD)
+        for (Field *f = type->info->virtuals; f && f->sharing > 0; f = f->next)
+            if (fixed_base(f->type, base) >= 0) return f;
+    return nullptr;
+}
+
+int base_offset(Type *derived, Type *base) {
+    int result = fixed_base(derived, base);
+    if (!derived->info || base->kind != RECORD) return result;
+    for (Field *f = derived->info->virtuals; f && f->sharing > 0; f = f->next) {
+        int offset = fixed_base(f->type, base);
+        if (offset == -2 || (offset >= 0 && result != -1)) return -2;
         if (offset >= 0) result = f->offset + offset;
     }
     return result;
@@ -171,7 +206,7 @@ bool compatible(Type *dst, Type *src) {
         return dst->kind == NULLPTR_TYPE || dst->kind == POINTER || dst->kind == MEMBER_POINTER;
     if (dst->kind == NULLPTR_TYPE) return false;
     if (method_pointer(dst) && method_pointer(src))
-        return base_offset(dst->member_of, src->member_of) >= 0 && compatible(dst->base, src->base);
+        return fixed_base(dst->member_of, src->member_of) >= 0 && !shared_origin(dst->member_of, src->member_of) && compatible(dst->base, src->base);
     if (dst->kind == MEMBER_POINTER || src->kind == MEMBER_POINTER)
         return dst->kind == src->kind && dst->name == src->name && same_type(dst->base, src->base);
     if (enum_type(dst) || src->kind == SCOPED_ENUM)
