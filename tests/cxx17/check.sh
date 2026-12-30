@@ -2918,7 +2918,7 @@ echo 'Data member pointers, null values, projection folds and nine ABI combinati
 # Collect independent compile, link and execution failures in one CI run.
 cp "$root"/tests/cxx17/methods* .
 methods_failed=0
-for file in methods-main methods-lib methods-template methods-constant; do
+for file in methods-main methods-lib methods-template methods-constant methods-address; do
     "$tcpp" -I "$root/libcxx/include" -std=c++17 -c "$file.cpp" -o "$file.o" || methods_failed=1
     g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "gcc-$file.o" || methods_failed=1
     clang++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "clang-$file.o" || methods_failed=1
@@ -2944,7 +2944,29 @@ methods_run clang++ clang-methods-template.o
 methods_run "$tcpp" methods-constant.o
 methods_run g++ gcc-methods-constant.o
 methods_run clang++ clang-methods-constant.o
+methods_run "$tcpp" methods-address.o
+methods_run g++ gcc-methods-address.o
+methods_run clang++ clang-methods-address.o
 for code in \
+    'int f(int); int f(double); long (*p)(int)=f;' \
+    'int f(int); int f(double); int (*p)(long)=&f;' \
+    'int f(int); int f(long); int (*p)(int) noexcept = f;' \
+    'template<class T> T id(T); int (*p)(double)=id;' \
+    'template<class T> T id(T); long (*p)(long)=&id<int>;' \
+    'template<class T> T create(); auto p=&create;' \
+    'template<class T> int f(T,int); template<class T> int f(int,T); int (*p)(int,int)=f;' \
+    'template<class T> int f(T); int f(int)=delete; int (*p)(int)=&f;' \
+    'struct C{template<class T> int f(T) const;}; int (C::*p)(int)=&C::f;' \
+    'struct C{template<class T> int f(T) &;}; int (C::*p)(int) &&=&C::f;' \
+    'struct C{template<class T> int f(T);}; int (*p)(int)=&C::f<int>;' \
+    'struct C{template<class T> static int f(T);}; int (C::*p)(int)=&C::f;' \
+    'struct C{template<class T> int f(T);}; int (C::*p)(int)=C::f<int>;' \
+    'class C{template<int> int f();}; auto p=&C::f<1>;' \
+    'struct C{template<int> int f(); template<int> long f();}; auto p=&C::f<1>;' \
+    'struct B{}; struct D: virtual B{int f();}; auto p=static_cast<int(B::*)()>(&D::f);' \
+    'struct B{}; struct D:B{int f();}; auto p=static_cast<long(B::*)()>(&D::f);' \
+    'struct A{int n;}; struct B{int n;}; template<class T> int f(T A::*); int g(){return f(&B::n);}' \
+    'struct A{int n;}; struct B{int n;}; template<class C,class T> int f(C&,T C::*); int g(){A a;return f(a,&B::n);}' \
     'struct A{int f();}; using P=int(A::*)(); struct R{P p;}; P g(); struct S{static constexpr R r{g()};};' \
     'struct A{int f();}; using P=int(A::*)(); struct R{mutable P p;}; constexpr R r{&A::f}; static_assert(r.p!=nullptr);' \
     'struct A{int f();}; using P=int(A::*)(); struct R{P p;}; constexpr R r{nullptr}; static_assert((A{}.*r.p)()==1);' \

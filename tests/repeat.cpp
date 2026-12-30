@@ -261,6 +261,14 @@ static const char qualified_ok[] = QUALIFIED_CASE "int test(){X<long,int> x{42};
 static const char qualified_error[] = QUALIFIED_CASE "int test(){X<long,int,short> x{42};return x.f();}";
 #undef QUALIFIED_CASE
 
+#define ADDRESS_CASE "struct C{template<class T>int get(T v)const{return T::unused;}" \
+    "template<class T>int get(T *p)const{return *p;}};"
+static const char address_ok[] = ADDRESS_CASE
+    "int test(C c,int *p){int(C::*f)(int*)const=&C::get;return (c.*f)(p);}";
+static const char address_error[] = ADDRESS_CASE
+    "int test(C c,int *p){int(C::*f)(int)const=&C::get;return (c.*f)(*p);}";
+#undef ADDRESS_CASE
+
 #define OP_CASE "struct A{int n;};template<class T> int operator+(A a,T x){return a.n+x.value;}"
 static const char op_ok[] = OP_CASE
     "struct B{int value;};int test(){A a{20};B b{22};return a+b;}";
@@ -443,5 +451,9 @@ int main() {
                       {qualified_error, sizeof(qualified_error)-1}, 114);
     if (status) return status;
     puts("1000 qualified conversion failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {address_ok, sizeof(address_ok)-1},
+                      {address_error, sizeof(address_error)-1}, 117);
+    if (status) return status;
+    puts("1000 overloaded address failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

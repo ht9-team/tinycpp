@@ -454,6 +454,8 @@ struct Pattern {
     Token name;
     Pattern *next;
     Generic *wrapper;
+    Type *member_class;
+    int class_parameter; // 1 or 2 for a dependent C in V C::*
 };
 
 struct PackItem {
@@ -660,6 +662,7 @@ struct ConversionChoice {
 
 struct Parser {
     Lexer lexer;
+    Lexer *lookahead_start;
     Token tok;
     TCPPState *state;
     Unit *unit;
@@ -758,11 +761,16 @@ struct Parser {
     PackItem *second_value(Generic *g, bool omitted, Type *first, int64_t number, Symbol *target, bool target_ref);
     bool bind_second_value(Generic *g, PackItem *item);
     bool explicit_arguments(Generic *g, FunctionBinding *args);
-    bool deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter *declared, bool taking_address);
+    bool deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter *declared, bool taking_address,
+                     Symbol *address_type = nullptr);
     bool candidate_signature(CallCandidate *choice);
     bool function_pattern_key(Generic *g, Token *key);
     Node *template_call(Generic *g, Instantiation *request = nullptr, Node *object = nullptr,
-                        int index = -1, Node *argument = nullptr, Token *spelling = nullptr);
+                        int index = -1, Node *argument = nullptr, Token *spelling = nullptr,
+                        Type *expected = nullptr, Type *qualifier = nullptr);
+    bool address_match(CallCandidate *entry, Type *signature);
+    Node *template_address(CallCandidate *pending_choices, Symbol *ordinary, Type *expected, Type *qualifier);
+    Node *function_address(Symbol *sym, Type *qualifier = nullptr, MemberUsing *via = nullptr);
     bool arguments(Node **out, const char *end, Symbol *sym = nullptr, Parameter *hint = nullptr,
                    bool *expanded = nullptr);
     bool pack_name(Token name);
@@ -789,7 +797,7 @@ struct Parser {
     Node *literal_call(Token suffix, Node *arg);
     Node *number_literal(Node *arg);
     Node *store_string(Token first, ObjectImage *data, Type *element);
-    Node *function_use(Symbol *sym);
+    Node *function_use(Symbol *sym, Type *expected = nullptr);
     bool operator_name(Token *name, bool importing = false);
     bool free_operator_name(Token *name);
     bool operator_shape(Token name, int count);
@@ -841,6 +849,7 @@ struct Parser {
     }
 
     void next() {
+        if (lookahead_start) *lookahead_start = lexer;
         if (state->error.message || !next_token(&lexer, &tok, &state->error)) {
             tok.kind = TK_END;
             return;
@@ -1181,7 +1190,7 @@ struct Parser {
     Symbol *static_storage(Type *type, bool guard, int alignment = 0);
     bool global_reference(Type *target, Token name, Node *value, bool internal,
                           Type *owner = nullptr, int access = 0, bool shared = false, bool required = false);
-    Node *reference_initializer();
+    Node *reference_initializer(Type *expected = nullptr);
     bool static_destructor(Type *type, int depth);
     Node *guarded_static(Node *action);
     Node *static_record(Symbol *storage, Node *value);
@@ -1232,12 +1241,13 @@ struct Parser {
     bool check_base(Type *derived, Type *base, Type *object = nullptr);
     Node *receiver();
     Node *static_object(Symbol *sym);
-    Node *static_member(Symbol *sym, Node *object = nullptr, MemberUsing *via = nullptr);
+    Node *static_member(Symbol *sym, Node *object = nullptr, MemberUsing *via = nullptr, Type *expected = nullptr);
     Node *member(Node *object, Token name, bool invoke = true);
     Type *member_owner(Type *type, Token name);
     Symbol *member_symbol(Type *type, Token name);
     Node *base_object(Node *object, Type *base, bool granted = false);
     Node *pointer_adjust(Type *target, Node *value, int offset);
+    Node *method_adjust(Type *target, Node *value, bool inverse);
     bool base_pattern(bool initializer, Lexer *end, bool *expand, bool importing = false);
     bool add_base(Type *type, int access, bool shared, int *size, int *extent);
     bool add_shared(Type *owner, Type *base, Type *primary);
@@ -2994,9 +3004,10 @@ static bool same_template_head(Generic *a, Generic *b) {
 
 static bool matching_pattern(Pattern *a, Pattern *b) {
     while (a && b) {
-        if (a->type_pair != b->type_pair || a->wrapper != b->wrapper || a->dependent != b->dependent || a->second != b->second ||
+        if (a->member_class != b->member_class || a->class_parameter != b->class_parameter ||
+            a->type_pair != b->type_pair || a->wrapper != b->wrapper || a->dependent != b->dependent || a->second != b->second ||
             a->reference != b->reference || a->forwarding != b->forwarding ||
-            a->pointer != b->pointer || ((a->pointer || a->reference) && a->read_only != b->read_only) ||
+            a->pointer != b->pointer || ((a->pointer || a->reference || a->member_class || a->class_parameter) && a->read_only != b->read_only) ||
             a->expansion != b->expansion || a->nested_pack != b->nested_pack || a->array_bound != b->array_bound ||
             a->exception_bound != b->exception_bound || a->callback_pack != b->callback_pack ||
             a->callback_noexcept != b->callback_noexcept ||
@@ -3005,6 +3016,13 @@ static bool matching_pattern(Pattern *a, Pattern *b) {
         b = b->next;
     }
     return !a && !b;
+}
+
+// A function template's signature includes its return type. Unlike a
+// by-value parameter, a return type keeps its top-level cv-qualification.
+static bool matching_result(Generic *a, Generic *b) {
+    return a->placeholder_result == b->placeholder_result && a->result.read_only == b->result.read_only &&
+           matching_pattern(&a->result, &b->result);
 }
 
 bool Parser::match_exception(Token parameter) {
@@ -3065,6 +3083,8 @@ bool Parser::template_callback(Generic *g, Pattern *p) {
     return true;
 }
 
+static bool member_star(Lexer *look, Diagnostic *error);
+
 bool Parser::template_parameters(Generic *g) {
     if (!expect("(", "expected function template parameters")) return false;
     Pattern **tail = &g->parameters;
@@ -3087,6 +3107,18 @@ bool Parser::template_parameters(Generic *g) {
                 if (!p->fixed) return false;
             }
             if (!p->read_only) p->read_only = take("const");
+            Lexer probe = lexer;
+            if (identifier() && member_star(&probe, &state->error)) {
+                if (!g->value_parameter && same(tok, g->parameter)) p->class_parameter = 1;
+                else if (g->has_other_type() && same(tok, g->other_type())) p->class_parameter = 2;
+                if (p->class_parameter) {
+                    lexer = probe;
+                    next();
+                } else {
+                    p->member_class = method_owner();
+                    if (!p->member_class) return fail("expected class in member pointer pattern");
+                }
+            }
             bool callback = template_callback(g, p);
             if (callback) {
                 if (state->error.message || (!p->fixed && !p->callback_pack)) return false;
@@ -3579,7 +3611,7 @@ bool Parser::function_template(Generic *g) {
         for (Generic *m = *members; m; m = m->next) {
             if (m->owner == g->owner && same(m->name, g->name) && m->is_const == g->is_const &&
                 m->ref_qualifier == g->ref_qualifier && same_template_head(g, m) &&
-                matching_pattern(g->parameters, m->parameters)) {
+                matching_result(g, m) && matching_pattern(g->parameters, m->parameters)) {
                 prior = m;
                 break;
             }
@@ -3593,15 +3625,12 @@ bool Parser::function_template(Generic *g) {
     }
     // Merge only a matching declaration. Other same-name templates
     // participate independently in deduction and partial ordering.
-    while (prior && (prior->replaced || !same_template_head(g, prior) ||
+    while (prior && (prior->replaced || !same_template_head(g, prior) || !matching_result(g, prior) ||
            !matching_pattern(g->parameters, prior->parameters))) prior = prior->overload;
     if (prior) {
         if (!merge_template(g, prior)) return false;
         prior->replaced = true;
-        if (g->constant_function != prior->constant_function ||
-            g->placeholder_result != prior->placeholder_result ||
-            !matching_pattern(&g->result, &prior->result) ||
-            !matching_pattern(g->parameters, prior->parameters))
+        if (g->constant_function != prior->constant_function)
             return fail("conflicting function template signature");
         g->pending_calls = prior->pending_calls;
     }
@@ -3644,7 +3673,8 @@ bool Parser::function_template(Generic *g) {
             }
             if (g->is_static != other->is_static)
                 return fail("mixed static and non-static member templates are unsupported");
-            if (same_template_head(g, other) && matching_pattern(g->parameters, other->parameters) &&
+            if (same_template_head(g, other) && matching_result(g, other) &&
+                matching_pattern(g->parameters, other->parameters) &&
                 ((!other->ref_qualifier != !g->ref_qualifier) ||
                  (other->ref_qualifier == g->ref_qualifier && other->is_const == g->is_const)))
                 return fail("conflicting member function templates");
@@ -4505,14 +4535,28 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
         if (!combine(key, *key, mode) || (tail->value_type && !type_key(tail->value_type, key)) ||
             (tail->auto_pointers && !value_key(key, tail->auto_pointers, nullptr))) return false;
     }
+    if (!g->conversion_template && !g->constructor) {
+        Pattern *result = &g->result;
+        head[0] = 'R';
+        head[1] = g->placeholder_result ? 'A' : result->fixed ? 'F' : result->second ? 'U' : 'T';
+        head[2] = result->read_only ? 'K' : '_';
+        head[3] = result->pointer ? 'P' : '_';
+        head[4] = result->forwarding ? 'O' : result->reference ? 'R' : '_';
+        if (!combine(key, *key, part) || (result->fixed && !type_key(result->fixed, key))) return false;
+    }
     for (Pattern *p = g->conversion_template ? &g->result : g->parameters; p; p = p->next) {
         head[0] = p->fixed ? 'F' : p->nested_pack ? 'N' : p->type_pair ? (p->second ? 'Y' : 'X') : p->wrapper ? (p->second ? 'W' : 'C') :
                   p->second ? 'U' : 'T';
         head[1] = p->exception_bound ? 'E' : p->array_bound ? 'A' : p->pointer ? 'P' : '_';
         head[2] = p->forwarding ? 'O' : p->reference ? 'R' : '_';
-        head[3] = p->read_only && (p->pointer || p->reference) ? 'K' : '_';
+        head[3] = p->read_only && (p->pointer || p->reference || p->member_class || p->class_parameter) ? 'K' : '_';
         head[4] = p->callback_pack ? (p->callback_noexcept ? 'Q' : 'H') : p->expansion ? 'Z' : '_';
         if (!combine(key, *key, part) || (p->fixed && !type_key(p->fixed, key))) return false;
+        if (p->member_class || p->class_parameter) {
+            Token owner = {TK_WORD, tok.at, p->member_class ? "M" : p->class_parameter == 1 ? "M1" : "M2",
+                           p->member_class ? 1u : 2u};
+            if (!combine(key, *key, owner) || (p->member_class && !type_key(p->member_class, key))) return false;
+        }
         if (p->wrapper && ((p->wrapper->owner && !type_key(p->wrapper->owner, key)) ||
                            !combine(key, *key, p->wrapper->name))) return false;
     }
@@ -4554,7 +4598,8 @@ bool Parser::signature_pack(Symbol *signature, PackItem **items, int *count, boo
     return !*items || fail("too many callback parameter types");
 }
 
-bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter *declared, bool taking_address) {
+bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter *declared, bool taking_address,
+                         Symbol *address_type) {
     Type *type = args->type, *second = args->second, *value_type = args->value_type;
     bool ref = args->ref, rv = args->rv, second_ref = args->second_ref, second_rv = args->second_rv;
     int64_t value = args->value;
@@ -4589,6 +4634,19 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
             argument = arg->type;
             lval = lvalue(arg);
             arg = arg->next;
+        }
+        if (p->member_class || p->class_parameter) {
+            if (argument->kind != MEMBER_POINTER) return fail("expected pointer to member argument");
+            Type *owner = argument->member_of;
+            if (p->member_class) {
+                if (owner->name != p->member_class->name) return fail("mismatched member pointer class");
+            } else {
+                Type **slot = p->class_parameter == 1 ? &type : &second;
+                if (*slot && ((*slot)->kind != RECORD || (*slot)->name != owner->name ||
+                    (p->class_parameter == 1 ? ref : second_ref))) return fail("inconsistent member pointer class");
+                *slot = owner;
+            }
+            argument = argument->base;
         }
         if (p->callback_pack) {
             Symbol *sig = argument->signature;
@@ -4755,7 +4813,7 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
                 if (part->kind != POINTER) return fail("expected pointer argument");
                 part = part->base;
             }
-            if (p->read_only || (!p->reference && !p->pointer))
+            if (p->read_only || (!p->reference && !p->pointer && !p->member_class && !p->class_parameter))
                 part = qualified_type(part, false);
             if (!part) return false;
             bool function_parameter = g->function || (g->constructor_guide && (p->second || p->expansion));
@@ -4794,6 +4852,31 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
             narrowed(value_type, array_length) != array_length)
             return fail("invalid deduced array bound type");
         value = array_length;
+    }
+    // [temp.deduct.funcaddr] uses the whole target function type. A
+    // return-only parameter can be supplied by the target before defaults.
+    if (address_type && g->result.dependent && !g->placeholder_result) {
+        Pattern *result = &g->result;
+        Type **slot = result->second ? &second : &type;
+        if (!*slot) {
+            Type *part = address_type->returns_reference ? address_type->type->base : address_type->type;
+            if (result->pointer) {
+                if (part->kind != POINTER) return fail("expected pointer result");
+                part = part->base;
+            }
+            if (result->read_only) part = qualified_type(part, false);
+            if (!part) return false;
+            *slot = part;
+            if (address_type->returns_reference && !result->reference && !result->pointer) {
+                if (result->second) {
+                    second_ref = true;
+                    second_rv = address_type->returns_rvalue;
+                } else {
+                    ref = true;
+                    rv = address_type->returns_rvalue;
+                }
+            }
+        }
     }
     if (taking_address) p = nullptr;
     while (p && p->has_default) p = p->next;
@@ -4933,6 +5016,12 @@ bool Parser::candidate_signature(CallCandidate *choice) {
             if (!type) return false;
         }
         if (p->read_only && !ref) type = qualified_type(type, true);
+        if (p->member_class || p->class_parameter) {
+            Type *owner = p->member_class ? p->member_class :
+                          p->class_parameter == 1 ? args->type : args->second;
+            if (!owner || owner->kind != RECORD || !type || type->kind == VOID_TYPE || ref) return false;
+            type = member_pointer(owner, type);
+        }
         if (p->pointer) type = pointer(type);
         if (p->array_bound) {
             if (ref || args->value <= 0 || args->value > 16777216) return false;
@@ -4965,8 +5054,11 @@ static bool covers(Pattern *broad, Pattern *narrow, Node *raw) {
         if (broad->callback_pack && !narrow->callback_pack) return false;
         if (broad->callback_noexcept && !narrow->callback_noexcept) return false;
         if (broad->wrapper && (broad->wrapper != narrow->wrapper || broad->type_pair != narrow->type_pair)) return false;
+        if (broad->member_class && broad->member_class != narrow->member_class) return false;
+        if (broad->class_parameter && !narrow->member_class && !narrow->class_parameter) return false;
         if (broad->pointer && !narrow->pointer) return false;
-        if (broad->pointer && broad->read_only && !narrow->read_only) return false;
+        if ((broad->pointer || broad->member_class || broad->class_parameter) &&
+            broad->read_only && !narrow->read_only) return false;
         if (broad->reference && narrow->reference) {
             if (broad->read_only && !narrow->read_only) return false;
             if (!broad->forwarding && narrow->forwarding && lvalue(raw)) return false;
@@ -5276,9 +5368,120 @@ Type *Parser::deduce_class(Generic *g, ClassInit *init, Token *name) {
     return guide_result(g, best);
 }
 
+// A function reference, ordinary pointer and member pointer all supply
+// the same prototype. The kind of address is checked separately.
+static Type *address_signature(Type *expected) {
+    if (!expected) return nullptr;
+    if (expected->kind == FUNCTION_TYPE) return expected;
+    if (method_pointer(expected) || (expected->kind == POINTER && expected->signature)) return expected->base;
+    return nullptr;
+}
+
+static Symbol *select_address(Symbol *list, Type *expected, bool *ambiguous) {
+    Type *signature = address_signature(expected);
+    Symbol *match = nullptr;
+    for (Symbol *s = list; s; s = s->overload) {
+        if (signature && ((s->owner && !s->is_static) != method_pointer(expected) ||
+            !matches_instance(signature, s, true))) continue;
+        if (match) {
+            *ambiguous = true;
+            return nullptr;
+        }
+        match = s;
+    }
+    return match;
+}
+
+// Do not turn a non-selected address into a call, a definition or an
+// undefined ELF symbol. The winner's concrete noexcept is checked below.
+bool Parser::address_match(CallCandidate *entry, Type *signature) {
+    Generic *g = entry->source;
+    Symbol *target = signature ? signature->signature : nullptr;
+    if (target && (target->is_const != g->is_const || target->ref_qualifier != g->ref_qualifier ||
+                   target->variadic != g->ellipsis)) return false;
+    if (!deduce_call(g, &entry->binding, nullptr, target ? target->params : nullptr, true, target))
+        return false;
+    if (!target) return true;
+    if (!candidate_signature(entry)) return false;
+    Symbol *view = entry->signature;
+    view->is_const = g->is_const;
+    view->ref_qualifier = g->ref_qualifier;
+    view->nonthrowing = target->nonthrowing;
+    if (g->placeholder_result) {
+        view->type = target->type;
+        view->returns_reference = target->returns_reference;
+        view->returns_rvalue = target->returns_rvalue;
+    } else {
+        Parser child = {};
+        if (!prepare_function(child, g, &entry->binding)) return false;
+        child.class_scope = g->owner;
+        while (child.take("inline") || child.take("static") || child.take("constexpr")) {}
+        view->type = child.declaration_type(&view->returns_reference, &view->returns_rvalue);
+        if (view->returns_reference) view->type = pointer(view->type);
+        if (!view->type) return false;
+    }
+    Type actual = *signature;
+    actual.signature = view;
+    return same_type(signature, &actual);
+}
+
+static bool more_specific_address(CallCandidate *a, CallCandidate *b, Node *operands) {
+    Pattern *left = a->source->parameters, *right = b->source->parameters;
+    return covers(right, left, operands) && !covers(left, right, operands);
+}
+
+Node *Parser::template_address(CallCandidate *pending_choices, Symbol *ordinary,
+                               Type *expected, Type *qualifier) {
+    Type *signature = address_signature(expected);
+    if (ordinary && signature) {
+        bool ambiguous = false;
+        Symbol *selected = select_address(ordinary, expected, &ambiguous);
+        if (ambiguous) return bad("ambiguous overloaded function address");
+        if (selected) return function_address(selected, qualifier);
+    }
+    CallCandidate *candidates = nullptr;
+    while (pending_choices) {
+        CallCandidate *entry = pending_choices;
+        pending_choices = entry->next;
+        Generic *g = entry->source;
+        if (signature && (g->owner && !g->is_static) != method_pointer(expected)) continue;
+        if (!address_match(entry, signature)) {
+            if (state->error.message && !strcmp(state->error.message, "out of memory")) return nullptr;
+            state->error = {};
+            continue;
+        }
+        entry->next = candidates;
+        candidates = entry;
+    }
+    if (!candidates) return bad("no matching function template address");
+    CallCandidate *winner = candidates;
+    if (candidates->next) {
+        if (!signature) return bad("ambiguous function template address");
+        Node *operands = nullptr;
+        Node **tail = &operands;
+        for (Parameter *p = signature->signature->params; p; p = p->next) {
+            Node *operand = node(p->reference && !p->rvalue ? VAR : NUM);
+            if (!operand) return nullptr;
+            operand->type = p->reference ? p->type->base : p->type;
+            *tail = operand;
+            tail = &operand->next;
+        }
+        for (CallCandidate *c = candidates->next; c; c = c->next)
+            if (more_specific_address(c, winner, operands)) winner = c;
+        for (CallCandidate *c = candidates; c; c = c->next)
+            if (c != winner && !more_specific_address(winner, c, operands))
+                return bad("ambiguous function template address");
+    }
+    Symbol *sym = materialize_function(winner->source, &winner->binding);
+    if (!sym) return nullptr;
+    if (signature && !matches_instance(signature, sym, true)) return bad("incompatible function template address");
+    return function_address(sym, qualifier);
+}
+
 // A synthesized get<I> supplies its index and operand directly. It must
 // leave the lexer's current token (usually a semicolon or ')') untouched.
-Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, int index, Node *argument, Token *spelling) {
+Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, int index, Node *argument,
+                            Token *spelling, Type *expected, Type *qualifier) {
     if (template_depth >= 16) return bad("template nesting limit exceeded");
     if (!g->owner && index < 0 && !g->literal_template && !g->operator_template) next();
     bool written = index >= 0 || spelling || is("<");
@@ -5329,7 +5532,10 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, in
     // The last attempted candidate may have rejected the explicit arguments.
     lexer = after;
     tok = following;
-    bool taking_address = !spelling && index < 0 && written && !request && !g->variable && !g->owner && !is("(");
+    if (!request && !spelling && index < 0 && !g->variable && !is("(") &&
+        !matches(g->name, "@ix") && (qualifier || ((!g->owner || g->is_static) &&
+        (written || address_signature(expected)))))
+        return template_address(pending_choices, ordinary, expected, qualifier);
     Node *raw = argument;
     bool expanded = false;
     Type *signature = nullptr;
@@ -5338,7 +5544,7 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, in
         signature = instance_signature(request, g->owner != nullptr);
         if (!signature) return nullptr;
         declared = signature->signature->params;
-    } else if (!spelling && index < 0 && !taking_address && !g->variable) {
+    } else if (!spelling && index < 0 && !g->variable) {
         bool subscript = matches(g->name, "@ix") && take("[");
         if (!subscript && !expect("(", "expected template call")) return nullptr;
         if (!arguments(&raw, subscript ? "]" : ")", nullptr, nullptr, &expanded)) return nullptr;
@@ -5354,13 +5560,13 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, in
         Generic *method = entry->source;
         if (request && method->owner && (method->is_const != signature->signature->is_const ||
             method->ref_qualifier != signature->signature->ref_qualifier)) continue;
-        if (!deduce_call(entry->source, &entry->binding, raw, declared, taking_address)) {
+        if (!deduce_call(entry->source, &entry->binding, raw, declared, false)) {
             if (!competing || (state->error.message && !strcmp(state->error.message, "out of memory")))
                 return nullptr;
             state->error = {};
             continue;
         }
-        if (competing && !taking_address) {
+        if (competing) {
             if (!candidate_signature(entry)) {
                 if (state->error.message) return nullptr;
                 continue;
@@ -5399,7 +5605,6 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, in
         candidates = entry;
     }
     if (!candidates) return bad("no viable function template overload");
-    if (taking_address && candidates->next) return bad("ambiguous function template address");
     CallCandidate *winner = candidates;
     for (CallCandidate *c = candidates->next; c; c = c->next)
         if (preferred(c, winner, raw, receiver_arg)) winner = c;
@@ -5426,16 +5631,6 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, in
         entry->symbol = sym;
         entry->type = signature;
         return entry;
-    }
-    if (taking_address) {
-        Node *target = node(VAR);
-        if (!target) return nullptr;
-        target->symbol = sym;
-        Node *address = node(ADDR, target);
-        if (!address || !(address->type = pointer(function_type(sym)))) return nullptr;
-        address->declared_type = address->type->base;
-        address->function_designator = true;
-        return address;
     }
     if (g->variable) {
         if (sym->arity >= 0) return bad("expected variable template");
@@ -8217,7 +8412,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                         Symbol *decl = lookup(name, t);
                         if (!decl) return nullptr;
                         decl->object_reference = true;
-                    } else if (!global_reference(field, name, reference_initializer(), false, t, access, true))
+                    } else if (!global_reference(field, name, reference_initializer(field), false, t, access, true))
                         return nullptr;
                     continue;
                 }
@@ -8569,18 +8764,25 @@ Node *Parser::pointer_adjust(Type *target, Node *value, int offset) {
     return cast;
 }
 
+// An explicit cast may undo a nonvirtual base conversion. Apply the
+// signed displacement to the receiver word, leaving the selector intact.
+Node *Parser::method_adjust(Type *target, Node *value, bool inverse) {
+    Type *derived = inverse ? value->type->member_of : target->member_of;
+    Type *base = inverse ? target->member_of : value->type->member_of;
+    int offset = base_offset(derived, base);
+    if (offset < 0 || shared_origin(derived, base) || !check_base(derived, base) ||
+        !compatible(target->base, value->type->base)) return bad("invalid member pointer base conversion");
+    Node *cast = pointer_adjust(target, value, inverse ? -offset : offset);
+    Node *slot = hidden(target);
+    if (!cast || !slot) return nullptr;
+    cast->result_slot = slot->value;
+    return cast;
+}
+
 Node *Parser::convert(Type *to, Node *value) {
     if (value && to->kind == MEMBER_POINTER && null_constant(value)) return null_member(to, value);
-    if (value && method_pointer(to) && method_pointer(value->type) && to->name != value->type->name) {
-        Type *derived = to->member_of, *base = value->type->member_of;
-        int offset = base_offset(derived, base);
-        if (offset < 0 || shared_origin(derived, base) || !check_base(derived, base)) return bad("invalid member pointer base conversion");
-        Node *cast = pointer_adjust(to, value, offset);
-        Node *slot = hidden(to);
-        if (!cast || !slot) return nullptr;
-        cast->result_slot = slot->value;
-        return cast;
-    }
+    if (value && method_pointer(to) && method_pointer(value->type) && to->name != value->type->name)
+        return method_adjust(to, value, false);
     if (value && to->kind == RECORD && value->type->kind == RECORD)
         return base_object(value, to);
     if (value && to->kind == POINTER && pointer_like(value->type) &&
@@ -8911,7 +9113,12 @@ Node *Parser::static_object(Symbol *sym) {
     return result;
 }
 
-Node *Parser::static_member(Symbol *sym, Node *object, MemberUsing *via) {
+Node *Parser::static_member(Symbol *sym, Node *object, MemberUsing *via, Type *expected) {
+    if (sym && sym->overload && !is("(")) {
+        bool ambiguous = false;
+        sym = select_address(sym, expected, &ambiguous);
+        if (!sym) return bad(ambiguous ? "ambiguous static function address" : "no matching static function address");
+    }
     if (!sym || !sym->is_static ||
         !accessible(via ? via->owner : sym->owner, via ? via->access : sym->access))
         return bad("expected accessible static member");
@@ -8921,15 +9128,7 @@ Node *Parser::static_member(Symbol *sym, Node *object, MemberUsing *via) {
     } else if (is("(")) {
         result = call(sym, nullptr);
     } else {
-        if (sym->overload) return bad("ambiguous static function address");
-        if (sym->deleted) return bad("address of deleted function");
-        Node *target = node(VAR);
-        if (!target) return nullptr;
-        target->symbol = sym;
-        result = node(ADDR, target);
-        if (!result || !(result->type = pointer(function_type(sym)))) return nullptr;
-        result->function_designator = true;
-        result->declared_type = result->type->base;
+        result = function_address(sym, nullptr, via);
     }
     return sequence_receiver(object, result);
 }
@@ -11595,7 +11794,7 @@ Node *Parser::functional(Type *type) {
         if (zero) zero->type = type;
         return zero;
     }
-    Node *input = scalar(expr(), type, true);
+    Node *input = scalar(expr(1, type), type, true);
     if (!input) return nullptr;
     if (list) take(",");
     if (!expect(end, "expected one conversion operand")) return nullptr;
@@ -12106,11 +12305,31 @@ Node *Parser::va_builtin() {
     return result;
 }
 
-Node *Parser::function_use(Symbol *sym) {
+Node *Parser::function_use(Symbol *sym, Type *expected) {
     if (is("(")) return call(sym, nullptr);
+    if (sym->overload) {
+        bool ambiguous = false;
+        sym = select_address(sym, expected, &ambiguous);
+        if (!sym) return bad(ambiguous ? "ambiguous overloaded function address" : "no matching function address");
+    }
+    return function_address(sym);
+}
+
+Node *Parser::function_address(Symbol *sym, Type *qualifier, MemberUsing *via) {
     if (sym->hidden_friend) return bad("hidden friend requires an associated argument");
-    if (sym->overload) return bad("ambiguous overloaded function address");
     if (sym->deleted) return bad("address of deleted function");
+    if (sym->owner && !sym->is_static) {
+        if (!qualifier) return bad("member address requires a qualified name");
+        return method_address(qualifier, sym, nullptr);
+    }
+    if (sym->owner) {
+        if (!via && !accessible(sym->owner, sym->access)) return nullptr;
+        if (!unevaluated && !discarded) {
+            sym->body_requested = true;
+            if (sym->deferred_body && !instantiate_member(sym)) return nullptr;
+        }
+    }
+    if (sym->infer_return && !sym->return_known) return bad("address before return type deduction");
     Node *target = node(VAR);
     if (!target) return nullptr;
     target->symbol = sym;
@@ -12341,6 +12560,8 @@ Node *Parser::unary(Type *expected) {
             if (up >= 0 || down >= 0)
                 return postfix(pointer_adjust(target, operand, up >= 0 ? up : -down));
         }
+        if (method_pointer(target) && method_pointer(operand->type) && !accepts(target, operand))
+            return postfix(method_adjust(target, operand, true));
         if (target->kind != VOID_TYPE && (!accepts(target, operand) &&
              !(target->kind < VOID_TYPE && operand->type->kind < VOID_TYPE &&
                (enum_type(target) || operand->type->kind == SCOPED_ENUM)) &&
@@ -12416,12 +12637,24 @@ Node *Parser::unary(Type *expected) {
             Token first = tok;
             Type *type = base_type();
             if (!type) return nullptr;
-            if (type->kind == RECORD && take("::") && (identifier() || is("operator"))) {
+            if (type->kind == RECORD && take("::") && (identifier() || is("operator") || is("template"))) {
                 if (take("operator")) return conversion_address(type, expected);
+                bool dependent = take("template");
                 Type *owner = member_owner(type, tok);
+                Generic *model = member_template(owner, tok);
+                if (model && !model->is_static) {
+                    if (!check_base(type, owner, type)) return nullptr;
+                    next();
+                    if (dependent && !is("<")) return bad("expected member template-id");
+                    if (is("(")) return bad("member address requires a qualified name");
+                    return template_call(model, nullptr, nullptr, -1, nullptr, nullptr, expected, type);
+                }
+                if (dependent && !model) return bad("expected member template-id");
                 MemberUsing *entry = introduced(owner, tok);
                 Symbol *found = entry ? entry->functions : owner ? lookup(tok, owner) : nullptr;
-                if (owner && (!found || !found->is_static || (found->overload && method_pointer(expected)))) {
+                if (owner && !model && (!found || (!found->is_static && !(found->overload &&
+                    address_signature(expected) && !method_pointer(expected))) ||
+                    (found->overload && method_pointer(expected)))) {
                     Token name = tok;
                     next();
                     return member_address(type, name, expected);
@@ -12430,7 +12663,7 @@ Node *Parser::unary(Type *expected) {
             tok = first;
             lexer = saved;
         }
-        Node *operand = expr(14);
+        Node *operand = expr(14, address ? expected : nullptr);
         if (!operand)
             return nullptr;
         if (operator_type(operand->type)) {
@@ -12534,7 +12767,7 @@ Node *Parser::unary(Type *expected) {
             if (!target || !close()) return nullptr;
             if (target->kind == FUNCTION_TYPE || target->kind == ARRAY || rv)
                 return bad("unsupported cast type");
-            Node *operand = expr(14);
+            Node *operand = expr(14, target);
             if (!ref && target->signature && operand && operand->type->kind == RECORD)
                 operand = scalar(operand, target, true);
             if (!operand)
@@ -12550,6 +12783,8 @@ Node *Parser::unary(Type *expected) {
             }
             if (target->kind == MEMBER_POINTER || operand->type->kind == MEMBER_POINTER) {
                 operand = scalar(operand, target, true);
+                if (operand && method_pointer(target) && method_pointer(operand->type) && !accepts(target, operand))
+                    return method_adjust(target, operand, true);
                 if (!operand || (target->kind != VOID_TYPE && !accepts(target, operand)))
                     return bad("unsupported member pointer cast");
                 if (method_pointer(target)) operand = convert(target, operand);
@@ -12622,8 +12857,11 @@ Node *Parser::unary(Type *expected) {
             if (disambiguator && (!g || !is("<"))) return bad("expected member template-id");
             MemberUsing *entry = introduced(declaring, member_name);
             if (entry && entry->functions && entry->functions->is_static) n = introduced_call(entry, nullptr);
+            else if (g && g->is_static) n = template_call(g, nullptr, nullptr, -1, nullptr, nullptr, expected);
             else if (g) n = member_template_call(g, nullptr);
-            else if (member_sym && member_sym->is_static) n = static_member(member_sym);
+            else if (member_sym && (member_sym->is_static || (!is("(") && member_sym->overload &&
+                     address_signature(expected) && !method_pointer(expected))))
+                n = static_member(member_sym, nullptr, nullptr, expected);
             else {
                 n = implicit_member(type, member_name);
                 if (n) call_target(n)->virtual_slot = 0;
@@ -12732,7 +12970,8 @@ Node *Parser::unary(Type *expected) {
             sym = local->linkage;
         if (!local && !implicit && !template_value) {
             Generic *g = generic(name, true);
-            if (g && (!sym || sym->arity >= 0)) return postfix(template_call(g));
+            if (g && (!sym || sym->arity >= 0))
+                return postfix(template_call(g, nullptr, nullptr, -1, nullptr, nullptr, expected));
         }
         if (!local && !sym && !implicit) {
             Enumerator *e = enumerator(name);
@@ -12769,7 +13008,7 @@ Node *Parser::unary(Type *expected) {
         }
         next();
         if (sym && sym->arity >= 0) {
-            n = function_use(sym);
+            n = function_use(sym, expected);
         } else if (!local && sym && sym->object_reference) {
             n = static_object(sym);
         } else if (!local && sym && sym->bound_object) {
@@ -12785,8 +13024,9 @@ Node *Parser::unary(Type *expected) {
             Symbol *found = declaring ? lookup(name, declaring) : nullptr;
             MemberUsing *entry = introduced(declaring, name);
             if (entry && entry->functions && entry->functions->is_static) n = introduced_call(entry, nullptr);
-            else if (g) n = member_template_call(g, enclosing && !g->is_static ? lexical_object() : nullptr);
-            else if (found && found->is_static) n = static_member(found);
+            else if (g && g->is_static) n = template_call(g, nullptr, nullptr, -1, nullptr, nullptr, expected);
+            else if (g) n = member_template_call(g, enclosing ? lexical_object() : nullptr);
+            else if (found && found->is_static) n = static_member(found, nullptr, nullptr, expected);
             else n = enclosing ? member(lexical_object(), name) : implicit_member(owner, name);
             if (n && fn.symbol && matches(fn.symbol->name, "$invoke") && (n->kind == MEMBER || n->kind == DEREF)) {
                 n->captured_name = true;
@@ -14148,11 +14388,11 @@ static Symbol *static_subobject(Node *source, int *offset) {
     return source && source->kind == VAR ? source->symbol : nullptr;
 }
 
-Node *Parser::reference_initializer() {
+Node *Parser::reference_initializer(Type *expected) {
     bool equal = take("=");
     bool braces = take("{");
     if (!equal && !braces) return bad("static reference requires an initializer");
-    Node *value = expr();
+    Node *value = expr(1, expected);
     if (!value) return nullptr;
     if (braces) {
         take(",");
@@ -15116,7 +15356,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop, in
             if (!equal && !braces && !parens) return bad("expected initializer");
             Local pending_name = {name, nullptr, 0, scope, locals, false, false, false, false, false, false, nullptr, nullptr, nullptr, nullptr, nullptr};
             locals = &pending_name;
-            Node *value = equal && is("{") && inferred && !exact ? list_literal(nullptr, persistent) : expr();
+            Node *value = equal && is("{") && inferred && !exact ? list_literal(nullptr, persistent) : expr(1, inferred ? nullptr : type);
             locals = pending_name.next;
             if (!value || (braces && !expect("}", "expected '}'")) || (parens && !close()))
                 return nullptr;
@@ -15221,7 +15461,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop, in
         } else if (take("(")) {
             if (type->kind == RECORD && is("{")) *tail = record_operand(object);
             else {
-                Node *value = scalar(expr(), type, true);
+                Node *value = scalar(expr(1, type), type, true);
                 if (!value || !close()) return nullptr;
                 if (type->kind == RECORD) value = class_input(type, value, true);
                 *tail = init_value(type, locals->slot, nullptr, 0, value);
@@ -16691,7 +16931,7 @@ bool Parser::top_level() {
             return fail("invalid static member definition");
         class_scope = owner;
         if (reference) {
-            bool ok = global_reference(type, name, reference_initializer(), false, owner, member_sym->access, shared);
+            bool ok = global_reference(type, name, reference_initializer(type), false, owner, member_sym->access, shared);
             class_scope = nullptr;
             return ok && semi();
         }
@@ -16704,9 +16944,33 @@ bool Parser::top_level() {
                      type->kind != POINTER && !scalar_array(type) && !pointer_table(type) && !literal_record(type) &&
                      !literal_record(record_element(type))) || matches(name, "main")))
         return fail("expected constexpr scalar, array or literal class declaration");
-    if (owner || type->kind == FUNCTION_TYPE || (is("(") && !direct_global(type)))
-        return specified ? fail("alignment on function declaration") : declarator(type, name, owner, false, false, internal, external,
-                          c_linkage, false, required, shared || required, false, reference, false, false, false, rvalue);
+    if (owner || type->kind == FUNCTION_TYPE || (is("(") && !direct_global(type))) {
+        if (specified) return fail("alignment on function declaration");
+        // For N::C::f, the parameter list and body see C's enclosing
+        // namespace. The next top-level token belongs to the outer scope.
+        Token outer = area;
+        if (owner) {
+            for (ScopeName *s = names; s; s = s->next) {
+                if (s->is_namespace || !same(s->qualified, *owner->name)) continue;
+                area = s->area;
+                break;
+            }
+        }
+        Lexer lookahead = lexer;
+        bool switched = area.length != outer.length;
+        if (switched) lookahead_start = &lookahead;
+        bool ok = declarator(type, name, owner, false, false, internal, external,
+                             c_linkage, false, required, shared || required, false, reference, false, false, false, rvalue);
+        if (switched) {
+            lookahead_start = nullptr;
+            area = outer;
+            if (ok && tok.kind == TK_WORD) {
+                lexer = lookahead;
+                next();
+            }
+        }
+        return ok;
+    }
     if (reference) {
         if (external && !c_linkage && !required && !shared && !rvalue && is(";")) {
             Symbol *prior = lookup(name);
@@ -16723,7 +16987,7 @@ bool Parser::top_level() {
         }
         if (rvalue || c_linkage || (required && external && is(";")))
             return fail("expected global lvalue reference initializer");
-        return global_reference(type, name, reference_initializer(), internal, nullptr, 0, shared, required);
+        return global_reference(type, name, reference_initializer(type), internal, nullptr, 0, shared, required);
     }
     for (;;) {
         if (required) {
@@ -20429,7 +20693,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
             parsed->args = input->next;
             input->next = nullptr;
         } else if (!index && type->kind == RECORD && !is("{") && (!field || field->type->kind != ARRAY)) {
-            input = expr(1, field && method_pointer(field->type) ? field->type : nullptr);
+            input = expr(1, field && address_signature(field->type) ? field->type : nullptr);
             if (!input) return nullptr;
             if (input->type->kind == RECORD && base_offset(input->type, type) >= 0) {
                 if (flat) return init_value(type, slot, global, offset, input);

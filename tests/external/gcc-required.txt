@@ -48,6 +48,7 @@ cpp0x/constexpr-initlist5.C
 cpp0x/constexpr-initlist6.C
 cpp0x/constexpr-initlist8.C
 cpp0x/constexpr-nullptr-1.C
+cpp0x/constexpr-pmf1.C
 cpp0x/constexpr-pmf2.C
 cpp0x/constexpr-pmf3.C
 cpp0x/constexpr-ptrcomp1.C
@@ -140,11 +141,13 @@ cpp0x/nullptr39.C
 cpp0x/nullptr42.C
 cpp0x/nullptr43.C
 cpp0x/nullptr45.C
+cpp0x/ref-qual-mangle1.C
 cpp0x/ref-qual1.C
 cpp0x/ref-qual11.C
 cpp0x/ref-qual12.C
 cpp0x/ref-qual13.C
 cpp0x/ref-qual15.C
+cpp0x/ref-qual16.C
 cpp0x/ref-qual17.C
 cpp0x/ref-qual18.C
 cpp0x/ref-qual21.C
@@ -437,6 +440,7 @@ init/new4.C
 init/new6.C
 init/new8.C
 init/new9.C
+overload/pmf2.C
 rtti/dyncast1.C
 rtti/dyncast2.C
 rtti/dyncast3.C
@@ -460,3 +464,6 @@ template/conv2.C
 template/conv3.C
 template/conv6.C
 template/conv9.C
+template/overload3.C
+template/overload5.C
+template/overload8.C

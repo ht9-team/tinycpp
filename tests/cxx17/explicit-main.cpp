@@ -20,6 +20,9 @@ int main() {
     if (a.rank(delta) != 42 || b.rank(&delta) != 42) return 6;
     if (a.pick(delta) != 42 || b.pick(delta) != 42 || Select<int>{21}.pick(delta) != 42) return 4;
     if (Select<int>::add<21>(21) != 42 || b.get() != 44 || Select<int>{21}.get() != -21) return 5;
+    int (*duplicate)(int) = twice;
+    int (Select<int>::*rank)(int *) const = &Select<int>::rank;
+    if (duplicate(21) != 42 || (b.*rank)(&delta) != 42) return 7;
     int n = 20;
     identity(n) += 1;
     if (twice(n) != 42 || twice(21L) != 42) return 1;

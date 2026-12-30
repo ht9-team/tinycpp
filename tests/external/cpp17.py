@@ -455,7 +455,7 @@ ref_diagnostics = {
 }
 for row in ref_rows:
     name = row["name"]
-    if name in {"ref-qual1.C", "ref-qual6.C", "ref-qual9.C", "ref-qual12.C", "ref-qual13.C", "ref-qual15.C", "ref-qual17.C", "ref-qual18.C", "ref-qual21.C", "rv-cast.C", "rv-this.C", "rv-this2.C"} and row["status"] != "accepted":
+    if name in {"ref-qual1.C", "ref-qual6.C", "ref-qual9.C", "ref-qual12.C", "ref-qual13.C", "ref-qual15.C", "ref-qual16.C", "ref-qual-mangle1.C", "ref-qual17.C", "ref-qual18.C", "ref-qual21.C", "rv-cast.C", "rv-this.C", "rv-this2.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost reference coverage for {name}")
     if name in ref_diagnostics and (row["status"] != "all-rejected" or
                                     not all(ref_diagnostics[name] in d for d in row["diagnostics"][2:])):
@@ -473,6 +473,10 @@ ref_source = sources / "cpp0x" / "ref-qual12.C"
 for i in range(len(compilers)):
     exercise(i, ref_source.name, ref_source.with_name(f"qualified-template-{i}"), ref_source)
 print("GCC cpp0x runtime OK ref-qual12.C", flush=True)
+ref_source = sources / "cpp0x" / "ref-qual-mangle1.C"
+for i in range(len(compilers)):
+    exercise(i, ref_source.name, ref_source.with_name(f"qualified-member-{i}"), ref_source)
+print("GCC cpp0x runtime OK ref-qual-mangle1.C", flush=True)
 ref_driver = sources / "cpp0x" / "qualified-types.cpp"
 ref_driver.write_text('#include "ref-qual13.C"\n'
                       'int main(){return !A<long(int)>::value || !A<int(char) const &>::value || '
@@ -1429,6 +1433,9 @@ member_cases = ["alias-decl-pmf1", "constexpr-pmf1", "constexpr-pmf2", "constexp
                 "constexpr-ptrmem", "initlist-pmf1", "initlist-pmf2", "ptrmem-cst-arg1",
                 "ptrmem-cst1"] + [f"constexpr-ptrmem{i}" for i in range(2, 7)]
 member_rows = survey("cpp0x", member_cases, "member-pointers.json")
+# This source intentionally dereferences address 1. Only check its type rules.
+if next(row for row in member_rows if row["name"] == "constexpr-pmf1.C")["status"] != "accepted":
+    raise SystemExit("lost namespace-qualified member pointer typedef")
 checkout = sources / "cpp0x"
 member_drivers = {
     "alias-decl-pmf1.C": "struct Handler{void out(int,int)const{}}; int main(){A<Handler> a; a.foo();}",
@@ -1477,13 +1484,48 @@ for number, row in zip(conversion_numbers, conversion_rows):
             exercise(i, row["name"], checkout / f"conversion-{number}-{i}", source)
         print("GCC conversion template runtime OK", row["name"], flush=True)
 
-if len(syntax) != 756 or not runtime.keys() <= syntax.keys():
+# Select addresses by complete function type. Drivers only supply the
+# definitions and entry points missing from the unchanged upstream files.
+for suite, cases, drivers in [
+        ("template", ["overload3", "overload5", "overload8", "overload10"], {
+            "overload3.C": """
+                int A::operator[](int i) const { return 42+i; }
+                template<int N> A foo(){return A{};}
+                A bar(A(*f)()){return f();}
+                int main(){return baz<0>()!=42;}""",
+            "overload8.C": """
+                int main(){A a; int (A::*f)()=&A::foo<0>;
+                           void (A::*g)()=&A::foo<0>; (a.*g)(); return (a.*f)();}""",
+        }),
+        ("overload", ["pmf2"], {
+            "pmf2.C": """
+                void B::foo(){}
+                void B::foo(int){}
+                template<class T> void B::bar(T){}
+                template<class T> void B::bar(T,T){}""",
+        })]:
+    rows = survey(suite, cases, f"{suite}-addresses.json")
+    checkout = sources / suite
+    for row in rows:
+        name = row["name"]
+        intended = "all-rejected" if name == "overload10.C" else "accepted"
+        if row["status"] != intended:
+            raise SystemExit(f"unexpected function address result: {row}")
+        if name not in drivers:
+            continue
+        source = checkout / f"execute-{name}"
+        source.write_text(f'#include "{name}"\n{drivers[name]}\n')
+        for i in range(len(compilers)):
+            exercise(i, name, checkout / f"execute-{name}-{i}", source)
+        print("GCC function address runtime OK", name, flush=True)
+
+if len(syntax) != 761 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 462 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 469 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1536,7 +1578,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 313 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 317 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:
