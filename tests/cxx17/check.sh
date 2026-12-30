@@ -1243,7 +1243,6 @@ done
 for code in \
     'constexpr int a[]={1,2}; static_assert(a[2]==0);' \
     'constexpr int a[]={1,2}; static_assert(a[-1]==0);' \
-    'constexpr int get(const int *p){return p[-2];} constexpr int a[]={1,2}; static_assert(get(a+3)==2);' \
     'int n; void f(){constexpr int a[]={n};}' \
     'void f(){constexpr int a[]={1,2}; a[0]=3;}' \
     'void mutate(int (&a)[2]); void f(){constexpr int a[]={1,2}; mutate(a);}' \
@@ -1251,6 +1250,19 @@ for code in \
 do
     echo "$code" >bad.cpp
     reject_source "$code"
+done
+# Forming a + 3 is already out of bounds for two elements, even if the
+# callee later subtracts two. GCC may fold the offsets before diagnosing it.
+echo 'constexpr int get(const int *p){return p[-2];} constexpr int a[]={1,2}; static_assert(get(a+3)==2);' >bad.cpp
+for compiler in "$tcpp" clang++ g++; do
+    set -- -std=c++17 -fsyntax-only bad.cpp
+    if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
+    status=0
+    timeout 10 "$compiler" "$@" >out 2>log || status=$?
+    echo "constexpr intermediate out-of-range pointer $compiler status=$status"
+    if test "$compiler" = g++ && test "$status" = 0; then continue; fi
+    test "$status" = 1 || { cat log >&2; exit 1; }
+    if test "$compiler" = "$tcpp"; then grep -Fq '[ERROR]' log; fi
 done
 echo 'Constant arrays, bounded cursors, reference captures and diagnostics OK'
 

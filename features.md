@@ -168,9 +168,10 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　CI 52688560403 通过常量数组正例，G++ 接受越界后再回退的指针表达式。该项单独记录参考结果，TinyCPP 和 Clang++ 仍须拒绝。
 - 2026-12-30　数组引用的 const 一致性（in progress）。CI 52688243227 发现常量数组无法绑定同类型只读数组引用。统一 bounded_array 与 qualified_type 的限定，补充可写引用反例和 1,000 轮越界后恢复。
 - 2026-12-30　只读数组常量求值（in progress）。在 tcppparse.cpp 保留数组身份、下标和边界，支持函数传参、范围循环与 Lambda 引用捕获。tests/cxx17/constexpr-array.cpp 与 GCC constexpr-lambda22.C 同时检查编译期和运行时。
-- 2026-12-30　CMake 静态库安装与迁移（in progress）。examples/measure 提供可导入目标及独立消费工程，tests/cxx17/toolchain.sh 验证安装目录移动、头文件依赖和增量链接。GCC class-deduction25.C 在两次 CI 中共同通过，升为第 297 个语法必过输入。
+- 2026-12-30　CMake 静态库安装与迁移（implemented，CI 52687658557）。examples/measure 提供可导入目标及独立消费工程，tests/cxx17/toolchain.sh 验证安装目录移动、头文件依赖和增量链接。GCC class-deduction25.C 在两次 CI 中共同通过，升为第 297 个语法必过输入。
 - 2026-12-30　全局与命名空间的普通枚举（implemented，CI 52686251529）。移除按 int 解析的旧分支。tests/cxx17/enum* 验证跨文件的枚举重载、宽值返回与匿名枚举。tests/external/traits.py 加入 72 个包装组合，四方各执行 7,700 条断言。tests/abi/check.sh 将过时的 32 位溢出反例改为 64 位无符号最大值后的自动递增。
 - 2026-12-30　类内与局部普通枚举推导（implemented，CI 52685725530）。保留具名及匿名枚举类型身份，按值域分别推导存储与提升类型。新增 tests/cxx17/enum-inferred.cpp，GCC forw_enum5 和 constexpr-lambda21 加入执行矩阵。
 - 2026-12-30　类和类模板的固定底层枚举（implemented，CI 52684706941）。tests/cxx17/enum-member.cpp 覆盖嵌套类外定义、继承、访问控制与对象副作用。GCC enum5、forw_enum2、11、14 加入运行矩阵，forw_enum8、10 要求诊断底层类型冲突。CI 52684324173 发现 Clang++ 严格模式在类内重复声明上的分歧，将该变体保留为 TinyCPP 和 G++ 的独立执行测试。

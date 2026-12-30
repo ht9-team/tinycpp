@@ -8,7 +8,7 @@
 
 tests/cxx17/constexpr-array.cpp 覆盖全局字符数组、整数数组、引用参数、范围循环、指针传参和模板内的引用捕获。GCC constexpr-lambda22.C 保留原静态断言，运行驱动分别调用两个模板实例。当前常量数组不支持多维、类元素、指针元素和修改。
 
-bounded_array 从元素类型继承 const，使 const T[N] 和按整体限定的数组在引用绑定时一致。tests/repeat.cpp 反复在闭包中读取尾后位置，然后重新编译合法下标，逐字节核对 1,000 次目标文件。
+bounded_array 从元素类型继承 const，使 const T[N] 和按整体限定的数组在引用绑定时一致。tests/repeat.cpp 反复在闭包中读取尾后位置，然后重新编译合法下标，逐字节核对 1,000 次目标文件。对长度为 2 的数组，先传 a + 3 再在被调函数读取 p[-2] 超出允许的指针运算范围。CI 单列 G++ 对此项的接受结果，并要求 TinyCPP 和 Clang++ 拒绝。
 
 ## 常量 Lambda
 
