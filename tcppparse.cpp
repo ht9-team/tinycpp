@@ -982,7 +982,8 @@ struct Parser {
     Node *guarded_static(Node *action);
     Node *static_record(Symbol *storage, Node *value);
     Node *static_local(Token name, Type *type, Node *value, bool required, int alignment);
-    Node *declaration(Node *loop = nullptr, Node **decision = nullptr, Node **iteration_stop = nullptr);
+    Node *declaration(Node *loop = nullptr, Node **decision = nullptr, Node **iteration_stop = nullptr,
+                      int alignment = 0);
     Node *selection_head(Node **init);
     Node *quoted();
     bool strings(ObjectImage *out);
@@ -12026,7 +12027,7 @@ bool Parser::alignment_argument(int *alignment) {
 }
 
 // Object alignment is distinct from type alignment. The ELF linker accepts
-// up to a page, while automatic storage uses the SysV frame alignment.
+// up to a page. Automatic objects can request a realigned frame.
 bool Parser::object_alignment(int *alignment) {
     while (take("alignas")) {
         Lexer start = lexer, end = lexer;
@@ -12061,15 +12062,14 @@ bool Parser::object_alignment(int *alignment) {
     return true;
 }
 
-Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
-    int alignment = 0;
-    bool specified = is("alignas");
+Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop, int alignment) {
+    bool specified = alignment || is("alignas");
     if (!object_alignment(&alignment)) return nullptr;
     Local *before = locals;
     bool persistent = take("static");
     bool required = take("constexpr"), read_only = false;
     if (!persistent && required) persistent = take("static");
-    if (!persistent && alignment > 16) return bad("unsupported stack alignment");
+    if (!persistent && alignment > fn.stack_alignment) fn.stack_alignment = alignment;
     if (persistent && fn.symbol->is_constexpr) return bad("static local in constexpr function");
     if (persistent) implicit_constexpr = false;
     bool exact = exact_placeholder(), base_reference = false;
@@ -12523,11 +12523,28 @@ Node *Parser::statement() {
     Node *n = nullptr;
     bool fall = false;
     if (!attributes(&fall)) return nullptr;
+    int alignment = 0;
     while (take("__attribute__")) {
-        if (!expect("(", "expected GNU attribute") || !expect("(", "expected GNU attribute") ||
-            (!take("unused") && !take("__unused__")) || !close() || !close())
-            return bad("expected GNU unused attribute");
-        if (!attributes(&fall)) return nullptr;
+        if (!expect("(", "expected GNU attribute") || !expect("(", "expected GNU attribute"))
+            return nullptr;
+        do {
+            if (take("aligned") || take("__aligned__")) {
+                int requested = 0;
+                if (!take("(") || starts_type() || !alignment_argument(&requested) || !close() || !requested)
+                    return bad("expected positive GNU alignment");
+                if (requested > alignment) alignment = requested;
+            } else if (!take("unused") && !take("__unused__")) {
+                return bad("unsupported GNU attribute");
+            }
+        } while (take(","));
+        if (!close() || !close() || !attributes(&fall)) return nullptr;
+    }
+    if (alignment) {
+        if (fall || !(is("static") || is("alignas") || starts_type()))
+            return bad("alignment requires an object");
+        n = declaration(nullptr, nullptr, nullptr, alignment);
+        --depth;
+        return n;
     }
     if (fall) {
         if (!current_switch || !take(";") || (!is("case") && !is("default")))
@@ -15650,7 +15667,7 @@ Symbol *Parser::deleting_entry(Symbol *dtor) {
     Node *release = runtime_call("__tcpp_release", self);
     if (!first || !release) return nullptr;
     first->next = node(EXPR, release);
-    Function wrapper = {entry, node(BLOCK, first), 8, 0};
+    Function wrapper = {entry, node(BLOCK, first), 8, 0, 0};
     if (!first->next || !wrapper.body || !x86_64_generate(unit, &wrapper)) {
         fail("cannot emit deleting destructor");
         return nullptr;

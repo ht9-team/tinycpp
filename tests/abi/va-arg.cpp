@@ -24,7 +24,8 @@ int consume(va_list ap) {
 }
 
 int named_stack(int a, int b, int c, int d, int e, int f, int last, ...) {
-    va_list ap;
+    alignas(256) va_list ap;
+    if (reinterpret_cast<unsigned long>(&ap) % 256) return 9;
     va_start(ap, last);
     int value = va_arg(ap, int);
     double real = va_arg(ap, double);

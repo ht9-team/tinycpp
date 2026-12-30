@@ -30,5 +30,9 @@ int main() {
     int calls = 0;
     if (empty_args(Tag{}, 1, make_empty(calls), 4, Flag{}, 11) != 42 || calls != 1) return 12;
     if (empty_stack(1, 2, 3, 4, 5, 6, Tag{}, 7, Flag{}, 14) != 42) return 13;
+    for (int i = 0; i < 32; ++i) {
+        Row made = build_aligned(1, 2, 3, 4, 5, 6000000000L + i, 7);
+        if (made.tag != 7 || made.x != 32 || made.y != (int)(6000000007L + i)) return 14;
+    }
     return 0;
 }

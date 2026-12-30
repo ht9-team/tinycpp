@@ -22,7 +22,7 @@ struct Generator {
     Unit *unit;
     ObjectImage *text;
     Loop *loop;
-    int depth, result_pointer;
+    int depth, result_pointer, incoming_frame;
     bool failed;
     Placement *placement;
 
@@ -88,6 +88,15 @@ struct Generator {
         statement(cleanup);
         --depth;
         emit(0x58);
+    }
+
+    void finish_frame() {
+        if (incoming_frame) {
+            pair(0x48, 0x8b);
+            emit(0xad); // mov rbp, [rbp - incoming_frame]
+            word(-incoming_frame);
+        }
+        pair(0xc9, 0xc3); // leave, ret
     }
 
     void local_address(int slot) {
@@ -566,8 +575,16 @@ void Generator::expr(Node *n) {
         pair(0xc7, 0x40);
         emit(4);
         word(48 + 16 * n->symbol->vector_registers);
-        pair(0x48, 0x8d);
-        emit(0x8d);
+        if (incoming_frame) {
+            pair(0x48, 0x8b);
+            emit(0x8d); // mov rcx, [rbp - incoming_frame]
+            word(-incoming_frame);
+            pair(0x48, 0x81);
+            emit(0xc1); // add rcx, displacement
+        } else {
+            pair(0x48, 0x8d);
+            emit(0x8d); // lea rcx, [rbp + displacement]
+        }
         word(16 + 8 * n->symbol->stack_words);
         pair(0x48, 0x89);
         pair(0x48, 8);
@@ -968,7 +985,7 @@ void Generator::statement(Node *n) {
             }
         }
         if (floating(result)) xmm(result, false);
-        pair(0xc9, 0xc3); // leave, ret
+        finish_frame();
         break;
     }
     case ZERO_FILL:
@@ -1101,7 +1118,7 @@ void Generator::statement(Node *n) {
 }
 
 bool x86_64_generate(Unit *unit, const Function *fn) {
-    Generator g = {unit, &unit->text, nullptr, 0, 0, false, nullptr};
+    Generator g = {unit, &unit->text, nullptr, 0, 0, 0, false, nullptr};
     Symbol *symbol = fn->symbol;
     symbol->offset = unit->text.size;
     Node *first = fn->body->left;
@@ -1111,9 +1128,20 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
         g.emit(0xc3);
     } else {
         g.emit(0x55);
+        int frame = fn->frame;
+        if (fn->stack_alignment > 16) {
+            // Keep the pre-alignment frame for incoming stack arguments,
+            // va_start and leave. No calls intervene before parameter spills.
+            g.pair(0x49, 0x89);
+            g.emit(0xe3); // mov r11, rsp
+            g.pair(0x48, 0x81);
+            g.emit(0xe4); // and rsp, -alignment
+            g.word(-fn->stack_alignment);
+            frame = align_to(frame, 8) + 8;
+            g.incoming_frame = frame;
+        }
         g.pair(0x48, 0x89);
         g.emit(0xe5); // mov rbp, rsp
-        int frame = fn->frame;
         if (symbol->indirect_return) {
             frame = align_to(frame, 8) + 8;
             g.result_pointer = frame;
@@ -1122,6 +1150,11 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
             g.pair(0x48, 0x81);
             g.emit(0xec);
             g.word((frame + 15) & ~15);
+        }
+        if (g.incoming_frame) {
+            g.pair(0x4c, 0x89);
+            g.emit(0x9d); // mov [rbp - incoming_frame], r11
+            g.word(-g.incoming_frame);
         }
         if (g.result_pointer) {
             g.pair(0x48, 0x89);
@@ -1160,9 +1193,11 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
                     continue;
                 }
                 if (slot >= 6) {
-                    if (record || type->size == 8)
+                    if (g.incoming_frame)
+                        g.emit(record || type->size == 8 ? 0x49 : 0x41);
+                    else if (record || type->size == 8)
                         g.emit(0x48);
-                    g.pair(0x8b, 0x85);
+                    g.pair(0x8b, g.incoming_frame ? 0x83 : 0x85); // r11 or rbp
                     g.word(16 + 8 * (slot - 6));
                 } else {
                     reg = regs[slot];
@@ -1182,7 +1217,7 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
         }
         g.statement(fn->body);
         g.pair(0x31, 0xc0); // implicit return 0 for main
-        g.pair(0xc9, 0xc3);
+        g.finish_frame();
     }
     symbol->size = unit->text.size - symbol->offset;
     return !g.failed && g.depth == 0;

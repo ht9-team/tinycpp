@@ -37,3 +37,6 @@ template<class... Outer> struct Matrix {
 using BothEmpty = Matrix<>::RowType<>;
 using Combined = Matrix<char, short>::RowType<int, long>;
 static_assert(alignof(BothEmpty) == 1 && alignof(Combined) == 16);
+
+Row build_aligned(int, int, int, int, int, long, int);
+int aligned_recursion(int depth, int seed);

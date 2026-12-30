@@ -135,7 +135,7 @@ chmod +x tcpp-standalone
 
 [浮点示例](tests/cxx17/float-main.cpp) 展示十进制与十六进制字面量、混合运算、转换、constexpr、负零和无序比较。Linux x86-64 按 SysV ABI 传递和返回 float 与 double 标量。整数复合赋值按运算类型计算后写回，支持不同宽度的操作数。局部函数指针可以直接声明为 `double (*fp)(double) = identity;`。自然对齐的平凡聚合体可混合浮点和整数字段，支持按值传参和返回。需要在 static_assert 中读取浮点变量时应声明为 constexpr。尚不支持 long double 或浮点环境控制。字面量有固定精度工作区，超出范围会诊断。
 
-[局部对齐示例](tests/cxx17/range.cpp) 支持 `alignas(16) char buffer[8];`、`alignas(long) auto x = 42;` 和按值结构化绑定。可指定完整对象类型或整数常量，重复指定取最大值，0 不改变对齐。自动对象最大对齐为 16 字节。[全局变量和局部静态标量](tests/cxx17/alignment-lib.cpp) 可要求最高 4096 字节对齐，如 `alignas(64) int counter;`。显式减弱自然对齐会报错。[类及非静态字段](tests/cxx17/alignment.h) 支持最高 16 字节对齐，例如 `struct alignas(16) Row { int x; };`。字段上的对齐只影响布局，不改变字段类型。按值传递没有数据成员的空类时保留实参求值和形参对象，普通空类不占用参数寄存器或栈参数位置。暂不支持引用和类内静态成员的显式对齐。支持 `alignas(Ts...)` 和 `alignas(alignof(Ts)...)` 的类型包展开，空包不附加要求。嵌套成员类模板允许将外层与内层两个等长类型包同步展开，不等长时拒绝。[非单调顺序用例](tests/cxx17/alignment-pack.cpp) 单独记录 G++ 对较弱末项的处理差异。`alignof(int[])` 取元素对齐，标准 `alignof` 仅接受括号包围的类型。[复合类型查询](tests/cxx17/type-queries.cpp) 支持 `sizeof(int (*)[3])`、`alignof(int (&&)[3])` 和函数指针类型。局部声明前也接受 GNU `__attribute__((unused))`。
+[局部对齐示例](tests/cxx17/range.cpp) 支持 `alignas(16) char buffer[8];`、`alignas(long) auto x = 42;` 和按值结构化绑定。可指定完整对象类型或整数常量，重复指定取最大值，0 不改变对齐。自动对象最大对齐为 4096 字节。超过 16 字节时，x86-64 后端按函数内最强要求重新对齐栈帧，例如 `alignas(128) int x;`。[全局变量和局部静态标量](tests/cxx17/alignment-lib.cpp) 可要求最高 4096 字节对齐，如 `alignas(64) int counter;`。显式减弱自然对齐会报错。[类及非静态字段](tests/cxx17/alignment.h) 支持最高 16 字节对齐，例如 `struct alignas(16) Row { int x; };`。字段上的对齐只影响布局，不改变字段类型。按值传递没有数据成员的空类时保留实参求值和形参对象，普通空类不占用参数寄存器或栈参数位置。暂不支持引用和类内静态成员的显式对齐。支持 `alignas(Ts...)` 和 `alignas(alignof(Ts)...)` 的类型包展开，空包不附加要求。嵌套成员类模板允许将外层与内层两个等长类型包同步展开，不等长时拒绝。[非单调顺序用例](tests/cxx17/alignment-pack.cpp) 单独记录 G++ 对较弱末项的处理差异。`alignof(int[])` 取元素对齐，标准 `alignof` 仅接受括号包围的类型。[复合类型查询](tests/cxx17/type-queries.cpp) 支持 `sizeof(int (*)[3])`、`alignof(int (&&)[3])` 和函数指针类型。局部声明前也接受 GNU `__attribute__((unused))` 与 `__attribute__((aligned(128)))`。
 
 [范围循环对象生存期](tests/cxx17/range-lifetime.cpp) 区分临时范围与每轮的值副本。按值结构化绑定会调用对象或数组元素的复制构造，按引用绑定直接访问原对象。Lambda 可按值捕获定长数组，非 mutable 闭包中的元素保持只读。可以运行 `tcpp -run tests/cxx17/range-lifetime.cpp` 验证。
 
@@ -348,9 +348,9 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 ## 外部测试
 
-下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 223 份，部分需要附加驱动。
+下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 224 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 325 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 326 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 

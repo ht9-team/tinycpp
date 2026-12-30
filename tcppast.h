@@ -44,7 +44,7 @@ struct Node {
 struct Function {
     Symbol *symbol;
     Node *body;
-    int frame, save_area;
+    int frame, save_area, stack_alignment;
 };
 
 bool x86_64_generate(Unit *unit, const Function *fn);

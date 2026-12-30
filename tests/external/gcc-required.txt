@@ -1,4 +1,5 @@
 cpp0x/alignas14.C
+cpp0x/alignas17.C
 cpp0x/alignas19.C
 cpp0x/alignof.C
 cpp0x/alignof4.C

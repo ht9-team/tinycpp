@@ -42,3 +42,22 @@ int empty_args(Tag, int x, EmptyRow e, int y, Flag f, int z) {
 int empty_stack(int a, int b, int c, int d, int e, int f, Tag, int g, Flag, int h) {
     return a + b + c + d + e + f + g + h;
 }
+
+// The hidden result pointer shifts both of the last two arguments onto
+// the caller's stack. Keep a separate page-aligned object across a call.
+Row build_aligned(int a, int b, int c, int d, int e, long f, int g) {
+    alignas(4096) int data[2] = {a + b + c + d + e, g};
+    alignas(64) auto [x, y] = data;
+    if (f < 6000000000L || reinterpret_cast<unsigned long>(data) % 4096 ||
+        reinterpret_cast<unsigned long>(&x) % 64) return Row{};
+    x += aligned_recursion(3, 1);
+    return Row{7, x + data[1], y + (int)f};
+}
+
+int aligned_recursion(int depth, int seed) {
+    alignas(32) alignas(256) int kept = seed;
+    if (reinterpret_cast<unsigned long>(&kept) % 256) return -500;
+    if (!depth) return kept;
+    int tail = aligned_recursion(depth - 1, seed + 1);
+    return kept + tail;
+}
