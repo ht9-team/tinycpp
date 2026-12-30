@@ -40,7 +40,7 @@ struct RealDigits {
     }
 };
 
-static bool real_literal(Token token, bool hex, int64_t *bits, Type **type) {
+static bool real_literal(Token token, bool hex, int64_t *bits, Type **type, bool spelling_only) {
     const char *p = token.text;
     size_t i = hex ? 2 : 0, end = token.length;
     bool single = p[end - 1] == 'f' || p[end - 1] == 'F';
@@ -67,8 +67,8 @@ static bool real_literal(Token token, bool hex, int64_t *bits, Type **type) {
                 hex && c >= 'A' && c <= 'F' ? c - 'A' + 10 :
                 hex && c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
         if (d < 0) break;
-        if (!numerator.scale(hex ? 16 : 10, d)) return false;
-        if (point && ++fraction > 6000) return false;
+        if (!spelling_only && !numerator.scale(hex ? 16 : 10, d)) return false;
+        if (!spelling_only && point && ++fraction > 6000) return false;
         digit = true;
         any = true;
     }
@@ -93,7 +93,7 @@ static bool real_literal(Token token, bool hex, int64_t *bits, Type **type) {
         if (negative) exponent = -exponent;
     } else if (hex || !point || i != end) return false;
     *bits = 0;
-    if (!numerator.used) return true;
+    if (spelling_only || !numerator.used) return true;
     int power = exponent - fraction * (hex ? 4 : 1);
     int binary = power;
     if (!hex) {

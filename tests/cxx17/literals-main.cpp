@@ -13,6 +13,16 @@ static_assert("a"_length "b" "c"_length == 3);
 static_assert(R"tag(a\
 b)tag"_length == 4);
 static_assert(operator"" _keep(42) == 42);
+template<char... C> constexpr int operator"" _digits() { return sizeof...(C); }
+template<char... C> constexpr int operator"" _sum() { return (0 + ... + C); }
+template<char... C> constexpr int operator"" _chosen() { return -1; }
+constexpr int operator"" _chosen(unsigned long long n) { return n; }
+static_assert(0x1f_digits == 4 && 1'234_digits == 5 && 1.0e+3_digits == 6);
+static_assert(61_chosen == 61 && 1.2_chosen == -1);
+static_assert(123_sum == '1' + '2' + '3' && 123_sum == operator"" _sum<'1','2','3'>());
+static_assert(operator"" _digits<>() == 0);
+static_assert(1e9999_digits == 6);
+static_assert(123456789012345678901234567890123456789012345678901234567890_digits == 60);
 namespace units {
     constexpr int operator"" _days(unsigned long long n) { return n * 24; }
     static_assert(2_days == 48);
@@ -29,6 +39,8 @@ static_assert("abc"_length == 3 && JOIN(42, _keep) == 42);
 int main() {
     using ticks::operator"" _ticks;
     if (40_ticks != 42) return 5;
+    auto digits = &operator"" _digits<'7','8'>;
+    if (digits() != 78_digits || 456_sum != '4' + '5' + '6') return 6;
     auto twice = &operator"" _twice;
     if (twice(21) != 42 || 21_twice != 42) return 1;
     if ('x'_kind != 'x' + 1 || L'x'_kind != 'x' + 2) return 2;

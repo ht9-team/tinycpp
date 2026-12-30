@@ -509,7 +509,7 @@ struct Generic {
     // second type binding remains available for U.
     Token trailing_type;
     Token pack, pack_argument, exception_parameter, callback_parameter;
-    bool first_pack, model_pack;
+    bool first_pack, model_pack, literal_template;
     bool extent, function, value_parameter, automatic_value, forward;
     bool variable, dependent_value, dependent_pointer, dependent_member, alias_template;
     Type *value_type;
@@ -704,7 +704,7 @@ struct Parser {
     bool candidate_signature(CallCandidate *choice);
     bool function_pattern_key(Generic *g, Token *key);
     Node *template_call(Generic *g, Instantiation *request = nullptr, Node *object = nullptr,
-                        int index = -1, Node *argument = nullptr);
+                        int index = -1, Node *argument = nullptr, Token *spelling = nullptr);
     bool arguments(Node **out, const char *end, Symbol *sym = nullptr, Parameter *hint = nullptr,
                    bool *expanded = nullptr);
     bool pack_name(Token name);
@@ -727,7 +727,7 @@ struct Parser {
     Node *indirect_call(Node *callee);
     Node *construct(Symbol *ctor, Node *object, bool copy, bool base = false, Node *input = nullptr);
     bool literal_name(Token *name, Token suffix);
-    Symbol *literal_lookup(Token name);
+    Symbol *literal_lookup(Token name, Generic **model = nullptr);
     Node *literal_call(Token suffix, Node *arg);
     Node *number_literal(Node *arg);
     Node *store_string(Token first, ObjectImage *data, Type *element);
@@ -1175,7 +1175,7 @@ bool Parser::literal(int64_t *result, Type **type, bool custom, bool raw) {
         char c = p[j];
         if (c == '.' || (radix == 16 ? c == 'p' || c == 'P' : c == 'e' || c == 'E')) {
             if (preprocessor) return fail("floating literal in preprocessor condition");
-            if (!real_literal(tok, radix == 16, result, type))
+            if (!real_literal(tok, radix == 16, result, type, custom))
                 return fail("invalid or out-of-range floating literal");
             if (custom && *type == &float_type) return fail("mixed numeric suffixes");
             next();
@@ -2848,20 +2848,31 @@ bool Parser::function_template(Generic *g) {
         if (container && next_token(&look, &angle, &state->error) && matches(angle, "<"))
             return array_redeclaration(container, g, result->fixed);
     }
-    if (!identifier() || (!g->owner && !qualify())) return fail("invalid function template name");
-    Symbol *ordinary = lookup(tok, g->owner);
+    Token function_name = tok;
+    g->name_end = lexer.offset;
+    if (take("operator")) {
+        if (g->owner || !g->first_pack || !g->value_parameter || !g->value_type ||
+            g->value_type->kind != CHAR_TYPE || tok.kind != TK_QUOTED)
+            return fail("expected a char pack for literal operator template");
+        if (!free_operator_name(&function_name) || !is("("))
+            return fail("expected literal operator template");
+        g->literal_template = true;
+    } else {
+        if (!identifier() || (!g->owner && !qualify())) return fail("invalid function template name");
+        function_name = tok;
+    }
+    Symbol *ordinary = lookup(function_name, g->owner);
     if (ordinary && !g->constructor && (g->owner || ordinary->arity < 0)) return fail("invalid function template name");
     if (g->owner) {
         if (member_alias(g->owner, tok) || member_type_template(g->owner, tok)) return fail("template conflicts with member type");
         for (Field *f = g->owner->fields; f; f = f->next)
             if (same(tok, f->name)) return fail("template conflicts with member field");
     }
-    Generic *prior = g->owner ? nullptr : generic(tok, true);
+    Generic *prior = g->owner ? nullptr : generic(function_name, true);
     if (prior && prior->variable) return fail("conflicting variable template declaration");
     g->overload = prior;
-    g->name = tok;
-    g->name_end = lexer.offset;
-    next();
+    g->name = function_name;
+    if (!g->literal_template) next();
     if (is("=") || is("{") || is(";")) {
         if (g->owner || prior || ordinary || g->trailing_type.length) return fail("conflicting variable template declaration");
         if (g->first_default && g->second.length && !g->second_default)
@@ -2883,6 +2894,8 @@ bool Parser::function_template(Generic *g) {
     }
     Lexer start = lexer;
     if (!template_parameters(g)) return false;
+    if (g->literal_template && (g->parameters || g->ellipsis))
+        return fail("literal operator template cannot have function parameters");
     if (g->exception_parameter.length) {
         Pattern *p = g->parameters;
         while (p && !p->exception_bound) p = p->next;
@@ -3337,6 +3350,24 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
 bool Parser::pack_key(Generic *g, PackItem *items, Token *unique) {
     Token tag = {TK_WORD, tok.at, "J", 1};
     if (!combine(unique, *unique, tag)) return false;
+    if (g->literal_template) {
+        // Encode bytes without punctuation so explicit and implicit
+        // specializations share a key, including embedded zero bytes.
+        size_t size = 0;
+        for (PackItem *item = items; item; item = item->next) size += 2;
+        if (!size) return true;
+        char *text = (char *)unit->persistent.alloc(size);
+        if (!text) return fail("out of memory");
+        const char *digits = "0123456789abcdef";
+        size_t i = 0;
+        for (PackItem *item = items; item; item = item->next) {
+            unsigned char c = (unsigned char)item->value;
+            text[i++] = digits[c >> 4];
+            text[i++] = digits[c & 15];
+        }
+        Token bytes = {TK_WORD, tok.at, text, size};
+        return combine(unique, *unique, bytes);
+    }
     if (g->model_pack) {
         for (PackItem *item = items; item; item = item->next) {
             Generic *model = item->model;
@@ -4363,10 +4394,10 @@ Type *Parser::deduce_class(Generic *g, ClassInit *init, Token *name) {
 
 // A synthesized get<I> supplies its index and operand directly. It must
 // leave the lexer's current token (usually a semicolon or ')') untouched.
-Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, int index, Node *argument) {
+Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, int index, Node *argument, Token *spelling) {
     if (template_depth >= 16) return bad("template nesting limit exceeded");
-    if (!g->owner && index < 0) next();
-    bool written = index >= 0 || is("<");
+    if (!g->owner && index < 0 && !g->literal_template) next();
+    bool written = index >= 0 || spelling || is("<");
     Symbol *ordinary = g->owner || written || request || g->variable ? nullptr : lookup(g->name);
     if (ordinary && (ordinary->block_only || ordinary->arity < 0)) ordinary = nullptr;
     Lexer before = lexer, after = lexer;
@@ -4380,7 +4411,18 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, in
         entry->source = candidate;
         lexer = before;
         tok = first_token;
-        if (index >= 0) {
+        if (spelling) {
+            PackItem **tail = &entry->binding.items;
+            for (size_t i = 0; i < spelling->length; ++i) {
+                PackItem *item = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
+                if (!item) return bad("out of memory");
+                item->type = &char_type;
+                item->value = spelling->text[i];
+                *tail = item;
+                tail = &item->next;
+                ++entry->binding.count;
+            }
+        } else if (index >= 0) {
             Type *target = candidate->automatic_value ? &ulong_type : candidate->value_type;
             if (!candidate->value_parameter || candidate->first_pack || !target ||
                 target->kind >= FLOAT_TYPE || narrowed(target, index) != index) continue;
@@ -4402,7 +4444,7 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, in
     // The last attempted candidate may have rejected the explicit arguments.
     lexer = after;
     tok = following;
-    bool taking_address = index < 0 && written && !request && !g->variable && !g->owner && !is("(");
+    bool taking_address = !spelling && index < 0 && written && !request && !g->variable && !g->owner && !is("(");
     Node *raw = argument;
     bool expanded = false;
     Type *signature = nullptr;
@@ -4418,7 +4460,7 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, in
             if (!g) return bad("no member template with matching object qualifiers");
         }
         declared = signature->signature->params;
-    } else if (index < 0 && !taking_address && !g->variable && (!expect("(", "expected template call") ||
+    } else if (!spelling && index < 0 && !taking_address && !g->variable && (!expect("(", "expected template call") ||
         !arguments(&raw, ")", nullptr, nullptr, &expanded))) return nullptr;
     // Pack expansion makes the call dependent, even when substitution
     // yields zero arguments. A discarded branch never instantiates it.
@@ -6165,7 +6207,7 @@ bool Parser::literal_name(Token *name, Token suffix) {
     return true;
 }
 
-Symbol *Parser::literal_lookup(Token name) {
+Symbol *Parser::literal_lookup(Token name, Generic **model) {
     ScopeName *nearest = nullptr;
     for (ScopeName *s = names; s; s = s->next) {
         size_t len = s->area.length;
@@ -6173,14 +6215,18 @@ Symbol *Parser::literal_lookup(Token name) {
             (len != area.length && area.text[len] != '$') || !same(s->spelling, name)) continue;
         if (!memcmp(area.text, s->area.text, len)) nearest = s;
     }
-    if (nearest) return lookup(nearest->imported ? nearest->imported->qualified : nearest->qualified);
-    bool directive = false;
-    ScopeName *imported = imported_name(name, &directive);
-    if (directive && lookup(name)) {
-        fail("ambiguous literal operator in namespace import");
-        return nullptr;
+    if (nearest) name = nearest->imported ? nearest->imported->qualified : nearest->qualified;
+    else {
+        bool directive = false;
+        ScopeName *imported = imported_name(name, &directive);
+        if (directive && (lookup(name) || generic(name, true))) {
+            fail("ambiguous literal operator in namespace import");
+            return nullptr;
+        }
+        if (imported) name = imported->qualified;
     }
-    return lookup(imported ? imported->qualified : name);
+    if (model) *model = generic(name, true);
+    return lookup(name);
 }
 
 bool Parser::operator_name(Token *name, bool importing) {
@@ -6220,6 +6266,10 @@ bool Parser::operator_name(Token *name, bool importing) {
 
 bool Parser::free_operator_name(Token *name) {
     if (!operator_name(name)) return false;
+    if (instantiating && instantiating->literal_template && !fn.symbol) {
+        *name = instance_name;
+        return true;
+    }
     if (!area.length) return true;
     if (matches(*name, "@nw") || matches(*name, "@dl"))
         return fail("allocation functions must be global or class members");
@@ -10397,9 +10447,11 @@ Node *Parser::unary() {
         Token name = tok;
         next();
         if (!operator_name(&name)) return nullptr;
-        Symbol *function = name.length > 3 ? literal_lookup(name) : lookup(name);
-        if (!function) return bad("unknown operator function");
-        n = function_use(function);
+        Generic *model = nullptr;
+        Symbol *function = name.length > 3 ? literal_lookup(name, &model) : lookup(name);
+        if (model && (is("<") || !function)) n = template_call(model);
+        else if (function) n = function_use(function);
+        else return bad("unknown operator function");
     } else if (identifier()) {
         Token name = tok;
         Local *local = locals;
@@ -16371,16 +16423,22 @@ Node *Parser::number_literal(Node *arg) {
     Token name;
     if (!literal_name(&name, suffix)) return nullptr;
     Symbol *integer = nullptr, *raw = nullptr;
-    for (Symbol *s = literal_lookup(name); s; s = s->overload) {
+    Generic *model = nullptr;
+    for (Symbol *s = literal_lookup(name, &model); s; s = s->overload) {
         if (s->arity != 1) continue;
         if (s->params->type->kind == ULLONG_TYPE) integer = s;
         if (s->params->type->kind == POINTER) raw = s;
     }
     tok.length = end;
     Token spelling = tok;
-    if (!literal(&arg->value, &arg->type, true, raw && !integer)) return nullptr;
+    if (!literal(&arg->value, &arg->type, true, (raw || model) && !integer)) return nullptr;
     if (integer && arg->type->kind == ULLONG_TYPE)
         return finish_call(integer, nullptr, arg, false, false, true);
+    if (model) {
+        if (raw) return bad("ambiguous raw and template literal operators");
+        if (end > 256) return bad("literal template argument pack too large");
+        return template_call(model, nullptr, nullptr, -1, nullptr, &spelling);
+    }
     if (!raw) return bad("no matching numeric literal operator");
     ObjectImage bytes = {};
     if (!bytes.resize(end + 1)) return bad("numeric literal too large");

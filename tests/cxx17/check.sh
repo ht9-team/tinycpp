@@ -536,7 +536,10 @@ for host in g++ clang++; do
         timeout 5 ./literals
     done
 done
-for code in 'int unsigned signed v;' 'long long long v;' 'int short long v;' 'char int v;' \
+for code in 'template<int... N> int operator"" _x();' \
+            'template<char... C> int operator"" _x(unsigned long long);' \
+            'template<char... C> int operator"" _x(); int n = "a"_x;' \
+            'int unsigned signed v;' 'long long long v;' 'int short long v;' 'char int v;' \
             'int operator"" _x(int);' 'int operator"" _x(const char *, int);' \
             'int operator"" _x(char *);' 'struct A { int operator"" _x(char); };' \
             'int operator"" _x(char, ...);' 'int operator"" _x(unsigned long long = 0);' \

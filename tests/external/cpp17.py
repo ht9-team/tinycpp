@@ -27,7 +27,7 @@ compilers = ["g++", "clang++", root / "build/plain/tcpp", root / "build/standalo
 
 def compiler_flags(index, name):
     flags = ["-std=c++17"]
-    if index >= 2 and name == "eval-order2.C":
+    if index >= 2 and name in {"eval-order2.C", "udlit-raw-op.C"}:
         flags += ["-I", root / "include", "-I", root / "libcxx/include", "-DTCPP_FREESTANDING"]
     if index >= 2 and (name.startswith(("udlit-", "constexpr-initlist", "typeid", "nsdmi12")) or
                        name in {"utf8.C", "alignof7.C", "alignof8.C", "virtual8.C", "fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
@@ -1194,6 +1194,15 @@ for i, compiler in enumerate(compilers):
 print("GCC UTF-8 runtime OK utf8.C")
 
 literal_drivers = {
+    "udlit-raw-op": "",
+    "udlit-tmpl-arg": """
+template<char... C> int operator"" _abc(){return sizeof...(C);}
+int main(){return 123_abc!=3 || operator"" _abc<'9'>()!=1;}
+""",
+    "udlit-tmpl-parms": """
+template<char... C> Foo operator"" _Foo(){return Foo{};}
+int main(){return sizeof(123_Foo)!=sizeof(Foo);}
+""",
     "udlit-namespace-using-directive": "",
     "udlit-constexpr": "int main(){return sizeof(buffer)!=50*sizeof(double) || 21_grow!=42;}",
     "udlit-string-length": r'int main(){return "a\0b"_len!=3 || u"🙂"_len!=2 || U"🙂"_len!=1;}',
@@ -1210,7 +1219,7 @@ bool operator"" _yn(const char *s, size_t n){return n==14 && s[6]==0 && s[13]=='
 int main(){return !tf || p("X",1);}
 """,
 }
-literal_negative = ["udlit-clink-neg", "udlit-member-neg", "udlit-nonempty-str-neg",
+literal_negative = ["udlit-tmpl-arg-neg", "udlit-tmpl-parms-neg", "udlit-clink-neg", "udlit-member-neg", "udlit-nonempty-str-neg",
                     "udlit-nosuffix-neg", "udlit-raw-op-string-neg", "udlit-namespace-ambiguous",
                     "udlit-nofunc-neg", "udlit-preproc-neg"]
 for row in survey("cpp0x", list(literal_drivers) + literal_negative, "user-literals.json"):
@@ -1221,16 +1230,17 @@ for case, body in literal_drivers.items():
     driver = sources / "cpp0x" / f"exercise-{case}.cpp"
     driver.write_text(f'#include "{case}.C"\n{body}\n')
     for i in range(len(compilers)):
-        exercise(i, case + ".C", driver.with_name(f"{case}-{i}"), driver)
+        support = [root / "libc/linux.cpp"] if i >= 2 and case == "udlit-raw-op" else ()
+        exercise(i, case + ".C", driver.with_name(f"{case}-{i}"), driver, support)
     print("GCC literal runtime OK", case)
 
-if len(syntax) != 642 or not runtime.keys() <= syntax.keys():
+if len(syntax) != 647 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 352 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 355 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1251,7 +1261,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 248 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 251 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())
