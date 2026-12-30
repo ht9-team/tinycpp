@@ -1,6 +1,8 @@
 #include "literals.h"
 
-constexpr unsigned long long operator"" _keep(unsigned long long n) { return n; }
+static_assert(sizeof(int unsigned short) == 2 && sizeof(long int unsigned long) == 8);
+static_assert((char unsigned)-1 > 0 && (short int signed)-1 < 0);
+constexpr unsigned long long operator"" _keep(long long unsigned n) { return n; }
 constexpr unsigned long operator"" _length(const char *s, unsigned long n) { return n; }
 constexpr char operator"" _first(const char *s) { return s[0]; }
 static_assert(18446744073709551615_keep == 0xffffffffffffffffULL);

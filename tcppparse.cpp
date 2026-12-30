@@ -758,7 +758,7 @@ struct Parser {
 
     // Keep a using-directive tied to its namespace so a later reopening
     // can add visible members. Explicit imports already name one entity.
-    ScopeName *imported_name(Token name) {
+    ScopeName *imported_name(Token name, bool *directive = nullptr) {
         ScopeName *found = nullptr;
         for (Import *u = imports; u; u = u->next) {
             if (!u->directive) {
@@ -776,6 +776,7 @@ struct Parser {
                 break;
             }
         }
+        if (directive) *directive = found != nullptr;
         return found;
     }
 
@@ -6173,9 +6174,13 @@ Symbol *Parser::literal_lookup(Token name) {
         if (!memcmp(area.text, s->area.text, len)) nearest = s;
     }
     if (nearest) return lookup(nearest->imported ? nearest->imported->qualified : nearest->qualified);
-    ScopeName *imported = imported_name(name);
-    if (imported) return lookup(imported->qualified);
-    return lookup(name);
+    bool directive = false;
+    ScopeName *imported = imported_name(name, &directive);
+    if (directive && lookup(name)) {
+        fail("ambiguous literal operator in namespace import");
+        return nullptr;
+    }
+    return lookup(imported ? imported->qualified : name);
 }
 
 bool Parser::operator_name(Token *name, bool importing) {
@@ -6410,41 +6415,24 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
     if (take("double")) return &double_type;
     if (take("void"))
         return &void_type;
-    bool explicit_signed = take("signed");
-    if (take("long")) {
-        bool twice = take("long");
-        take("int");
-        return twice ? &llong_type : &long_type;
+    // The sign, width and base specifiers can occur in any order.
+    int sign = 0, width = 0;
+    bool has_int = false, has_char = false;
+    for (;;) {
+        if (!sign && take("unsigned")) sign = 1;
+        else if (!sign && take("signed")) sign = -1;
+        else if (!has_char && width >= 0 && width < 2 && take("long")) ++width;
+        else if (!has_char && !width && take("short")) width = -1;
+        else if (!has_int && !has_char && take("int")) has_int = true;
+        else if (!width && !has_int && !has_char && take("char")) has_char = true;
+        else break;
     }
-    if (take("short")) {
-        take("int");
-        return &short_type;
-    }
-    if (explicit_signed) {
-        if (take("char")) return &schar_type;
-        take("int");
-        return &int_type;
-    }
-    if (take("unsigned")) {
-        if (take("long")) {
-            bool twice = take("long");
-            take("int");
-            return twice ? &ullong_type : &ulong_type;
-        }
-        if (take("char"))
-            return &uchar_type;
-        if (take("short")) {
-            take("int");
-            return &ushort_type;
-        }
-        take("int");
-        return &uint_type;
-    }
-    if (take("bool"))
-        return &bool_type;
-    if (take("int"))
-        return &int_type;
-    if (take("char")) return &char_type;
+    if (has_char) return sign > 0 ? &uchar_type : sign < 0 ? &schar_type : &char_type;
+    if (width == 2) return sign > 0 ? &ullong_type : &llong_type;
+    if (width == 1) return sign > 0 ? &ulong_type : &long_type;
+    if (width == -1) return sign > 0 ? &ushort_type : &short_type;
+    if (has_int || sign) return sign > 0 ? &uint_type : &int_type;
+    if (take("bool")) return &bool_type;
     if (take("wchar_t")) return &wchar_type;
     if (take("char16_t")) return &char16_type;
     if (take("char32_t")) return &char32_type;

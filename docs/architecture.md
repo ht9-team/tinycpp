@@ -4,6 +4,8 @@
 
 ## 自定义字面量
 
+整型声明分别记录符号、宽度与基本类型。long long unsigned 和 unsigned long long 得到相同的形参类型与符号，矛盾的说明符组合会触发错误。Clang++ 接受带省略号的字符字面量声明时，记录这条差异，仍要求 G++ 与 TinyCPP 拒绝。
+
 词法分析保留与引号相邻的下划线后缀，直到宏展开完成。解析器把 operator"" _x 和 operator""_x 统一为内部名 @li_x，按当前命名空间和 using 指令查找。using namespace 通过目标命名空间查找可见成员，块作用域 using ticks::operator"" _ticks 只导入指定名字。暂不合并来自多个命名空间的重载集。仅接受匹配编码的字符与字符串签名。相邻字符串先统一编码和后缀，再解码并传递只读数组及不含终止码元的长度。整数优先使用 unsigned long long，只有原始拼写形参时传递带基数、大小写和分隔符的字符串。调用复用已有函数调用和 constexpr 求值路径。
 
 tcppmangle.cpp 使用 Itanium 的 li 加后缀长度和拼写。tests/cxx17/literals-main.cpp 与 literals-lib.cpp 双向验证目标文件，另外检查 _Zli2_wPKc 及预处理前后的目标文件。原始浮点拼写沿用已有浮点格式检查，暂不支持 long double 的值传递和字面量模板。精简 cstddef 在 std 中补齐 LP64 的 size_t 与 ptrdiff_t。

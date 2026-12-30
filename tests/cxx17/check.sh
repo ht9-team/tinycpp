@@ -21,6 +21,10 @@ reject_source() {
         fi
         timeout 10 "$compiler" "$@" >out 2>log || status=$?
         if test "$compiler" = "$tcpp"; then grep -Fq '[ERROR]' log; fi
+        if test "$compiler" = clang++ && test "$description" = 'int operator"" _x(char, ...);' && test "$status" = 0; then
+            echo 'Clang++ accepts a variadic literal operator declaration'
+            continue
+        fi
         if test "$status" -ne 1; then
             cat log >&2
             echo "unexpected exit $status from $compiler for $description" >&2
@@ -528,7 +532,8 @@ for host in g++ clang++; do
         timeout 5 ./literals
     done
 done
-for code in 'int operator"" _x(int);' 'int operator"" _x(const char *, int);' \
+for code in 'int unsigned signed v;' 'long long long v;' 'int short long v;' 'char int v;' \
+            'int operator"" _x(int);' 'int operator"" _x(const char *, int);' \
             'int operator"" _x(char *);' 'struct A { int operator"" _x(char); };' \
             'int operator"" _x(char, ...);' 'int operator"" _x(unsigned long long = 0);' \
             'int operator"" _x(char); int n = 1_x;' 'int n = 1_missing;' \

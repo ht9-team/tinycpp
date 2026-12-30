@@ -113,6 +113,7 @@ cpp0x/udlit-addr.C
 cpp0x/udlit-args2.C
 cpp0x/udlit-constexpr.C
 cpp0x/udlit-mangle.C
+cpp0x/udlit-namespace-using-directive.C
 cpp0x/udlit-string-length.C
 cpp0x/variadic-explicit2.C
 cpp0x/variadic-init.C
