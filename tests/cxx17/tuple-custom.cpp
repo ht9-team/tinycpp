@@ -31,7 +31,9 @@ template<> struct std::tuple_size<data::Row> { static constexpr unsigned long va
 template<unsigned long I> struct std::tuple_element<I, data::Row> { using type = int; };
 
 struct Plain { int x; };
+#ifdef TEST_EMPTY_SIZE
 template<> struct std::tuple_size<Plain> {};
+#endif
 
 int main() {
     Pair pair{20, 22};

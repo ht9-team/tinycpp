@@ -93,6 +93,11 @@ for compiler in "$tcpp" g++ clang++; do
         exit 1
     fi
     timeout 5 ./custom
+    # GCC 13 still requires value on a complete tuple_size (CWG 2386).
+    if test "$compiler" != g++; then
+        "$compiler" -std=c++17 "$@" -DTEST_EMPTY_SIZE tuple-custom.cpp -o empty-size
+        timeout 5 ./empty-size
+    fi
     "$compiler" -std=c++17 "$@" local-classes.cpp -o local-classes
     timeout 5 ./local-classes
     if ! "$compiler" -std=c++17 "$@" constructor-templates.cpp -o constructor-templates; then
