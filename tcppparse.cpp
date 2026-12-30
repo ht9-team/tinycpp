@@ -167,7 +167,7 @@ struct Keyword {
 };
 
 static const Keyword reserved[] = {
-    {"dynamic_cast"}, {"reinterpret_cast"}, {"const_cast"}, {"mutable"}, {"throw"}, {"alignas"}, {"alignof"},
+    {"typeid"}, {"dynamic_cast"}, {"reinterpret_cast"}, {"const_cast"}, {"mutable"}, {"throw"}, {"alignas"}, {"alignof"},
     {"int"}, {"return"}, {"if"}, {"else"}, {"while"}, {"for"}, {"break"}, {"continue"},
     {"extern"}, {"void"}, {"true"}, {"false"}, {"class"}, {"struct"}, {"switch"}, {"do"},
     {"goto"}, {"case"}, {"default"}, {"char"}, {"long"}, {"short"}, {"signed"}, {"unsigned"}, {"const"},
@@ -729,6 +729,7 @@ struct Parser {
     Node *unary();
     Node *pointer_cast(bool change_const);
     Node *dynamic_pointer();
+    Node *type_information();
     Symbol *type_descriptor(Type *type);
     bool dependent_receiver(Node *n);
     Node *postfix(Node *n);
@@ -7241,12 +7242,22 @@ static const char cast_source[] =
     "  return nullptr;\n"
     "}\n";
 
+// Until exceptions are available a null polymorphic dereference ends
+// execution instead of continuing with a fabricated type identity.
+static const char typeid_source[] =
+    "static void *__tcpp_typeid(void *p) {\n"
+    "  if (!p) __builtin_abort();\n"
+    "  void **table = *(void ***)p;\n"
+    "  return table[-1];\n"
+    "}\n";
+
 Node *Parser::runtime_call(const char *name, Node *a, Node *b) {
     Token key = {TK_WORD, tok.at, name, strlen(name)};
     Symbol *sym = lookup(key);
     if (!sym) {
         Source source = {storage_source, sizeof(storage_source) - 1};
         if (matches(key, "__tcpp_dynamic")) source = {cast_source, sizeof(cast_source) - 1};
+        if (matches(key, "__tcpp_typeid")) source = {typeid_source, sizeof(typeid_source) - 1};
         if (!parse_unit(state, source, unit)) return nullptr;
         sym = lookup(key);
     }
@@ -8046,6 +8057,47 @@ static bool cast_pointee(Type *to, Type *from, bool change_const) {
     return false;
 }
 
+Node *Parser::type_information() {
+    Token key = {TK_WORD, tok.at, "std$type_info", 13};
+    Type *info = record(key);
+    if (!info || info->size != 24) return bad("typeid requires <typeinfo>");
+    info = qualified_type(info, true);
+    if (!info || !expect("(", "expected '(' after typeid")) return nullptr;
+    Type *type = nullptr;
+    if (starts_type() && !type_expression()) {
+        bool ref = false, rv = false;
+        type = type_id(&ref, &rv);
+        if (!type || !close()) return nullptr;
+    } else {
+        int frame = fn.frame;
+        Node *stop = cleanups;
+        bool saved = unevaluated;
+        unevaluated = true;
+        Node *operand = expr(0);
+        unevaluated = saved;
+        if (!operand || !close()) return nullptr;
+        type = operand->type;
+        if (polymorphic(type) && (lvalue(operand) || operand->xvalue)) {
+            Node *address = node(ADDR, operand);
+            if (!address || !(address->type = pointer(type))) return nullptr;
+            Node *call_node = runtime_call("__tcpp_typeid", address);
+            if (!call_node || !(call_node->type = pointer(info))) return nullptr;
+            Node *value = node(DEREF, call_node);
+            if (value) value->type = info;
+            return postfix(value);
+        }
+        fn.frame = frame;
+        cleanups = stop;
+    }
+    if (type->kind == RECORD && !type->size) return bad("typeid requires a complete class");
+    Symbol *desc = type_descriptor(type);
+    Node *result = node(VAR);
+    if (!desc || !result) return nullptr;
+    result->symbol = desc;
+    result->type = info;
+    return postfix(result);
+}
+
 Node *Parser::dynamic_pointer() {
     bool ref = false, rv = false;
     if (!expect("<", "expected '<' after dynamic_cast")) return nullptr;
@@ -8300,6 +8352,7 @@ Node *Parser::unary() {
         Node *result = fold(&found);
         if (found || state->error.message) return postfix(result);
     }
+    if (take("typeid")) return type_information();
     if (take("dynamic_cast")) return dynamic_pointer();
     if (is("reinterpret_cast") || is("const_cast")) return pointer_cast(is("const_cast"));
     if (take("__is_base_of")) {
@@ -13111,30 +13164,37 @@ Symbol *Parser::deleting_entry(Symbol *dtor) {
 // regardless of which translation unit constructed the dynamic object.
 Symbol *Parser::type_descriptor(Type *type) {
     ClassInfo *info = type->info;
-    if (info->descriptor) return info->descriptor;
+    if (info && info->descriptor) return info->descriptor;
+    Token key = {TK_WORD, tok.at, "$type", 5};
+    Type *plain = qualified_type(type, false);
+    if (!plain || !type_key(plain, &key)) return nullptr;
+    Symbol *known = lookup(key);
+    if (known) return known;
     Symbol *desc = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
     if (!desc) {
         fail("out of memory");
         return nullptr;
     }
-    Token prefix = {TK_WORD, tok.at, "$type", 5};
-    if (!combine(&desc->name, prefix, *type->name)) return nullptr;
+    desc->name = key;
     desc->link_name = desc->name.text;
     desc->defined = true;
-    desc->internal = info->local;
+    desc->internal = info && info->local;
     desc->is_inline = !desc->internal;
     desc->arity = -1;
     desc->type = &ulong_type;
     desc->offset = data_offset(unit, desc->type, 8);
-    desc->size = 16;
+    // std::type_info stores the parent, identity and spelling pointers.
+    // The implementation-defined name follows the object in the same data.
+    desc->size = 24 + key.length + 1;
     if (!unit->data.resize(desc->offset + desc->size)) {
         fail("class descriptor too large");
         return nullptr;
     }
     desc->next = unit->symbols;
     unit->symbols = desc;
-    info->descriptor = desc;
-    if (!data_address(desc, 8, desc, 0)) return nullptr;
+    if (info) info->descriptor = desc;
+    memcpy(unit->data.data + desc->offset + 24, key.text, key.length);
+    if (!data_address(desc, 8, desc, 0) || !data_address(desc, 16, desc, 24)) return nullptr;
     Field *base = type->fields;
     if (base && !base->name.length && polymorphic(base->type)) {
         Symbol *parent = type_descriptor(base->type);

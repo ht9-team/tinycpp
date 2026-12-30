@@ -1,0 +1,22 @@
+#ifndef TCPP_TYPEINFO
+#define TCPP_TYPEINFO
+
+namespace std {
+// Matches the three-word descriptor emitted by Parser::type_descriptor.
+// Names are implementation-defined and stay valid for the entire program.
+class type_info {
+    const void *parent_;
+    const void *identity_;
+    const char *name_;
+    type_info() = delete;
+public:
+    type_info(const type_info &) = delete;
+    type_info &operator=(const type_info &) = delete;
+    bool operator==(const type_info &other) const noexcept { return identity_ == other.identity_; }
+    bool operator!=(const type_info &other) const noexcept { return identity_ != other.identity_; }
+    bool before(const type_info &other) const noexcept { return hash_code() < other.hash_code(); }
+    unsigned long hash_code() const noexcept { return reinterpret_cast<unsigned long>(identity_); }
+    const char *name() const noexcept { return name_; }
+};
+}
+#endif

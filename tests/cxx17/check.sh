@@ -131,6 +131,27 @@ do
 done
 echo 'Namespace structured bindings, subobject relocations and static references OK'
 
+cp "$root"/tests/cxx17/typeid* .
+for compiler in "$tcpp" g++ clang++; do
+    set -- -std=c++17
+    if test "$compiler" = "$tcpp"; then set -- "$@" -I "$root/libcxx/include"; fi
+    "$compiler" "$@" -c typeid-main.cpp -o typeid-main.o
+    "$compiler" "$@" -c typeid-lib.cpp -o typeid-lib.o
+    "$compiler" typeid-main.o typeid-lib.o -o identity
+    timeout 5 ./identity
+    if test "$compiler" = "$tcpp"; then
+        g++ typeid-lib.o typeid-main.o -o identity-reversed
+        timeout 5 ./identity-reversed
+    fi
+done
+for code in 'struct X; int f(){return typeid(X)==typeid(int);}' \
+            'int f(){auto copy = typeid(int); return 0;}' \
+            'int f(){typeid(int)=typeid(int); return 0;}'; do
+    printf '#include <typeinfo>\n%s\n' "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Cross-unit typeid, static identity, operand evaluation and noncopyable type_info OK'
+
 cp "$root"/tests/cxx17/dynamic* .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 -c dynamic-main.cpp -o cast-main.o
