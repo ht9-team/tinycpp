@@ -144,6 +144,9 @@ Linux 制品附带可直接运行的 C++17 示例。解压后在制品根目录�
 
 ```sh
 chmod +x tcpp-standalone
+./tcpp-standalone -std=c++17 -I include -I libcxx/include tests/cxx17/nullptr-lib.cpp -run tests/cxx17/nullptr-main.cpp
+./tcpp-standalone -std=c++17 -run tests/cxx17/using-list.cpp
+./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/abi/buffer-format.cpp
 ./tcpp-standalone -std=c++17 -run tests/cxx17/special-members.cpp
 ./tcpp-standalone -std=c++17 -run tests/cxx17/constant-constructors.cpp
 ./tcpp-standalone -std=c++17 -run tests/cxx17/range-lifetime.cpp

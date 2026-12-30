@@ -466,7 +466,7 @@ C++17 的 [*this] 在构造函数体内复制已初始化字段。copy_part 直�
 
 using_list 解析带前导 :: 的导入时临时从全局域查找。为已有全局声明保留一个可重复使用的 ScopeName，命名空间引用原声明，重载集和 C 链接名保持不变。tests/cxx17/using-list.cpp 验证重导出、同名冲突和块作用域。
 
-libc/linux.cpp 的 FormatOutput 共用文件和内存两条写入路径。format_bytes 按完整长度累计并检查 int 溢出，输出到缓冲区时最多复制剩余容量减一。vsnprintf 在容量非零时追加终止符，包括截断和格式错误路径。tests/abi/buffer-format.cpp 对照宿主及独立运行时，逐容量检查两侧哨兵、内嵌零、指针和混合变参。GCC nullptr20.C 使用未修改的原入口链接独立运行时。
+libc/linux.cpp 的 FormatOutput 共用文件和内存两条写入路径。format_bytes 按完整长度累计并检查 int 溢出，输出到缓冲区时最多复制剩余容量减一。vsnprintf 在容量非零时追加终止符，包括截断和格式错误路径。tests/abi/buffer-format.cpp 对照宿主及独立运行时，逐容量检查两侧哨兵、内嵌零、指针和混合变参。GCC nullptr20.C 使用未修改的原入口链接独立运行时。打包时使用 dist 中的独立编译器和运行时重新运行缓冲区示例，逐字节检查两行输出。包内另跑全局 using 和双文件 nullptr_t 示例，避免依赖源码目录的头文件。
 
 libc/linux.cpp 的 vfprintf 使用同一组内建函数读取实参。tests/abi/va-arg*.cpp 在 TinyCPP、G++ 和 Clang++ 之间双向转发游标，覆盖寄存器耗尽、栈上具名参数、窄枚举和副本独立推进。GCC enum12、13 使用默认 C++17 ABI 运行。暂不提供旧版 GCC ABI 选择和对应警告。聚合参数分类和 long double 暂未接入 va_arg。
 

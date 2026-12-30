@@ -96,6 +96,8 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
+- **验收进度**　[0.226.1 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52747767384) 中，697 份 GCC 源码有 380 份共同接受、189 份共同拒绝、37 份参考分歧、91 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 382 份必过项，分别通过 266 份运行样例。262 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **后续验收**　优先跟踪成员函数指针的调用与跨编译器 ABI、模板偏序和依赖名、异常展开与析构、虚继承及 long double。每项增加独立正反例、运行结果和自举检查。对照中的 GNU 扩展与 C++17 标准功能分开评估。
 - **目标**　共享内核完成 C++17 标准语法、语义和可运行的代码生成，持续验证自举与常见构建系统。宿主 GCC 和 Clang 仅作开发和对照工具。
 - **构建**　[包内 CMake 工具链](cmake/TinyCPP.cmake)、[多文件 Make](https://github.com/ht9-team/tinycpp/actions/runs/52492512503)、[CMake/Ninja 与 CTest](https://github.com/ht9-team/tinycpp/actions/runs/52494746891/job/162401507814)、普通 ar、-L/-l、-std=c++17、-fsyntax-only、@FILE 响应文件、顺序 -D/-U、[传递依赖和增量构建](https://github.com/ht9-team/tinycpp/actions/runs/52495730389/job/162404775979)。
 - **语言**　LP64 整数、static_assert、基础 auto 与左值引用、static_cast、条件声明、if constexpr、64 位 switch、[范围循环与结构化绑定](https://github.com/ht9-team/tinycpp/actions/runs/52495251479/job/162403183472)、基础重载、[整数 constexpr 函数](https://github.com/ht9-team/tinycpp/actions/runs/52498760446/job/162414979560)、[inline、弱符号与属性](https://github.com/ht9-team/tinycpp/actions/runs/52499282703/job/162416733781)。[限定枚举与跨编译器 ABI](https://github.com/ht9-team/tinycpp/actions/runs/52499976786/job/162419091838) 后增加[单类型参数函数模板和 auto 返回推导](https://github.com/ht9-team/tinycpp/actions/runs/52500611560/job/162421265020)。[局部 Lambda、泛型参数和最小 abort 运行时](https://github.com/ht9-team/tinycpp/actions/runs/52501773980) 已通过自举和两份 GCC 原始运行样例。新增宏字符串化、拼接、可变参数、跨行调用与宏头名，见 [宏回归](https://github.com/ht9-team/tinycpp/actions/runs/52502697378)。增加引用返回、局部函数指针 typedef、匿名形参、左值和求值顺序测试，[7 份 GCC 运行样例通过](https://github.com/ht9-team/tinycpp/actions/runs/52503459427)。新增 [noexcept 声明、查询及单向函数指针转换](https://github.com/ht9-team/tinycpp/actions/runs/52503993150)。[decltype、decltype(auto)、左值引用别名与尾置返回](https://github.com/ht9-team/tinycpp/actions/runs/52504578417) 后，增加双类型推导、整数及 auto 非类型实参和未选中调用的延迟实例化。[修复 GCC decomp47 暴露的数组引用编码问题](https://github.com/ht9-team/tinycpp/actions/runs/52505875692)，将原始运行回归增至 10 份。[命名空间函数、变量、单名 using 与精简算法对照](https://github.com/ht9-team/tinycpp/actions/runs/52506470906) 后，接入[成员范围、auto&& 左值折叠和类型特征](https://github.com/ht9-team/tinycpp/actions/runs/52507191194)。[多维数组、行指针、行引用与省略花括号的数组初始化](https://github.com/ht9-team/tinycpp/actions/runs/52508503239) 后，扩展[函数式转换与平凡临时对象，并隔离类模板与函数模板定义环境](https://github.com/ht9-team/tinycpp/actions/runs/52509360818)。[静态成员、跨文件共享存储及常量求值](https://github.com/ht9-team/tinycpp/actions/runs/52510475928) 通过，GCC 原始运行回归扩至 11 份。
@@ -169,9 +171,10 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
-- 2026-12-30　显式 constexpr nullptr_t（in progress）。修复 GCC nullptr38.C 中全局空值经 void* 模板参数传递的声明检查，补充同类型函数返回和 GCC nullptr32.C 的构造函数运行验证。
-- 2026-12-30　全局 using 声明和内存格式化（in progress）。支持从全局域导入并重新导出重载与类型，复用独立 printf 实现 sprintf、snprintf 与 va_list 版本。增加逐容量截断对照和 GCC nullptr20.C 的原入口。
-- 2026-12-30　GCC 空指针专项（in progress）。加入全部 46 份编号样例和四份原入口执行，区分整数零字面量、字符零与 bool，增加失败后重新编译的内存检测。
+- 2026-12-30　Linux 静态包新增空指针、using 和缓冲区示例，CI 从包内运行三组示例并核对格式化输出。
+- 2026-12-30　显式 constexpr nullptr_t（implemented，CI 52747767384）。修复 GCC nullptr38.C 中全局空值经 void* 模板参数传递的声明检查，补充同类型函数返回和 GCC nullptr32.C 的构造函数运行验证。
+- 2026-12-30　全局 using 声明和内存格式化（implemented，CI 52747767384）。支持从全局域导入并重新导出重载与类型，复用独立 printf 实现 sprintf、snprintf 与 va_list 版本。增加逐容量截断对照和 GCC nullptr20.C 的原入口。
+- 2026-12-30　GCC 空指针专项（implemented，CI 52747767384）。加入全部 46 份编号样例和四份原入口执行，区分整数零字面量、字符零与 bool，增加失败后重新编译的内存检测。
 - 2026-12-30　独立 nullptr_t 类型（implemented，CI 52744538135）。覆盖类型推导、重载、常量与非类型实参、转换副作用和 Itanium Dn 编码。新增九组跨编译器链接及四方类型断言。
 - 2026-12-30　数组维数、长度与元素类型变换（implemented，CI 52742302498）。实现 rank、extent、remove_extent、remove_all_extents，新增 180 条四方静态断言，覆盖未知长度、常量元素和引用。
 - 2026-12-30　按对象推导数组别名长度（implemented，CI 52741409774）。using 和 typedef 可声明未知边界数组，由每个对象的初值补全，保留原别名和其他声明的类型。
