@@ -87,6 +87,25 @@ static_assert(Shape<6>::area == 42 && Shape<6, 3>::area == 18);
 template<auto A, auto B> constexpr int widths() { return sizeof(A) * 10 + sizeof(B); }
 static_assert(widths<1, 1L>() == 48 && widths<1L, 1>() == 84);
 
+struct Packet {
+    int id;
+    struct Word { char bytes[4]; } words[2];
+    int status;
+};
+constexpr Packet packets[2] = {{7, {{"ab"}, {"xy"}}, 11}, {9, {{"cd"}}}};
+constexpr const char *letter = packets[0].words[1].bytes + 1;
+static_assert(letter[0] == 'y' && letter[-1] == 'x');
+static_assert(packets[1].words[0].bytes[1] == 'd' && packets[1].words[1].bytes[0] == 0);
+static_assert(packets[0].status == 11 && packets[1].status == 0);
+struct WordList {
+    struct Item { int n; } first, *next;
+};
+struct Cells {
+    struct Val { int n; constexpr Val() : n(21) {} } parts[2];
+    constexpr Cells() : parts{} {}
+};
+constexpr Cells two{};
+static_assert(two.parts[0].n + two.parts[1].n == 42);
 struct PairValues { int left, right; };
 struct Cell {
     int tag;
@@ -190,6 +209,13 @@ template<class T> constexpr int captured() {
 static_assert(captured<int>() == 24 && captured<short>() == 24);
 
 int main() {
+    WordList::Item following{23};
+    WordList list{{19}, &following};
+    if (list.first.n + list.next->n != 42) return 20;
+    if (letter != &packets[0].words[1].bytes[1] || *letter != 'y') return 21;
+    if (packets[1].words[0].bytes[1] != 'd' || packets[0].status != 11) return 22;
+    Cells local;
+    if (local.parts[0].n + two.parts[1].n != 42) return 23;
     if (selected_value != &cells[1][0].value.left || *selected_value != 19) return 16;
     if (second_sample != cells[0][0].samples + 1 || *second_sample != 5) return 17;
     if (last_value != &cells[1][1].value.right || *last_value != 23) return 18;

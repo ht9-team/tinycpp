@@ -36,7 +36,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [数组迭代器示例](tests/libcxx/array-bound.cpp) 在编译期通过 `<iterator>` 的 `std::begin`、`std::end`、`std::cbegin`、`std::cend` 和 `std::data` 访问原生数组。运行 `tcpp -std=c++17 -I include -I libcxx/include -run tests/libcxx/array-bound.cpp`。
 
-[常量类对象数组](tests/cxx17/constexpr-array.cpp) 支持局部聚合、全局多维聚合、嵌套字段取址和常量默认构造。例如 `struct A { int value = 42; }; constexpr A a[2] = {}; static_assert(a[1].value == 42);`。静态类数组序列化暂限 4096 个元素，每一维一次补齐的带默认初始化的元素最多 1024 个。
+[常量类对象数组](tests/cxx17/constexpr-array.cpp) 支持局部聚合、全局多维聚合、嵌套字段取址和常量默认构造。类体中可以在嵌套类型定义后声明多个字段，如 `struct Data { struct Entry { int n; } rows[2], last; };`。例如 `struct A { int value = 42; }; constexpr A a[2] = {}; static_assert(a[1].value == 42);`。静态类数组序列化暂限 4096 个元素，每一维一次补齐的带默认初始化的元素最多 1024 个。
 
 [静态常量数组成员](tests/libcxx/array.cpp) 支持标量数组字段、构造时的 `words()` 清零，以及通过精简 `std::array` 的 `size()`、`data()`、`begin()`、`end()` 和只读下标进行常量求值。例如 `constexpr std::array<int, 2> a = {{19, 23}}; static_assert(a[0] + a[1] == 42);`。支持局部常量聚合、按值复制和通过引用借用数组成员。常量指针只能在所属对象的生命周期内读取。暂不支持常量求值中修改数组或零长度 std::array。预处理器按目标 LP64 提供 `__SIZE_TYPE__` 和 `__PTRDIFF_TYPE__`。
 

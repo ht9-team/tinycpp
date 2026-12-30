@@ -211,7 +211,7 @@ struct ConstantObject {
                 if (found) return false;
                 found = true;
             }
-            if (f->type->kind == RECORD) {
+            if (f->type->kind == RECORD || (!union_type(type) && record_element(f->type))) {
                 if (!write_data(bytes, f->type, pos)) return false;
                 continue;
             }
@@ -271,6 +271,10 @@ static bool integer_record(Type *type, int depth = 0) {
         // An inactive array has no elements to evaluate or serialize.
         Type *part = f->type;
         if (scalar_array(part)) continue;
+        if (!union_type(type) && record_element(part)) {
+            if (!integer_record(record_element(part), depth + 1)) return false;
+            continue;
+        }
         if (union_type(type)) while (part->kind == ARRAY) part = part->base;
         if (part->kind >= VOID_TYPE && (part->kind != POINTER || f->reference) &&
             (part != f->type || !integer_record(part, depth + 1))) return false;
@@ -6223,16 +6227,6 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 if (!friend_function()) return nullptr;
                 continue;
             }
-            if (!local_tag && (is("struct") || is("class") || is("union"))) {
-                Lexer look = lexer;
-                Token id, marker;
-                if (!next_token(&look, &id, &state->error) || !next_token(&look, &marker, &state->error))
-                    return nullptr;
-                if (id.kind == TK_WORD && (matches(marker, "{") || matches(marker, ":") || matches(marker, "final"))) {
-                    if (!unqualified_name(nullptr, nullptr, t, access) || !semi()) return nullptr;
-                    continue;
-                }
-            }
             if (take("template")) {
                 if (local_tag) {
                     fail("member template in a local class");
@@ -6327,11 +6321,26 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 fail("explicit requires a constructor or conversion function");
                 return nullptr;
             }
-            bool infer = take("auto");
+            // A nested type definition can also be the type specifier
+            // for the following field declarators. Parse its body once.
+            Type *nested_definition = nullptr;
+            if (!local_tag && (is("struct") || is("class") || is("union"))) {
+                Lexer look = lexer;
+                Token id, marker;
+                if (!next_token(&look, &id, &state->error) || !next_token(&look, &marker, &state->error))
+                    return nullptr;
+                if (id.kind == TK_WORD && (matches(marker, "{") || matches(marker, ":") || matches(marker, "final"))) {
+                    nested_definition = unqualified_name(nullptr, nullptr, t, access);
+                    if (!nested_definition) return nullptr;
+                    if (take(";")) continue;
+                }
+            }
+            bool infer = !nested_definition && take("auto");
             bool alias_ref = false, alias_rv = false;
-            bool dependent_type = instantiating && !instantiating->function && !instantiating->pack.length &&
+            bool dependent_type = !nested_definition && instantiating && !instantiating->function && !instantiating->pack.length &&
                                   same(instance_name, *t->name) && same(tok, instantiating->parameter);
-            Type *base = infer ? &void_type : base_type(&alias_ref, &alias_rv);
+            Type *base = nested_definition ? nested_definition :
+                         infer ? &void_type : base_type(&alias_ref, &alias_rv);
             if (!base)
                 return nullptr;
             bool inject = union_type(base) && base->info->anonymous;
@@ -6376,6 +6385,10 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     return nullptr;
                 }
                 if (!operator_name(&name)) return nullptr;
+                if (nested_definition && is("(")) {
+                    fail("cannot define a class in a function return type");
+                    return nullptr;
+                }
                 for (Field *prev = t->fields; prev; prev = prev->next)
                     if (same(prev->name, name) || variant_named(prev, name)) {
                         fail("duplicate member");
@@ -10384,8 +10397,10 @@ bool Parser::literal_record(Type *type) {
     if (!integer_record(type)) return false;
     Symbol *dtor = special(type, false);
     if (dtor && (!dtor->defaulted || dtor->defaulted_late)) return false;
-    for (Field *f = type->fields; f; f = f->next)
-        if (f->type->kind == RECORD && !literal_record(f->type)) return false;
+    for (Field *f = type->fields; f; f = f->next) {
+        Type *part = f->type->kind == RECORD ? f->type : record_element(f->type);
+        if (part && !literal_record(part)) return false;
+    }
     return true;
 }
 
@@ -14178,7 +14193,8 @@ bool Parser::definition(Symbol *sym) {
         for (Field *field = sym->owner->fields; field; field = field->next) {
             if (union_type(sym->owner)) break;
             ++index;
-            bool required = sym->is_constexpr && (field->type->kind < VOID_TYPE || scalar_array(field->type) || anonymous_union(field));
+            bool required = sym->is_constexpr && (field->type->kind < VOID_TYPE || scalar_array(field->type) ||
+                            record_element(field->type) || anonymous_union(field));
             if (!required && !field->reference && !reference_fields(field->type)) continue;
             Node *entry = initial->left;
             while (entry && entry->value != index) entry = entry->next;
@@ -14571,7 +14587,7 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
         if (!n->constant_address->range_type) return array->constant_object;
         return row(array->constant_object, n->constant_address->range_type, n->constant_address->row_offset);
     }
-    if (n->kind == MEMBER && scalar_array(n->type) && temporaries &&
+    if (n->kind == MEMBER && (scalar_array(n->type) || record_element(n->type)) && temporaries &&
         !n->mutable_member && !n->variant && !union_type(n->left->type)) {
         ConstantObject *owner = object(n->left, temporaries);
         if (!owner || (!owner->array_symbol && !owner->array_type) || owner->constructing || owner->expired)
@@ -14917,8 +14933,8 @@ int ConstantEvaluation::step(Node *n, int64_t *result) {
         return expression(n->left, &value) ? EVAL_NEXT : EVAL_ERROR;
     }
     case ZERO_FILL: {
-        if (frame->construction && n->left->kind == MEMBER && scalar_array(n->left->type) &&
-            !union_type(n->left->left->type)) return EVAL_NEXT;
+        if (frame->construction && n->left->kind == MEMBER && !union_type(n->left->left->type) &&
+            (scalar_array(n->left->type) || record_element(n->left->type))) return EVAL_NEXT;
         if (n->left->kind == VAR && !n->left->symbol && initializer_list_type(n->left->type)) {
             ConstantObject *empty = (ConstantObject *)frame->storage.alloc(sizeof(ConstantObject));
             return frame->bind(n->left->value, empty) ? EVAL_NEXT : EVAL_ERROR;

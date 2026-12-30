@@ -1071,7 +1071,7 @@ for i in range(len(compilers)):
     exercise(i, name, checkout / f"array-member-{i}", driver, skip=i == 1 and clang_array_bound)
 print("GCC constexpr array runtime OK", name, flush=True)
 
-for name in ("constexpr-array2.C", "constexpr-array8.C", "constexpr-array9.C",
+for name in ("constexpr-array2.C", "constexpr-array4.C", "constexpr-array8.C", "constexpr-array9.C",
              "constexpr-array20.C", "constexpr-array22.C"):
     for i in range(len(compilers)):
         exercise(i, name, checkout / f"main-{name}-{i}", checkout / name)
@@ -1086,6 +1086,8 @@ for name, body in {
     "constexpr-array21.C": "return s!=a[0] || t!=s || len(a[1])!=6 || len(a[2])!=9;",
     "constexpr-array7.C": "return table[0][0].a.i!=1 || table[0][0].a.j!=1;",
     "constexpr-array10.C": "return sa[0].i!=42 || sa[1].i!=42;",
+    "constexpr-array19.C": "return test_string_member::b[1].a[1].a[2] || test_string_member::b[2].a[0].a[4];",
+    "constexpr-array26.C": "return !h1.m[0].v || !h2.m[41].v;",
     "constexpr-array24.C": "return a[0][0][0].a[0]!=0 || a[0][0][0].a[1]!=0;",
     "constexpr-array3.C": "foo(); C c(42); return c.c!=42;",
 }.items():
@@ -1101,7 +1103,7 @@ if len(syntax) != 612 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 318 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 321 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1122,7 +1124,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 216 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 219 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())
