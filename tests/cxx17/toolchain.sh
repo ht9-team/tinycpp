@@ -54,5 +54,53 @@ for generator in Ninja 'Unix Makefiles'; do
     ctest --test-dir "$build" --output-on-failure
     cp "$tmp/defaults.h" "$pkg/examples/records/defaults.h"
     echo "Archive reference relink with $generator OK"
+    # Install an archive, relocate its prefix and consume only the exported
+    # target. The client must not need the source tree or a manual -I flag.
+    src="$tmp/library $generator"
+    lib="$tmp/archive $generator"
+    prefix="$tmp/relocated $generator"
+    client="$tmp/client $generator"
+    cp -R "$pkg/examples/measure" "$src"
+    cmake -G "$generator" -S "$src" -B "$lib" \
+        -DCMAKE_TOOLCHAIN_FILE="$pkg/cmake/TinyCPP.cmake"
+    cmake --build "$lib"
+    cmake --install "$lib" --prefix "$tmp/install"
+    mv "$tmp/install" "$prefix"
+    mv "$src/client" "$tmp/reader $generator"
+    mv "$src" "$tmp/hidden"
+    cmake -G "$generator" -S "$tmp/reader $generator" -B "$client" \
+        -DCMAKE_TOOLCHAIN_FILE="$pkg/cmake/TinyCPP.cmake" \
+        -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+    grep -Fq "$prefix/include" "$client/compile_commands.json"
+    cmake --build "$client"
+    ctest --test-dir "$client" --output-on-failure
+    readelf -lWd "$client/reader" >headers
+    if grep -Eq 'INTERP|NEEDED' headers; then exit 1; fi
+    test "$("$client/reader")" = "calibrated"
+    mv "$tmp/hidden" "$src"
+    # CMake install may compare mtimes at whole-second resolution.
+    sleep 1
+    # A private header changes only the archive and the link result.
+    printf '#pragma once\nconstexpr int scale = 5;\n' >"$src/calibration.h"
+    cmake --build "$lib" --verbose >library.log
+    grep -F 'measure.cpp' library.log | grep -F 'tcpp-standalone' | grep -F ' -c '
+    cmake --install "$lib" --prefix "$prefix"
+    cmake --build "$client" --verbose >client.log
+    if grep -F 'tcpp-standalone' client.log | grep -F ' -c '; then exit 1; fi
+    test "$("$client/reader")" = "out of range"
+    # Changing the public enum requires a matching rebuild on both sides.
+    sleep 1
+    sed -i 's/primary = 251/primary = 250/' "$src/include/measure.h"
+    cmake --build "$lib" --verbose >library.log
+    grep -F 'measure.cpp' library.log | grep -F 'tcpp-standalone' | grep -F ' -c '
+    cmake --install "$lib" --prefix "$prefix"
+    cmake --build "$client" --verbose >client.log
+    grep -F 'reader.cpp' client.log | grep -F 'tcpp-standalone' | grep -F ' -c '
+    test "$("$client/reader")" = "out of range"
+    ctest --test-dir "$client" --output-on-failure
+    cmake --build "$lib" --verbose >unchanged.log
+    cmake --build "$client" --verbose >>unchanged.log
+    if grep -F 'tcpp-standalone' unchanged.log; then exit 1; fi
+    echo "Relocated CMake static package and incremental client with $generator OK"
     echo "Packaged CMake toolchain with $generator OK"
 done

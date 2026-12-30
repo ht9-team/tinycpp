@@ -333,7 +333,7 @@ for number in (2, 5, 12, 13, 15, 16, 17, 18, 22, 25, 27):
 
 deduction = survey("cpp1z", [f"class-deduction{i}" for i in range(1, 31)], "deduction.json")
 for i, row in enumerate(deduction, 1):
-    if i in {1, 2, 5, 6, 13, 15, 16, 17, 18, 19, 20, 24, 27, 29, 30} and row["status"] != "accepted":
+    if i in {1, 2, 5, 6, 13, 15, 16, 17, 18, 19, 20, 24, 25, 27, 29, 30} and row["status"] != "accepted":
         raise SystemExit(f"lost class template deduction: {row}")
     if i in {7, 8, 10, 11, 23, 28} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid deduction guide accepted: {row}")
@@ -1033,7 +1033,7 @@ if len(syntax) != 573 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 296 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 297 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)

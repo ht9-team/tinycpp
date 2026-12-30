@@ -360,7 +360,7 @@ libc/linux.cpp 的 vfprintf 使用同一组内建函数读取实参。tests/abi/
 
 ### GCC C++17 专项语法调查
 
-整个调查按上游子目录和文件名构造唯一键。tests/external/gcc-required.txt 保存普通版和自举独立版必须同时接受的 296 个键。清单缺项、重复、条目少于 296 或必需源码在任一代编译器中退步都会令验证失败。参考编译器更换版本后即使对某个文件产生分歧，也不能隐去 TinyCPP 的退步。新增的四方共同接受文件写入 gcc-summary.json 的 gained 数组，复核后可加入清单。
+整个调查按上游子目录和文件名构造唯一键。tests/external/gcc-required.txt 保存普通版和自举独立版必须同时接受的 297 个键。清单缺项、重复、条目少于 297 或必需源码在任一代编译器中退步都会令验证失败。参考编译器更换版本后即使对某个文件产生分歧，也不能隐去 TinyCPP 的退步。新增的四方共同接受文件写入 gcc-summary.json 的 gained 数组，复核后可加入清单。
 
 tests/external/cpp17.py 固定 GCC 14.2 的 cpp1z 目录中 125 个原始文件，覆盖结构化绑定、常量条件、选择初始化、求值顺序等。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。只比较整份文件的接受情况。未处理 DejaGNU 的预期警告、平台限制或特殊编译选项，因此单独列出参考分歧、共同拒绝、意外接受和未支持输入。下载失败、异常退出、超时或两代 TinyCPP 不一致会导致作业失败，结果与 539 组原有运行和诊断对照分开。cpp17.json 逐文件记录四个布尔值和首条诊断。
 
@@ -396,7 +396,7 @@ Unit 的 member_enums 保留每个类和模板特化的枚举定义及枚举项�
 
 嵌套命名空间内的枚举沿用 ScopeName 的限定键。通过类型别名和 using 引入的枚举从原类型查找枚举项，避免同名变量干扰。Itanium 名称修饰为命名空间各级前缀及参数类型共用一张替换表，优先使用最长的已有前缀。测试中的 wire::rx::Code 和 wire::tx::Code 分别参与重载、同类型参数复用、const 引用与跨文件调用。CI 用 G++ 交叉链接，并从静态包运行两个源文件。
 
-非类型模板形参允许固定底层类型的枚举，按枚举身份和常量值构造实例键，不接受整数或不同的限定枚举替代。自研 type_traits 通过 __is_enum 和 __underlying_type 查询两类固定底层类型的枚举，顶层 const 不改变底层类型。尚未把省略底层类型的普通枚举与整数区分。
+非类型模板形参允许固定底层类型的枚举，按枚举身份和常量值构造实例键，不接受整数或不同的限定枚举替代。自研 type_traits 通过 __is_enum 和 __underlying_type 查询枚举身份及其固定或推导出的底层类型，顶层 const 不改变底层类型。
 
 ### 函数模板与返回推导
 
@@ -987,6 +987,8 @@ tests/cxx17/local-classes.cpp 验证同名类型的模板实例隔离、成员�
 ## Linux 包的 CMake 工具链
 
 cmake/TinyCPP.cmake 通过 CMAKE_CURRENT_LIST_DIR 定位安装包并选用 tcpp-standalone，源树内默认寻找 build/standalone/tcpp2。可用绝对路径指定 CMAKE_CXX_COMPILER。TinyCPPRules.cmake 设置 C++17 模式和 GCC 格式的头文件依赖选项。保留 CMake 自己的编译、链接与目标指针宽度探测，未设置强制成功标志。工具链只针对原生 Linux x86-64 的 CXX 项目，静态归档由宿主 ar 和 ranlib 生成。它不提供 GNU 扩展、标准库自动链接或完整的 C++17 兼容保证。
+
+examples/measure 通过 install(EXPORT) 导出 TinyMeasure::measure，安装接口只使用相对目录。CI 移动安装目录并隐藏原始库目录，从独立工程用 find_package 导入。reader 把同一批变参的两个游标分别交给静态库，检查窄枚举、浮点和短整数提升、宽枚举返回和重载选择。修改私有校准值后重新安装，客户端只重链接，输出随之改变。单独改动公共头后，库和客户端都要重编。最后检查无改动时不调用编译器。测试分别在 Ninja 和 Unix Makefiles 上执行。
 
 examples/records 使用 target_compile_features 传递 cxx_std_17，库中实例化列表构造函数，客户端解构 tuple 并调用局部类。tests/cxx17/toolchain.sh 将工具链和示例放到含空格的独立目录，分别使用 Ninja 与 Unix Makefiles 构建。CTest 检查结果，readelf 排除动态解释器和依赖项，随后触碰 utility，核对只重新编译使用它的客户端并再次执行。limits.cpp 仅导出 Policy::limit 数据符号，其重定位指向本文件私有对象的第二个字段。CI 用 nm 检查定义的符号，修改私有 defaults.h 中的阈值，验证只重新编译 limits.cpp，并在静态库重新链接后核对可执行程序的实际输出。CI 对宿主构建版和最终独立包分别验证。
 
