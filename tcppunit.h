@@ -117,6 +117,7 @@ struct DataRelocation {
 
 struct Unit {
     Arena persistent;
+    Symbol *exceptions; // shared pending and currently caught object pointers
     Symbol *symbols, *bindings; // decomposition names have no separate ELF storage
     Type *records;
     Type *va_list_type;

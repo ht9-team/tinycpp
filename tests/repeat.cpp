@@ -213,6 +213,12 @@ static const char destroy_ok[] = DESTROY_CASE "}";
 static const char destroy_error[] = DESTROY_CASE "p->~A();}";
 #undef DESTROY_CASE
 
+#define EXCEPTION_CASE "struct G{~G(){}}; int read(int n){try{G g; if(n) throw n; return 0;}" \
+    "catch(int &e){if(e<0) throw; return e;} catch(...){return -1;}"
+static const char exception_ok[] = EXCEPTION_CASE "}";
+static const char exception_error[] = EXCEPTION_CASE "catch(double){return 1;}}";
+#undef EXCEPTION_CASE
+
 static const char null_ok[] =
     "using N=decltype(nullptr); int pick(int*){return 1;} int pick(N){return 42;}"
     "int test(){auto n=nullptr; return pick(n);}";
@@ -332,5 +338,8 @@ int main() {
     status = recovery(plain, enabled, a, b, {destroy_ok, sizeof(destroy_ok)-1}, {destroy_error, sizeof(destroy_error)-1}, 81);
     if (status) return status;
     puts("1000 explicit destructor failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {exception_ok, sizeof(exception_ok)-1}, {exception_error, sizeof(exception_error)-1}, 84);
+    if (status) return status;
+    puts("1000 exception handler failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

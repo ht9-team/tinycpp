@@ -1674,6 +1674,42 @@ do
 done
 echo 'Captureless lambda callback conversion and nine cross-compiler combinations OK'
 
+cp "$root"/tests/cxx17/exception-main.cpp "$root"/tests/cxx17/exception-lib.cpp "$root"/tests/cxx17/exception.h .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 exception-lib.cpp exception-main.cpp -o exceptions
+    timeout 5 ./exceptions || { echo "$compiler exception program exited $?"; exit 1; }
+done
+"$tcpp" -std=c++17 -c exception-lib.cpp -o thrown.o
+"$tcpp" -std=c++17 -c exception-main.cpp -o caught.o
+ar rcs libthrown.a thrown.o
+"$tcpp" caught.o libthrown.a -o exceptions
+timeout 5 ./exceptions
+# Only the allocator and the process entry come from the host here.
+# Both sides of exception propagation use the TinyCPP calling convention.
+g++ -no-pie -fsanitize=address caught.o libthrown.a -o exceptions-asan
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 timeout 10 ./exceptions-asan
+for code in 'void f(){try{}}' 'void f(){try{}catch(...){}catch(int){}}' \
+    'void f(){try{}catch(void){}}' 'void f(){try{}catch(int&&){}}' \
+    'void f(){try{}catch(int n){int n;}}' 'void f(){goto l;try{l:;}catch(...){}}' \
+    'void f(){goto l;try{}catch(...){l:;}}' 'void f(int a){switch(a){try{case 1:;}catch(...){}}}' \
+    'void g(); void f(){throw g();}' 'struct T; void f(T *p){throw p;}' \
+    'struct T; void f(){try{}catch(T&){}}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+for code in 'int main(){throw 42;}' 'int main(){throw;}' \
+    'void f() noexcept {throw 42;} int main(){try{f();}catch(...){return 9;}}' \
+    'struct T{~T() noexcept(false){throw 2;}}; int main(){try{T t;throw 1;}catch(...){return 9;}}'; do
+    echo "$code" >terminate.cpp
+    "$tcpp" -std=c++17 terminate.cpp -o terminate
+    python3 - <<'END_TERMINATE'
+import signal, subprocess
+rc = subprocess.run(["./terminate"], timeout=3).returncode
+if rc != -signal.SIGABRT:
+    raise SystemExit(f"expected termination via SIGABRT, got {rc}")
+END_TERMINATE
+done
+echo 'Exceptions, cross-object rethrow, static retry, cleanup, ASan and termination OK'
 cp "$root/tests/cxx17/noexcept.cpp" "$root/tests/cxx17/type-queries.cpp" "$root/tests/cxx17/lambda-signatures.cpp" "$root/tests/cxx17/exception-deduction.cpp" "$root/tests/cxx17/callback-packs.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 noexcept.cpp -o exception-spec

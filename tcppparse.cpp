@@ -377,7 +377,7 @@ struct Keyword {
 
 static const Keyword reserved[] = {
     {"char16_t"}, {"char32_t"}, {"wchar_t"},
-    {"typeid"}, {"dynamic_cast"}, {"reinterpret_cast"}, {"const_cast"}, {"mutable"}, {"throw"}, {"alignas"}, {"alignof"},
+    {"typeid"}, {"dynamic_cast"}, {"reinterpret_cast"}, {"const_cast"}, {"mutable"}, {"try"}, {"catch"}, {"throw"}, {"alignas"}, {"alignof"},
     {"int"}, {"return"}, {"if"}, {"else"}, {"while"}, {"for"}, {"break"}, {"continue"},
     {"extern"}, {"void"}, {"true"}, {"false"}, {"class"}, {"struct"}, {"union"}, {"switch"}, {"do"},
     {"goto"}, {"case"}, {"default"}, {"char"}, {"long"}, {"short"}, {"signed"}, {"unsigned"}, {"const"},
@@ -908,6 +908,7 @@ struct Parser {
         if (!n)
             return bad("out of memory");
         n->kind = kind;
+        if (kind == CALL || kind == RAISE || kind == PROTECTED_BLOCK) n->unwind = cleanups;
         n->type = &int_type;
         n->left = left;
         n->right = right;
@@ -1063,6 +1064,11 @@ struct Parser {
     Node *storage(bool create, bool global = false);
     Node *runtime_call(const char *name, Node *a, Node *b = nullptr, Node *c = nullptr);
     Node *statement();
+    Node *raise_expression();
+    Node *try_block();
+    Node *exception_address();
+    Node *exception_types(Type *type);
+    Type *catch_declaration(bool *reference, Token *name);
     Node *selection();
     Node *case_label();
     Node *named_jump(bool definition);
@@ -7776,6 +7782,8 @@ static bool lvalue(Node *n) {
     if (!n || n->xvalue) return false;
     if (n->kind == SEQUENCE) return !n->result_slot && lvalue(n->right);
     if (n->kind == MEMBER) return lvalue(n->left);
+    if (n->kind == CHOOSE && n->right->kind == RAISE) return lvalue(n->third);
+    if (n->kind == CHOOSE && n->third->kind == RAISE) return lvalue(n->right);
     if (n->kind == CHOOSE)
         return lvalue(n->right) && lvalue(n->third) && same_type(n->right->type, n->third->type)
                && same_type(n->type, n->right->type);
@@ -9332,11 +9340,52 @@ static const char typeid_source[] =
     "  return table[-1];\n"
     "}\n";
 
+// Exception objects are independent of source frames. Hold one reference
+// while propagating and one for each active handler, including rethrows
+// caught by another handler nested inside the first one.
+static const char exception_source[] =
+    "extern \"C\" void *calloc(unsigned long, unsigned long);\n"
+    "extern \"C\" void free(void *);\n"
+    "static unsigned long *__tcpp_eh_new(void *types, unsigned long bytes) noexcept {\n"
+    "  unsigned long *p = (unsigned long *)calloc(1, bytes + 32);\n"
+    "  if (!p) __builtin_abort();\n"
+    "  p[0] = (unsigned long)types; p[1] = 1; return p;\n"
+    "}\n"
+    "static void *__tcpp_eh_match(unsigned long *p, unsigned long key, int mode) noexcept {\n"
+    "  long *types = (long *)p[0];\n"
+    "  if (types[1] == -1 && mode) {\n"
+    "    p[2] = mode == 2 ? ~0UL : 0UL; return p + 2;\n"
+    "  }\n"
+    "  for (int i=0; types[i]; i+=2) {\n"
+    "    if ((unsigned long)types[i] != key) continue;\n"
+    "    long offset = types[i+1];\n"
+    "    if (offset <= -2) {\n"
+    "      if (!mode) return nullptr;\n"
+    "      p[2] = p[4] ? p[4] + (unsigned long)(-2-offset) : 0UL; return p+2;\n"
+    "    }\n"
+    "    if (offset < 0) offset = 0;\n"
+    "    return (char *)(p+4) + offset;\n"
+    "  }\n"
+    "  return nullptr;\n"
+    "}\n"
+    "static void *__tcpp_eh_enter(void **state, void *object) noexcept {\n"
+    "  void *previous = state[1]; state[1] = object; return previous;\n"
+    "}\n"
+    "static void __tcpp_eh_end(void **state, void *previous) noexcept {\n"
+    "  unsigned long *p = (unsigned long *)state[1]; state[1] = previous;\n"
+    "  if (!--p[1]) free(p);\n"
+    "}\n"
+    "static void *__tcpp_eh_rethrow(void **state) noexcept {\n"
+    "  unsigned long *p = (unsigned long *)state[1];\n"
+    "  if (!p) __builtin_abort(); ++p[1]; return p;\n"
+    "}\n";
+
 Node *Parser::runtime_call(const char *name, Node *a, Node *b, Node *c) {
     Token key = {TK_WORD, tok.at, name, strlen(name)};
     Symbol *sym = lookup(key);
     if (!sym) {
         Source source = {storage_source, sizeof(storage_source) - 1};
+        if (!strncmp(name, "__tcpp_eh_", 10)) source = {exception_source, sizeof(exception_source) - 1};
         if (matches(key, "__tcpp_dynamic")) source = {cast_source, sizeof(cast_source) - 1};
         if (matches(key, "__tcpp_checked_ref")) source = {checked_ref_source, sizeof(checked_ref_source) - 1};
         if (matches(key, "__tcpp_typeid")) source = {typeid_source, sizeof(typeid_source) - 1};
@@ -10215,11 +10264,10 @@ Node *Parser::object_expression(Node *object, Node *setup, Node *result) {
     return sequence;
 }
 
-// Only explicit calls in the supported expression subset can throw.
 // Inspect every potentially evaluated operand, even a short-circuited one.
 static bool can_throw(Node *n) {
     for (; n; n = n->next) {
-        if (n->kind == CALL && !n->symbol->nonthrowing) return true;
+        if (n->kind == RAISE || (n->kind == CALL && !n->symbol->nonthrowing)) return true;
         if (can_throw(n->left) || can_throw(n->right) ||
             can_throw(n->third) || can_throw(n->fourth)) return true;
     }
@@ -11862,7 +11910,7 @@ Node *Parser::temporary_record(Type *t, bool copy_list) {
 Node *Parser::expr(int minimum, Type *expected) {
     if (++depth > 192)
         return bad("expression nesting limit exceeded");
-    Node *lhs = unary(expected);
+    Node *lhs = minimum <= 1 && take("throw") ? raise_expression() : unary(expected);
     while (lhs && tok.kind == TK_PUNCT) {
         const Operator *op = operator_token(tok);
         if (!op || op->precedence < minimum)
@@ -11895,8 +11943,15 @@ Node *Parser::expr(int minimum, Type *expected) {
             if (lhs) {
                 Type *a = yes->type, *b = no->type;
                 if (a->kind == VOID_TYPE || b->kind == VOID_TYPE) {
-                    if (a->kind != b->kind) return bad("conditional requires two void operands");
-                    lhs->type = &void_type;
+                    if (yes->kind == RAISE || no->kind == RAISE) {
+                        Node *other = yes->kind == RAISE ? no : yes;
+                        lhs->type = other->type;
+                        lhs->xvalue = other->xvalue;
+                        lhs->bits = other->bits;
+                    } else {
+                        if (a->kind != b->kind) return bad("conditional requires two void operands");
+                        lhs->type = &void_type;
+                    }
                     lhs->third = no;
                     continue;
                 }
@@ -13303,6 +13358,26 @@ static size_t data_offset(Unit *unit, Type *type, int alignment) {
     return (unit->data.size + alignment - 1) & ~(size_t)(alignment - 1);
 }
 
+// The normal return path only reads the first word. Weak linkage lets
+// separately compiled objects share a single exception channel.
+Symbol *exception_storage(Unit *unit) {
+    if (unit->exceptions) return unit->exceptions;
+    Symbol *s = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+    if (!s) return nullptr;
+    s->name = {TK_WORD, {}, "$eh1", 4};
+    s->link_name = "__tinycpp_exception_state_v1";
+    s->defined = s->is_inline = true;
+    s->arity = -1;
+    s->type = &ulong_type;
+    s->offset = data_offset(unit, &ulong_type, 8);
+    s->size = 16;
+    if (!unit->data.resize(s->offset + s->size)) return nullptr;
+    s->next = unit->symbols;
+    unit->symbols = s;
+    unit->exceptions = s;
+    return s;
+}
+
 // An anonymous union introduces names, but occupies exactly one object.
 // Namespace members refer to the same internal symbol. Automatic members
 // alias the same frame position and all disappear at the end of the block.
@@ -14036,7 +14111,8 @@ bool Parser::can_enter(Local *from, Local *to) {
         for (Local *p = from; p; p = p->next)
             if (p == l) return true;
         if (l->barrier)
-            return fail(l->name.length ? "jump crosses variable initialization" : "jump enters constexpr if");
+            return fail(l->name.length ? "jump crosses variable initialization" :
+                        l->type ? "jump enters try or handler" : "jump enters constexpr if");
     }
     return true;
 }
@@ -14178,6 +14254,176 @@ Node *Parser::selection() {
     return leave_scope(n, stop);
 }
 
+Node *Parser::exception_address() {
+    Symbol *state_var = exception_storage(unit);
+    if (!state_var) return bad("out of memory");
+    Node *address = node(ADDR, stored_part(&ulong_type, 0, state_var, 0));
+    if (!address || !address->left || !(address->type = pointer(&ulong_type))) return nullptr;
+    return address;
+}
+
+Node *Parser::raise_expression() {
+    Node *value = nullptr;
+    if (is(";") || is(")") || is(",") || is(":") || is("}") || is("]")) {
+        value = runtime_call("__tcpp_eh_rethrow", exception_address());
+    } else {
+        Node *operand = expr();
+        if (!operand) return nullptr;
+        Type *type = deduce(operand, false, false, false);
+        if (!type || !type->size || type->align > 16 || type->kind == FUNCTION_TYPE ||
+            (type->kind == POINTER && type->base->kind == RECORD && !type->base->size))
+            return bad("invalid or incomplete exception type");
+        if (type->kind == RECORD && indirect_parameter(type, 0))
+            return bad("nontrivial exception object is unsupported");
+        Node *types = exception_types(type);
+        Node *width = node(NUM);
+        if (!width || !types) return nullptr;
+        width->value = type->size;
+        Node *allocate = runtime_call("__tcpp_eh_new", types, width);
+        if (!allocate) return nullptr;
+        Node *saved = hidden(allocate->type);
+        Node *init = node(ASSIGN, saved, allocate);
+        if (!saved || !init) return nullptr;
+        init->type = saved->type;
+        // ASSIGN evaluates its source first. An exception thrown while
+        // computing the operand must leave no newly allocated object.
+        Node *dest = context_word(init, 4);
+        if (!dest) return nullptr;
+        dest->type = type;
+        Node *store = node(ASSIGN, dest, operand);
+        if (!store) return nullptr;
+        store->type = type;
+        value = sequence_before(store, saved);
+    }
+    if (!value) return nullptr;
+    Node *raise = node(RAISE, value);
+    if (raise) raise->type = &void_type;
+    return raise;
+}
+
+Type *Parser::catch_declaration(bool *reference, Token *name) {
+    bool rv = false;
+    Type *type = declaration_type(reference, &rv);
+    if (!type || rv) {
+        fail("invalid exception declaration");
+        return nullptr;
+    }
+    if (take("(")) {
+        Type *owner = method_owner();
+        if (!owner && !expect("*", "expected pointer in exception declaration")) return nullptr;
+        bool cv = take("const");
+        *reference = take("&");
+        if (identifier()) {
+            *name = tok;
+            next();
+        }
+        if (!close()) return nullptr;
+        Type *sig = callback_signature(type, owner != nullptr, owner != nullptr);
+        if (!sig) return nullptr;
+        type = qualified_type(owner ? member_pointer(owner, sig) : sig, cv);
+    } else if (identifier()) {
+        *name = tok;
+        next();
+    }
+    if (!type || !type->size || type->kind == FUNCTION_TYPE || (!*reference && type->align > 16) ||
+        (type->kind == POINTER && type->base->kind == RECORD && !type->base->size) ||
+        (type->kind == RECORD && !*reference && indirect_parameter(type, 0))) {
+        fail("invalid or unsupported catch parameter");
+        return nullptr;
+    }
+    return type;
+}
+
+Node *Parser::try_block() {
+    if (fn.symbol && fn.symbol->is_constexpr) return bad("try block in constexpr function requires C++20");
+    implicit_constexpr = false;
+    if (!expect("{", "expected try body")) return nullptr;
+    Node *region = node(PROTECTED_BLOCK);
+    Node *object = hidden(pointer(&ulong_type));
+    if (!region || !object) return nullptr;
+    region->result_slot = object->value;
+    Local *saved = locals;
+    Token marker = {};
+    ++scope;
+    if (!add_local(marker, &int_type)) return nullptr;
+    locals->barrier = true;
+    region->left = block();
+    locals = saved;
+    --scope;
+    if (!region->left || !is("catch")) return bad("expected catch after try block");
+    Node **tail = &region->right;
+    bool fallback = false;
+    while (take("catch")) {
+        if (fallback) return bad("catch-all handler must be last");
+        if (!expect("(", "expected catch declaration")) return nullptr;
+        ++scope;
+        if (!add_local(marker, &int_type)) return nullptr;
+        locals->barrier = true;
+        Node *handler = node(HANDLER);
+        if (!handler) return nullptr;
+        *tail = handler;
+        tail = &handler->next;
+        Node *binding = nullptr;
+        fallback = take("...");
+        if (!fallback) {
+            Token name = {};
+            bool ref = false;
+            Type *type = catch_declaration(&ref, &name);
+            if (!type) return nullptr;
+            Node *key = descriptor_address(type);
+            Node *mode = node(NUM);
+            if (!key || !mode) return nullptr;
+            if ((!ref || type->read_only) && (type->kind == POINTER || type->kind == MEMBER_POINTER))
+                mode->value = type->kind == MEMBER_POINTER && !method_pointer(type) ? 2 : 1;
+            Node *match = runtime_call("__tcpp_eh_match", object, key, mode);
+            Type *ptr = pointer(type);
+            if (!match || !ptr) return nullptr;
+            match->type = ptr;
+            Node *slot = hidden(ptr);
+            handler->left = node(ASSIGN, slot, match);
+            if (!slot || !handler->left) return nullptr;
+            handler->left->type = ptr;
+            if (name.length) {
+                Type *storage = ref ? ptr : type;
+                if (!add_local(name, storage)) return nullptr;
+                locals->reference = ref;
+                locals->barrier = true;
+                Node *dest = stored_part(storage, locals->slot, nullptr, 0);
+                Node *source = ref ? slot : node(DEREF, slot);
+                if (!source || !dest) return nullptr;
+                source->type = storage;
+                Node *copy = node(ASSIGN, dest, source);
+                if (!copy) return nullptr;
+                copy->type = storage;
+                binding = node(EXPR, copy);
+                if (!binding) return nullptr;
+            }
+        }
+        if (!close() || !expect("{", "expected catch body")) return nullptr;
+        Node *enter = runtime_call("__tcpp_eh_enter", exception_address(), object);
+        if (!enter) return nullptr;
+        Node *previous = hidden(enter->type);
+        Node *init = node(ASSIGN, previous, enter);
+        if (!previous || !init) return nullptr;
+        init->type = previous->type;
+        Node *start = node(EXPR, init);
+        Node *end = node(EXPR, runtime_call("__tcpp_eh_end", exception_address(), previous));
+        if (!start || !end || !end->left) return nullptr;
+        Node *outer = cleanups;
+        end->next = outer;
+        cleanups = end;
+        Node *body = block();
+        if (!body) return nullptr;
+        start->next = binding ? binding : body;
+        if (binding) binding->next = body;
+        handler->right = leave_scope(node(BLOCK, start), outer);
+        if (!handler->right) return nullptr;
+        locals = saved;
+        --scope;
+    }
+    return region;
+}
+
 Node *Parser::statement() {
     if (++depth > 192)
         return bad("statement nesting limit exceeded");
@@ -14205,7 +14451,9 @@ Node *Parser::statement() {
         Token sep;
         named = next_token(&look, &sep, &state->error) && matches(sep, ":");
     }
-    if (take("static_assert")) {
+    if (take("try")) {
+        n = try_block();
+    } else if (take("static_assert")) {
         if (!assertion()) return nullptr;
         n = node(BLOCK);
     } else if (is("enum") && enum_declaration_start()) {
@@ -17950,6 +18198,7 @@ Symbol *Parser::deleting_entry(Symbol *dtor) {
     Node *first = node(EXPR, invoke);
     Node *release = runtime_call("__tcpp_release", self);
     if (!first || !release) return nullptr;
+    invoke->unwind = release->unwind = nullptr; // independent wrapper frame
     first->next = node(EXPR, release);
     Function wrapper = {entry, node(BLOCK, first), 8, 0, 0};
     if (!first->next || !wrapper.body || !emit_function(&wrapper)) {
@@ -18063,6 +18312,64 @@ Symbol *Parser::type_descriptor(Type *type) {
             !describe_bases(desc, type, start, &index, 0, 0, type)) return nullptr;
     }
     return desc;
+}
+
+static bool public_exception_path(Type *type, Type *base) {
+    if (type->name == base->name) return true;
+    for (Field *f = type->fields; f && !f->name.length; f = f->next)
+        if (!f->access && public_exception_path(f->type, base)) return true;
+    return false;
+}
+
+// Build the finite set of public, unambiguous matches in the throwing
+// translation unit, where the complete source layout is available.
+Node *Parser::exception_types(Type *type) {
+    bool ptr = type->kind == POINTER && !type->signature;
+    Type *source = ptr ? type->base : type;
+    int count = 0;
+    if (source->kind == RECORD)
+        for (Type *base = unit->records; base; base = base->next)
+            if (base_offset(source, base) >= 0 && public_exception_path(source, base)) ++count;
+    Symbol *table = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+    if (!table) return bad("out of memory");
+    table->name = {TK_WORD, tok.at, "$matches", 8};
+    table->link_name = table->name.text;
+    table->internal = table->defined = true;
+    table->arity = -1;
+    table->type = &ulong_type;
+    table->offset = data_offset(unit, &ulong_type, 8);
+    table->size = 16 * (count + 2) * (ptr ? 2 : 1) + 8;
+    if (!unit->data.resize(table->offset + table->size)) return bad("exception type table too large");
+    table->next = unit->symbols;
+    unit->symbols = table;
+    int pos = 0;
+    Type *base = source;
+    // Exact matching also works for scalar and member pointer types.
+    for (int stage = 0; stage < 3; ++stage) {
+        if (stage == 1) base = source->kind == RECORD ? unit->records : nullptr;
+        if (stage == 2) base = ptr && source->kind != VOID_TYPE ? &void_type : nullptr;
+        for (; base; base = stage == 1 ? base->next : nullptr) {
+            int delta = 0;
+            if (stage == 1) {
+                if (source->name == base->name) continue;
+                delta = base_offset(source, base);
+                if (delta < 0 || !public_exception_path(source, base)) continue;
+            }
+            for (int cv = 0; cv < (ptr && !source->read_only ? 2 : 1); ++cv) {
+                Type *match = base;
+                if (ptr) match = pointer(qualified_type(base, cv || source->read_only));
+                if (!match || pos + 16 > (int)table->size) return bad("invalid exception type table");
+                Symbol *key = type_descriptor(match);
+                if (!key || !data_address(table, pos, key, 0)) return nullptr;
+                int offset = type->kind == NULLPTR_TYPE ? -1 : ptr && (stage || cv) ? -2 - delta : delta;
+                data_word(unit, table->offset + pos + 8, (uint64_t)offset);
+                pos += 16;
+            }
+        }
+    }
+    Node *address = node(ADDR, stored_part(&ulong_type, 0, table, 0));
+    if (!address || !address->left || !(address->type = pointer(&ulong_type))) return nullptr;
+    return address;
 }
 
 // Each inherited address point uses its own physical slot order. A
@@ -18254,7 +18561,7 @@ bool Parser::data_address(Symbol *global, int offset, Symbol *target, int addend
 // Only defer an expression that actually depends on runtime state.
 static bool needs_execution(Node *n) {
     if (!n) return false;
-    if (n->kind == CALL || n->kind == SEQUENCE || n->kind == DEREF ||
+    if (n->kind == RAISE || n->kind == CALL || n->kind == SEQUENCE || n->kind == DEREF ||
         n->kind == PREINC || n->kind == POSTINC || n->kind == ASSIGN || n->kind == COMPOUND ||
         (n->kind == VAR && n->symbol && !n->constant_value)) return true;
     return needs_execution(n->left) || needs_execution(n->right) ||

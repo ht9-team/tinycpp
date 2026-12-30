@@ -911,12 +911,20 @@ for row in covariant_rows:
     name = row["name"]
     if name in {"covariant12.C", "covariant14.C", "covariant23.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid covariant declaration: {row}")
-    if name not in {"covariant2.C", "covariant3.C", "covariant4.C", "covariant10.C",
+    if name not in {"covariant2.C", "covariant3.C", "covariant4.C", "covariant5.C", "covariant6.C",
+                    "covariant8.C", "covariant10.C", "covariant11.C",
                     "covariant13.C", "covariant17.C", "covariant18.C", "thunk7.C"}:
         continue
     if row["status"] != "accepted":
         raise SystemExit(f"lost covariant return coverage: {row}")
     source = checkout / name
+    if name in {"covariant5.C", "covariant6.C", "covariant8.C", "covariant11.C"}:
+        source = checkout / f"execute-{name}.cpp"
+        driver = ("c18 obj; c11 *p=&obj; try { p->f8(); }" if name == "covariant11.C" else
+                  "c3 obj; c1 *p=&obj; try { p->f2(); }")
+        base = "" if name == "covariant11.C" else "c0 &c1::f2(){return *this;}"
+        source.write_text(f'#include "{name}"\n{base}\nint main(){{{driver}'
+                          'catch(int n){return n;} return 1;}\n')
     if name == "covariant10.C":
         source = checkout / "execute-covariant10.cpp"
         source.write_text('#include "covariant10.C"\n'
@@ -1358,7 +1366,8 @@ for row in null_cases:
     if name in {"nullptr03.C", "nullptr07.C", "nullptr10.C", "nullptr31.C",
                 "nullptr36.C", "nullptr37.C", "nullptr46.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"expected invalid null conversion or operation: {row}")
-    if name not in {"nullptr13.C", "nullptr20.C", "nullptr28.C", "nullptr32.C", "nullptr42.C", "nullptr45.C"}:
+    if name not in {"nullptr13.C", "nullptr20.C", "nullptr21.C", "nullptr28.C", "nullptr32.C",
+                    "nullptr35.C", "nullptr42.C", "nullptr45.C"}:
         continue
     if row["status"] != "accepted":
         raise SystemExit(f"lost nullptr runtime case: {row}")
@@ -1401,7 +1410,7 @@ if len(syntax) != 744 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 427 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 429 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1454,7 +1463,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 288 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 294 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

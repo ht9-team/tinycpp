@@ -1,4 +1,5 @@
 #include "tcppast.h"
+#include <string.h>
 
 static const unsigned char regs[6] = {7, 6, 2, 1, 0, 1};
 static const unsigned cc[6] = {0x9c, 0x9e, 0x9f, 0x9d, 0x94, 0x95};
@@ -18,6 +19,14 @@ struct Placement {
     Placement *previous;
 };
 
+// A call can abandon a partially evaluated expression. Transfer to a
+// shared out-of-line cleanup path for this lexical state and handler.
+struct Landing {
+    Label label;
+    Node *cleanups, *handler, *parameters, *guard;
+    Landing *next;
+};
+
 struct Generator {
     Unit *unit;
     ObjectImage *text;
@@ -25,6 +34,11 @@ struct Generator {
     int depth, result_pointer, incoming_frame;
     bool failed;
     Placement *placement;
+    Node *handler, *guard;
+    Landing *landings;
+    int exception_slot, frame_bytes;
+    bool unwinding;
+    Label terminate;
 
     void emit(unsigned byte) {
         if (failed || !text->resize(text->size + 1)) {
@@ -150,7 +164,7 @@ struct Generator {
             pair(0x48, 0x8b);
             emit(0x85);
             word(-result_pointer);
-        } else if (n->kind == TEMPORARY || n->kind == METHOD_VALUE || (n->kind == CALL && aggregate_abi(n->type))) {
+        } else if (n->kind == RAISE || n->kind == TEMPORARY || n->kind == METHOD_VALUE || (n->kind == CALL && aggregate_abi(n->type))) {
             expr(n);
         } else if (n->kind == DEREF) {
             expr(n->left);
@@ -374,6 +388,18 @@ struct Generator {
     }
 
     void call(Node *n);
+    void transfer(Node *n, int condition);
+    void emit_landings(Symbol *symbol);
+    void exception_word(bool store) {
+        Symbol *state = exception_storage(unit);
+        if (!state) {
+            failed = true;
+            return;
+        }
+        pair(0x4c, store ? 0x89 : 0x8b);
+        emit(0x1d); // mov [rip+pending], r11 or the inverse
+        relocate(state, 2);
+    }
     void immediate(Type *type, int64_t value);
     void expr(Node *n);
     void statement(Node *n);
@@ -449,6 +475,92 @@ void Generator::real_convert(Type *from, Type *to) {
     emit(0xc0);
     if (upper) bind(&done);
     xmm(to, true);
+}
+
+void Generator::transfer(Node *n, int condition) {
+    if (unwinding) {
+        jump(&terminate, condition);
+        return;
+    }
+    Node *params = n->kind == CALL ? n->third : nullptr;
+    for (Landing *p = landings; p; p = p->next) {
+        if (p->guard == guard && p->handler == handler && p->cleanups == n->unwind && p->parameters == params) {
+            jump(&p->label, condition);
+            return;
+        }
+    }
+    Landing *path = (Landing *)unit->persistent.alloc(sizeof(Landing));
+    if (!path) {
+        failed = true;
+        return;
+    }
+    path->cleanups = n->unwind;
+    path->handler = handler;
+    path->guard = guard;
+    path->parameters = params;
+    path->next = landings;
+    landings = path;
+    jump(&path->label, condition);
+}
+
+void Generator::emit_landings(Symbol *symbol) {
+    unwinding = true;
+    bool barrier = symbol->nonthrowing || symbol->init_order || symbol->fini_order ||
+                   (symbol->link_name && !strcmp(symbol->link_name, "main"));
+    for (Landing *p = landings; p && !failed; p = p->next) {
+        bind(&p->label);
+        if (!p->handler && !p->parameters && !p->cleanups && !p->guard) {
+            if (barrier) jump(&terminate);
+            else {
+                exception_word(true);
+                finish_frame();
+            }
+            continue;
+        }
+        // Discard argument staging and expression temporaries. Local
+        // addresses are still relative to the aligned frame pointer.
+        pair(0x48, 0x8d);
+        emit(0xa5); // lea rsp, [rbp-frame_bytes]
+        word(-frame_bytes);
+        int slot = p->handler ? p->handler->result_slot : exception_slot;
+        pair(0x4c, 0x89);
+        emit(0x9d); // mov [rbp-slot], r11
+        word(-slot);
+        pair(0x45, 0x31);
+        emit(0xdb); // xor r11d, r11d
+        exception_word(true);
+        if (p->guard) {
+            address(p->guard);
+            pair(0xc7, 0x00);
+            word(0); // release a failed local static for another attempt
+        }
+        statement(p->parameters);
+        Node *stop = p->handler ? p->handler->unwind : nullptr;
+        for (Node *c = p->cleanups; c && c != stop; c = c->next) statement(c);
+        if (p->handler) {
+            jump(&p->handler->target);
+        } else if (barrier) {
+            jump(&terminate);
+        } else {
+            pair(0x4c, 0x8b);
+            emit(0x9d);
+            word(-slot);
+            exception_word(true);
+            finish_frame();
+        }
+    }
+    if (terminate.head) {
+        bind(&terminate);
+        // Linux x86-64 default terminate: raise SIGABRT, then exit if
+        // a signal handler returns. No host unwinder or runtime required.
+        emit(0xb8); word(39); pair(0x0f, 0x05); // getpid
+        pair(0x89, 0xc7);
+        emit(0xbe); word(6);
+        emit(0xb8); word(62); pair(0x0f, 0x05); // kill
+        emit(0xbf); word(134);
+        emit(0xb8); word(231); pair(0x0f, 0x05); // exit_group
+        pair(0x0f, 0x0b);
+    }
 }
 
 void Generator::call(Node *n) {
@@ -765,8 +877,20 @@ void Generator::expr(Node *n) {
             if (base->kind == SEQUENCE && base->result_slot) cleanup_result(base->third);
         }
         return;
+    case RAISE:
+        expr(n->left);
+        pair(0x49, 0x89);
+        emit(0xc3); // mov r11, rax
+        transfer(n, 0);
+        return;
     case CALL:
         call(n);
+        if (!n->symbol->nonthrowing) {
+            exception_word(false);
+            pair(0x4d, 0x85);
+            emit(0xdb); // test r11, r11 without disturbing the result
+            transfer(n, 0x85);
+        }
         if (floating(n->type)) xmm(n->type, true);
         if (aggregate_abi(n->type)) {
             if (!n->symbol->indirect_return) {
@@ -1040,6 +1164,35 @@ void Generator::statement(Node *n) {
     if (!n || failed)
         return;
     switch (n->kind) {
+    case PROTECTED_BLOCK: {
+        Node *outer = handler;
+        handler = n;
+        statement(n->left);
+        handler = outer;
+        Label done = {};
+        jump(&done);
+        bind(&n->target);
+        bool fallback = false;
+        for (Node *entry = n->right; entry; entry = entry->next) {
+            Label next = {};
+            if (entry->left) {
+                expr(entry->left);
+                test(entry->left->type);
+                jump(&next, 0x84);
+            } else fallback = true;
+            statement(entry->right);
+            jump(&done);
+            bind(&next);
+        }
+        if (!fallback) {
+            pair(0x4c, 0x8b);
+            emit(0x9d);
+            word(-n->result_slot);
+            transfer(n, 0);
+        }
+        bind(&done);
+        break;
+    }
     case INITIALIZE_INTO: {
         Placement target = {n->right, n->result_slot, placement};
         placement = &target;
@@ -1116,10 +1269,11 @@ void Generator::statement(Node *n) {
     case STATIC_INIT: {
         // x86 TSO gives the aligned ready load/store acquire/release
         // ordering. Only the thread changing 0 to 2 runs the initializer.
-        Label done = {}, initialize = {}, wait = {};
+        Label done = {}, initialize = {}, retry = {};
         address(n->left);
         pair(0x48, 0x89);
         emit(0xc1); // mov rcx, rax
+        bind(&retry);
         pair(0x83, 0x39);
         emit(1); // cmp dword [rcx], 1
         jump(&done, 0x84);
@@ -1129,14 +1283,13 @@ void Generator::statement(Node *n) {
         pair(0xf0, 0x0f);
         pair(0xb1, 0x11); // lock cmpxchg [rcx], edx
         jump(&initialize, 0x84);
-        bind(&wait);
         pair(0xf3, 0x90); // pause
-        pair(0x83, 0x39);
-        emit(1);
-        jump(&wait, 0x85);
-        jump(&done);
+        jump(&retry);
         bind(&initialize);
+        Node *outer = guard;
+        guard = n->left;
         statement(n->right);
+        guard = outer;
         address(n->left);
         pair(0xc7, 0x00);
         word(1); // mov dword [rax], 1
@@ -1266,6 +1419,12 @@ static void virtual_thunk(Generator *g, Node *entry) {
     g->emit(0xc4);
     g->word(bytes);
     Label done = {};
+    if (!target->nonthrowing) {
+        g->exception_word(false);
+        g->pair(0x4d, 0x85);
+        g->emit(0xdb); // exceptional returns carry no pointer to adjust
+        g->jump(&done, 0x85);
+    }
     g->pair(0x48, 0x85);
     g->emit(0xc0); // test rax, rax
     g->jump(&done, 0x84);
@@ -1275,7 +1434,9 @@ static void virtual_thunk(Generator *g, Node *entry) {
 }
 
 bool x86_64_generate(Unit *unit, const Function *fn) {
-    Generator g = {unit, &unit->text, nullptr, 0, 0, 0, false, nullptr};
+    Generator g = {};
+    g.unit = unit;
+    g.text = &unit->text;
     Symbol *symbol = fn->symbol;
     symbol->offset = unit->text.size;
     if (symbol->context_slot) {
@@ -1313,6 +1474,9 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
             frame = align_to(frame, 8) + 8;
             g.result_pointer = frame;
         }
+        frame = align_to(frame, 8) + 8;
+        g.exception_slot = frame;
+        g.frame_bytes = align_to(frame, 16);
         if (frame) {
             g.pair(0x48, 0x81);
             g.emit(0xec);
@@ -1390,6 +1554,7 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
         g.statement(fn->body);
         g.pair(0x31, 0xc0); // implicit return 0 for main
         g.finish_frame();
+        g.emit_landings(symbol);
     }
     // The low address bit tags virtual member pointers. Keep every
     // function boundary even, including after whole-function layout passes.

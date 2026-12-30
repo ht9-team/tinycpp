@@ -29,7 +29,7 @@ jobs:
         run: |
           test -x build/plain/tcpp || exit 0
           set +e
-          for sample in typeid dynamic virtual virtual-base virtual-delete virtual-destroy; do
+          for sample in exception typeid dynamic virtual virtual-base virtual-delete virtual-destroy; do
             files=("tests/cxx17/$sample-lib.cpp" "tests/cxx17/$sample-main.cpp")
             if [[ "$sample" = virtual-delete || "$sample" = virtual-destroy ]]; then files=("tests/cxx17/$sample.cpp"); fi
             for compiler in build/plain/tcpp g++ clang++; do
@@ -39,10 +39,18 @@ jobs:
               echo "$sample $compiler status $?"
             done
           done
+          for code in 'int main(){try{throw 42;}catch(int i){return i-42;}}' \
+            'int main(){try{throw nullptr;}catch(void *p){return p!=nullptr;}}' \
+            'int main(){try{try{throw 42;}catch(int &i){++i;throw;}}catch(int i){return i-43;}}' \
+            'struct A{int i;}; int main(){A a{42};try{throw a;}catch(A &b){return b.i-42;}}'; do
+            echo "$code" >build/diagnostic.cpp
+            timeout 15 build/plain/tcpp -std=c++17 -run build/diagnostic.cpp
+            echo "$code status $?"
+          done
           # Collect independent pinned probes in the same run even when
           # an earlier local fixture stopped the full comparison job.
           revision=04696df09633baf97cdbbdd6e9929b9d472161d3
-          for sample in inherit/virtual{8,9,15a} inherit/thunk7 rtti/dyncast3 inherit/covariant{3,4,17,18}; do
+          for sample in cpp0x/nullptr{21,35} inherit/virtual{8,9,15a} inherit/thunk7 rtti/dyncast3 inherit/covariant{3,4,17,18}; do
             url="https://raw.githubusercontent.com/gcc-mirror/gcc/$revision/gcc/testsuite/g++.dg/$sample.C"
             support=()
             if test "$sample" = inherit/virtual8; then support=(-DTCPP_FREESTANDING libc/linux.cpp); fi
@@ -102,6 +110,7 @@ jobs:
           cp -R libc libcxx examples cmake dist/
           mkdir -p dist/tests/{abi,libcxx,cxx17}
           cp tests/cxx17/{allocation,protected,special-members,constant-constructors,range-lifetime,iterators,value-abi-main,value-abi-lib}.cpp tests/cxx17/value-abi.h dist/tests/cxx17/
+          cp tests/cxx17/exception-{lib,main}.cpp tests/cxx17/exception.h dist/tests/cxx17/
           cp tests/cxx17/enum.h tests/cxx17/enum.cpp tests/cxx17/enum-main.cpp tests/cxx17/enum-local.cpp tests/cxx17/enum-member.cpp tests/cxx17/enum-inferred.cpp dist/tests/cxx17/
           cp tests/cxx17/function-specializations.cpp tests/cxx17/template-references.cpp tests/cxx17/decltype-pack.cpp dist/tests/cxx17/
           cp tests/cxx17/methods* tests/cxx17/nullptr-*.cpp tests/cxx17/using-list.cpp dist/tests/cxx17/
@@ -155,6 +164,7 @@ jobs:
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -run tests/cxx17/virtual-delete.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/virtual-base-lib.cpp -run tests/cxx17/virtual-base-main.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/exception-lib.cpp -run tests/cxx17/exception-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/dynamic-lib.cpp -run tests/cxx17/dynamic-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/typeid-lib.cpp -run tests/cxx17/typeid-main.cpp
           echo 'Packaged C++17 lifetime, alignment, iterator and cross-unit examples OK'

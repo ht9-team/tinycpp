@@ -383,6 +383,7 @@ inherit/thunk3.C
 inherit/thunk4.C
 inherit/thunk5.C
 inherit/thunk6.C
+inherit/thunk7.C
 inherit/thunk8.C
 inherit/thunk9.C
 inherit/using1.C
@@ -397,6 +398,7 @@ inherit/virtual15a.C
 inherit/virtual5.C
 inherit/virtual6.C
 inherit/virtual7.C
+inherit/virtual8.C
 inherit/virtual9.C
 init/delete1.C
 init/new1.C

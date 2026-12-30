@@ -8,7 +8,8 @@ enum Kind {
     MUL, DIVIDE, MOD, ADD, SUB, SHL, SHR, LT, LE, GT, GE, EQ, NE,
     BAND, BXOR, BOR, LAND, LOR, CHOOSE, ASSIGN, COMPOUND,
     BLOCK, RETURN, IF, LOOP, BREAK, CONTINUE, EXPR, ZERO_FILL, SWITCH, CASE_LABEL, DEFAULT_LABEL, GOTO_STMT, NAMED_LABEL, VA_START, VA_ARG, SEQUENCE, STATIC_INIT,
-    RESULT_OBJECT, INITIALIZE_INTO, METHOD_VALUE, METHOD_TARGET, VIRTUAL_THUNK
+    RESULT_OBJECT, INITIALIZE_INTO, METHOD_VALUE, METHOD_TARGET, VIRTUAL_THUNK,
+    RAISE, PROTECTED_BLOCK, HANDLER
 };
 
 struct Label {
@@ -21,6 +22,7 @@ struct Node {
     int64_t value; // immediate, local slot or increment
     Symbol *symbol;
     Node *left, *right, *third, *fourth, *next;
+    Node *unwind; // active automatic cleanups at this transfer point
     Node *after_call; // caller-owned parameter or receiver cleanup
     unsigned height;
     int abi_slot, abi_tail, result_slot, virtual_slot;
@@ -52,6 +54,7 @@ struct Function {
     int frame, save_area, stack_alignment;
 };
 
+Symbol *exception_storage(Unit *unit);
 bool x86_64_generate(Unit *unit, const Function *fn);
 
 #endif

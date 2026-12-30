@@ -8,6 +8,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[跨文件异常示例](tests/cxx17/exception-main.cpp) 演示 `throw`、按值或引用捕获、`catch (...)`、重抛、局部对象逆序析构和静态初始化失败后重试。运行 `tcpp -std=c++17 tests/cxx17/exception-lib.cpp -run tests/cxx17/exception-main.cpp`。0.232.0 使用 TinyCPP 自有的单线程异常实现。参与传播的所有函数和静态库都要用同版 TinyCPP 重编译，异常不能跨越 GCC 或 Clang 生成的栈帧。当前可抛出标量、指针和部分平凡类，暂不支持并发异常、非平凡异常对象、函数 try 块和完整的部分构造清理。
+
 [虚继承示例](tests/cxx17/virtual-base-main.cpp) 让两个分支共享一个 Root。最派生类决定 Root 的初值，每个构造和析构阶段都通过 Root 指针核对当前覆盖函数。还检查共享地址、协变返回、横向转换、复制和非多态虚基类。运行命令为 `tcpp -std=c++17 -I libcxx/include tests/cxx17/virtual-base-lib.cpp -run tests/cxx17/virtual-base-main.cpp`。0.230.0 的虚基类布局和构造入口为 TinyCPP 专用。含虚继承的所有翻译单元和静态库须用同版 TinyCPP 重编译，不能与宿主编译器生成的这类对象混链。
 
 [成员函数指针](tests/cxx17/methods-main.cpp) 支持 `int (Counter::*op)(int) = &Counter::add;`、`(c.*op)(22)` 和 `(ptr->*op)(22)`。可以调用虚函数，按值传递、返回或比较指针，也可把基类方法绑定到有唯一可访问基类的派生类。支持 const、引用限定、noexcept 和 `std::is_member_function_pointer_v`。用 [模板示例](tests/cxx17/methods-template.cpp) 查看目标类型如何选择重载。[常量求值](tests/cxx17/methods-constant.cpp) 支持按值传递、选择、返回并调用已知的非虚 constexpr 方法。局部声明和动态数组同样支持成员函数指针。暂未覆盖依赖类名的全部组合、虚继承和常量对象中存储的所有成员函数指针。旧版目标文件未保证成员函数地址为偶数，使用此功能前需重编译涉及的类。
@@ -24,7 +26,7 @@ tcpp -std=c++17 -run tests/cxx17/methods-constant.cpp
 
 [类型特征](tests/libcxx/traits.cpp) 新增 `is_signed`、`is_unsigned`、`is_object`、`is_void`、`is_array` 和对应的 `_v` 写法。支持 `using Rows = const int[][3];` 和 `std::is_array_v<int[]>`。对 Rows，`rank_v` 为 2，`extent_v` 在第 0 维为 0，在第 1 维为 3。去掉一层的 `remove_extent_t` 得到 `const int[3]`，去掉全部维度的 `remove_all_extents_t` 得到 `const int`。未知外层长度可用于类型判断，不能直接用于 sizeof 或无初值的 new。定义对象时可用初值确定长度，例如 `using Row = int[]; Row a{42}, b{19, 23};`。两个数组分别有一个和两个元素，Row 仍为未知长度。执行 `tcpp -std=c++17 -I libcxx/include -run tests/libcxx/traits.cpp`。
 
-[动态数组](tests/cxx17/allocation.cpp) 支持 `new int[n]{19, 23}`、指针和浮点元素及参数包展开。初值按顺序执行，未列出的元素清零。常量长度不足时编译报错，动态长度不足时当前无异常运行时返回空指针。暂不支持带非空列表的多维数组或类数组。运行 `tcpp -std=c++17 -run tests/cxx17/allocation.cpp`。
+[动态数组](tests/cxx17/allocation.cpp) 支持 `new int[n]{19, 23}`、指针和浮点元素及参数包展开。初值按顺序执行，未列出的元素清零。常量长度不足时编译报错，动态长度不足时当前返回空指针。暂不支持带非空列表的多维数组或类数组。运行 `tcpp -std=c++17 -run tests/cxx17/allocation.cpp`。
 
 [静态对象里的自引用](tests/cxx17/constexpr-array.cpp) 支持在默认成员初值或构造函数中直接保存 `this`。例如 `struct A { A *p = this; }; constexpr A a[2][3] = {};`，每个元素都指向自己。复制对象时，指针仍指向原对象。同一行内可对指向可写和只读元素的指针求差，结果类型为 long。运行 `tcpp -std=c++17 -run tests/cxx17/constexpr-array.cpp` 可检查静态和自动存储对象。尚未支持所有间接返回或转换后的自引用。
 
@@ -64,7 +66,7 @@ tcpp -std=c++17 -run tests/cxx17/methods-constant.cpp
 
 [常量函数指针](tests/cxx17/template-addresses.cpp) 支持用函数名、取地址、已有常量回调或空指针初始化。例如 `constexpr int (*p)(int) noexcept = plus_one;`。支持以回调作为非类型模板实参，以及在常量表达式中调用已定义的 constexpr 函数。可从指向 noexcept 函数的指针转换为普通函数指针，反向转换报错。目前仅覆盖静态可确定的普通函数地址。
 
-[泛型 Lambda 的函数签名](tests/cxx17/lambda-signatures.cpp) 支持按实参推导异常说明和尾置返回类型，例如 `[](auto &x) noexcept(noexcept(++x)) -> decltype((x)) { return x; }`。支持用函数类型别名声明普通函数、以 `const` 和引用限定区分函数类型。C++17 的 `throw()` 等价于 `noexcept(true)`，尚无异常抛出、捕获和栈展开运行时。
+[泛型 Lambda 的函数签名](tests/cxx17/lambda-signatures.cpp) 支持按实参推导异常说明和尾置返回类型，例如 `[](auto &x) noexcept(noexcept(++x)) -> decltype((x)) { return x; }`。支持用函数类型别名声明普通函数、以 `const` 和引用限定区分函数类型。C++17 的 `throw()` 等价于 `noexcept(true)`。
 
 [命名空间结构化绑定](tests/cxx17/global-bindings.cpp) 支持在函数外用 `auto [x,y] = point;` 复制平凡对象或定长数组，或用 `auto &[x,y] = frame.position;` 直接修改原字段。支持静态对象及其子对象的全局左值引用和函数内的静态左值引用。按值拆分暂用启动函数初始化，尚未覆盖常量初始化、非平凡复制、引用字段及跨翻译单元的分解声明 ABI。
 
@@ -422,9 +424,9 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 288 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 294 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 427 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 429 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
