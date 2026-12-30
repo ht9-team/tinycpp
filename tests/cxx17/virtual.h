@@ -29,3 +29,17 @@ int inspect(const Source &s);
 int observed(const Source *s);
 int invoke(const Abstract &a);
 int from_library();
+
+struct Identity {
+    virtual const Identity *address(bool empty) const = 0;
+    virtual Identity &self() = 0;
+};
+struct Object : Identity {
+    int tag = 41;
+    const Object *address(bool empty) const override { if (empty) return nullptr; return this; }
+    Object &self() override { return *this; }
+};
+template<class T> struct Forward final : T {
+    int apply(int n) const override { return T::apply(n) + 1; }
+};
+bool identity(Identity &value);

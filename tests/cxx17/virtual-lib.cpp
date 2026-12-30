@@ -10,3 +10,7 @@ int from_library() {
     Offset obj;
     return observed(&obj);
 }
+
+bool identity(Identity &value) {
+    return value.address(true) == nullptr && value.address(false) == &value && &value.self() == &value;
+}

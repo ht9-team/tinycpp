@@ -46,5 +46,12 @@ int main() {
         if (s.first != 2 || events != 12) return 10;
     }
     if (events != 1221) return 11;
+    Object object;
+    if (!identity(object) || object.address(false)->tag != 41) return 12;
+    ++object.self().tag;
+    if (object.tag != 42) return 13;
+    Forward<Times> f;
+    static_assert(std::is_final_v<Forward<Times>>);
+    if (invoke(f) != 43) return 14;
     return 0;
 }

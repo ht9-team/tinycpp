@@ -119,8 +119,35 @@ with tempfile.TemporaryDirectory() as directory:
             print(f"Checking {field} Owner::* on {name}", flush=True)
             subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
+    # Concrete, abstract and final describe independent properties. A
+    # pointer/reference wrapper must not inherit any of them from its target.
+    lines = ["#include <type_traits>", "struct Empty {};", "struct Sealed final {};",
+             "struct Dynamic { virtual int run() const {return 0;} };",
+             "struct Interface { virtual int read() const = 0; };",
+             "struct StillAbstract : Interface {};",
+             "struct Reader final : Interface { int read() const override {return 1;} };",
+             "struct Managed { virtual ~Managed() = default; };",
+             "struct Owner final : Managed {};"]
+    for base in ("Empty", "Sealed", "Dynamic", "Interface", "StillAbstract", "Reader", "Managed", "Owner"):
+        for prefix, suffix in product(("", "const "), ("", " &", " &&", " *", " *const", " **")):
+            name = prefix + base + suffix
+            plain = not suffix
+            expected = {
+                "is_class": plain,
+                "is_final": plain and base in ("Sealed", "Reader", "Owner"),
+                "is_abstract": plain and base in ("Interface", "StillAbstract"),
+                "is_polymorphic": plain and base not in ("Empty", "Sealed"),
+                "has_virtual_destructor": plain and base in ("Managed", "Owner"),
+            }
+            records.append(dict(type=name, expected=expected))
+            lines.extend(assertions(name, expected))
+    src.write_text("\n".join(lines) + "\n")
+    for name, cmd in compilers.items():
+        print(f"Checking virtual class traits on {name}", flush=True)
+        subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
+
 count = sum(len(record["expected"]) for record in records)
-if len(records) != 532 or count != 6152:
+if len(records) != 628 or count != 6632:
     raise RuntimeError("incomplete trait matrix")
 out = root / "build/comparison/traits.json"
 out.parent.mkdir(parents=True, exist_ok=True)

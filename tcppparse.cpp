@@ -774,6 +774,7 @@ struct Parser {
     bool prepare_dispatch(Type *type, bool sealed, int *size, int *extent);
     bool virtual_member(Symbol *method, bool declared_virtual, bool overrides, bool sealed);
     bool implicit_overrides(Type *type);
+    bool virtual_result(Symbol *prior, Symbol *method);
     Symbol *deleting_entry(Symbol *dtor);
     Node *install_table(Type *type, Node *object);
     bool parameter_slots(Symbol *sym);
@@ -1791,6 +1792,8 @@ bool Parser::generic_definition(Type *owner, int access) {
             return true;
         }
     }
+    // The class head is replayed on instantiation, including contextual final.
+    take("final");
     // The dependent base list is parsed in the substitution environment.
     if (take(":")) {
         while (!is("{")) {
@@ -11354,6 +11357,29 @@ bool Parser::implicit_overrides(Type *type) {
     return true;
 }
 
+// Pointers and references to a unique, accessible base need no return
+// thunk when that base starts at zero. The enclosing class may still be
+// incomplete, with fields preceding its base in the reverse layout list.
+bool Parser::virtual_result(Symbol *prior, Symbol *method) {
+    if (prior->returns_reference != method->returns_reference ||
+        prior->returns_rvalue != method->returns_rvalue) return false;
+    Type *a = prior->type, *b = method->type;
+    if (same_type(a, b)) return true;
+    if (a->kind != POINTER || b->kind != POINTER || a->read_only != b->read_only) return false;
+    a = a->base;
+    b = b->base;
+    if (a->kind != RECORD || b->kind != RECORD || (b->read_only && !a->read_only)) return false;
+    if (a->name == b->name) return true;
+    if (!b->size) {
+        if (b->name != method->owner->name) return false;
+        b = method->owner;
+        Field *base = b->fields;
+        while (base && base->name.length) base = base->next;
+        if (!base || base->offset || base_offset(base->type, a) != 0) return false;
+    } else if (base_offset(b, a) != 0) return false;
+    return check_base(b, a);
+}
+
 bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool overrides, bool sealed) {
     if (method->constructor)
         return (!declared_virtual && !overrides && !sealed) || fail("constructor cannot be virtual");
@@ -11386,8 +11412,7 @@ bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool override
         Symbol *prior = (*slot)->method;
         if (prior->sealed) return fail("cannot override a final function");
         if (prior->nonthrowing && !method->nonthrowing) return fail("looser virtual exception specification");
-        if (prior->returns_reference != method->returns_reference || prior->returns_rvalue != method->returns_rvalue ||
-            !same_type(prior->type, method->type)) return fail("incompatible virtual return type");
+        if (!virtual_result(prior, method)) return fail("incompatible virtual return type");
         method->virtual_slot = prior->virtual_slot;
     } else {
         *slot = (VirtualSlot *)unit->persistent.alloc(sizeof(VirtualSlot));
