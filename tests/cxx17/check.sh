@@ -514,6 +514,28 @@ struct A { virtual int f(); int n; }; A a{42};
 INVALID
 echo 'Single inheritance dispatch, lifetime, virtual tables and invalid overrides OK'
 
+cp "$root"/tests/cxx17/template-references.cpp .
+for compiler in "$tcpp" g++ clang++; do
+    set -- -std=c++17
+    if test "$compiler" = "$tcpp"; then set -- "$@" -I "$root/libcxx/include"; fi
+    if ! "$compiler" "$@" template-references.cpp -o reference-args; then
+        nl -ba template-references.cpp
+        exit 1
+    fi
+    timeout 5 ./reference-args
+done
+for code in 'template<int &> struct X{}; const int n=1; X<n> x;' \
+            'template<const auto &> struct X{}; X<42> x;' \
+            'template<auto &> struct X{}; void f(){int n; X<n> x;}' \
+            'template<const auto &> struct X{}; X<"abc"> x;' \
+            'template<int &> struct X{}; long n; X<n> x;' \
+            'template<const int &> struct X{}; struct S{int n;}; S s; X<s.n> x;' \
+            'template<int &> struct X; template<int> struct X{};'; do
+    printf '%s\n' "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Static object reference template arguments, distinct identity and writable packs OK'
+
 cp "$root"/tests/cxx17/function-specializations.cpp .
 for compiler in "$tcpp" g++ clang++; do
     if ! "$compiler" -std=c++17 function-specializations.cpp -o specializations; then

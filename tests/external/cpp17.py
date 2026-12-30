@@ -762,6 +762,7 @@ value_drivers = {
     12: "type v; val<0> *a = &v; val<0u> *b = &v; return !a || !b;",
     13: "return test() != 3 || X<func>::call(19,23) != 42;",
     15: "f0_call();",
+    16: "test(); return 0;",
     19: "int n = 42; type r = n; r = 7; return n != 7;",
 }
 checkout = sources / "cpp1z"
@@ -1235,13 +1236,26 @@ for case, body in literal_drivers.items():
         exercise(i, case + ".C", driver.with_name(f"{case}-{i}"), driver, support)
     print("GCC literal runtime OK", case)
 
-if len(syntax) != 648 or not runtime.keys() <= syntax.keys():
+for row in survey("cpp0x", ["constexpr-specialization"], "specialization-errors.json"):
+    if row["status"] != "all-rejected":
+        raise SystemExit(f"specialization redeclaration regression: {row}")
+for row in survey("cpp1z", ["constexpr-template1", "constexpr-template2"], "template-references.json"):
+    if row["status"] != "accepted":
+        raise SystemExit(f"static object template reference regression: {row}")
+    name = row["name"]
+    driver = sources / "cpp1z" / f"exercise-{name}.cpp"
+    driver.write_text(f'#include "{name}"\nint main(){{g(); h();}}\n')
+    for i in range(len(compilers)):
+        exercise(i, name, driver.with_name(f"{name}-{i}"), driver)
+    print("GCC static object reference runtime OK", name)
+
+if len(syntax) != 651 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 356 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 359 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1262,7 +1276,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 252 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 255 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

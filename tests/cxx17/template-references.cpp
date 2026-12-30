@@ -1,0 +1,35 @@
+#include <type_traits>
+
+int left = 20, right = 20;
+constexpr int base = 21;
+struct Data { int value; };
+constexpr Data datum{42};
+
+template<int &N> int increment() { return ++N; }
+template<auto &Object> struct Identity {
+    static auto &get() { return Object; }
+};
+template<const auto &Object> constexpr int read() { return Object.value; }
+template<const int &N> constexpr int twice() { return N * 2; }
+template<auto &... Values> int sum() { return (0 + ... + Values); }
+template<const auto &N> constexpr bool const_reference() {
+    return std::is_same_v<decltype(N), const int &>;
+}
+static_assert(!std::is_same_v<Identity<left>, Identity<right>>);
+static_assert(std::is_same_v<Identity<left>, Identity<left>>);
+static_assert(read<datum>() == 42 && twice<base>() == 42);
+static_assert(const_reference<left>());
+
+template<int N> int *local_object() {
+    static int value = 10;
+    return &Identity<value>::get();
+}
+int main() {
+    if (increment<left>() != 21 || right != 20) return 1;
+    Identity<right>::get() = 21;
+    if (sum<left, right>() != 42 || &Identity<right>::get() != &right) return 2;
+    if (local_object<1>() == local_object<2>()) return 3;
+    *local_object<1>() = 42;
+    if (*local_object<1>() != 42 || *local_object<2>() != 10) return 4;
+    return read<datum>() != 42 || twice<base>() != 42;
+}

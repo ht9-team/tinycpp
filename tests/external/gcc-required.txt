@@ -223,6 +223,8 @@ cpp1z/constexpr-lambda3.C
 cpp1z/constexpr-lambda4.C
 cpp1z/constexpr-lambda5.C
 cpp1z/constexpr-lambda9.C
+cpp1z/constexpr-template1.C
+cpp1z/constexpr-template2.C
 cpp1z/cplusplus.C
 cpp1z/cplusplus_1z.C
 cpp1z/decomp1.C
@@ -309,6 +311,7 @@ cpp1z/nontype-auto11.C
 cpp1z/nontype-auto12.C
 cpp1z/nontype-auto13.C
 cpp1z/nontype-auto15.C
+cpp1z/nontype-auto16.C
 cpp1z/nontype-auto19.C
 cpp1z/nontype-auto2.C
 cpp1z/nontype-auto20.C
