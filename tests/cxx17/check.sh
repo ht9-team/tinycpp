@@ -180,6 +180,8 @@ for code in \
     'namespace a {} namespace b {} namespace b = a;' \
     'namespace A{int x;} using A::x, A::missing;' \
     'namespace A{int x;} namespace B{int x;} using A::x, B::x;' \
+    'namespace B{using ::missing;}' \
+    'int x; namespace B{int x; using ::x;}' \
     'namespace A{int x;} namespace B{int x; using A::x;}' \
     'namespace A{int x;} void f(){int x; using A::x;}' \
     'namespace A{int x,y;} void f(){{using A::x,A::y;} ++y;}' \

@@ -1,3 +1,12 @@
+using GlobalCount = long;
+int global_offset = 20;
+int global_add(int n) { return global_offset + n; }
+long global_add(long n) { return global_offset + n + 1; }
+namespace bridge {
+    using ::GlobalCount, ::global_offset, ::global_add;
+    using ::global_add;
+}
+namespace forwarder { using ::bridge::global_add, bridge::global_offset; }
 namespace lib::detail {
     using Count = long;
     int value = 19;
@@ -26,6 +35,13 @@ namespace lib::detail {
 namespace [[deprecated]] legacy { int unused; }
 using facade::total, facade::second;
 int main() {
+    bridge::GlobalCount extra = 21;
+    if (bridge::global_add(extra) != 42 || forwarder::global_add(22) != 42) return 7;
+    if (&global_offset != &forwarder::global_offset) return 8;
+    {
+        using ::global_add;
+        if (global_add(22) != 42) return 9;
+    }
     if (total() != 42 || facade::sum(23) != 42) return 1;
     if (&adapter::api::value != &lib::detail::value) return 2;
     {

@@ -321,14 +321,38 @@ static int format_number(const char **cursor, va_list ap) {
     return value;
 }
 
-int vfprintf(FILE *f, const char *fmt, va_list ap) {
-    int written = 0;
+struct FormatOutput {
+    FILE *stream;
+    char *buffer;
+    size_t capacity;
+    int written;
+};
+
+// Count the full result even after truncation. Leave one byte for the
+// terminator, and never form a buffer address for a zero-capacity query.
+static bool format_bytes(FormatOutput *out, const char *bytes, size_t length) {
+    if (length > (size_t)(INT32_MAX - out->written)) return false;
+    size_t pos = (size_t)out->written;
+    if (out->stream) {
+        if (length && fwrite(bytes, 1, length, out->stream) != length) return false;
+    } else if (pos < out->capacity) {
+        size_t room = out->capacity - pos - 1;
+        if (length && room) memcpy(out->buffer + pos, bytes, length < room ? length : room);
+    }
+    out->written += (int)length;
+    return true;
+}
+
+static bool format_byte(FormatOutput *out, char byte) {
+    return format_bytes(out, &byte, 1);
+}
+
+static int format_output(FormatOutput *out, const char *fmt, va_list ap) {
     while (*fmt) {
         const char *start = fmt;
         while (*fmt && *fmt != '%') ++fmt;
         size_t literal = (size_t)(fmt - start);
-        if (literal && fwrite(start, 1, literal, f) != literal) return -1;
-        written += (int)literal;
+        if (!format_bytes(out, start, literal)) return -1;
         if (!*fmt) break;
         ++fmt;
         bool alternate = false, zero = false, left = false;
@@ -367,31 +391,40 @@ int vfprintf(FILE *f, const char *fmt, va_list ap) {
             int pad = width - length - (sign != 0);
             if (pad < 0) pad = 0;
             if (!left && !zero)
-                for (int i = 0; i < pad; ++i) if (fputc(' ', f) < 0) return -1;
-            if (sign && fputc(sign, f) < 0) return -1;
+                for (int i = 0; i < pad; ++i) if (!format_byte(out, ' ')) return -1;
+            if (sign && !format_byte(out, sign)) return -1;
             if (!left && zero)
-                for (int i = 0; i < pad; ++i) if (fputc('0', f) < 0) return -1;
-            if (fwrite(buffer, 1, length, f) != (size_t)length) return -1;
+                for (int i = 0; i < pad; ++i) if (!format_byte(out, '0')) return -1;
+            if (!format_bytes(out, buffer, length)) return -1;
             if (left)
-                for (int i = 0; i < pad; ++i) if (fputc(' ', f) < 0) return -1;
-            written += length + pad + (sign != 0);
+                for (int i = 0; i < pad; ++i) if (!format_byte(out, ' ')) return -1;
             continue;
         }
         if (width || precision >= 0 || alternate || sign || left || zero) return -1;
         if (spec == '%') {
-            if (fputc('%', f) < 0) return -1;
-            ++written;
+            if (!format_byte(out, '%')) return -1;
             continue;
         }
-        if (spec == 's') {
+        if (spec == 'p' && !wide) {
+            uintptr_t address = (uintptr_t)va_arg(ap, void *);
+            if (!address) {
+                if (!format_bytes(out, "(nil)", 5)) return -1;
+                continue;
+            }
+            char hex[16];
+            int pos = 16;
+            while (address) {
+                hex[--pos] = "0123456789abcdef"[address & 15];
+                address >>= 4;
+            }
+            if (!format_bytes(out, "0x", 2) || !format_bytes(out, hex + pos, 16 - pos)) return -1;
+        } else if (spec == 's') {
             const char *s = va_arg(ap, const char *);
             if (!s) s = "(null)";
             size_t length = strlen(s);
-            if (fwrite(s, 1, length, f) != length) return -1;
-            written += (int)length;
+            if (!format_bytes(out, s, length)) return -1;
         } else if (spec == 'c') {
-            if (fputc(va_arg(ap, int), f) < 0) return -1;
-            ++written;
+            if (!format_byte(out, (char)va_arg(ap, int))) return -1;
         } else if (spec == 'u' || spec == 'd' || spec == 'i') {
             bool sign = spec != 'u';
             unsigned long x;
@@ -407,12 +440,45 @@ int vfprintf(FILE *f, const char *fmt, va_list ap) {
             } while (x);
             if (negative) buffer[--pos] = '-';
             size_t length = 24 - pos;
-            if (fwrite(buffer + pos, 1, length, f) != length) return -1;
-            written += (int)length;
+            if (!format_bytes(out, buffer + pos, length)) return -1;
         } else return -1;
     }
-    return written;
+    return out->written;
 }
+
+int vfprintf(FILE *f, const char *fmt, va_list ap) {
+    FormatOutput out = {f, nullptr, 0, 0};
+    return format_output(&out, fmt, ap);
+}
+
+int vsnprintf(char *dst, size_t capacity, const char *fmt, va_list ap) {
+    FormatOutput out = {nullptr, dst, capacity, 0};
+    int result = format_output(&out, fmt, ap);
+    size_t n = (size_t)out.written;
+    if (capacity) dst[n < capacity ? n : capacity - 1] = 0;
+    return result;
+}
+
+int snprintf(char *dst, size_t capacity, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int result = vsnprintf(dst, capacity, fmt, ap);
+    va_end(ap);
+    return result;
+}
+
+int vsprintf(char *dst, const char *fmt, va_list ap) {
+    return vsnprintf(dst, SIZE_MAX, fmt, ap);
+}
+
+int sprintf(char *dst, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int result = vsprintf(dst, fmt, ap);
+    va_end(ap);
+    return result;
+}
+
 int fprintf(FILE *f, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);

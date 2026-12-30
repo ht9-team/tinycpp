@@ -100,6 +100,7 @@ cpp0x/nsdmi9.C
 cpp0x/nullptr09.C
 cpp0x/nullptr12.C
 cpp0x/nullptr13.C
+cpp0x/nullptr20.C
 cpp0x/nullptr24.C
 cpp0x/nullptr25.C
 cpp0x/nullptr28.C

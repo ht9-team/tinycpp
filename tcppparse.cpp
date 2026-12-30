@@ -1510,12 +1510,34 @@ bool Parser::using_list() {
     do {
         Lexer look = lexer;
         Token name, sep;
-        if (!next_token(&look, &name, &state->error) || name.kind != TK_WORD ||
-            !next_token(&look, &sep, &state->error) || !matches(sep, "::"))
-            return fail("expected qualified using-declarator");
+        if (!next_token(&look, &name, &state->error)) return false;
+        bool global = matches(name, "::");
+        if (global && !next_token(&look, &name, &state->error)) return false;
+        if (name.kind != TK_WORD || !next_token(&look, &sep, &state->error) ||
+            (!global && !matches(sep, "::"))) return fail("expected qualified using-declarator");
+        if (global) next(); // consume the leading :: before resolving the name
+        Token saved_area = area;
+        Import *saved_imports = imports;
+        if (global) {
+            area = {};
+            imports = nullptr;
+        }
         next();
+        area = saved_area;
+        imports = saved_imports;
         ScopeName *target = names;
         while (target && !same(target->qualified, tok)) target = target->next;
+        // Global declarations have no namespace entry until first imported.
+        // Keep a canonical target so subsequent using lists can re-export it.
+        if (!target && global && !matches(sep, "::") &&
+            (lookup(name) || alias(name) || record(name) || generic(name) || enumerator(name))) {
+            target = (ScopeName *)unit->persistent.alloc(sizeof(ScopeName));
+            if (!target) return fail("out of memory");
+            target->spelling = name;
+            target->qualified = name;
+            target->next = names;
+            names = target;
+        }
         bool literal = target && target->is_namespace;
         if (literal) {
             Token prefix = target->imported ? target->imported->qualified : target->qualified;
@@ -1550,7 +1572,7 @@ bool Parser::using_list() {
                 names = entry;
             }
         } else {
-            if (!fn.symbol && (lookup(target->spelling) || alias(target->spelling) || record(target->spelling)))
+            if (!fn.symbol && target->area.length && (lookup(target->spelling) || alias(target->spelling) || record(target->spelling)))
                 return fail("using declaration conflicts with global declaration");
             for (Local *l = locals; l && l->scope == scope; l = l->next)
                 if (same(l->name, target->spelling)) return fail("using conflicts with local declaration");

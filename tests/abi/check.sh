@@ -185,12 +185,12 @@ for main in narrow-main.o host-narrow-main.o; do
     done
 done
 export LC_ALL=C
-for name in float-format float-varargs; do
+for name in buffer-format float-format float-varargs; do
     src="$root/tests/abi/$name.cpp"
-    "$tcpp" -I "$root/include" -c "$src" -o float-va.o
+    "$tcpp" -I "$root/include" -I "$root/libcxx/include" -c "$src" -o float-va.o
     c++ float-va.o -o float-va
     timeout 5 ./float-va >float-output
-    timeout 15 "$tcpp" -I "$root/include" -DTCPP_FREESTANDING "$root/libc/linux.cpp" -run "$src" >freestanding-output
+    timeout 15 "$tcpp" -I "$root/include" -I "$root/libcxx/include" -DTCPP_FREESTANDING "$root/libc/linux.cpp" -run "$src" >freestanding-output
     for compiler in g++ clang++; do
         "$compiler" -std=c++17 -pedantic-errors "$src" -o ref-va
         timeout 5 ./ref-va >ref-output

@@ -24,5 +24,9 @@ extern "C" int puts(const char *);
 extern "C" int fputc(int, FILE *);
 extern "C" int printf(const char *, ...);
 extern "C" int fprintf(FILE *, const char *, ...);
+extern "C" int sprintf(char *, const char *, ...);
+extern "C" int snprintf(char *, size_t, const char *, ...);
+extern "C" int vsprintf(char *, const char *, va_list);
+extern "C" int vsnprintf(char *, size_t, const char *, va_list);
 extern "C" int vfprintf(FILE *, const char *, va_list);
 #endif

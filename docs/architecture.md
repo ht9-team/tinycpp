@@ -464,6 +464,10 @@ C++17 的 [*this] 在构造函数体内复制已初始化字段。copy_part 直�
 
 每个 Unit 按需建立唯一的 __va_list_tag[1]，布局为两个 32 位偏移和两个 64 位地址。参数中的数组别名退化为元素指针，保留 C++ 链接名。内建函数按元素类型身份检查游标。va_start 核对最后一个具名形参的局部槽位，按该函数实际分配的通用寄存器、向量寄存器与栈字数初始化。va_arg 对游标表达式只求值一次，通用区每次前进 8 字节，向量区前进 16 字节。达到 48 或 176 字节上限后从共享栈区取 8 字节，再按请求类型加载。va_copy 复用记录赋值复制 24 字节，va_end 保留操作数副作用。
 
+using_list 解析带前导 :: 的导入时临时从全局域查找。为已有全局声明保留一个可重复使用的 ScopeName，命名空间引用原声明，重载集和 C 链接名保持不变。tests/cxx17/using-list.cpp 验证重导出、同名冲突和块作用域。
+
+libc/linux.cpp 的 FormatOutput 共用文件和内存两条写入路径。format_bytes 按完整长度累计并检查 int 溢出，输出到缓冲区时最多复制剩余容量减一。vsnprintf 在容量非零时追加终止符，包括截断和格式错误路径。tests/abi/buffer-format.cpp 对照宿主及独立运行时，逐容量检查两侧哨兵、内嵌零、指针和混合变参。GCC nullptr20.C 使用未修改的原入口链接独立运行时。
+
 libc/linux.cpp 的 vfprintf 使用同一组内建函数读取实参。tests/abi/va-arg*.cpp 在 TinyCPP、G++ 和 Clang++ 之间双向转发游标，覆盖寄存器耗尽、栈上具名参数、窄枚举和副本独立推进。GCC enum12、13 使用默认 C++17 ABI 运行。暂不提供旧版 GCC ABI 选择和对应警告。聚合参数分类和 long double 暂未接入 va_arg。
 
 ### GCC C++17 专项语法调查
@@ -730,7 +734,7 @@ __has_include 在 #if 和 #elif 里收集配对括号中的头名，复用 #incl
 
 type_identity 读取别名和模板实参时保留未知的数组外层长度。type_key 区分未知长度、固定长度和元素限定。只有完整元素的未知长度数组可查询对齐，sizeof 和分配仍要求完整类型。is_array 和 is_object 保留原类型类别，引用不会继承其目标的类别。is_signed 和 is_unsigned 仅对算术类型读取目标表示，枚举独立于底层类型。Linux x86-64 目标的 char 和 wchar_t 为有符号，bool、char16_t 和 char32_t 为无符号。
 
-nullptr 的类型是 NULLPTR_TYPE，在 LP64 下大小和对齐均为 8，Itanium 名字编码为 Dn。整数零字面量另留来源标记，避免把值相同的 int 变量当作空指针常量。模板键分开记录 0 和 nullptr。转换到数据成员指针时，常量求值器和 x86-64 后端先计算来源，再写入空偏移 -1。tests/cxx17/nullptr-main.cpp 与 nullptr-lib.cpp 检查按值、引用、重载选择和调用次数。GCC 的 46 份 nullptr 原例另存 nullptr.json。保留未支持的扩展和异常用例，独立执行四份上游 main。普通指针和数据成员指针都只接受整数字面量零或 nullptr_t 的空指针转换，字符零和 false 不能替代整数字面量。
+nullptr 的类型是 NULLPTR_TYPE，在 LP64 下大小和对齐均为 8，Itanium 名字编码为 Dn。整数零字面量另留来源标记，避免把值相同的 int 变量当作空指针常量。模板键分开记录 0 和 nullptr。转换到数据成员指针时，常量求值器和 x86-64 后端先计算来源，再写入空偏移 -1。tests/cxx17/nullptr-main.cpp 与 nullptr-lib.cpp 检查按值、引用、重载选择和调用次数。GCC 的 46 份 nullptr 原例另存 nullptr.json。保留未支持的扩展和异常用例，独立执行五份上游 main。普通指针和数据成员指针都只接受整数字面量零或 nullptr_t 的空指针转换，字符零和 false 不能替代整数字面量。
 
 tests/external/traits.py 在 CI 按十九种基础类型、零至两层指针、每层独立的 const 和三种引用形式生成 798 个类型。每个类型检查十八项判断和三项移除操作。另有 42 组数组、void、前置声明类及其指针和引用。预期结果由声明的层次直接构造，G++ 和 Clang++ 使用宿主头文件，两代 TinyCPP 使用自研头文件。另为 32 种函数签名各生成五种指针与引用组合。再加入 36 种成员指针组合和 108 种类、联合体、常量、指针与引用组合。限定和非限定枚举分别按九种底层类型各生成十二种包装，比较枚举身份、整数、算术、类和底层类型。另用六组枚举值范围分别检查十二种包装。四方分别对相同的预期执行 26,612 条静态断言，结果随对照制品发布。
 

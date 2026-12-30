@@ -27,9 +27,9 @@ compilers = ["g++", "clang++", root / "build/plain/tcpp", root / "build/standalo
 
 def compiler_flags(index, name):
     flags = ["-std=c++17"]
-    if index >= 2 and name in {"nullptr13.C", "nullptr20.C", "nullptr23.C"}:
+    if index >= 2 and name in {"nullptr13.C", "nullptr23.C"}:
         flags += ["-I", root / "libcxx/include", "-I", root / "include"]
-    if index >= 2 and name in {"eval-order2.C", "udlit-raw-op.C"}:
+    if index >= 2 and name in {"eval-order2.C", "udlit-raw-op.C", "nullptr20.C"}:
         flags += ["-I", root / "include", "-I", root / "libcxx/include", "-DTCPP_FREESTANDING"]
     if index >= 2 and (name.startswith(("udlit-", "constexpr-initlist", "typeid", "nsdmi12")) or
                        name in {"utf8.C", "alignof7.C", "alignof8.C", "virtual8.C", "fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
@@ -1306,13 +1306,14 @@ for row in null_cases:
     if name in {"nullptr03.C", "nullptr07.C", "nullptr10.C", "nullptr31.C",
                 "nullptr36.C", "nullptr37.C", "nullptr46.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"expected invalid null conversion or operation: {row}")
-    if name not in {"nullptr13.C", "nullptr28.C", "nullptr42.C", "nullptr45.C"}:
+    if name not in {"nullptr13.C", "nullptr20.C", "nullptr28.C", "nullptr42.C", "nullptr45.C"}:
         continue
     if row["status"] != "accepted":
         raise SystemExit(f"lost nullptr runtime case: {row}")
     source = sources / "cpp0x" / name
     for i in range(len(compilers)):
-        exercise(i, name, source.with_name(f"run-{name}-{i}"), source)
+        extra = [root / "libc/linux.cpp"] if i >= 2 and name == "nullptr20.C" else ()
+        exercise(i, name, source.with_name(f"run-{name}-{i}"), source, extra)
     print("GCC nullptr runtime OK", name, flush=True)
 
 if len(syntax) != 697 or not runtime.keys() <= syntax.keys():
@@ -1321,7 +1322,7 @@ if len(syntax) != 697 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 374 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 375 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1374,7 +1375,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 264 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 265 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:
