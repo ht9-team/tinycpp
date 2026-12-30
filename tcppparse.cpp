@@ -142,7 +142,7 @@ struct ConstantObject {
     ConstantCell *fields;
     ConstantObject *elements;
     int count;
-    bool constructing, live_closure;
+    bool constructing, live_closure, expired;
     ConstantReceiver *enclosing;
 
     bool store(Arena *storage, int offset, int64_t value, Field *bits = nullptr) {
@@ -10217,11 +10217,13 @@ Node *Parser::cleanup(Node *stop) {
 }
 
 Node *Parser::leave_scope(Node *body, Node *stop) {
-    if (!body || cleanups == stop)
-        return body;
-    body->next = cleanup(stop);
-    cleanups = stop;
-    return node(BLOCK, body);
+    if (body && cleanups != stop) {
+        body->next = cleanup(stop);
+        cleanups = stop;
+        body = node(BLOCK, body);
+    }
+    if (body) body->lexical_scope = true;
+    return body;
 }
 
 bool Parser::nontrivial(Type *type, int level, bool trait) {
@@ -12017,6 +12019,7 @@ Node *Parser::block() {
     Node *list = node(BLOCK);
     if (!list)
         return nullptr;
+    list->lexical_scope = true;
     Node **tail = &list->left;
     while (!is("}")) {
         if (tok.kind == TK_END)
@@ -14110,6 +14113,7 @@ struct ConstantVariable {
     int slot;
     ConstantObject *value;
     ConstantVariable *next;
+    bool owns_array;
 };
 
 struct ConstantFrame {
@@ -14127,11 +14131,11 @@ struct ConstantFrame {
         return nullptr;
     }
 
-    bool bind(int slot, ConstantObject *value) {
+    bool bind(int slot, ConstantObject *value, bool owns_array = false) {
         if (!value) return false;
         ConstantVariable *p = (ConstantVariable *)storage.alloc(sizeof(ConstantVariable));
         if (!p) return false;
-        *p = {slot, value, records};
+        *p = {slot, value, records, owns_array};
         records = p;
         return true;
     }
@@ -14165,6 +14169,7 @@ struct ConstantEvaluation {
     bool bind_closure(Node *setup, ConstantReceiver *enclosing = nullptr);
     bool immediate_closure(Node *sequence, int64_t *result, ConstantReceiver *enclosing = nullptr);
     int execute(Node *n, int64_t *result);
+    int step(Node *n, int64_t *result);
 };
 
 static bool evaluate(Node *n, int64_t *result) {
@@ -14331,6 +14336,13 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index) {
     if (n->kind == DEREF && scalar_array(n->type)) return array_position(n->left, index);
     if (n->kind == ADDR && n->left->kind == DEREF) return array_position(n->left->left, index);
     if (n->kind == ADDR && scalar_array(n->left->type)) return array_position(n->left, index);
+    if ((n->kind == PREINC || n->kind == POSTINC) && n->type->kind == POINTER) {
+        int64_t ignored;
+        ConstantObject *array = array_position(n->left, index);
+        if (!array || !update(n, &ignored)) return nullptr;
+        if (n->kind == PREINC) *index += n->value;
+        return array;
+    }
     if ((n->kind == ADD || n->kind == SUB) && n->type->kind == POINTER) {
         bool right = pointer_like(n->right->type);
         Node *step = right ? n->left : n->right;
@@ -14349,7 +14361,7 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index) {
         cell = frame->receiver->fields;
         while (cell && cell->slot != n->value) cell = cell->next;
     }
-    if (!cell || !cell->array) return nullptr;
+    if (!cell || !cell->array || cell->array->expired) return nullptr;
     *index = cell->value;
     return cell->array;
 }
@@ -14532,6 +14544,20 @@ bool ConstantEvaluation::immediate_closure(Node *sequence, int64_t *result, Cons
 int ConstantEvaluation::execute(Node *n, int64_t *result) {
     if (!n) return EVAL_NEXT;
     if (--budget < 0) return EVAL_ERROR;
+    if (!n->lexical_scope) return step(n, result);
+    // Initializer blocks and declaration groups do not end lifetimes.
+    // Expire only objects created inside a source scope, on every exit.
+    ConstantVariable *outer = frame->records;
+    int flow = step(n, result);
+    while (frame->records != outer) {
+        ConstantVariable *local = frame->records;
+        if (local->owns_array) local->value->expired = true;
+        frame->records = local->next;
+    }
+    return flow;
+}
+
+int ConstantEvaluation::step(Node *n, int64_t *result) {
     int64_t value = 0;
     switch (n->kind) {
     case BLOCK:
@@ -14541,7 +14567,7 @@ int ConstantEvaluation::execute(Node *n, int64_t *result) {
             ConstantObject *copy = (ConstantObject *)frame->storage.alloc(sizeof(ConstantObject));
             if (!copy) return EVAL_ERROR;
             *copy = *n->constant_object;
-            return frame->bind(n->left->left->value, copy) ? EVAL_NEXT : EVAL_ERROR;
+            return frame->bind(n->left->left->value, copy, true) ? EVAL_NEXT : EVAL_ERROR;
         }
         if (n->closure_slot) return bind_closure(n) ? EVAL_NEXT : EVAL_ERROR;
         if (n->variant && (!frame->construction ||
@@ -14638,7 +14664,7 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
             ConstantObject *array = array_position(n->right, &index);
             if (!array) return false;
             c->array = array;
-        } else if (c->array && (n->kind == PREINC || n->kind == POSTINC)) {
+        } else if (c->array && !c->array->expired && (n->kind == PREINC || n->kind == POSTINC)) {
             index = c->value + n->value;
             if (index < 0 || index > c->array->count) return false;
         } else return false;

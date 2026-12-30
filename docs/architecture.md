@@ -12,6 +12,8 @@ bounded_array 从元素类型继承 const，使 const T[N] 和按整体限定的
 
 Itanium 名字编码在数组元素上写入一次 K。tests/cxx17/matrix*.cpp 分别用指向数组的指针和数组引用传递三元素行，nm 比对导出名，TinyCPP 与 G++ 交叉链接后取值。
 
+Node::lexical_scope 区分源码作用域与初始化用的节点组。ConstantEvaluation::execute 在进入作用域时保存对象链表头，在正常退出、break、continue 和 return 时恢复，并使本层创建的数组副本失效。指针及其副本通过同一数组对象检查生存期。前后置步进共用边界检查，前置返回新位置，后置读取原位置。
+
 ## 常量 Lambda
 
 按实例判断调用运算符能否参与常量求值。显式 constexpr 在解析阶段检查局部静态变量、未初始化标量及 goto，隐式候选遇到这些语句后仅保留运行时代码。可求值函数体随编译单元保存。普通调用和已知函数地址的间接调用复用同一求值器。
