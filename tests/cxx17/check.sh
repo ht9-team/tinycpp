@@ -1015,6 +1015,17 @@ for code in 'enum class A; enum class A : short {};' \
     'enum class A; enum A : int {};' 'enum class A : bool { a, b, c };' \
     'enum class A; enum class B; extern A a; B b{a};' \
     'enum class A; struct S { A a = {1}; };' 'enum class A; struct S{A a;}; S s{{1}};' \
+    'namespace n {enum class E {x};} auto a = n::x;' \
+    'namespace n {enum class E {x};} auto a = E::x;' \
+    'namespace n {enum class E {x};} using F=n::E; auto a = F::missing;' \
+    'namespace n {enum class E;} namespace m {enum class n::E {x};}' \
+    'namespace n {enum class E;} enum class n::E;' \
+    'namespace n {enum class E {x};} namespace m {enum class E {x};} n::E e=m::E::x;' \
+    'enum class E{}; template<E V> struct X{}; X<1> x;' \
+    'enum class E{}; enum class F{v}; template<E V> struct X{}; X<F::v> x;' \
+    'enum class E{v}; template<int V> struct X{}; X<E::v> x;' \
+    'enum class E {}; using F=E; enum F item;' \
+    'namespace n {enum {x};} int y=x;' \
     'enum class A; void f(A); void g(){f({1});}'
 do
     echo "$code" >bad.cpp

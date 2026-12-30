@@ -12,3 +12,22 @@ int result(Status s) {
 int result(Code c) { return static_cast<int>(c); }
 Flag flip(Flag f) { return f == Flag::high ? Flag::low : Flag::high; }
 Switch toggle(Switch s) { return Switch{!static_cast<bool>(s)}; }
+
+namespace wire::rx {
+    int sum(Code a, Code b) { return static_cast<int>(a) + static_cast<int>(b); }
+    Bit operator|(Bit a, Bit b) {
+        return static_cast<Bit>(static_cast<int>(a) | static_cast<int>(b));
+    }
+    int mixed(const Code &a, const Code &b, Bit bit) {
+        return sum(a, b) + static_cast<int>(bit);
+    }
+}
+namespace wire::tx {
+    int sum(Code a, Code b) { return static_cast<int>(a) + static_cast<int>(b); }
+}
+int route(wire::rx::Code a, wire::tx::Code b, wire::rx::Code c) {
+    return wire::rx::sum(a, c) + static_cast<int>(b);
+}
+int route(wire::tx::Code a, wire::rx::Code b, wire::tx::Code c) {
+    return wire::tx::sum(a, c) - static_cast<int>(b);
+}

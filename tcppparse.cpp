@@ -1259,7 +1259,6 @@ bool Parser::namespace_body() {
     if (!expect("{", "expected namespace body")) return false;
     while (!is("}")) {
         if (tok.kind == TK_END) return fail("unterminated namespace");
-        if (is("enum")) return fail("namespace enums are unsupported");
         if (!top_level() || !finish_pending()) return false;
         fn = {};
         locals = nullptr;
@@ -1288,6 +1287,9 @@ bool Parser::using_list() {
         while (target && !same(target->qualified, tok)) target = target->next;
         if (!target || target->is_namespace) return fail("expected namespace member");
         if (target->imported) target = target->imported;
+        Enumerator *item = enumerator(target->qualified);
+        if (item && item->type->kind == SCOPED_ENUM)
+            return fail("using a scoped enumerator requires C++20");
         if (area.length && !fn.symbol) {
             ScopeName *prior = names;
             while (prior && (!same(prior->area, area) || !same(prior->spelling, target->spelling)))
@@ -1481,7 +1483,7 @@ bool Parser::value_parameter_type(Generic *g, Token *name) {
         return true;
     }
     if (take("(")) type = callback(type, name);
-    if (!type || (type->kind >= FLOAT_TYPE && type->kind != POINTER && type->kind != MEMBER_POINTER))
+    if (!type || (type->kind >= FLOAT_TYPE && type->kind != SCOPED_ENUM && type->kind != POINTER && type->kind != MEMBER_POINTER))
         return fail("expected integral or pointer template parameter");
     g->value_type = qualified_type(type, false);
     return g->value_type != nullptr;
@@ -2753,7 +2755,7 @@ Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *v
         child.tok = g->value_alias;
         child.lexer = g->alias_cursor;
         type = child.base_type();
-        if (!type || (type->kind >= FLOAT_TYPE && type->kind != POINTER && type->kind != MEMBER_POINTER)) {
+        if (!type || (type->kind >= FLOAT_TYPE && type->kind != SCOPED_ENUM && type->kind != POINTER && type->kind != MEMBER_POINTER)) {
             fail("invalid substituted non-type parameter");
             return nullptr;
         }
@@ -2789,6 +2791,15 @@ Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *v
             return nullptr;
         }
         *value = 0;
+        return type;
+    }
+    // Scoped enums are valid C++17 non-type arguments. The parameter
+    // and argument must name the same enumeration, even for equal bits.
+    if (type && type->kind == SCOPED_ENUM) {
+        if ((g->dependent_value && reference) || !compatible(type, arg->type) || !evaluate(arg, value)) {
+            fail("expected constant of the declared enum type");
+            return nullptr;
+        }
         return type;
     }
     // A converted constant expression may use one non-explicit constexpr
@@ -4542,7 +4553,7 @@ bool Parser::starts_type() {
             if (same(l->name, tok)) return false;
         return true;
     }
-    return is("typename") || is("decltype") || is("auto") || is("constexpr") || is("float") || is("double") || is("long") || is("short") || is("signed") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("struct") || is("class") || is("union") || alias(tok) || generic(tok);
+    return is("enum") || is("__underlying_type") || is("typename") || is("decltype") || is("auto") || is("constexpr") || is("float") || is("double") || is("long") || is("short") || is("signed") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("struct") || is("class") || is("union") || alias(tok) || generic(tok);
 }
 
 // Only a known nested type can turn a qualified name into a declaration.
@@ -4571,7 +4582,7 @@ bool Parser::qualified_expression() {
 // Disambiguate a simple type followed by a functional cast from a
 // declaration. Leave grouped pointer and reference declarators intact.
 bool Parser::type_expression(bool expression_only) {
-    if (is("decltype") || is("auto") || is("const") || is("constexpr") || is("struct") || is("class") || is("union")) return false;
+    if (is("decltype") || is("auto") || is("const") || is("constexpr") || is("enum") || is("struct") || is("class") || is("union")) return false;
     Lexer look = lexer;
     Token marker;
     if (!next_token(&look, &marker, &state->error)) return false;
@@ -5758,6 +5769,17 @@ bool Parser::inject_members(Type *owner, Type *group) {
 }
 
 Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int type_access) {
+    if (take("__underlying_type")) {
+        if (!expect("(", "expected '(' after __underlying_type")) return nullptr;
+        bool ref = false;
+        Type *type = declaration_type(&ref);
+        if (!type || !close()) return nullptr;
+        if (ref || type->kind != SCOPED_ENUM) {
+            fail("expected enum type");
+            return nullptr;
+        }
+        return type->base;
+    }
     if (take("decltype")) {
         if (!expect("(", "expected '(' after decltype")) return nullptr;
         Node *operand = query_operand(0);
@@ -5811,9 +5833,12 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         return &int_type;
     if (take("char"))
         return &char_type;
-    if (take("enum") && !alias(tok)) {
-        fail("unknown enum");
-        return nullptr;
+    if (take("enum")) {
+        Type *known = alias(tok);
+        if (!known || (known->kind == SCOPED_ENUM && !same(tok, *known->name))) {
+            fail("expected an enum name");
+            return nullptr;
+        }
     }
     MemberAlias *nested = visible_member_alias(tok);
     if (nested) {
@@ -9182,9 +9207,10 @@ Node *Parser::unary() {
     }
     bool member_test = is("__is_member_pointer") || is("__is_member_object_pointer");
     bool integral_test = is("__is_integral"), real_test = is("__is_floating_point");
+    bool enum_test = is("__is_enum");
     bool virtual_dtor = is("__has_virtual_destructor");
     bool poly_test = is("__is_polymorphic"), abstract_test = is("__is_abstract"), final_test = is("__is_final");
-    if (virtual_dtor || member_test || integral_test || real_test || poly_test || abstract_test || final_test ||
+    if (virtual_dtor || enum_test || member_test || integral_test || real_test || poly_test || abstract_test || final_test ||
         is("__is_trivial") || is("__is_class") || is("__is_union")) {
         bool record_test = is("__is_class"), union_test = is("__is_union");
         next();
@@ -9192,12 +9218,13 @@ Node *Parser::unary() {
         bool ref = false;
         Type *type = declaration_type(&ref);
         if (!type || !close()) return nullptr;
-        if (!member_test && !record_test && !union_test && !integral_test && !real_test && type->kind == RECORD && !type->size)
+        if (!member_test && !enum_test && !record_test && !union_test && !integral_test && !real_test && type->kind == RECORD && !type->size)
             return bad("triviality requires a complete record");
         Node *value = node(NUM);
         if (value) {
             value->type = &bool_type;
             value->value = !ref && (member_test ? type->kind == MEMBER_POINTER :
+                                    enum_test ? type->kind == SCOPED_ENUM :
                                     integral_test ? type->kind < FLOAT_TYPE :
                                     real_test ? floating(type) :
                                     union_test ? union_type(type) :
@@ -9508,7 +9535,21 @@ Node *Parser::unary() {
         }
         Type *type = base_type();
         if (!type) return nullptr;
-        if (take("::")) {
+        if (type->kind == SCOPED_ENUM && is("::")) {
+            // A namespace or a using-alias may precede the enum name.
+            // Lookup the raw member in the canonical enum scope, ignoring
+            // any identically named variable in the caller's namespace.
+            Token member, key;
+            if (!next_token(&lexer, &member, &state->error) || member.kind != TK_WORD ||
+                !combine(&key, *type->name, member)) return bad("expected enumerator name");
+            Enumerator *entry = enumerator(key);
+            if (!entry) return bad("unknown scoped enumerator");
+            n = node(NUM);
+            if (!n) return nullptr;
+            n->type = entry->type;
+            n->value = entry->value;
+            next();
+        } else if (take("::")) {
             bool disambiguator = take("template");
             if (type->kind != RECORD || !identifier()) return bad("expected static member name");
             Token member_name = tok;
@@ -12301,6 +12342,16 @@ bool Parser::scoped_enum() {
     } else if (!same_type(tag->type.base, base)) {
         return fail("inconsistent enum underlying type");
     }
+    // A definition outside its namespace must be in an enclosing
+    // namespace. Opaque redeclarations require a simple identifier.
+    for (ScopeName *entry = names; entry; entry = entry->next) {
+        if (!same(entry->qualified, name)) continue;
+        if (!same(entry->area, area) && (is(";") || (area.length &&
+            (entry->area.length <= area.length || entry->area.text[area.length] != '$' ||
+             memcmp(entry->area.text, area.text, area.length)))))
+            return fail("invalid qualified enum declaration");
+        break;
+    }
     if (take(";")) return true;
     if (tag->defined) return fail("redefinition of scoped enum");
     tag->defined = true;
@@ -12343,7 +12394,7 @@ bool Parser::enumeration() {
     if (take("class") || take("struct")) return scoped_enum();
     if (!attributes()) return false;
     if (identifier()) {
-        if (!type_alias(tok, &int_type))
+        if (!qualify() || !type_alias(tok, &int_type))
             return false;
         next();
     }
@@ -12351,7 +12402,7 @@ bool Parser::enumeration() {
         return false;
     int64_t next_value = 0;
     while (!take("}")) {
-        if (!identifier() || enumerator(tok) || lookup(tok))
+        if (!identifier() || !qualify() || enumerator(tok) || lookup(tok))
             return fail("invalid or duplicate enumerator");
         Token name = tok;
         next();
@@ -12406,8 +12457,21 @@ bool Parser::top_level() {
             return explicit_instantiation(true);
         }
     }
-    if (take("enum"))
-        return enumeration();
+    if (is("enum")) {
+        Lexer saved = lexer;
+        Token first = tok;
+        next();
+        // "enum E object" is an elaborated type specifier. Leave it to
+        // base_type so pointers, references and arrays work as usual.
+        Type *known = identifier() ? alias(tok) : nullptr;
+        if (!known || known->kind != SCOPED_ENUM) return enumeration();
+        Lexer look = lexer;
+        Token marker;
+        if (!next_token(&look, &marker, &state->error)) return false;
+        if (matches(marker, ":") || matches(marker, "{")) return enumeration();
+        lexer = saved;
+        tok = first;
+    }
     if (take("typedef")) {
         bool ref = false, rv = false;
         Type *t = declaration_type(&ref, &rv);

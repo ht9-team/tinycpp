@@ -23,6 +23,7 @@ struct Substitution {
     bool qualified, reference, rvalue;
     unsigned index;
     Substitution *next;
+    Token prefix; // namespace component sequence, without the final type name
 };
 
 // Itanium substitutions are numbered after their component types. Ignore
@@ -32,6 +33,75 @@ static bool same_unqualified(Type *a, Type *b) {
         return false;
     if (a->kind == FUNCTION_TYPE) return same_type(a, b);
     return !a->base || same_type(a->base, b->base);
+}
+
+static char *write_substitution(char *p, unsigned index) {
+    *p++ = 'S';
+    if (index) {
+        unsigned id = index - 1;
+        unsigned power = 1;
+        while (power <= id / 36)
+            power *= 36;
+        while (power) {
+            *p++ = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[id / power % 36];
+            power /= 36;
+        }
+    }
+    *p++ = '_';
+    return p;
+}
+
+// Namespace components and parameter types share one substitution table.
+// Start with the longest previously emitted prefix, then register each
+// additional component. The standard abbreviation St takes no index.
+static char *write_prefix(Arena *a, char *p, Token area, Substitution **list) {
+    Substitution *best = nullptr;
+    size_t length = 0;
+    for (Substitution *s = *list; s; s = s->next) {
+        size_t n = s->prefix.length;
+        if (n <= length || n > area.length || (n < area.length && area.text[n] != '$')) continue;
+        if (!memcmp(area.text, s->prefix.text, n)) {
+            best = s;
+            length = n;
+        }
+    }
+    if (best) p = write_substitution(p, best->index);
+    else if (area.length >= 3 && !memcmp(area.text, "std", 3) &&
+             (area.length == 3 || area.text[3] == '$')) {
+        *p++ = 'S';
+        *p++ = 't';
+        length = 3;
+    }
+    size_t start = length ? length + 1 : 0;
+    for (size_t i = start; i <= area.length; ++i) {
+        if (i < area.length && area.text[i] != '$') continue;
+        Token part = {TK_WORD, area.at, area.text + start, i - start};
+        p = write_name(p, &part);
+        Substitution *entry = (Substitution *)a->alloc(sizeof(Substitution));
+        if (!entry) return nullptr;
+        entry->prefix = area;
+        entry->prefix.length = i;
+        entry->next = *list;
+        entry->index = *list ? (*list)->index + 1 : 0;
+        *list = entry;
+        start = i + 1;
+    }
+    return p;
+}
+
+static char *write_enum(Arena *a, char *p, Token name, Substitution **list) {
+    size_t start = name.length;
+    while (start && name.text[start - 1] != '$') --start;
+    if (!start) return write_name(p, &name);
+    Token area = {TK_WORD, name.at, name.text, start - 1};
+    Token part = {TK_WORD, name.at, name.text + start, name.length - start};
+    bool nested = area.length != 3 || memcmp(area.text, "std", 3);
+    if (nested) *p++ = 'N';
+    p = write_prefix(a, p, area, list);
+    if (!p) return nullptr;
+    p = write_name(p, &part);
+    if (nested) *p++ = 'E';
+    return p;
 }
 
 static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qualified, bool reference, bool rvalue = false) {
@@ -67,19 +137,7 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
         if (!s->type || s->qualified != qualified || s->reference != reference ||
             s->rvalue != rvalue || !same_unqualified(s->type, t))
             continue;
-        *p++ = 'S';
-        if (s->index) {
-            unsigned id = s->index - 1;
-            unsigned power = 1;
-            while (power <= id / 36)
-                power *= 36;
-            while (power) {
-                *p++ = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[id / power % 36];
-                power /= 36;
-            }
-        }
-        *p++ = '_';
-        return p;
+        return write_substitution(p, s->index);
     }
     if (qualified) {
         *p++ = 'K';
@@ -119,14 +177,14 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
         p = write_type(a, p, t->base, list, t->base->read_only, false);
     } else {
         if (!t->name) return nullptr;
-        p = write_name(p, t->name);
+        p = t->kind == SCOPED_ENUM ? write_enum(a, p, *t->name, list) : write_name(p, t->name);
     }
     if (!p)
         return nullptr;
     Substitution *s = (Substitution *)a->alloc(sizeof(Substitution));
     if (!s)
         return nullptr;
-    *s = {t, qualified, reference, rvalue, *list ? (*list)->index + 1 : 0, *list};
+    *s = {t, qualified, reference, rvalue, *list ? (*list)->index + 1 : 0, *list, {}};
     *list = s;
     return p;
 }
@@ -135,6 +193,7 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
 static bool type_capacity(Type *t, size_t *cap, int depth) {
     if (depth > 128 || *cap > 16777216) return false;
     *cap += (t->name ? t->name->length : 0) + 24;
+    if (t->kind == SCOPED_ENUM) *cap += t->name->length;
     if (t->kind == MEMBER_POINTER)
         return type_capacity(t->member_of, cap, depth + 1) && type_capacity(t->base, cap, depth + 1);
     if (pointer_like(t)) return type_capacity(t->base, cap, depth + 1);
@@ -257,14 +316,10 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle, bool subobject) {
         p = write_function_name(p, &symbol->spelling, symbol->arity);
     } else if (symbol->namespace_name.length) {
         *p++ = 'N';
-        unsigned depth = 0;
-        p = write_namespace(p, symbol->namespace_name, &depth);
+        p = write_prefix(a, p, symbol->namespace_name, &list);
+        if (!p) return nullptr;
         p = write_function_name(p, &symbol->spelling, symbol->arity);
         *p++ = 'E';
-        // Each enclosing namespace occupies one prefix substitution.
-        list = (Substitution *)a->alloc(sizeof(Substitution));
-        if (!list) return nullptr;
-        list->index = depth - 1;
     } else {
         p = write_function_name(p, &name, symbol->arity);
     }

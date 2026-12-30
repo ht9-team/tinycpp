@@ -942,16 +942,28 @@ for row in enum_rows:
         raise SystemExit(f"expected CWG 2374 identity diagnostic: {row}")
 checkout = sources / "cpp0x"
 enum_rows = survey("cpp0x", [f"enum{i}" for i in range(1, 16)], "scoped-enums.json")
+enum_drivers = {
+    "enum3.C": None,
+    "enum6.C": "int main(){return (E::e1 | E::e2) != E::e2 || (E{2} | E{1}) != E{3};}",
+    "enum9.C": "E f(){return E{42};} int main(){return !b2;}",
+    "enum10.C": None,
+    "enum14.C": "int main(){return !(E{3} & char(1)) || (E{2} & char(1));}",
+}
 for row in enum_rows:
     name = row["name"]
     if name in {"enum1.C", "enum2.C", "enum7.C", "enum15.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid enum source accepted: {row}")
-    if name != "enum10.C":
+    if name not in enum_drivers:
         continue
     if row["status"] != "accepted":
-        raise SystemExit(f"lost opaque bool enum: {row}")
+        raise SystemExit(f"lost scoped enum coverage: {row}")
+    source = checkout / name
+    body = enum_drivers[name]
+    if body:
+        source = checkout / f"invoke-{name}"
+        source.write_text(f'#include "{name}"\n{body}\n')
     for i in range(len(compilers)):
-        exercise(i, name, checkout / f"enum-{name}-{i}", checkout / name)
+        exercise(i, name, checkout / f"enum-{name}-{i}", source)
     print("GCC enum runtime OK", name, flush=True)
 
 if len(syntax) != 562 or not runtime.keys() <= syntax.keys():
@@ -960,7 +972,7 @@ if len(syntax) != 562 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 280 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 285 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -981,7 +993,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 184 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 188 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

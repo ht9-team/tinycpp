@@ -19,3 +19,21 @@ Status advance(Status s);
 int result(Status s);
 int result(Code c);
 Flag flip(Flag f);
+
+namespace wire::rx {
+    enum class Code : unsigned short;
+    int sum(Code, Code);
+}
+enum class wire::rx::Code : unsigned short { low = 1, high = 40, next };
+namespace wire::rx {
+    enum class Bit : unsigned char { first = 1, second = 2 };
+    Bit operator|(Bit, Bit);
+    int mixed(const Code &, const Code &, Bit);
+}
+namespace wire::tx {
+    enum class Code : int { low = -1, high = 2 };
+    int sum(Code, Code);
+}
+int route(wire::rx::Code, wire::tx::Code, wire::rx::Code);
+int route(wire::tx::Code, wire::rx::Code, wire::tx::Code);
+namespace flags { enum { low = 10 }; }

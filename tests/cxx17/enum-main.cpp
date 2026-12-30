@@ -16,7 +16,27 @@ struct Message {
 };
 Code from_byte(unsigned char n) { Code c{n}; return c; }
 
+namespace input = wire::rx;
+using Receive = wire::rx::Code;
+enum wire::rx::Code receive_code{40};
+using wire::rx::Bit;
+template<Receive V> struct RxValue { static constexpr Receive value = V; };
+template<auto V> struct EnumValue { static constexpr auto value = V; };
+static_assert(RxValue<Receive::high>::value == wire::rx::Code{40});
+static_assert(EnumValue<wire::tx::Code::high>::value == wire::tx::Code::high);
+static_assert(EnumValue<wire::rx::Code{2}>::value == Receive{2});
+static_assert(EnumValue<2>::value == 2);
+static_assert(Receive::next == input::Code{41});
+static_assert(flags::low == 10 && wire::tx::Code::low == wire::tx::Code{-1});
 int main() {
+    enum wire::rx::Code a = wire::rx::Code::high;
+    if (a != receive_code) return 13;
+    auto b = wire::tx::Code::high;
+    Receive c{input::Code::low};
+    if (wire::rx::sum(a, c) != 41 || wire::tx::sum(b, b) != 4) return 9;
+    if (route(a, b, c) != 43 || route(b, a, b) != -36) return 10;
+    if (input::mixed(a, c, Bit::first) != 42) return 11;
+    if ((Bit::first | Bit::second) != Bit{3}) return 12;
     constexpr Code empty = {};
     constexpr Code max{255,};
     static constexpr Code fixed{250};
