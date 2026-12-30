@@ -4803,7 +4803,8 @@ Type *Parser::bounded_array(Type *base, int count, bool identity) {
         fail("out of memory");
         return nullptr;
     }
-    *type = {ARRAY, count * base->size, base->align, base, {}, nullptr, nullptr, false, nullptr, nullptr, nullptr, count, nullptr};
+    // A declared const T[N] and a const-qualified T[N] have the same cv.
+    *type = {ARRAY, count * base->size, base->align, base, {}, nullptr, nullptr, base->read_only, nullptr, nullptr, nullptr, count, nullptr};
     return type;
 }
 

@@ -59,6 +59,14 @@ static const char block_error[] = BLOCK_CASE
     "{enum class E{value}; item=E::value;} return 0;}";
 #undef BLOCK_CASE
 
+#define ARRAY_CASE "constexpr int pick(int i){constexpr int a[]={19,23};" \
+    "return [&]{return a[i];}();}"
+static const char indexed[] = ARRAY_CASE
+    "static_assert(pick(0)+pick(1)==42); int main(){return pick(1)!=23;}";
+static const char past_end[] = ARRAY_CASE
+    "static_assert(pick(2)==0); int main(){return 0;}";
+#undef ARRAY_CASE
+
 static int recovery(TCPPState &plain, TCPPState &enabled, ObjectImage &a, ObjectImage &b,
                     Source valid, Source invalid, int code) {
     if (!tcpp_compile(&plain, valid, &b) || !b.size || plain.error.message) return code;
@@ -109,5 +117,8 @@ int main() {
     status = recovery(plain, enabled, a, b, {block_ok, sizeof(block_ok)-1}, {block_error, sizeof(block_error)-1}, 18);
     if (status) return status;
     puts("1000 local enum and va_list failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {indexed, sizeof(indexed)-1}, {past_end, sizeof(past_end)-1}, 21);
+    if (status) return status;
+    puts("1000 constexpr array failure/recovery cycles, identical ELF objects OK");
     return 0;
 }
