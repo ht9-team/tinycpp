@@ -765,20 +765,29 @@ member_cases = [f"nsdmi{i}" for i in range(1, 18)] + [
 ] + ["nsdmi-sizeof", "nsdmi-const1", "nsdmi-array1", "nsdmi-array2", "nsdmi-aggr1"]
 member_rows = survey("cpp0x", member_cases, "members.json")
 checkout = sources / "cpp0x"
+member_drivers = {
+    "nsdmi-defer2.C": "int main(){return a.i != 42;}",
+    "nsdmi-defer4.C": None,
+    "nsdmi-const1.C": "int main(){ g = 42; return s.v != 0 || S{}.v != 42; }",
+    "nsdmi2.C": "int main(){ B x; return x.a1.i + x.a2.i + x.a3.i != 6; }",
+    "nsdmi4.C": None,
+    "nsdmi-array1.C": "int count; s1::s1(){ ++count; } int main(){return count != 2;}",
+    "nsdmi-aggr1.C": "int main(){ X x; return x.a.data[0] != 1 || x.a.data[1] != 2; }",
+}
 for row in member_rows:
     name = row["name"]
     if name in {"nsdmi-defer6.C", "nsdmi17.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"recursive member initializer accepted: {row}")
-    if name not in {"nsdmi-defer2.C", "nsdmi-defer4.C", "nsdmi-const1.C"}:
+    if name == "nsdmi3.C" and row["status"] != "all-rejected":
+        raise SystemExit(f"explicit constructor used for copy initialization: {row}")
+    if name not in member_drivers:
         continue
     if row["status"] != "accepted":
         raise SystemExit(f"lost default member initializer coverage: {row}")
     source = checkout / name
-    if name != "nsdmi-defer4.C":
-        check = "a.i != 42" if name == "nsdmi-defer2.C" else "s.v != 0 || S{}.v != 42"
-        setup = "" if name == "nsdmi-defer2.C" else "g = 42;"
+    if member_drivers[name]:
         source = checkout / f"execute-{name}"
-        source.write_text(f'#include "{name}"\nint main(){{ {setup} return {check}; }}\n')
+        source.write_text(f'#include "{name}"\n{member_drivers[name]}\n')
     for i in range(len(compilers)):
         exercise(i, name, checkout / f"members-{name}-{i}", source)
     print("GCC member runtime OK", name, flush=True)
@@ -795,7 +804,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 129 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 133 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

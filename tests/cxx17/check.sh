@@ -191,6 +191,11 @@ struct A { int x = f(); void f(); };
 struct A { int &r = n; const int n = 1; };
 struct A { int x = (A(), 42); };
 struct A { int x = 2, y = x < 3, 42; };
+struct A { int a[2]{1,2,3}; };
+struct A { int a[2]{1.5,2}; };
+struct B { explicit B(int); }; struct A { B b = {1}; };
+struct B { explicit B(int); }; struct A { B b = 1; };
+struct B { int a; }; struct A { B b{1,2}; };
 INVALID
 echo 'Runtime default members, receiver binding, abstract bases and override order OK'
 

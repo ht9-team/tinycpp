@@ -816,7 +816,8 @@ struct Parser {
     Generic *constructor_template(Type *type);
     Symbol *select_constructor(Generic *templates, Symbol *ordinary, Node *object, Node *raw, bool implicit);
     bool skip_member_initializers();
-    Node *default_expression(DefaultExpression *saved, Node *object = nullptr);
+    Node *default_expression(DefaultExpression *saved, Node *object = nullptr, Node *dest = nullptr);
+    Node *subobject_initializer(Node *dest);
     Node *cleanup(Node *stop);
     Node *leave_scope(Node *body, Node *stop);
     bool schedule(Node *object, int level, bool base = false);
@@ -7073,7 +7074,7 @@ Node *Parser::indirect_call(Node *callee) {
     return finish_call(sig, nullptr, raw, false, false, true, nullptr, callee);
 }
 
-Node *Parser::default_expression(DefaultExpression *saved, Node *object) {
+Node *Parser::default_expression(DefaultExpression *saved, Node *object, Node *dest) {
     if (template_depth >= 32) return bad("excessive default argument nesting");
     Parser child = {};
     child.state = state;
@@ -7094,8 +7095,9 @@ Node *Parser::default_expression(DefaultExpression *saved, Node *object) {
     child.template_depth = template_depth + 1;
     child.global_expression = true;
     child.fn.frame = fn.frame;
-    Node *arg = child.expr();
-    if (!arg || child.lexer.offset != saved->end) return bad("invalid default argument expression");
+    Node *arg = dest ? child.subobject_initializer(dest) : child.expr();
+    if (!arg || child.lexer.offset != saved->end)
+        return bad(object ? "invalid default member initializer" : "invalid default argument expression");
     fn.frame = child.fn.frame;
     temporary.absorb(&child.temporary);
     return arg;
@@ -7392,10 +7394,6 @@ Node *Parser::storage(bool create) {
         per_row = value->type->base->size / element->size;
     }
     if (!value || !value->type || fn.frame > 16777184) return nullptr;
-    for (Field *f = element->fields; f; f = f->next)
-        if (nontrivial(f->type, 0) && (f->name.length || !polymorphic(element) ||
-            (!create && !special(element, false) && special(f->type, false))))
-            return bad("unsupported nested dynamic object");
     Node *ptr = node(VAR), *idx = node(VAR), *body = node(BLOCK);
     if (!ptr || !idx || !body) return nullptr;
     fn.frame = align_to(fn.frame, 8) + 16;
@@ -7445,7 +7443,8 @@ Node *Parser::storage(bool create) {
         if (!init) return nullptr;
         body->left->next = node(IF, ptr, init);
         if (!body->left->next) return nullptr;
-    } else if (method || has_template || (create && has_defaults(element))) {
+    } else if (create ? (has_defaults(element) || needs_constructor(element, 0))
+                      : nontrivial(element, 0)) {
         Node *limit = runtime_call("__tcpp_count", ptr);
         Node *zero = node(NUM);
         Node *loop = node(LOOP);
@@ -7469,12 +7468,28 @@ Node *Parser::storage(bool create) {
         step->type = idx->type;
         step->value = create ? 1 : -1;
         if (create) loop->third = step;
-        Node *object = node(DEREF, binary(ADD, first, create ? idx : step));
+        Node *object = node(DEREF, binary(ADD, first, idx));
         if (!object) return nullptr;
         object->type = element;
-        if (has_template) loop->fourth = constructor_args(method, object, false, false, nullptr, false, false);
-        else loop->fourth = method ? node(EXPR, call(method, object, true)) : fill_defaults(element, object, node(BLOCK));
-        if (!loop->fourth) return nullptr;
+        if (create) {
+            if (has_template) loop->fourth = constructor_args(method, object, false, false, nullptr, false, false);
+            else loop->fourth = method ? node(EXPR, call(method, object, true)) : fill_defaults(element, object, node(BLOCK));
+            if (!loop->fourth) return nullptr;
+        } else {
+            // All member destructors must see the same array index. Move
+            // the decrement out of the receiver and perform it once.
+            Node *stop = cleanups;
+            if (!schedule(object, 0)) return nullptr;
+            if (cleanups == stop) body->left->next = nullptr;
+            else {
+                Node *decrement = node(EXPR, step);
+                if (!decrement) return nullptr;
+                decrement->next = cleanup(stop);
+                loop->fourth = node(BLOCK, decrement);
+                if (!decrement->next || !loop->fourth) return nullptr;
+                cleanups = stop;
+            }
+        }
     }
     Node *result = create ? ptr : runtime_call("__tcpp_release", ptr);
     Node *seq = node(SEQUENCE, body, result);
@@ -8049,13 +8064,35 @@ bool Parser::defer_member(PendingDefault *entry, Field *field) {
     return true;
 }
 
-// Keep constants as target bits and references as fields. Other scalar
-// expressions are replayed with the actual receiver at initialization.
+// Aggregate initialization normally addresses stack slots by offset.
+// Reuse that walk, but bind all offsets to the final member. In particular
+// a self-pointer or reference must never point into a scratch copy.
+Node *Parser::subobject_initializer(Node *dest) {
+    if (!dest) return nullptr;
+    Type *type = dest->type;
+    bool copy = take("=");
+    if (initializer_list_type(type)) return bad("unsupported initializer_list data member backing storage");
+    if (type->kind == RECORD && (special(type, true) || constructor_template(type)))
+        return construct(special(type, true), dest, copy);
+    Node *slot = hidden(type);
+    if (!slot) return nullptr;
+    Node *action = initializer(type, slot->value, nullptr, 0, 0);
+    if (!action) return nullptr;
+    Node *init = node(INITIALIZE_INTO, action, dest);
+    if (init) init->result_slot = slot->value;
+    return init;
+}
+
+// Keep constants as target bits and references as fields. Other defaults
+// are replayed with the actual receiver at initialization.
 bool Parser::member_default(Field *field) {
-    take("=");
-    bool braces = take("{");
     Type *type = field->type;
-    if (type->kind == ARRAY || type->kind == RECORD) return fail("expected scalar default member");
+    bool aggregate = type->kind == ARRAY || type->kind == RECORD;
+    bool braces = false;
+    if (!aggregate) {
+        take("=");
+        braces = take("{");
+    }
     if (field->reference) {
         if (field->rvalue) return fail("rvalue reference cannot bind to a member");
         Field *source = class_scope->fields;
@@ -8073,14 +8110,14 @@ bool Parser::member_default(Field *field) {
         member_receiver = node(VAR);
         if (!member_receiver) return false;
         member_receiver->type = class_scope;
-        Node *value = expr();
+        Node *value = aggregate ? subobject_initializer(direct_base(member_receiver, field)) : expr();
         member_receiver = outer;
         cleanups = stop;
         fn.frame = frame;
-        if (!value || !accepts(type, value) ||
+        if (!value || (!aggregate && !accepts(type, value)) ||
             (braces && type->kind < VOID_TYPE && !list_integer(type, value)))
             return fail("invalid default member initializer");
-        if (!evaluate(convert(type, value), &field->initial) ||
+        if (aggregate || !evaluate(convert(type, value), &field->initial) ||
             (type->kind == POINTER && field->initial)) {
             DefaultExpression *saved = (DefaultExpression *)unit->persistent.alloc(sizeof(DefaultExpression));
             if (!saved) return fail("out of memory");
@@ -9536,13 +9573,18 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
                 if (!self) return nullptr;
                 self->type = f->initializer->owner;
             }
-            Node *value = default_expression(f->initializer, self);
-            if (!value || !accepts(part, value)) return bad("invalid member initializer expression");
             if (!dest) dest = direct_base(self, f);
-            Node *store = node(ASSIGN, dest, convert(part, value));
-            if (!dest || !store || !store->right) return nullptr;
-            store->type = part;
-            init = node(EXPR, store);
+            if (!dest) return nullptr;
+            if (part->kind == ARRAY || part->kind == RECORD) {
+                init = default_expression(f->initializer, self, dest);
+            } else {
+                Node *value = default_expression(f->initializer, self);
+                if (!value || !accepts(part, value)) return bad("invalid member initializer expression");
+                Node *store = node(ASSIGN, dest, convert(part, value));
+                if (!store || !store->right) return nullptr;
+                store->type = part;
+                init = node(EXPR, store);
+            }
         } else if (preset) {
             if (global && f->referent) {
                 if (!data_address(global, offset + pos, global, offset + f->referent->offset)) return nullptr;
@@ -12240,29 +12282,24 @@ Node *Parser::member_initializer(Node *group) {
                 init = node(EXPR, assign);
             }
         }
+    } else if ((field->type->kind == ARRAY || field->type->kind == RECORD) && is("{")) {
+        init = subobject_initializer(direct_base(receiver(), field));
     } else if (special(field->type, true) || constructor_template(field->type)) {
         Node *part = direct_base(receiver(), field);
         if (!part) return nullptr;
         init = construct(special(field->type, true), part, false);
     } else if (field->type->kind == RECORD) {
         Node *part = direct_base(receiver(), field);
-        Node *value = nullptr;
-        if (is("{")) value = temporary_record(field->type);
-        else {
-            if (!expect("(", "expected member initializer")) return nullptr;
-            if (is(")")) {
-                next();
-                Node *zero = node(ZERO_FILL, part);
-                if (!zero) return nullptr;
-                zero->next = fill_defaults(field->type, part, node(BLOCK));
-                if (!zero->next) return nullptr;
-                init = node(BLOCK, zero);
-            } else {
-                value = expr();
-                if (!close()) return nullptr;
-            }
-        }
-        if (!init) {
+        if (!expect("(", "expected member initializer")) return nullptr;
+        if (take(")")) {
+            Node *zero = node(ZERO_FILL, part);
+            if (!zero) return nullptr;
+            zero->next = fill_defaults(field->type, part, node(BLOCK));
+            if (!zero->next) return nullptr;
+            init = node(BLOCK, zero);
+        } else {
+            Node *value = expr();
+            if (!close()) return nullptr;
             if (!value || !same_unqualified_type(field->type, value->type))
                 return bad("incompatible class member initializer");
             if (nontrivial(field->type, 0)) init = copy_part(part, value, false, false, 0);

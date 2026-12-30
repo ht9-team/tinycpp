@@ -168,8 +168,9 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　类和数组字段初值及动态嵌套对象（in progress）。tests/cxx17/runtime-members.cpp 检查常量构造、成员指针地址、数组覆盖和嵌套析构顺序。GCC 运行门槛增至 133 份。
 - 2026-12-30　完整类作用域内的标量成员初值（in progress）。延迟名字查找，支持后声明的成员、引用目标和类大小。tests/cxx17/runtime-members.cpp 与 GCC members.json 检查执行顺序、字段分隔、递归初值和作用域遮蔽。[上一轮类型查询](https://github.com/ht9-team/tinycpp/actions/runs/52650913118) 七项通过，466 份语法调查及 126 份两代运行。
-- 2026-12-30　运行时成员初值（in progress）增加按实际对象求值、显式初始化覆盖、抽象基类空初始化和删除状态校验。GCC nsdmi-virtual2.C 只要求编译，执行顺序由 runtime-members.cpp 验证。
+- 2026-12-30　[运行时成员初值](https://github.com/ht9-team/tinycpp/actions/runs/52651423280)（implemented）增加按实际对象求值、显式初始化覆盖、抽象基类空初始化和删除状态校验。GCC nsdmi-virtual2.C 只要求编译，执行顺序由 runtime-members.cpp 验证。
 - 2026-12-30　增加 typeid 的函数与函数指针区别、多维数组 const 归一化，接入 12 份 GCC 类型查询原例。此前的[虚析构、协变返回和指针动态转换验收](https://github.com/ht9-team/tinycpp/actions/runs/52649725547) 七项全过，454 份语法样例，124 份两代运行通过。
 - 2026-12-30　[typeid 与精简 type_info](https://github.com/ht9-team/tinycpp/actions/runs/52650323069)（implemented）复用动态类描述符，实现普通类型身份、跨翻译单元比较及多态表达式查询，保留异常处理限制。
 - 2026-12-30　[虚析构数组修复验收](https://github.com/ht9-team/tinycpp/actions/runs/52648408934) 通过各代运行，GCC 调查在 constexpr-virtual5.C 暴露参考差异。保留 G++ 的实际结果，并校验两代 TinyCPP 的诊断。补充 GCC rtti 的 8 份原例和两个运行驱动。

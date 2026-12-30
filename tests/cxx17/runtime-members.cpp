@@ -40,6 +40,40 @@ struct Commas {
     int combined = add(next, pair);
     static int add(int a, int b) { return a + b; }
 };
+int active, order;
+struct Item {
+    int id;
+    explicit Item(int n) : id(n) { ++active; }
+    ~Item() { --active; order = order * 10 + id; }
+};
+struct Inner {
+    int n;
+    int *p = &n;
+};
+struct Bundle {
+    int base = 40;
+    int data[3] = {base, 2};
+    int grid[2][2]{{1}, {2, 3}};
+    char label[4] = "ok";
+    Inner link{base + data[1]};
+    Item first{1};
+    Item second{2};
+    Bundle() {}
+    Bundle(int n) : data{n}, link{n}, second{3} {}
+};
+struct Value {
+    int n;
+    constexpr Value(int v) : n(v) {}
+};
+struct Three {
+    Value a = 11;
+    Value b{14};
+    Value c = {17};
+};
+constexpr Three three;
+static_assert(three.a.n + three.b.n + three.c.n == 42);
+struct Packet { int data[3]{20, 22}; Inner link{data[0] + data[1]}; };
+Packet packet;
 int main() {
     if (serial != 1 || global.first != 1 || global.twice != 2 || global.address != &global.first) return 1;
     Row rows[2];
@@ -62,5 +96,25 @@ int main() {
     if (local.last != 7 || *local.address != 7 || later.last != 42) return 10;
     Commas values;
     if (values.pair != 8 || values.next != 9 || values.combined != 17) return 11;
+    if (packet.data[2] || packet.link.n != 42 || packet.link.p != &packet.link.n) return 12;
+    {
+        Bundle b;
+        if (b.data[0] != 40 || b.data[1] != 2 || b.data[2] || b.grid[0][1] || b.grid[1][1] != 3) return 13;
+        if (b.label[1] != 'k' || b.label[2] || b.label[3]) return 14;
+        if (active != 2 || b.link.p != &b.link.n || *b.link.p != 42) return 15;
+        Bundle other(7);
+        if (active != 4 || other.data[0] != 7 || other.data[1] || *other.link.p != 7) return 16;
+    }
+    if (active || order != 3121) return 17;
+    Packet *many = new Packet[2];
+    if (many[1].link.p != &many[1].link.n || *many[1].link.p != 42) return 18;
+    delete[] many;
+    order = 0;
+    Bundle *group = new Bundle[2];
+    if (active != 4 || group[1].link.p != &group[1].link.n) return 19;
+    group[1].first.id = 3;
+    group[1].second.id = 4;
+    delete[] group;
+    if (active || order != 4321) return 20;
     return 0;
 }
