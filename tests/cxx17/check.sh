@@ -349,6 +349,13 @@ while IFS= read -r code; do
     echo "$code" >bad.cpp
     reject_source "$code"
 done <<'INVALID'
+union { int n; long m; };
+static union { int n; private: long m; };
+static union { int n; void f(); };
+int n; static union { int n; long m; };
+void f(){int n; union { int n; long m; };}
+void f(){ {union {int n;}; n=1;} n=2; }
+struct X{int n; template<class... T>X(T... t):n(t...){} }; void f(){X bad(1,2);}
 union X { int a; int b; }; X x{1,2};
 struct A { int n; }; union U { A a; A b; }; constexpr U u{{1}}; static_assert(u.b.n==1);
 struct A { int n; }; union U { A a; A b; }; constexpr U u{{1}}; struct X { static constexpr const int &r=u.b.n; }; static_assert(X::r==1);

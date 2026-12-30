@@ -885,21 +885,23 @@ struct Parser {
         return nullptr;
     }
 
-    bool add_local(Token name, Type *type, bool parameter = false, int existing = 0, int alignment = 0) {
+    bool add_local(Token name, Type *type, bool parameter = false, int existing = 0, int alignment = 0,
+                   Symbol *linkage = nullptr) {
         if (alignment && alignment < type->align) return fail("alignment weaker than natural alignment");
         for (Local *l = locals; l && l->scope == scope; l = l->next)
             if (name.length && same(l->name, name))
                 return fail("duplicate local declaration");
-        if (!type->size || (!existing && type->size > 16777216 - fn.frame))
+        if (!type->size || (!existing && !linkage && type->size > 16777216 - fn.frame))
             return fail("invalid size or excessive stack frame");
         if (parameter && type->kind == RECORD)
             fn.frame = align_to(fn.frame, type->align > 8 ? type->align : 8) + align_to(type->size, 8);
-        else if (!existing)
+        else if (!existing && !linkage)
             fn.frame = align_to(fn.frame + type->size, alignment ? alignment : type->align);
         Local *l = (Local *)temporary.alloc(sizeof(Local));
         if (!l)
             return fail("out of memory");
-        *l = {name, type, existing ? existing : fn.frame, scope, locals, false, false, false, false, false, false, nullptr, nullptr, nullptr, nullptr, nullptr};
+        *l = {name, type, linkage ? 0 : existing ? existing : fn.frame, scope, locals, false, false, false,
+              false, false, false, linkage, nullptr, nullptr, nullptr, nullptr};
         locals = l;
         return true;
     }
@@ -925,6 +927,7 @@ struct Parser {
 
     Type *base_type(bool *reference = nullptr, bool *rvalue = nullptr);
     bool inject_members(Type *owner, Type *group);
+    bool union_bindings(Type *type, bool persistent, int alignment);
     Type *unqualified_name(bool *reference, bool *rvalue, Type *parent = nullptr, int type_access = 0);
     bool friend_function();
     MemberAlias *member_alias(Type *owner, Token name);
@@ -6913,7 +6916,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         if (local_tag && !local_methods(outer_bodies)) return nullptr;
     }
     if (unnamed && is(";")) {
-        if (!overlap || !class_scope) {
+        if (!overlap) {
             fail("unnamed class requires a declarator");
             return nullptr;
         }
@@ -11980,6 +11983,52 @@ static size_t data_offset(Unit *unit, Type *type, int alignment) {
     return (unit->data.size + alignment - 1) & ~(size_t)(alignment - 1);
 }
 
+// An anonymous union introduces names, but occupies exactly one object.
+// Namespace members refer to the same internal symbol. Automatic members
+// alias the same frame position and all disappear at the end of the block.
+bool Parser::union_bindings(Type *type, bool persistent, int alignment) {
+    if (!type->fields || !type->size) return fail("empty anonymous union");
+    for (Symbol *method = unit->symbols; method; method = method->next)
+        if (method->owner == type) return fail("anonymous union requires non-static data members");
+    Symbol *backing = nullptr;
+    int slot = 0;
+    if (persistent) {
+        if (fn.symbol) ++static_index;
+        backing = static_storage(type, false, alignment);
+        if (!backing) return false;
+    } else {
+        Token hidden = {};
+        if (!add_local(hidden, type, false, 0, alignment)) return false;
+        slot = locals->slot;
+    }
+    for (Field *f = type->fields; f; f = f->next) {
+        if (!f->name.length || f->access || f->reference || f->bit_width || f->has_default || f->type->read_only ||
+            (f->type->kind >= VOID_TYPE && f->type->kind != POINTER && !scalar_array(f->type)))
+            return fail("expected public scalar or array in anonymous union");
+        if (fn.symbol) {
+            if (!add_local(f->name, f->type, false, slot, 0, backing)) return false;
+            continue;
+        }
+        Token saved = tok;
+        tok = f->name;
+        if (!qualify()) return false;
+        Token name = tok;
+        tok = saved;
+        if (lookup(name) || enumerator(name) || alias(name) || generic(name))
+            return fail("conflicting anonymous union member");
+        Symbol *alias = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+        if (!alias) return fail("out of memory");
+        alias->name = name;
+        alias->type = f->type;
+        alias->arity = -1;
+        alias->defined = true;
+        alias->bound_object = backing;
+        alias->next = unit->bindings;
+        unit->bindings = alias;
+    }
+    return semi();
+}
+
 // Each declaration gets a stable key within its enclosing function.
 // Copies of an inline definition must share both storage and guard.
 Symbol *Parser::static_storage(Type *type, bool guard, int alignment) {
@@ -12347,6 +12396,10 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop, in
     Type *base = inferred ? nullptr : base_type(&base_reference, &base_rvalue);
     Type *deduced = nullptr;
     if (!inferred && !base) return nullptr;
+    if (tag && base && union_type(base) && base->info->anonymous && is(";")) {
+        if (required || decision || !union_bindings(base, persistent, alignment)) return bad("invalid anonymous union");
+        return node(BLOCK);
+    }
     if (tag && base && !required && !decision && take(";"))
         return specified ? bad("alignment requires an object") : node(BLOCK);
     if (base && take("const") && !base_reference) base = qualified_type(base, true);
@@ -13426,6 +13479,11 @@ bool Parser::top_level() {
         Type *t = declaration_type(&ref, &rv);
         Token name = {};
         t = typedef_declarator(t, &name, &ref, &rv, !fn.symbol);
+        // SI on an existing 32-bit integer typedef preserves this target's type.
+        if (t && take("__attribute__") && (ref || (t->kind != INT_TYPE && t->kind != UINT_TYPE) ||
+            !take("(") || !take("(") || (!take("mode") && !take("__mode__")) || !take("(") ||
+            (!take("SI") && !take("__SI__")) || !close() || !close() || !close()))
+            return fail("unsupported typedef mode");
         return t && type_alias(name, t, ref, rv, true) && semi();
     }
     if (is("using")) {
@@ -13550,6 +13608,11 @@ bool Parser::top_level() {
     if (!required && take("constexpr")) required = true;
     if (take("const") && !base_reference) base = qualified_type(base, true);
     if (!base) return false;
+    if (union_type(base) && base->info->anonymous && is(";")) {
+        if ((!internal && !unnamed_scope) || external || shared || required)
+            return fail("anonymous union requires internal linkage");
+        return union_bindings(base, true, alignment);
+    }
     if (base->kind == RECORD && take(";"))
         return !specified || fail("alignment requires an object");
     Type *type = stars(base);
@@ -14542,10 +14605,16 @@ Node *Parser::member_initializer(Node *group) {
         bool braces = take("{");
         if (!braces && !expect("(", "expected '('")) return nullptr;
         const char *end = braces ? "}" : ")";
-        Node *value = is(end) ? node(NUM) : expr();
+        Node *value = nullptr;
+        if (!arguments(&value, end, nullptr, nullptr) || (value && value->next))
+            return bad("expected at most one scalar member initializer");
+        if (!value) {
+            if (ref_member) return bad("reference member requires an initializer");
+            value = node(NUM);
+            if (value && enum_type(dest->type)) value->type = dest->type;
+        }
         if (ref_member) value = member_reference(field, value);
-        if (!value || !accepts(dest->type, value) || !expect(end, "invalid field initializer"))
-            return bad("invalid field initializer");
+        if (!value || !accepts(dest->type, value)) return bad("invalid field initializer");
         Node *assign = node(ASSIGN, dest, convert(dest->type, value));
         if (!assign) return nullptr;
         assign->type = dest->type;
