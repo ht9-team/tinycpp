@@ -203,6 +203,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     # Concrete, abstract and final describe independent properties. A
     # pointer/reference wrapper must not inherit any of them from its target.
+    first_class = len(records)
     lines = ["#include <type_traits>", "struct Empty {};", "struct Sealed final {};",
              "struct Dynamic { virtual int run() const {return 0;} };",
              "struct Interface { virtual int read() const = 0; };",
@@ -235,8 +236,13 @@ with tempfile.TemporaryDirectory() as directory:
         subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
 count = sum(len(record["expected"]) for record in records)
-if len(records) != 1528 or count != 28280:
-    raise RuntimeError("incomplete trait matrix")
+# Class wrappers each contribute nine common and six class-specific checks.
+class_rows = records[first_class:]
+if len(class_rows) != 156 or any(len(row["expected"]) != 15 for row in class_rows):
+    raise RuntimeError(f"incomplete class matrix: {len(class_rows)} rows, expected 156 x 15")
+if len(records) != 1528 or count != 28328:
+    raise RuntimeError(f"incomplete trait matrix: got {len(records)} types and {count} assertions, "
+                       "expected 1528 types and 28328 assertions")
 out = root / "build/comparison/traits.json"
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps(dict(compilers=list(compilers), assertions=count, cases=records), indent=2) + "\n")

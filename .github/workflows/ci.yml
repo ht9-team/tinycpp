@@ -22,6 +22,7 @@ jobs:
       - name: Rebuild all compiler sources through stage3 and compare and test both generations
         run: make bootstrap-check
       - name: Rebuild without host libraries or tools in an unprivileged chroot
+        id: standalone
         run: make standalone-check
       - name: Collect independent C++ dispatch diagnostics on failure
         if: failure()
@@ -191,8 +192,10 @@ jobs:
       - name: Compare signed and unsigned bit-field layouts against byte masks
         run: python3 tests/external/bitfields.py
       - name: Compare type traits across const, pointer and reference combinations
+        if: ${{ !cancelled() && steps.standalone.outcome == 'success' }}
         run: python3 tests/external/traits.py
       - name: Survey pinned GCC C++17 and reference cases with both TinyCPP generations
+        if: ${{ !cancelled() && steps.standalone.outcome == 'success' }}
         run: python3 tests/external/cpp17.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
