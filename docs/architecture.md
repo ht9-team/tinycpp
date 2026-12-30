@@ -534,7 +534,7 @@ tests/cxx17/virtual-main.cpp 和 virtual-lib.cpp 分别经三种编译器生成�
 
 ### typeid 和精简 type_info
 
-编译器用类型编码生成描述符键，忽略顶层 const 和引用，保留指针目标的限定和数组长度。类型操作数和非多态表达式直接返回描述符左值。多态泛左值通过对象地址调用 __tcpp_typeid，读取当前虚表的类型槽。普通表达式不执行，恢复解析临时栈与清理链。std::type_info 提供不可复制的只读视图，比较和散列使用进程内合并的身份地址，名称仅用于显示。实现没有宿主标准库的虚析构 ABI。空多态解引用调用 abort，异常处理就绪后需改为抛出 std::bad_typeid。
+编译器用类型编码生成描述符键，忽略顶层 const 和引用，保留指针目标的限定和数组长度。数组逐维移除元素的顶层 const。函数指示符保留函数类型，不执行到指针的隐式转换。类型操作数和非多态表达式直接返回描述符左值。多态泛左值通过对象地址调用 __tcpp_typeid，读取当前虚表的类型槽。普通表达式不执行，恢复解析临时栈与清理链。std::type_info 提供不可复制的只读视图，比较和散列使用进程内合并的身份地址，名称仅用于显示。实现没有宿主标准库的虚析构 ABI。空多态解引用调用 abort，异常处理就绪后需改为抛出 std::bad_typeid。
 
 ### 基类构造与析构
 
@@ -896,7 +896,7 @@ tests/cxx17/global-bindings.cpp 检查嵌套字段偏移、数组副本、初始
 
 ### GCC 语法调查汇总
 
-tests/external/cpp17.py 按上游目录与文件名去重，将 454 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
+tests/external/cpp17.py 按上游目录与文件名去重，将 466 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
 
 ## 未求值操作数与函数原型
 

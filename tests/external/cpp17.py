@@ -26,11 +26,11 @@ compilers = ["g++", "clang++", root / "build/plain/tcpp", root / "build/standalo
 
 def compiler_flags(index, name):
     flags = ["-std=c++17"]
-    if index >= 2 and (name.startswith("constexpr-initlist") or
-                       name in {"alignof7.C", "alignof8.C", "fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
+    if index >= 2 and (name.startswith(("constexpr-initlist", "typeid")) or
+                       name in {"alignof7.C", "alignof8.C", "virtual8.C", "fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
                                 "class-deduction16.C", "class-deduction17.C", "decomp12.C", "decomp17.C", "decomp23.C", "decomp29.C"}):
         flags += ["-I", root / "libcxx/include"]
-    if index >= 2 and name in {"alignof7.C", "alignof8.C"}:
+    if index >= 2 and name in {"alignof7.C", "alignof8.C", "virtual8.C", "typeid9.C"}:
         flags += ["-I", root / "include"]
     return flags
 
@@ -138,7 +138,8 @@ def survey(suite, cases, report, includes=()):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = {"overrides.json": "cpp0x override and virtual", "virtual.json": "inherit virtual",
+    label = {"typeid.json": "rtti typeid", "dynamic.json": "rtti dynamic_cast",
+             "overrides.json": "cpp0x override and virtual", "virtual.json": "inherit virtual",
              "alignment.json": "cpp0x alignment", "noexcept.json": "cpp1z exception specifications", "namespaces.json": "cpp1z namespaces and using", "deduction.json": "cpp1z class deduction", "initlists.json": "cpp0x constexpr initializer lists", "folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture",
              "nontype-auto.json": "cpp1z nontype-auto", "elision.json": "cpp1z copy elision"}.get(report, suite)
     print("GCC", label, len(rows), dict(counts))
@@ -741,7 +742,23 @@ for row in cast_rows:
         exercise(i, name, checkout / f"cast-{name}-{i}", source)
     print("GCC pointer dynamic_cast runtime OK", name, flush=True)
 
-if len(syntax) != 454 or not runtime.keys() <= syntax.keys():
+# Use the real header and also test its omission. Leave fixtures defining
+# a substitute std::type_info and the iostream-dependent case out of this set.
+typeid_cases = [f"typeid{i}" for i in (1, 2, 3, 5, 7, 8, 9, 10, 11, 12)]
+typeid_rows = survey("rtti", typeid_cases + ["typeid-complete1", "missing-typeinfo-include"], "typeid.json")
+for row in typeid_rows:
+    name = row["name"]
+    if name in {"missing-typeinfo-include.C", "typeid3.C", "typeid8.C"} and row["status"] != "all-rejected":
+        raise SystemExit(f"invalid typeid operand or missing header: {row}")
+    if name not in {"typeid2.C", "typeid11.C"}:
+        continue
+    if row["status"] != "accepted":
+        raise SystemExit(f"lost typeid coverage: {row}")
+    for i in range(len(compilers)):
+        exercise(i, name, checkout / f"identity-{name}-{i}", checkout / name)
+    print("GCC typeid runtime OK", name, flush=True)
+
+if len(syntax) != 466 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 counts = dict(sorted(Counter(syntax.values()).items()))
 print("GCC syntax total", len(syntax), counts)
@@ -753,7 +770,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 124 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 126 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

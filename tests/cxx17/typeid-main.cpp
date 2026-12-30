@@ -18,5 +18,9 @@ int main() {
     if (typeid(int).hash_code() != plain_id().hash_code() || !typeid(double).name()[0]) return 6;
     if (typeid(int).before(typeid(long)) == typeid(long).before(typeid(int))) return 7;
     if (typeid(int[2]) == typeid(int[3]) || typeid(int[2]) == typeid(int *)) return 8;
+    using Fn = int();
+    if (typeid(side_effect) != typeid(Fn) || typeid(&side_effect) == typeid(Fn)) return 9;
+    if (typeid(const int[2][3]) != typeid(int[2][3])) return 10;
+    if (typeid(const int *[3]) == typeid(int *[3])) return 11;
     return 0;
 }

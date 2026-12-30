@@ -730,6 +730,7 @@ struct Parser {
     Node *pointer_cast(bool change_const);
     Node *dynamic_pointer();
     Node *type_information();
+    Type *unqualified_identity(Type *type);
     Symbol *type_descriptor(Type *type);
     bool dependent_receiver(Node *n);
     Node *postfix(Node *n);
@@ -8076,7 +8077,7 @@ Node *Parser::type_information() {
         Node *operand = expr(0);
         unevaluated = saved;
         if (!operand || !close()) return nullptr;
-        type = operand->type;
+        type = operand->function_designator ? operand->type->base : operand->type;
         if (polymorphic(type) && (lvalue(operand) || operand->xvalue)) {
             Node *address = node(ADDR, operand);
             if (!address || !(address->type = pointer(type))) return nullptr;
@@ -13160,13 +13161,23 @@ Symbol *Parser::deleting_entry(Symbol *dtor) {
     return entry;
 }
 
+// Array cv belongs to the array's elements. Remove it through all
+// extents, stopping at a pointer to preserve its pointee qualification.
+Type *Parser::unqualified_identity(Type *type) {
+    if (type->kind != ARRAY) return qualified_type(type, false);
+    Type *element = unqualified_identity(type->base);
+    if (!element) return nullptr;
+    if (element == type->base && !type->read_only) return type;
+    return bounded_array(element, type->size / type->base->size);
+}
+
 // Weak definitions give a class the same identity in separate objects,
 // regardless of which translation unit constructed the dynamic object.
 Symbol *Parser::type_descriptor(Type *type) {
     ClassInfo *info = type->info;
     if (info && info->descriptor) return info->descriptor;
     Token key = {TK_WORD, tok.at, "$type", 5};
-    Type *plain = qualified_type(type, false);
+    Type *plain = unqualified_identity(type);
     if (!plain || !type_key(plain, &key)) return nullptr;
     Symbol *known = lookup(key);
     if (known) return known;

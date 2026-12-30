@@ -168,12 +168,13 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　增加 typeid 的函数与函数指针区别、多维数组 const 归一化，接入 12 份 GCC 类型查询原例。此前的[虚析构、协变返回和指针动态转换验收](https://github.com/ht9-team/tinycpp/actions/runs/52649725547) 七项全过，454 份语法样例，124 份两代运行通过。
 - 2026-12-30　typeid 与精简 type_info（in progress）复用动态类描述符，实现普通类型身份、跨翻译单元比较及多态表达式查询，保留异常处理限制。
 - 2026-12-30　[虚析构数组修复验收](https://github.com/ht9-team/tinycpp/actions/runs/52648408934) 通过各代运行，GCC 调查在 constexpr-virtual5.C 暴露参考差异。保留 G++ 的实际结果，并校验两代 TinyCPP 的诊断。补充 GCC rtti 的 8 份原例和两个运行驱动。
-- 2026-12-30　指针 dynamic_cast（in progress）增加单继承类描述符和运行时公开路径检查，覆盖跨翻译单元、交换链接次序、空指针、侧支和非零偏移向上转换。
-- 2026-12-30　协变返回与类模板 final（in progress）支持零偏移的指针和引用返回，检查重复间接、限定符、访问权限与不完整类。类型矩阵新增 96 个组合与 480 条断言。
+- 2026-12-30　指针 dynamic_cast（implemented）增加单继承类描述符和运行时公开路径检查，覆盖跨翻译单元、交换链接次序、空指针、侧支和非零偏移向上转换。
+- 2026-12-30　协变返回与类模板 final（implemented）支持零偏移的指针和引用返回，检查重复间接、限定符、访问权限与不完整类。类型矩阵新增 96 个组合与 480 条断言。
 - 2026-12-30　[虚析构首轮](https://github.com/ht9-team/tinycpp/actions/runs/52648092794) 在数组断言返回 7。保留 delete[] 的方括号标记，按元素编号检查逆序析构，并覆盖空数组指针。
-- 2026-12-30　虚析构与隐式覆盖（in progress）增加完整和释放析构入口、纯虚析构、派生类缺省覆盖、has_virtual_destructor 及赋值覆盖。新增 GCC cpp0x 与 inherit 的 31 份原例，要求其中四份通过四方编译及执行。
+- 2026-12-30　虚析构与隐式覆盖（implemented）增加完整和释放析构入口、纯虚析构、派生类缺省覆盖、has_virtual_destructor 及赋值覆盖。新增 GCC cpp0x 与 inherit 的 31 份原例，要求其中四份通过四方编译及执行。
 - 2026-12-30　[单继承虚函数](https://github.com/ht9-team/tinycpp/actions/runs/52647223009)（implemented）接入虚表重定位、构造析构期间分派、纯虚检查和三个类型特征。tests/cxx17/check.sh 增加三种编译器的九组交叉链接、独立链接与非法声明检查。
 - 2026-12-30　[嵌套对齐参数包验收](https://github.com/ht9-team/tinycpp/actions/runs/52644924761) 七项通过，包含 415 份 GCC 语法调查、118 份两代运行及独立自举。
 - 2026-12-30　修复 [GCC alignas10.C 误接受](https://github.com/ht9-team/tinycpp/actions/runs/52643979226)，在重放对齐表达式之前检查内外两层包的长度。增加两包同空、等长及三种不等长回归，保留 alignof 表达式扩展的参考差异。
