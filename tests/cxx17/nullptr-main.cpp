@@ -32,6 +32,8 @@ static_assert(is_empty<nullptr>());
 int main() {
     auto n = nullptr;
     Null value{};
+    bool direct{nullptr};
+    if (direct) return 9;
     Null from_zero = 0;
     if (from_zero != nullptr) return 8;
     static_assert(std::is_same_v<decltype(n), Null>);

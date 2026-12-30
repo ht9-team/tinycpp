@@ -2590,10 +2590,12 @@ for app in nullptr-main.o gcc-nullptr-main.o clang-nullptr-main.o; do
 done
 "$tcpp" nullptr-main.o nullptr-lib.o -o null-app
 timeout 5 ./null-app
-for code in 'int x=nullptr;' 'bool x=nullptr;' 'auto x=nullptr+1;' 'auto x=+nullptr;' \
+for code in "int *p='\\0';" "bool f(int *p){return p==L'\\0';}" 'int *p=false;' \
+    'void f(){int n=0; int *p=n;}' 'void f(){switch(nullptr){}}' \
+    'int x=nullptr;' 'bool x=nullptr;' 'auto x=nullptr+1;' 'auto x=+nullptr;' \
     'decltype(nullptr) n=1;' 'void f(){auto n=nullptr; ++n;}' 'auto x=nullptr<nullptr;' \
     'void f(int); void test(){f(nullptr);}' 'template<int N> struct A{}; A<nullptr> a;'; do
-    echo "$code" >bad.cpp
+    printf '%s\n' "$code" >bad.cpp
     reject_source "$code"
 done
 echo 'nullptr_t ABI, conversion side effects and overloads OK'

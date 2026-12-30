@@ -468,7 +468,7 @@ libc/linux.cpp 的 vfprintf 使用同一组内建函数读取实参。tests/abi/
 
 ### GCC C++17 专项语法调查
 
-[专项脚本](../tests/external/cpp17.py) 按固定提交下载 GCC 14.2 的 651 份原始文件，以子目录和文件名构造唯一键。首组 125 份 cpp1z 原例覆盖结构化绑定、常量条件、选择初始化和求值顺序，详见 cpp17.json。其余组按主题写入各自的 JSON。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -w -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。调查比较整份文件的接受情况，未处理 DejaGNU 的预期警告、平台限制或特殊选项。共同拒绝不能证明诊断正确。下载失败、异常退出、超时、双方参考均拒绝而 TinyCPP 接受、两代 TinyCPP 不一致都会导致作业失败。
+[专项脚本](../tests/external/cpp17.py) 按固定提交下载 GCC 14.2 的 697 份原始文件，以子目录和文件名构造唯一键。首组 125 份 cpp1z 原例覆盖结构化绑定、常量条件、选择初始化和求值顺序，详见 cpp17.json。其余组按主题写入各自的 JSON。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -w -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。调查比较整份文件的接受情况，未处理 DejaGNU 的预期警告、平台限制或特殊选项。共同拒绝不能证明诊断正确。下载失败、异常退出、超时、双方参考均拒绝而 TinyCPP 接受、两代 TinyCPP 不一致都会导致作业失败。
 
 [回归清单](../tests/external/gcc-required.txt) 逐项列出两代 TinyCPP 都必须接受的文件。清单缺项、重复、低于脚本规定的数量或丢失任一必过项都会令验证失败。参考编译器出现分歧也不能掩盖退步。gcc-summary.json 分别记录 lost 和 gained，后者列出清单外四方共同接受的候选项。
 
@@ -730,7 +730,7 @@ __has_include 在 #if 和 #elif 里收集配对括号中的头名，复用 #incl
 
 type_identity 读取别名和模板实参时保留未知的数组外层长度。type_key 区分未知长度、固定长度和元素限定。只有完整元素的未知长度数组可查询对齐，sizeof 和分配仍要求完整类型。is_array 和 is_object 保留原类型类别，引用不会继承其目标的类别。is_signed 和 is_unsigned 仅对算术类型读取目标表示，枚举独立于底层类型。Linux x86-64 目标的 char 和 wchar_t 为有符号，bool、char16_t 和 char32_t 为无符号。
 
-nullptr 的类型是 NULLPTR_TYPE，在 LP64 下大小和对齐均为 8，Itanium 名字编码为 Dn。整数零字面量另留来源标记，避免把值相同的 int 变量当作空指针常量。模板键分开记录 0 和 nullptr。转换到数据成员指针时，常量求值器和 x86-64 后端先计算来源，再写入空偏移 -1。tests/cxx17/nullptr-main.cpp 与 nullptr-lib.cpp 检查按值、引用、重载选择和调用次数。
+nullptr 的类型是 NULLPTR_TYPE，在 LP64 下大小和对齐均为 8，Itanium 名字编码为 Dn。整数零字面量另留来源标记，避免把值相同的 int 变量当作空指针常量。模板键分开记录 0 和 nullptr。转换到数据成员指针时，常量求值器和 x86-64 后端先计算来源，再写入空偏移 -1。tests/cxx17/nullptr-main.cpp 与 nullptr-lib.cpp 检查按值、引用、重载选择和调用次数。GCC 的 46 份 nullptr 原例另存 nullptr.json。保留未支持的扩展和异常用例，独立执行四份上游 main。普通指针和数据成员指针都只接受整数字面量零或 nullptr_t 的空指针转换，字符零和 false 不能替代整数字面量。
 
 tests/external/traits.py 在 CI 按十九种基础类型、零至两层指针、每层独立的 const 和三种引用形式生成 798 个类型。每个类型检查十八项判断和三项移除操作。另有 42 组数组、void、前置声明类及其指针和引用。预期结果由声明的层次直接构造，G++ 和 Clang++ 使用宿主头文件，两代 TinyCPP 使用自研头文件。另为 32 种函数签名各生成五种指针与引用组合。再加入 36 种成员指针组合和 108 种类、联合体、常量、指针与引用组合。限定和非限定枚举分别按九种底层类型各生成十二种包装，比较枚举身份、整数、算术、类和底层类型。另用六组枚举值范围分别检查十二种包装。四方分别对相同的预期执行 26,612 条静态断言，结果随对照制品发布。
 

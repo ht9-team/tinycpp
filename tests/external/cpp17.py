@@ -27,6 +27,8 @@ compilers = ["g++", "clang++", root / "build/plain/tcpp", root / "build/standalo
 
 def compiler_flags(index, name):
     flags = ["-std=c++17"]
+    if index >= 2 and name in {"nullptr13.C", "nullptr20.C", "nullptr23.C"}:
+        flags += ["-I", root / "libcxx/include", "-I", root / "include"]
     if index >= 2 and name in {"eval-order2.C", "udlit-raw-op.C"}:
         flags += ["-I", root / "include", "-I", root / "libcxx/include", "-DTCPP_FREESTANDING"]
     if index >= 2 and (name.startswith(("udlit-", "constexpr-initlist", "typeid", "nsdmi12")) or
@@ -155,7 +157,7 @@ def survey(suite, cases, report, includes=()):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = {"constant-addresses.json": "cpp0x constant addresses and objects",
+    label = {"nullptr.json": "cpp0x nullptr", "constant-addresses.json": "cpp0x constant addresses and objects",
              "delegating.json": "cpp0x constexpr delegating constructors",
              "constexpr-arrays.json": "cpp0x constexpr arrays and pointers",
              "enum-forward.json": "cpp0x enum forward declarations",
@@ -1296,13 +1298,30 @@ for row in survey("cpp1z", ["constexpr-template1", "constexpr-template2"], "temp
         exercise(i, name, driver.with_name(f"{name}-{i}"), driver)
     print("GCC static object reference runtime OK", name)
 
-if len(syntax) != 651 or not runtime.keys() <= syntax.keys():
+# Retain the complete numbered suite, including the cases that depend on
+# exceptions, GNU extensions or library facilities outside our current subset.
+null_cases = survey("cpp0x", [f"nullptr{i:02d}" for i in range(1, 47)], "nullptr.json")
+for row in null_cases:
+    name = row["name"]
+    if name in {"nullptr03.C", "nullptr07.C", "nullptr10.C", "nullptr31.C",
+                "nullptr36.C", "nullptr37.C", "nullptr46.C"} and row["status"] != "all-rejected":
+        raise SystemExit(f"expected invalid null conversion or operation: {row}")
+    if name not in {"nullptr13.C", "nullptr28.C", "nullptr42.C", "nullptr45.C"}:
+        continue
+    if row["status"] != "accepted":
+        raise SystemExit(f"lost nullptr runtime case: {row}")
+    source = sources / "cpp0x" / name
+    for i in range(len(compilers)):
+        exercise(i, name, source.with_name(f"run-{name}-{i}"), source)
+    print("GCC nullptr runtime OK", name, flush=True)
+
+if len(syntax) != 697 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 365 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 374 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1355,7 +1374,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 260 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 264 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

@@ -179,6 +179,12 @@ static const char allocation_ok[] =
 static const char allocation_error[] =
     "int f(int n){int *p=new int[n]{19,23,0.5}; delete[] p; return 0;}";
 
+static const char null_ok[] =
+    "using N=decltype(nullptr); int pick(int*){return 1;} int pick(N){return 42;}"
+    "int test(){auto n=nullptr; return pick(n);}";
+static const char null_error[] =
+    "using N=decltype(nullptr); int pick(int*); int pick(N); int test(){return pick(0);}";
+
 static int recovery(TCPPState &plain, TCPPState &enabled, ObjectImage &a, ObjectImage &b,
                     Source valid, Source invalid, int code) {
     if (!tcpp_compile(&plain, valid, &b) || !b.size || plain.error.message) return code;
@@ -277,5 +283,8 @@ int main() {
     status = recovery(plain, enabled, a, b, {allocation_ok, sizeof(allocation_ok)-1}, {allocation_error, sizeof(allocation_error)-1}, 66);
     if (status) return status;
     puts("1000 array allocation failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {null_ok, sizeof(null_ok)-1}, {null_error, sizeof(null_error)-1}, 69);
+    if (status) return status;
+    puts("1000 nullptr overload failure/recovery cycles, identical ELF objects OK");
     return 0;
 }
