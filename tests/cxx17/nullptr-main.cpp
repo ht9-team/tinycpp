@@ -20,7 +20,7 @@ static_assert(std::is_same_v<Null, std::nullptr_t>);
 static_assert(!std::is_same_v<Null, int> && !std::is_same_v<Null, void *>);
 static_assert(std::is_null_pointer<decltype(empty)>::value && !std::is_pointer_v<Null>);
 static_assert(std::is_fundamental_v<Null> && std::is_scalar_v<Null> && !std::is_compound_v<Null>);
-static_assert(!static_cast<bool>(nullptr) && !empty && empty == nullptr);
+static_assert(!static_cast<bool>(nullptr) && !static_cast<bool>(empty) && empty == nullptr);
 static_assert(no_field == empty && absent == empty);
 static_assert(std::is_same_v<decltype(true ? nullptr : absent), int *>);
 template<auto V> struct Tag {};
@@ -38,7 +38,7 @@ int main() {
     int *p = n;
     Callback cb = n;
     Slot member = n;
-    if (p || cb || member || value || n != nullptr) return 1;
+    if (p || cb || member || value != nullptr || n != nullptr) return 1;
     if (select_null(0) != 1 || select_null(p) != 2 || select_null(n) != 42) return 2;
     if (select_null(nullptr) != 42 || null_pair(n, nullptr) != 3) return 3;
     if (!null_ref(n) || !null_ref(nullptr)) return 4;
