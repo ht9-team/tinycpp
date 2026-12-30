@@ -1,3 +1,4 @@
+int first(const int (&row)[3]);
 int total(const int rows[][3], unsigned count);
 int update(int (&row)[3], int value);
 int at(int (*matrix)[3], int i, int j);
@@ -8,6 +9,8 @@ struct Cube { int values[2][2][2]; };
 static_assert(sizeof(matrix) == 24 && sizeof(int[2][3]) == 24);
 static_assert(sizeof(strings) == 15);
 int main() {
+    constexpr int start[] = {42, 1, 0};
+    if (first(start) != 42 || first(matrix[1]) != 4) return 7;
     int (*p)[3] = matrix;
     int (&row)[3] = p[1];
     if (total(matrix, 2) != 21 || update(row, 27) != 6) return 1;

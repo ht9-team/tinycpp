@@ -1802,6 +1802,9 @@ for file in matrix matrix-lib; do
     g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "host-$file.o"
 done
 for lib in matrix-lib.o host-matrix-lib.o; do
+    nm -g --defined-only "$lib" >matrix-symbols
+    grep -Eq ' T _Z5firstRA3_Ki$' matrix-symbols
+    grep -Eq ' T _Z5totalPA3_Kij$' matrix-symbols
     for app in matrix.o host-matrix.o; do
         g++ "$app" "$lib" -o grids
         timeout 5 ./grids

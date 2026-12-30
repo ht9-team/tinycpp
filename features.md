@@ -168,6 +168,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　数组参数的 Itanium 编码（in progress）。CI 52688816814 在矩阵跨编译器链接时发现 const 被重复编码。在 tcppmangle.cpp 仅编码元素限定，用 nm 和双向链接核对指针与引用。
 - 2026-12-30　CI 52688560403 通过常量数组正例，G++ 接受越界后再回退的指针表达式。该项单独记录参考结果，TinyCPP 和 Clang++ 仍须拒绝。
 - 2026-12-30　数组引用的 const 一致性（in progress）。CI 52688243227 发现常量数组无法绑定同类型只读数组引用。统一 bounded_array 与 qualified_type 的限定，补充可写引用反例和 1,000 轮越界后恢复。
 - 2026-12-30　只读数组常量求值（in progress）。在 tcppparse.cpp 保留数组身份、下标和边界，支持函数传参、范围循环与 Lambda 引用捕获。tests/cxx17/constexpr-array.cpp 与 GCC constexpr-lambda22.C 同时检查编译期和运行时。

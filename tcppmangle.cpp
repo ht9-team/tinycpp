@@ -105,6 +105,9 @@ static char *write_enum(Arena *a, char *p, Token name, Substitution **list) {
 }
 
 static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qualified, bool reference, bool rvalue = false) {
+    // Array cv is inherited from the element. Encode it only after A<N>_
+    // and avoid introducing a second qualified-array substitution.
+    if (t->kind == ARRAY) qualified = false;
     if (!qualified && floating(t)) {
         *p++ = t->kind == FLOAT_TYPE ? 'f' : 'd';
         return p;

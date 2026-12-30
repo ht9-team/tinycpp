@@ -1,3 +1,6 @@
+int first(const int (&row)[3]) {
+    return row[0];
+}
 int total(const int (*rows)[3], unsigned count) {
     int result = 0;
     for (unsigned i = 0; i < count; ++i)
