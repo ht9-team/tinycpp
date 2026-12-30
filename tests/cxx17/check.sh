@@ -2761,6 +2761,10 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 timeout 10 ./allocation-asan
 for code in 'int main(){int *&p=new int;}' \
     'int main(){int *&p=new int[2];}' \
     'int main(){(new int)=nullptr;}' \
+    'using Row=int[]; int main(){auto p=new Row;}' \
+    'using Row=int[]; using Grid=Row[2];' \
+    'using Row=int[]; int n=sizeof(Row);' \
+    'using Row=int[][0];' \
     'int main(){auto p=new int[1]{1,2};}' \
     'int main(){auto p=new unsigned char[2]{256};}' \
     'int main(){auto p=new int[2]{1.5};}' \

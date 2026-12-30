@@ -22,6 +22,10 @@ def spelling(base, qualifiers):
     return text
 
 
+def categories(*, obj=True, array=False, void=False, signed=False, unsigned=False):
+    return dict(is_object=obj, is_array=array, is_void=void, is_signed=signed, is_unsigned=unsigned)
+
+
 def cases(base):
     for depth in range(3):
         for cv in product((False, True), repeat=depth + 1):
@@ -29,7 +33,10 @@ def cases(base):
             for ref in ("", " &", " &&"):
                 original = unreferenced + ref
                 scalar = not ref and not depth
+                unsigned = base.startswith("unsigned") or base in ("bool", "char16_t", "char32_t")
                 yield original, {
+                    **categories(obj=not ref, signed=scalar and not unsigned and base != "Record",
+                                 unsigned=scalar and unsigned),
                     "is_integral": scalar and base not in ("float", "double", "Record"),
                     "is_floating_point": scalar and base in ("float", "double"),
                     "is_arithmetic": scalar and base != "Record",
@@ -57,7 +64,8 @@ records = []
 with tempfile.TemporaryDirectory() as directory:
     src = Path(directory) / "traits.cpp"
     for base in ("bool", "char", "short", "int", "unsigned long long", "float", "double", "Record",
-                 "wchar_t", "char16_t", "char32_t"):
+                 "wchar_t", "char16_t", "char32_t", "signed char", "unsigned char", "unsigned short",
+                 "unsigned int", "long", "unsigned long", "long long"):
         lines = ["#include <type_traits>", "struct Record { int x; };"]
         for t, expected in cases(base):
             records.append(dict(type=t, expected=expected))
@@ -66,6 +74,28 @@ with tempfile.TemporaryDirectory() as directory:
         for name, cmd in compilers.items():
             print(f"Checking {base} on {name}", flush=True)
             subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
+
+    # Bounds, incomplete elements and void affect completeness without
+    # changing the distinction between objects, references and pointers.
+    lines = ["#include <type_traits>", "struct Forward;", "struct Record {};"]
+    for index, base in enumerate(("int[4]", "const int[2][3]", "int[]", "Record[3]", "const Record[][2]", "int *[3]")):
+        alias = f"Array{index}"
+        lines.append(f"using {alias} = {base};")
+        for suffix in ("", " &", " &&", " *", " *const"):
+            name = alias + suffix
+            expected = categories(obj="&" not in suffix, array=not suffix)
+            records.append(dict(type=name, base=base, expected=expected))
+            lines.extend(assertions(name, expected))
+    for name in ("void", "const void", "void *", "const void *", "void *const", "const void *const",
+                 "Forward", "const Forward", "Forward &", "Forward &&", "Forward *", "const Forward *"):
+        void = name in ("void", "const void")
+        expected = categories(obj=not void and "&" not in name, void=void)
+        records.append(dict(type=name, expected=expected))
+        lines.extend(assertions(name, expected))
+    src.write_text("\n".join(lines) + "\n")
+    for name, cmd in compilers.items():
+        print(f"Checking arrays, void and incomplete types on {name}", flush=True)
+        subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
     # Both scoped and unscoped enums remain distinct from their underlying
     # types, even before the definition introduces the enumerators.
@@ -84,7 +114,7 @@ with tempfile.TemporaryDirectory() as directory:
         lines = ["#include <type_traits>", declaration]
         for prefix, suffix in product(("", "const "), ("", " &", " &&", " *", " *const", " **")):
             t = prefix + "Code" + suffix
-            expected = {"is_enum": not suffix, "is_integral": False, "is_arithmetic": False,
+            expected = {**categories(obj="&" not in suffix), "is_enum": not suffix, "is_integral": False, "is_arithmetic": False,
                         "is_class": False}
             if not suffix:
                 expected["underlying_type"] = base
@@ -115,7 +145,7 @@ with tempfile.TemporaryDirectory() as directory:
                              f"static constexpr int tag = {tag}; using result = R; "
                              "using params = Parts<A...>; };")
         for index, suffix in enumerate(wrappers):
-            expected = {"is_integral": False, "is_floating_point": False, "is_arithmetic": False,
+            expected = {**categories(obj="*" in suffix), "is_integral": False, "is_floating_point": False, "is_arithmetic": False,
                         "is_function": not suffix, "is_pointer": "*" in suffix,
                         "is_reference": "&" in suffix, "is_const": suffix.endswith("const"),
                         "remove_pointer": "Fn" if "*" in suffix else "Fn" + suffix}
@@ -136,7 +166,7 @@ with tempfile.TemporaryDirectory() as directory:
                  f"using Member = {field} Owner::*;"]
         for suffix in ("", " const", " &", " &&", " *", " *const"):
             member = "*" not in suffix and "&" not in suffix
-            expected = {"is_integral": False, "is_floating_point": False, "is_arithmetic": False,
+            expected = {**categories(obj="&" not in suffix), "is_integral": False, "is_floating_point": False, "is_arithmetic": False,
                         "is_member_pointer": member, "is_member_object_pointer": member,
                         "is_pointer": "*" in suffix, "is_reference": "&" in suffix,
                         "is_const": suffix.endswith("const"), "is_function": False,
@@ -162,6 +192,7 @@ with tempfile.TemporaryDirectory() as directory:
             name = prefix + base + suffix
             plain = not suffix
             expected = {
+                **categories(obj="&" not in suffix),
                 "is_class": plain and base != "Variant",
                 "is_union": plain and base == "Variant",
                 "is_final": plain and base in ("Sealed", "Reader", "Owner"),
@@ -177,7 +208,7 @@ with tempfile.TemporaryDirectory() as directory:
         subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
 count = sum(len(record["expected"]) for record in records)
-if len(records) != 1054 or count != 9512:
+if len(records) != 1390 or count != 19990:
     raise RuntimeError("incomplete trait matrix")
 out = root / "build/comparison/traits.json"
 out.parent.mkdir(parents=True, exist_ok=True)

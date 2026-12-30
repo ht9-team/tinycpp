@@ -1004,6 +1004,9 @@ struct Parser {
     Type *function_type(Symbol *signature);
     Type *type_id(bool *reference, bool *rvalue, ExceptionPattern *condition = nullptr,
                   bool alignment_query = false, bool identity_query = false);
+    Type *type_identity(bool *reference, bool *rvalue) {
+        return type_id(reference, rvalue, nullptr, false, true);
+    }
     bool parameter_pattern(Pattern *pattern, Token *name);
     bool expand_parameters(Pattern *pattern, Parameter **tail, int *arity);
     Type *record(Token name);
@@ -1667,7 +1670,7 @@ Type *Parser::default_argument(TemplateDefault *source, Type *first, bool first_
     child.lexer = source->cursor;
     child.next();
     Generic *parameter = first_value && g->two_values() ? g->value_tail : g;
-    Type *result = value ? child.template_value(parameter, first_value ? first_value : first, first_ref, value, address, ref) : child.type_id(ref, rv);
+    Type *result = value ? child.template_value(parameter, first_value ? first_value : first, first_ref, value, address, ref) : child.type_identity(ref, rv);
     if (!result || child.tok.text != source->end) {
         fail("invalid template default");
         return nullptr;
@@ -3592,7 +3595,7 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
                 } else {
                     if (g->value_parameter || g->extent)
                         item->type = template_value(g, first, ref, &item->value, &item->address, &item->reference);
-                    else item->type = type_id(&item->reference, &item->rvalue);
+                    else item->type = type_identity(&item->reference, &item->rvalue);
                     if (!item->type) return nullptr;
                 }
                 if (expand && (!is("...") || lexer.offset != end.offset)) {
@@ -3892,7 +3895,7 @@ bool Parser::explicit_arguments(Generic *g, FunctionBinding *args) {
     int count = 0;
     if (take("<")) {
         if (!g->first_pack && !is(">") && !is(">>") && !g->value_parameter) {
-            type = type_id(&ref, &rv);
+            type = type_identity(&ref, &rv);
             if (!type) return false;
         }
         if (g->value_tail && g->pack.length && !is(">") && !is(">>")) {
@@ -3912,11 +3915,11 @@ bool Parser::explicit_arguments(Generic *g, FunctionBinding *args) {
                     items = second_value(g, false, value_type, value, address, value_ref);
                     if (!items) return false;
                 } else if (g->has_other_type() && take(",")) {
-                    second = type_id(&second_ref, &second_rv);
+                    second = type_identity(&second_ref, &second_rv);
                     if (!second) return false;
                 }
             } else {
-                second = type_id(&second_ref, &second_rv);
+                second = type_identity(&second_ref, &second_rv);
                 if (!second) return false;
             }
         }
@@ -4951,7 +4954,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             rv = binding->rv;
         } else if (deduced) arg = deduced;
         else if (is(">") || is(">>")) arg = default_argument(g->first_default, nullptr, false, false, &ref, &rv);
-        else arg = type_id(&ref, &rv);
+        else arg = type_identity(&ref, &rv);
         reference_tag.text = rv ? "O" : "R";
         --template_depth;
         if (!arg || (ref && !combine(&unique, unique, reference_tag)) || !type_key(arg, &unique))
@@ -5015,7 +5018,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             second_rv = binding->second_rv;
         } else if (omitted) second = default_argument(g->second_default, arg, ref, rv, &second_ref, &second_rv,
                                                nullptr, nullptr, value_type, bound, address, value_ref);
-        else second = type_id(&second_ref, &second_rv);
+        else second = type_identity(&second_ref, &second_rv);
         reference_tag.text = second_rv ? "O" : "R";
         --template_depth;
         if (!second || (second_ref && !combine(&unique, unique, reference_tag)) ||
@@ -5368,7 +5371,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         child.class_scope = g->owner;
         child.next();
         bool ref_result = false, rv_result = false;
-        Type *result = child.type_id(&ref_result, &rv_result);
+        Type *result = child.type_identity(&ref_result, &rv_result);
         if (!result || !child.semi()) return nullptr;
         if (ref_result && !reference) {
             fail("reference alias unsupported here");
@@ -5592,8 +5595,12 @@ Type *Parser::array(Type *base, int level, bool identity) {
         return nullptr;
     }
     base = array(base, level + 1, identity);
-    // A typeid query can describe an array without needing its storage
-    // size. Keep [] distinct from an explicitly invalid [0].
+    // Aliases, template arguments and type queries do not allocate storage.
+    // Only the outermost dimension can have an unknown bound.
+    if (base && base->kind == ARRAY && !base->extent) {
+        fail("array element has unknown bound");
+        return nullptr;
+    }
     if (identity && (inferred || count > 0)) return bounded_array(base, count, true);
     if (!base || !base->size) {
         fail("invalid array element type");
@@ -6221,7 +6228,7 @@ bool Parser::declare_member_alias(Type *owner, int access) {
         if (!expect("=", "expected '=' in member alias")) return false;
     }
     bool ref = false, rv = false;
-    Type *target = using_name ? type_id(&ref, &rv) : declaration_type(&ref, &rv);
+    Type *target = using_name ? type_identity(&ref, &rv) : declaration_type(&ref, &rv);
     if (!using_name) target = typedef_declarator(target, &name, &ref, &rv, false);
     if (!target || !semi()) return false;
     if (same(*owner->name, name) || lookup(name, owner) || member_enumerator(owner, name) ||
@@ -8998,6 +9005,8 @@ Node *Parser::storage(bool create, bool global) {
         Node *length = node(NUM);
         if (!length) return nullptr;
         length->value = 1;
+        if (element->kind == ARRAY && !element->size)
+            return bad("expected a complete allocated array type");
         if (element->kind == ARRAY && (grouped || !is("["))) {
             array = true;
             length->value = element->size / element->base->size;
@@ -10083,7 +10092,7 @@ Node *Parser::type_information() {
     Type *type = nullptr;
     if (starts_type() && !type_expression()) {
         bool ref = false, rv = false;
-        type = type_id(&ref, &rv, nullptr, false, true);
+        type = type_identity(&ref, &rv);
         if (!type || !close()) return nullptr;
     } else {
         int frame = fn.frame;
@@ -10472,6 +10481,27 @@ Node *Parser::unary() {
         }
         return value;
     }
+    bool sign_test = is("__is_signed"), unsigned_test = is("__is_unsigned");
+    bool array_test = is("__is_array"), void_test = is("__is_void");
+    if (sign_test || unsigned_test || array_test || void_test || is("__is_object")) {
+        next();
+        if (!expect("(", "expected '(' after type trait")) return nullptr;
+        bool ref = false, rv = false;
+        Type *type = type_identity(&ref, &rv);
+        if (!type || !close()) return nullptr;
+        // Test the original category before consulting the target's
+        // representation. An enum never inherits its underlying signedness.
+        bool arithmetic = type->kind < UNSCOPED_ENUM || floating(type);
+        Node *value = node(NUM);
+        if (!value) return nullptr;
+        value->type = &bool_type;
+        value->value = !ref && (sign_test ? arithmetic && signed_bits(type) :
+                                unsigned_test ? arithmetic && !signed_bits(type) :
+                                array_test ? type->kind == ARRAY :
+                                void_test ? type->kind == VOID_TYPE :
+                                type->kind != VOID_TYPE && type->kind != FUNCTION_TYPE);
+        return value;
+    }
     bool member_test = is("__is_member_pointer") || is("__is_member_object_pointer");
     bool integral_test = is("__is_integral"), real_test = is("__is_floating_point");
     bool enum_test = is("__is_enum");
@@ -10630,6 +10660,7 @@ Node *Parser::unary() {
             if (operand)
                 type = operand->type;
         }
+        if (align && type && type->kind == ARRAY && !type->extent) type = type->base;
         if (!type || !type->size || (paren && !close()))
             return bad("invalid size query");
         Node *size = node(NUM);
@@ -14166,7 +14197,7 @@ bool Parser::top_level() {
         if (!expect("=", "expected '=' after alias"))
             return false;
         bool ref = false, rv = false;
-        Type *type = type_id(&ref, &rv);
+        Type *type = type_identity(&ref, &rv);
         return type_alias(name, type, ref, rv, true) && semi();
     }
     bool specified = is("alignas");

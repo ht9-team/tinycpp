@@ -8,6 +8,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[类型特征](tests/libcxx/traits.cpp) 新增 `is_signed`、`is_unsigned`、`is_object`、`is_void`、`is_array` 和对应的 `_v` 写法。支持 `using Rows = const int[][3];` 和 `std::is_array_v<int[]>`。未知外层长度可用于类型判断，不能直接用于 sizeof 或无初值的 new。执行 `tcpp -std=c++17 -I libcxx/include -run tests/libcxx/traits.cpp`。
+
 [动态数组](tests/cxx17/allocation.cpp) 支持 `new int[n]{19, 23}`、指针和浮点元素及参数包展开。初值按顺序执行，未列出的元素清零。常量长度不足时编译报错，动态长度不足时当前无异常运行时返回空指针。暂不支持带非空列表的多维数组或类数组。运行 `tcpp -std=c++17 -run tests/cxx17/allocation.cpp`。
 
 [静态对象里的自引用](tests/cxx17/constexpr-array.cpp) 支持在默认成员初值或构造函数中直接保存 `this`。例如 `struct A { A *p = this; }; constexpr A a[2][3] = {};`，每个元素都指向自己。复制对象时，指针仍指向原对象。同一行内可对指向可写和只读元素的指针求差，结果类型为 long。运行 `tcpp -std=c++17 -run tests/cxx17/constexpr-array.cpp` 可检查静态和自动存储对象。尚未支持所有间接返回或转换后的自引用。
@@ -446,6 +448,6 @@ GCC cpp1z 另选 class-deduction1 至 30，结果见 deduction.json。第 5、6 
 
 [位域布局对照](tests/external/bitfields.py) 遍历 64 位单元内的全部起始位、可用宽度和两种符号，共 4,160 种布局。G++、Clang++ 和两代 TinyCPP 分别核对自增前后的内存字节、表达式旧值和字段新值。每个编译器检查 16,640 项，清单保存在 `bitfields.json`。
 
-[类型特征对照](tests/external/traits.py) 枚举 462 个对象类型组合、160 个函数相关组合、36 个成员指针相关组合、108 个类和联合体相关组合，216 个固定底层类型的枚举组合和 72 个按值域推导底层类型的枚举组合。函数组合还检查偏特化选择、结果类型和参数包。每个编译器分别核对 9,512 条静态断言，预期值和类型清单写入 `traits.json`。
+[类型特征对照](tests/external/traits.py) 枚举 756 个对象类型组合、42 个数组及不完整类型等组合、160 个函数相关组合、36 个成员指针相关组合、108 个类和联合体相关组合，216 个固定底层类型的枚举组合和 72 个按值域推导底层类型的枚举组合。函数组合还检查偏特化选择、结果类型和参数包。每个编译器分别核对 19,990 条静态断言，预期值和类型清单写入 `traits.json`。
 
 [浮点按位对照](tests/external/floating.py) 使用固定种子。对每种浮点宽度，G++、Clang++、普通 TinyCPP 和独立 TinyCPP 各核对 1,248 个字面量的原始位模式和 512 项运行时算术结果。舍入边界按相邻浮点数的精确十进制中点构造，汇总写入 `floating.json`。

@@ -1,6 +1,20 @@
 #include <type_traits>
 #include <utility>
 struct Tag { int n; };
+struct Incomplete;
+using Pending = Incomplete[];
+using OpenRow = const int[][3];
+template<class T> using Slice = T[];
+static_assert(std::is_array_v<int[]> && std::is_array<OpenRow>::value);
+static_assert(alignof(OpenRow) == alignof(int));
+static_assert(std::is_array_v<Pending> && std::is_object_v<Incomplete>);
+static_assert(std::is_same_v<Slice<int>, int[]> && !std::is_same_v<int[], int[3]>);
+static_assert(!std::is_array_v<OpenRow &> && !std::is_array_v<OpenRow *>);
+static_assert(std::is_object_v<OpenRow> && !std::is_object_v<void()>);
+static_assert(std::is_void_v<const void> && !std::is_void_v<void *>);
+static_assert(std::is_signed_v<double> && std::is_signed_v<wchar_t>);
+static_assert(std::is_unsigned_v<bool> && std::is_unsigned_v<char16_t>);
+static_assert(!std::is_signed_v<int &> && !std::is_unsigned_v<unsigned *>);
 struct Named { Named() {} };
 struct First : Tag {};
 struct Second : Tag {};
