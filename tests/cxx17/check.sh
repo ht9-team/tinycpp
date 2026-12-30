@@ -33,6 +33,11 @@ reject_source() {
             echo 'G++ accepts a literal operator declaration with a default argument'
             continue
         fi
+        # C++17 [dcl.fct.def.delete] requires deletion on the first declaration.
+        if test "$compiler" = g++ && test "$description" = 'template<class T> void f(T); template<class U> void f(U)=delete;' && test "$status" = 0; then
+            echo 'G++ accepts a deleted function template after a prior declaration'
+            continue
+        fi
         # GCC may accept this unreachable handler in syntax-only mode.
         # TinyCPP and Clang must still diagnose its deleted copy constructor.
         if test "$compiler" = g++ && test "$description" = 'struct X{X(const X&)=delete;}; void f(){try{}catch(X x){}}' && test "$status" = 0; then

@@ -190,6 +190,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 
 ## 变更记录
 
+- 2026-12-31　[0.245.0 首轮](https://github.com/ht9-team/tinycpp/actions/runs/52834060220) 的成员指针调用通过，G++ 在语法检查中接受了后续声明才指定删除的函数模板。按 C++17 [dcl.fct.def.delete] 保留 TinyCPP 和 Clang 的拒绝要求，单列这一项 G++ 差异。
 - 2026-12-31　成员函数指针的参数包推导（in progress，0.245.0）。新增 11 个拒绝用例、144 组签名分解和第 41 类恢复检查。将 GCC ref-qual14.C 及 noexcept-type26.C 纳入必过与执行清单，门槛增至 478 份和 325 份。
 - 2026-12-31　[0.244.0 隐式移动验收](https://github.com/ht9-team/tinycpp/actions/runs/52829365337) 七项通过。Linux 静态 CLI 1,409,192 字节，独立自举版 1,855,488 字节。30 万次编译及 40 类各 1,000 轮失败恢复通过。Clang 对 move-return3.C 选择 const 复制的差异单列。
 - 2026-12-31　[隐式移动首轮](https://github.com/ht9-team/tinycpp/actions/runs/52828573036) 中普通版和 G++ 通过，Clang 在复制回退和模板转发的合并检查中返回 8。拆分退出码，并对 Clang 的 move-return3.C 单独记录是否选中 const 引用构造函数。两代 TinyCPP 均须原样链接并正常退出。
