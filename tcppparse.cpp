@@ -1211,7 +1211,7 @@ struct Parser {
     bool instantiate_constructor(Symbol *method);
     bool member_default(Field *field);
     Node *fill_defaults(Type *type, Node *object, Node *group, int slot = 0, Symbol *global = nullptr,
-                   int offset = 0, int skip = 0, int level = 0, bool list = false);
+                   int offset = 0, int skip = 0, int level = 0, bool list = false, bool constexpr_ctor = false);
     Node *direct_base(Node *object, Field *field);
     int base_bytes(Type *type);
     bool nontrivial(Type *type, int level, bool trait = false);
@@ -12681,7 +12681,7 @@ Node *Parser::return_object(Node *value) {
 // missing suffix of an aggregate. A slot/global names an actual object in
 // storage. A receiver denotes a subobject reached through this or new.
 Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Symbol *global,
-                       int offset, int skip, int level, bool list) {
+                       int offset, int skip, int level, bool list, bool constexpr_ctor) {
     if (!group || level > 64) return bad("excessive member initializer depth");
     if (union_type(type) && (skip || (object && group->left))) return group;
     if (union_type(type) && !list && !special(type, true)) {
@@ -12756,6 +12756,11 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
         Symbol *ctor = special(part, true);
         bool preset = f && f->has_default;
         if (union_type(type) && !preset) continue;
+        // Aggregate value-initialization can synthesize a null member
+        // pointer. A C++17 constexpr constructor must initialize it itself
+        // or use an in-class initializer before the body can run.
+        if (constexpr_ctor && !preset && part->kind == MEMBER_POINTER)
+            return bad("uninitialized constexpr member");
         if (preset && checking_defaults && same_type(checking_defaults, type))
             return bad("recursive default member initializer");
         // An in-class default argument can name a nested class before
@@ -16927,7 +16932,8 @@ bool Parser::definition(Symbol *sym) {
         // The target already initialized all bases, fields and the vptr.
         if (!sym->delegates_to) {
             Node *self = receiver();
-            if (!self || !fill_defaults(sym->owner, self, initial)) return false;
+            if (!self || !fill_defaults(sym->owner, self, initial, 0, nullptr, 0, 0, 0, false,
+                                        sym->is_constexpr)) return false;
         }
         int index = 0;
         if (union_type(sym->owner) && sym->is_constexpr && sym->owner->fields && !initial->left)
@@ -16937,7 +16943,7 @@ bool Parser::definition(Symbol *sym) {
             ++index;
             if (field->sharing < 0 || (field->sharing > 0 && abstract_object(sym->owner))) continue;
             bool required = sym->is_constexpr && (field->type->kind < VOID_TYPE || scalar_array(field->type) ||
-                            record_element(field->type) || method_pointer(field->type) || anonymous_union(field));
+                            record_element(field->type) || anonymous_union(field));
             if (!required && !field->reference && !reference_fields(field->type)) continue;
             Node *entry = initial->left;
             while (entry && entry->value != index) entry = entry->next;

@@ -50,6 +50,16 @@ struct Selected {
     Reader fn;
     constexpr Selected(Reader p) : fn(&Reading::minus) { fn = p; }
 };
+struct WithDefault {
+    Reader fn = &Reading::plus;
+    constexpr WithDefault() {}
+    constexpr WithDefault(int) : fn() {}
+};
+constexpr WithDefault preset{};
+constexpr WithDefault cleared{1};
+static_assert(preset.fn == add && cleared.fn == nullptr);
+constexpr Action omitted{"empty"};
+static_assert(omitted.fn == nullptr);
 struct Selection {
     static constexpr Selected plus{&Reading::plus};
     static constexpr Selected none{nullptr};
@@ -73,5 +83,6 @@ int main() {
     if (Catalog::rows[2].fn || (data.*duplicate.fn)(2) != 42) return 4;
     if (Selection::none.fn || (data.*Selection::plus.fn)(2) != 42) return 5;
     if ((data.*Closed::get())(2) != 38) return 6;
+    if ((data.*preset.fn)(2) != 42 || cleared.fn || omitted.fn) return 7;
     return local(nullptr) != 42;
 }

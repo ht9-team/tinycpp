@@ -2806,6 +2806,7 @@ for code in \
     'struct A{int f();}; using P=int(A::*)(); struct R{P p;}; P g(); struct S{static constexpr R r{g()};};' \
     'struct A{int f();}; using P=int(A::*)(); struct R{mutable P p;}; constexpr R r{&A::f}; static_assert(r.p!=nullptr);' \
     'struct A{int f();}; using P=int(A::*)(); struct R{P p;}; constexpr R r{nullptr}; static_assert((A{}.*r.p)()==1);' \
+    'struct A{int n;}; struct R{int A::*p; constexpr R(){}};' \
     'struct A{int f();}; using P=int(A::*)(); struct R{P p; constexpr R(){}};' \
     'struct A{int i;}; struct S{static constexpr A a{1};}; constexpr A S::a{2};' \
     'struct A{int i;}; struct S{static constexpr A a{1};}; constexpr int S::a;' \

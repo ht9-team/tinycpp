@@ -16,7 +16,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [虚继承示例](tests/cxx17/virtual-base-main.cpp) 让两个分支共享一个 Root。最派生类决定 Root 的初值，每个构造和析构阶段都通过 Root 指针核对当前覆盖函数。还检查共享地址、协变返回、横向转换、复制和非多态虚基类。运行命令为 `tcpp -std=c++17 -I libcxx/include tests/cxx17/virtual-base-lib.cpp -run tests/cxx17/virtual-base-main.cpp`。0.230.0 的虚基类布局和构造入口为 TinyCPP 专用。含虚继承的所有翻译单元和静态库须用同版 TinyCPP 重编译，不能与宿主编译器生成的这类对象混链。
 
-[静态常量回调表](tests/cxx17/methods-constant.cpp) 支持在类内用 `static constexpr` 定义字面类对象和对象数组。记录可以包含字符串指针及成员函数指针。在常量表达式中可复制记录、比较回调和调用已知的非虚 constexpr 方法。类外可重复声明相同类型及省略最外层数组长度，不能再次提供初值。多层聚合建议显式写出每层花括号。当前仅为简单标量字段构成的记录识别部分省略花括号的写法。
+[静态常量回调表](tests/cxx17/methods-constant.cpp) 支持在类内用 `static constexpr` 定义字面类对象和对象数组。记录可以包含字符串指针及成员函数指针。在常量表达式中可复制记录、比较回调和调用已知的非虚 constexpr 方法。类外可重复声明相同类型及省略最外层数组长度，不能再次提供初值。C++17 的 constexpr 构造函数必须在成员初始化列表或类内默认值中初始化成员指针。用聚合列表初始化时，省略的成员指针取空值。多层聚合建议显式写出每层花括号。当前仅为简单标量字段构成的记录识别部分省略花括号的写法。
 
 [成员函数指针](tests/cxx17/methods-main.cpp) 支持 `int (Counter::*op)(int) = &Counter::add;`、`(c.*op)(22)` 和 `(ptr->*op)(22)`。可以调用虚函数，按值传递、返回或比较指针，也可把基类方法绑定到有唯一可访问基类的派生类。支持 const、引用限定、noexcept 和 `std::is_member_function_pointer_v`。用 [模板示例](tests/cxx17/methods-template.cpp) 查看目标类型如何选择重载。[常量求值](tests/cxx17/methods-constant.cpp) 支持按值传递、选择、返回并调用已知的非虚 constexpr 方法。局部声明和动态数组同样支持成员函数指针。暂未覆盖依赖类名的全部组合和通过虚基类转换成员函数指针。旧版目标文件未保证成员函数地址为偶数，使用此功能前需重编译涉及的类。
 
