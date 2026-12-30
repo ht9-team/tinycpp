@@ -107,8 +107,32 @@ struct Row { int prefix; Scale part; int suffix; };
 constexpr Row row{7, Scale{19}, 11};
 static_assert(row.prefix == 7 && row.part.sum() == 43 && row.suffix == 11);
 
+constexpr int cells[][2] = {{5, 7}, {19, 23}};
+struct View {
+    const int *data;
+    const char *name = "tiny";
+    constexpr View(const int *start) : data(start) {}
+    constexpr View() : View(cells[0]) { data = cells[1] + 1; }
+};
+constexpr View last_cell{};
+constexpr View row_start(cells[1]);
+static_assert(*last_cell.data + *row_start.data == 42 && last_cell.name[3] == 'y');
+static_assert(last_cell.data - row_start.data == 1);
+struct Text { const char *message = "ok"; };
+struct NestedText { Text texts[2]; };
+constexpr NestedText rows[3] = {NestedText{}};
+static_assert(rows[0].texts[1].message[0] == 'o' && rows[2].texts[0].message[1] == 'k');
+struct Anchor { const int *at; };
+constexpr Anchor blank{nullptr};
+static_assert(blank.at == nullptr);
+constexpr Anchor anchor{cells[1] + 1};
+constexpr Anchor copied = anchor;
+static_assert(copied.at[-1] == 19);
+
 long read_scale(const Scale &s) { return s.left + s.right + s.step; }
 int main(int argc, char **argv) {
+    if (last_cell.data != &cells[1][1] || last_cell.name[1] != 'i' || *copied.at != 23) return 14;
+    if (rows[argc].texts[1].message[0] != 'o' || blank.at != nullptr) return 15;
     DefaultTarget runtime_zero(argc + 39);
     if (runtime_zero.value != 42 || runtime_zero.extra != 2) return 13;
     Delegated direct;

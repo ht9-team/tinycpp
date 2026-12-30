@@ -1059,7 +1059,7 @@ for row in array_rows:
             raise SystemExit(f"unexpected class array diagnostic: {diagnosis.stderr}")
         print("Clang reports unknown array bound during class instantiation", flush=True)
         clang_array_bound = True
-    elif row["name"] in {"constexpr-array-ptr3.C", "constexpr-array14.C", "constexpr-array-ptr9.C"} and row["status"] != "accepted":
+    elif row["name"] in {"constexpr-array-ptr3.C", "constexpr-array14.C", "constexpr-array-ptr9.C", "constexpr-array28.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost array reference and callback coverage: {row}")
 checkout = sources / "cpp0x"
 name = "constexpr-array-ptr3.C"
@@ -1096,6 +1096,7 @@ for name, body in {
     "constexpr-array10.C": "return sa[0].i!=42 || sa[1].i!=42;",
     "constexpr-array19.C": "return test_string_member::b[1].a[1].a[2] || test_string_member::b[2].a[0].a[4];",
     "constexpr-array25.C": "Field f{40}; return f.fragments[0].off+f.fragments[1].off+f.fragments[2].off!=42;",
+    "constexpr-array28.C": "for(int i=0;i<4;++i) if(!ds[i].cs[0].a.message || ds[i].cs[0].a.message[0]) return 1; return 0;",
     "constexpr-array26.C": "return !h1.m[0].v || !h2.m[41].v;",
     "constexpr-array24.C": "return a[0][0][0].a[0]!=0 || a[0][0][0].a[1]!=0;",
     "constexpr-array3.C": "foo(); C c(42); return c.c!=42;",
@@ -1129,7 +1130,7 @@ if len(syntax) != 615 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 327 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 328 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1150,7 +1151,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 225 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 226 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())
