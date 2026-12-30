@@ -908,7 +908,7 @@ tests/cxx17/local-classes.cpp 验证同名类型的模板实例隔离、成员�
 
 cmake/TinyCPP.cmake 通过 CMAKE_CURRENT_LIST_DIR 定位安装包并选用 tcpp-standalone，源树内默认寻找 build/standalone/tcpp2。可用绝对路径指定 CMAKE_CXX_COMPILER。TinyCPPRules.cmake 设置 C++17 模式和 GCC 格式的头文件依赖选项。保留 CMake 自己的编译、链接与目标指针宽度探测，未设置强制成功标志。工具链只针对原生 Linux x86-64 的 CXX 项目，静态归档由宿主 ar 和 ranlib 生成。它不提供 GNU 扩展、标准库自动链接或完整的 C++17 兼容保证。
 
-examples/records 使用 target_compile_features 传递 cxx_std_17，库中实例化列表构造函数，客户端解构 tuple 并调用局部类。tests/cxx17/toolchain.sh 将工具链和示例放到含空格的独立目录，分别使用 Ninja 与 Unix Makefiles 构建。CTest 检查结果，readelf 排除动态解释器和依赖项，随后触碰 utility，核对只重新编译使用它的客户端并再次执行。CI 对宿主构建版和最终独立包分别验证。
+examples/records 使用 target_compile_features 传递 cxx_std_17，库中实例化列表构造函数，客户端解构 tuple 并调用局部类。tests/cxx17/toolchain.sh 将工具链和示例放到含空格的独立目录，分别使用 Ninja 与 Unix Makefiles 构建。CTest 检查结果，readelf 排除动态解释器和依赖项，随后触碰 utility，核对只重新编译使用它的客户端并再次执行。limits.cpp 仅导出 Policy::limit 数据符号，其重定位指向本文件私有对象的第二个字段。CI 用 nm 检查定义的符号，修改私有 defaults.h 中的阈值，验证只重新编译 limits.cpp，并在静态库重新链接后核对可执行程序的实际输出。CI 对宿主构建版和最终独立包分别验证。
 
 ## 构造函数模板
 

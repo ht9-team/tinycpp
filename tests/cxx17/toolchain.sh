@@ -17,6 +17,7 @@ CMAKE
 cd "$tmp"
 for generator in Ninja 'Unix Makefiles'; do
     build="$tmp/build $generator"
+    cp "$pkg/examples/records/defaults.h" "$tmp/defaults.h"
     cmake -G "$generator" -S "$pkg/examples/records" -B "$build" \
         -DCMAKE_TOOLCHAIN_FILE="$pkg/cmake/TinyCPP.cmake" \
         -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
@@ -26,6 +27,10 @@ for generator in Ninja 'Unix Makefiles'; do
     cmake --build "$build" --verbose
     ctest --test-dir "$build" --output-on-failure
     test -s "$build/librecords.a"
+    nm -g --defined-only "$build/CMakeFiles/records.dir/limits.cpp.o" >symbols
+    grep -Eq ' D _ZN6Policy5limitE$' symbols
+    if grep -Eq ' [TW] ' symbols; then exit 1; fi
+    test "$("$build/report")" = "within limit"
     readelf -lWd "$build/report" >headers
     if grep -Eq 'INTERP|NEEDED' headers; then exit 1; fi
     # Changing a transitive library header must invalidate the client.
@@ -39,5 +44,15 @@ for generator in Ninja 'Unix Makefiles'; do
     grep -F 'sum.cpp' policy.log | grep -F 'tcpp-standalone' | grep -F ' -c '
     if grep -F 'main.cpp' policy.log | grep -F 'tcpp-standalone' | grep -F ' -c '; then exit 1; fi
     ctest --test-dir "$build" --output-on-failure
+    # Only the archive data member depends on this header. Relinking
+    # must resolve its changed data without recompiling either client.
+    printf '#pragma once\nconstexpr int default_limit = 40;\n' >"$pkg/examples/records/defaults.h"
+    cmake --build "$build" --verbose >limits.log
+    grep -F 'limits.cpp' limits.log | grep -F 'tcpp-standalone' | grep -F ' -c '
+    if grep -E '(main|sum)\.cpp' limits.log | grep -F 'tcpp-standalone' | grep -F ' -c '; then exit 1; fi
+    test "$("$build/report")" = "over limit"
+    ctest --test-dir "$build" --output-on-failure
+    cp "$tmp/defaults.h" "$pkg/examples/records/defaults.h"
+    echo "Archive reference relink with $generator OK"
     echo "Packaged CMake toolchain with $generator OK"
 done

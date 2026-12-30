@@ -168,8 +168,9 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　静态库数据符号与增量构建（in progress）。examples/records 的 Policy::limit 引用库私有字段。tests/cxx17/toolchain.sh 用 Ninja 和 Unix Makefiles 修改阈值并验证只重编译 limits.cpp，检查静态链接程序的新输出。
 - 2026-12-30　静态引用的跨文件声明和定义（in progress）。支持类外定义、命名空间 extern 引用和常量引用。tests/cxx17/unions.h、unions-lib.cpp、unions-main.cpp、check.sh 通过九种混合链接及内置链接器验证地址、写回、声明类型与错误诊断。
-- 2026-12-30　GCC 逐文件回归清单与类成员错误恢复（in progress）。tests/external/gcc-required.txt 锁定 244 个必需用例，在 gcc-summary.json 中单列丢失和新增。tests/repeat.cpp 增加 1,000 轮经静态引用读取非活动类成员后的编译恢复，逐字节比较 ELF。
+- 2026-12-30　GCC 逐文件回归清单与类成员错误恢复（implemented，CI 52665565805）。tests/external/gcc-required.txt 锁定 244 个必需用例，在 gcc-summary.json 中单列丢失和新增。tests/repeat.cpp 增加 1,000 轮经静态引用读取非活动类成员后的编译恢复，逐字节比较 ELF。
 - 2026-12-30　联合体类成员的常量构造（implemented，CI 52664922005）。支持平凡复制和析构的类成员，独立记录活动分支。tests/cxx17/unions-main.cpp、check.sh 和 GCC constexpr-union7.C、constexpr-union7a.C 核验基类默认初值、成员偏移、常量读取和非法别名访问。
 - 2026-12-30　嵌套匿名联合体（implemented，CI 52664563348）。递归检查名字冲突，用最内层成员身份选择活动分支。tests/cxx17/unions-nested.cpp、check.sh 独立检查三层构造、实际存储、成员指针、位域和跨层错误。
 - 2026-12-30　类内静态左值引用（implemented，CI 52663586901）。支持 inline static 和 static constexpr 引用绑定静态对象及固定偏移子对象，保留常量读取、取址、声明类型和写回语义。验收见 tests/cxx17/unions-main.cpp、check.sh、GCC constexpr-union6.C。
