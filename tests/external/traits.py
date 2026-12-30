@@ -56,7 +56,8 @@ def assertions(t, expected):
 records = []
 with tempfile.TemporaryDirectory() as directory:
     src = Path(directory) / "traits.cpp"
-    for base in ("bool", "char", "short", "int", "unsigned long long", "float", "double", "Record"):
+    for base in ("bool", "char", "short", "int", "unsigned long long", "float", "double", "Record",
+                 "wchar_t", "char16_t", "char32_t"):
         lines = ["#include <type_traits>", "struct Record { int x; };"]
         for t, expected in cases(base):
             records.append(dict(type=t, expected=expected))
@@ -69,7 +70,8 @@ with tempfile.TemporaryDirectory() as directory:
     # Both scoped and unscoped enums remain distinct from their underlying
     # types, even before the definition introduces the enumerators.
     enum_cases = [(f"{key} Code : {base};", base) for key, base in product(("enum class", "enum"), (
-        "bool", "signed char", "unsigned short", "int", "long", "unsigned long long"))]
+        "bool", "signed char", "unsigned short", "int", "long", "unsigned long long",
+        "wchar_t", "char16_t", "char32_t"))]
     enum_cases += [
         ("enum Code { a, b };", "unsigned int"),
         ("enum Code { a = -1, b = 42 };", "int"),
@@ -175,7 +177,7 @@ with tempfile.TemporaryDirectory() as directory:
         subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
 count = sum(len(record["expected"]) for record in records)
-if len(records) != 856 or count != 7700:
+if len(records) != 1054 or count != 9512:
     raise RuntimeError("incomplete trait matrix")
 out = root / "build/comparison/traits.json"
 out.parent.mkdir(parents=True, exist_ok=True)

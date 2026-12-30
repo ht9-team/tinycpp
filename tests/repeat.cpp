@@ -124,6 +124,19 @@ static const char chain_ok[] = CHAIN_CASE "static_assert(head->p->n==42); int f(
 static const char chain_error[] = CHAIN_CASE "static_assert(head->p->p->n==0);";
 #undef CHAIN_CASE
 
+// Reuse the same states after a failed universal name and raw delimiter.
+static const char unicode_ok[] =
+    "constexpr char16_t a[]=u\"\\U0001f642\";"
+    "static_assert(a[0]==0xd83d && a[1]==0xde42);"
+    "int read(){return a[1];}";
+static const char unicode_error[] =
+    "constexpr char16_t a[]=u\"\\U0001f642\\ud800\";";
+static const char raw_ok[] =
+    "constexpr char s[]=R\"tag(a\\\nb)tag\";"
+    "static_assert(sizeof(s)==5); int read(){return s[2];}";
+static const char raw_error[] =
+    "constexpr char s[]=R\"tag(a\\\nb)wrong\";";
+
 static int recovery(TCPPState &plain, TCPPState &enabled, ObjectImage &a, ObjectImage &b,
                     Source valid, Source invalid, int code) {
     if (!tcpp_compile(&plain, valid, &b) || !b.size || plain.error.message) return code;
@@ -201,5 +214,11 @@ int main() {
     status = recovery(plain, enabled, a, b, {write_ok, sizeof(write_ok)-1}, {write_error, sizeof(write_error)-1}, 45);
     if (status) return status;
     puts("1000 borrowed array write failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {unicode_ok, sizeof(unicode_ok)-1}, {unicode_error, sizeof(unicode_error)-1}, 48);
+    if (status) return status;
+    puts("1000 UTF-16 failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {raw_ok, sizeof(raw_ok)-1}, {raw_error, sizeof(raw_error)-1}, 51);
+    if (status) return status;
+    puts("1000 raw literal failure/recovery cycles, identical ELF objects OK");
     return 0;
 }
