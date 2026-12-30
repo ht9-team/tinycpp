@@ -58,6 +58,13 @@ static void map_byte(Splices *lines) {
     } else ++lines->logical;
 }
 
+// A user suffix is part of the preprocessing token. A macro with the
+// same spelling must not expand between the closing quote and the suffix.
+static void literal_suffix(Lexer *l) {
+    if (peek(l) == '_')
+        while (letter(peek(l)) || digit(peek(l))) advance(l);
+}
+
 static bool raw_string(Lexer *l, Token *token, Diagnostic *error, Splices *lines) {
     Lexer input = *l;
     size_t prefix = l->source.data + l->offset - token->text;
@@ -85,17 +92,26 @@ static bool raw_string(Lexer *l, Token *token, Diagnostic *error, Splices *lines
             token->length = prefix + input.offset - start;
             if (lines) {
                 while (lines->physical < input.offset) map_byte(lines);
-                char *text = (char *)lines->arena->alloc(token->length);
+                l->offset = lines->logical;
+                l->at = input.at;
+                size_t suffix = l->offset;
+                literal_suffix(l);
+                size_t extra = l->offset - suffix;
+                char *text = (char *)lines->arena->alloc(token->length + extra);
                 if (!text) {
                     *error = {token->at, "out of memory"};
                     return false;
                 }
                 memcpy(text, token->text, prefix);
                 memcpy(text + prefix, input.source.data + start, input.offset - start);
+                memcpy(text + token->length, l->source.data + suffix, extra);
+                token->length += extra;
                 token->text = text;
-                l->offset = lines->logical;
-                l->at = input.at;
-            } else *l = input;
+            } else {
+                *l = input;
+                literal_suffix(l);
+                token->length += l->offset - input.offset;
+            }
             return true;
         }
         advance(&input);
@@ -158,6 +174,7 @@ bool next_pp_token(Lexer *l, Token *token, Diagnostic *error, Splices *lines) {
             return false;
         }
         advance(l);
+        literal_suffix(l);
     } else if (letter(peek(l))) {
         token->kind = TK_WORD;
         while (letter(peek(l)) || digit(peek(l)))

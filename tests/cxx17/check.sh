@@ -506,6 +506,40 @@ struct A { virtual int f(); int n; }; A a{42};
 INVALID
 echo 'Single inheritance dispatch, lifetime, virtual tables and invalid overrides OK'
 
+cp "$root"/tests/cxx17/literals-*.cpp "$root"/tests/cxx17/literals.h .
+for unit in literals-main literals-lib; do
+    if ! "$tcpp" -std=c++17 -c "$unit.cpp" -o "$unit.o"; then
+        nl -ba "$unit.cpp"
+        exit 1
+    fi
+done
+nm literals-lib.o | grep -E ' T _Zli2_wPKc$'
+"$tcpp" -E literals-main.cpp >literals-pre.cpp
+"$tcpp" -c literals-pre.cpp -o literals-pre.o
+cmp literals-main.o literals-pre.o
+"$tcpp" literals-main.o literals-lib.o -o literals
+timeout 5 ./literals
+for host in g++ clang++; do
+    "$host" -std=c++17 -pedantic-errors -c literals-main.cpp -o host-literals-main.o
+    "$host" -std=c++17 -pedantic-errors -c literals-lib.cpp -o host-literals-lib.o
+    for objects in 'host-literals-main.o literals-lib.o' 'literals-main.o host-literals-lib.o' \
+                   'host-literals-main.o host-literals-lib.o' 'literals-main.o literals-lib.o'; do
+        "$host" $objects -o literals
+        timeout 5 ./literals
+    done
+done
+for code in 'int operator"" _x(int);' 'int operator"" _x(const char *, int);' \
+            'int operator"" _x(char *);' 'struct A { int operator"" _x(char); };' \
+            'int operator"" _x(char, ...);' 'int operator"" _x(unsigned long long = 0);' \
+            'int operator"" _x(char); int n = 1_x;' 'int n = 1_missing;' \
+            'int operator"" _x(const char *, unsigned long); int n = u"abc"_x;' \
+            'int operator"" _x(unsigned long long); int n = 1u_x;' \
+            'int operator"" _x(const char *, unsigned long); int n = "a"_x "b"_y;'; do
+    printf '%s\n' "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'User-defined literals, exact lookup, spelling, concatenation and mixed Itanium ABI OK'
+
 cp "$root"/tests/cxx17/unicode-*.cpp "$root"/tests/cxx17/unicode.h .
 for unit in unicode-main unicode-lib; do
     if ! "$tcpp" -std=c++17 -I "$root/libcxx/include" -c "$unit.cpp" -o "$unit.o"; then

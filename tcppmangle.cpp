@@ -218,6 +218,14 @@ static bool type_capacity(Type *t, size_t *cap, int depth) {
 }
 
 static char *write_function_name(char *p, Token *name, int arity) {
+    if (name->length > 3 && !memcmp(name->text, "@li", 3)) {
+        Token suffix = *name;
+        suffix.text += 3;
+        suffix.length -= 3;
+        *p++ = 'l';
+        *p++ = 'i';
+        return write_name(p, &suffix);
+    }
     if (name->length != 3 || name->text[0] != '@') return write_name(p, name);
     const char *code = name->text + 1;
     if (arity == 1) {

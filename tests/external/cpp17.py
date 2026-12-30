@@ -29,11 +29,11 @@ def compiler_flags(index, name):
     flags = ["-std=c++17"]
     if index >= 2 and name == "eval-order2.C":
         flags += ["-I", root / "include", "-I", root / "libcxx/include", "-DTCPP_FREESTANDING"]
-    if index >= 2 and (name.startswith(("constexpr-initlist", "typeid", "nsdmi12")) or
+    if index >= 2 and (name.startswith(("udlit-", "constexpr-initlist", "typeid", "nsdmi12")) or
                        name in {"utf8.C", "alignof7.C", "alignof8.C", "virtual8.C", "fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
                                 "class-deduction16.C", "class-deduction17.C", "decomp12.C", "decomp17.C", "decomp23.C", "decomp29.C"}):
         flags += ["-I", root / "libcxx/include"]
-    if index >= 2 and name in {"alignof7.C", "alignof8.C", "virtual8.C", "typeid9.C"}:
+    if index >= 2 and name in {"udlit-addr.C", "udlit-args2.C", "alignof7.C", "alignof8.C", "virtual8.C", "typeid9.C"}:
         flags += ["-I", root / "include"]
     return flags
 
@@ -1193,13 +1193,39 @@ for i, compiler in enumerate(compilers):
     exercise(i, "utf8.C", driver.with_name(f"utf8-{i}"), driver)
 print("GCC UTF-8 runtime OK utf8.C")
 
-if len(syntax) != 628 or not runtime.keys() <= syntax.keys():
+literal_drivers = {
+    "udlit-constexpr": "int main(){return sizeof(buffer)!=50*sizeof(double) || 21_grow!=42;}",
+    "udlit-string-length": r'int main(){return "a\0b"_len!=3 || u"🙂"_len!=2 || U"🙂"_len!=1;}',
+    "udlit-mangle": "int operator\"\" _w(const char *s){return s[0];}",
+    "udlit-args2": """
+int operator"" _a(const char *p){return p[1];}
+int operator"" _b(const char *p){return p[2];}
+int operator"" _a(const char *p, std::size_t n){return n+p[0];}
+int operator"" _b(const char *p, std::size_t n){return n+p[1];}
+int main(){return a!='2' || b!='3' || a2!='a'+3 || b2!='b'+3;}
+""",
+    "udlit-addr": """
+bool operator"" _yn(const char *s, size_t n){return n==14 && s[6]==0 && s[13]=='!';}
+int main(){return !tf || p("X",1);}
+""",
+}
+for row in survey("cpp0x", list(literal_drivers), "user-literals.json"):
+    if row["status"] != "accepted":
+        raise SystemExit(f"literal operator regression: {row}")
+for case, body in literal_drivers.items():
+    driver = sources / "cpp0x" / f"exercise-{case}.cpp"
+    driver.write_text(f'#include "{case}.C"\n{body}\n')
+    for i in range(len(compilers)):
+        exercise(i, case + ".C", driver.with_name(f"{case}-{i}"), driver)
+    print("GCC literal runtime OK", case)
+
+if len(syntax) != 633 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 346 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 351 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1220,7 +1246,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 242 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 247 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

@@ -725,6 +725,12 @@ struct Parser {
     Node *finish_call(Symbol *sym, Node *object, Node *raw, bool braces = false, bool converting = false, bool selected = false, MemberUsing *via = nullptr, Node *callee = nullptr);
     Node *indirect_call(Node *callee);
     Node *construct(Symbol *ctor, Node *object, bool copy, bool base = false, Node *input = nullptr);
+    bool literal_name(Token *name, Token suffix);
+    Symbol *literal_lookup(Token name);
+    Node *literal_call(Token suffix, Node *arg);
+    Node *number_literal(Node *arg);
+    Node *store_string(Token first, ObjectImage *data, Type *element);
+    Node *function_use(Symbol *sym);
     bool operator_name(Token *name, bool importing = false);
     bool free_operator_name(Token *name);
     bool operator_parameters(Token name, Type *owner, Parameter *params, int arity,
@@ -918,7 +924,7 @@ struct Parser {
         return true;
     }
 
-    bool literal(int64_t *result, Type **type);
+    bool literal(int64_t *result, Type **type, bool custom = false, bool raw = false);
     bool number(int32_t *result) {
         int64_t value;
         Type *type;
@@ -1046,7 +1052,7 @@ struct Parser {
                       int alignment = 0);
     Node *selection_head(Node **init);
     Node *quoted();
-    bool strings(ObjectImage *out, Type **element = nullptr);
+    bool strings(ObjectImage *out, Type **element = nullptr, Token *suffix = nullptr);
     Node *record_operand(Node *object);
     Node *temporary_record(Type *type, bool copy_list = false);
     Node *initializer(Type *type, int slot, Symbol *global, int offset, int level, ClassInit *parsed = nullptr);
@@ -1128,7 +1134,7 @@ struct Parser {
 
 // The target uses LP64 even when the host is Windows. Select the first
 // representable standard type for each radix and suffix, before unary minus.
-bool Parser::literal(int64_t *result, Type **type) {
+bool Parser::literal(int64_t *result, Type **type, bool custom, bool raw) {
     if (tok.kind != TK_DECIMAL) return fail("expected integer");
     const char *p = tok.text;
     size_t len = tok.length, i = 0;
@@ -1149,6 +1155,7 @@ bool Parser::literal(int64_t *result, Type **type) {
             if (preprocessor) return fail("floating literal in preprocessor condition");
             if (!real_literal(tok, radix == 16, result, type))
                 return fail("invalid or out-of-range floating literal");
+            if (custom && *type == &float_type) return fail("mixed numeric suffixes");
             next();
             return true;
         }
@@ -1167,12 +1174,19 @@ bool Parser::literal(int64_t *result, Type **type) {
                 c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
         if (d < 0) break;
         if (d >= radix) return fail("invalid digit for integer base");
-        if (value > (UINT64_MAX - (uint64_t)d) / (uint64_t)radix)
+        if (!raw && value > (UINT64_MAX - (uint64_t)d) / (uint64_t)radix)
             return fail("integer literal exceeds 64 bits");
         value = value * (uint64_t)radix + (uint64_t)d;
         previous_digit = true;
     }
     if (!previous_digit) return fail("expected digits in integer literal");
+    if (custom) {
+        if (i != len) return fail("mixed numeric suffixes");
+        *type = &ullong_type;
+        *result = (int64_t)value;
+        next();
+        return true;
+    }
     bool u = false;
     int rank = 0;
     while (i < len) {
@@ -6074,8 +6088,59 @@ static bool operator_type(Type *type) {
     return type->kind == RECORD || enum_type(type);
 }
 
+// Keep the suffix separate from the quoted spelling used by decode().
+static Token split_quoted(Token *part) {
+    size_t end = part->length;
+    while (end && part->text[end - 1] != '"' && part->text[end - 1] != 39) --end;
+    Token suffix = {TK_WORD, part->at, part->text + end, part->length - end};
+    part->length = end;
+    return suffix;
+}
+
+bool Parser::literal_name(Token *name, Token suffix) {
+    if (!suffix.length || suffix.length > 1021 || suffix.text[0] != '_')
+        return fail("expected user-defined literal suffix beginning with '_'");
+    for (size_t i = 1; i < suffix.length; ++i) {
+        char c = suffix.text[i];
+        if (c != '_' && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') &&
+            !(c >= '0' && c <= '9')) return fail("invalid literal suffix");
+    }
+    char *text = (char *)unit->persistent.alloc(suffix.length + 4);
+    if (!text) return fail("out of memory");
+    memcpy(text, "@li", 3);
+    memcpy(text + 3, suffix.text, suffix.length);
+    *name = {TK_WORD, suffix.at, text, suffix.length + 3};
+    return true;
+}
+
+Symbol *Parser::literal_lookup(Token name) {
+    ScopeName *nearest = nullptr;
+    for (ScopeName *s = names; s; s = s->next) {
+        size_t len = s->area.length;
+        if (!len || len > area.length || (nearest && len <= nearest->area.length) ||
+            (len != area.length && area.text[len] != '$') || !same(s->spelling, name)) continue;
+        if (!memcmp(area.text, s->area.text, len)) nearest = s;
+    }
+    if (nearest) return lookup(nearest->imported ? nearest->imported->qualified : nearest->qualified);
+    for (Import *u = imports; u; u = u->next)
+        if (same(u->target->spelling, name)) return lookup(u->target->qualified);
+    return lookup(name);
+}
+
 bool Parser::operator_name(Token *name, bool importing) {
     if (!matches(*name, "operator")) return true;
+    if (tok.kind == TK_QUOTED) {
+        Token quotes = tok;
+        Token suffix = split_quoted(&quotes);
+        if (!matches(quotes, "\"\"")) return fail("expected empty literal operator string");
+        next();
+        if (!suffix.length) {
+            if (!identifier()) return fail("missing literal suffix");
+            suffix = tok;
+            next();
+        }
+        return literal_name(name, suffix);
+    }
     if (take("new")) name->text = "@nw";
     else if (take("delete")) name->text = "@dl";
     else if (take("[")) {
@@ -6112,6 +6177,20 @@ bool Parser::free_operator_name(Token *name) {
 
 bool Parser::operator_parameters(Token name, Type *owner, Parameter *params, int arity,
                                  bool variadic, bool defaults, bool c_linkage, bool is_static) {
+    size_t start = name.length;
+    while (start && name.text[start - 1] != '$') --start;
+    if (name.length - start > 3 && !memcmp(name.text + start, "@li", 3)) {
+        if (owner || c_linkage || defaults || variadic || !params || params->reference)
+            return fail("invalid literal operator declaration");
+        Type *first = params->type;
+        if (arity == 1 && (first->kind == ULLONG_TYPE || character_type(first))) return true;
+        if (first->kind == POINTER && first->base->read_only && character_type(first->base)) {
+            if (arity == 1 && first->base->kind == CHAR_TYPE) return true;
+            if (arity == 2 && !params->next->reference && params->next->type->kind == ULONG_TYPE)
+                return true;
+        }
+        return fail("invalid literal operator parameters");
+    }
     if (name.length < 3 || name.text[name.length - 3] != '@') return true;
     name.text += name.length - 3;
     name.length = 3;
@@ -9845,6 +9924,21 @@ Node *Parser::va_builtin() {
     return result;
 }
 
+Node *Parser::function_use(Symbol *sym) {
+    if (is("(")) return call(sym, nullptr);
+    if (sym->hidden_friend) return bad("hidden friend requires an associated argument");
+    if (sym->overload) return bad("ambiguous overloaded function address");
+    if (sym->deleted) return bad("address of deleted function");
+    Node *target = node(VAR);
+    if (!target) return nullptr;
+    target->symbol = sym;
+    Node *n = node(ADDR, target);
+    if (!n || !(n->type = pointer(function_type(sym)))) return nullptr;
+    n->function_designator = true;
+    n->declared_type = n->type->base;
+    return n;
+}
+
 Node *Parser::unary() {
     if ((member_receiver || active_lambda || (signature_object && unevaluated)) && take("this")) {
         Node *object = member_receiver || (signature_object && unevaluated) ? receiver() : lexical_object();
@@ -10250,8 +10344,8 @@ Node *Parser::unary() {
         if (!n)
             return nullptr;
         if (tok.kind == TK_DECIMAL) {
-            if (!literal(&n->value, &n->type))
-                return nullptr;
+            n = number_literal(n);
+            if (!n) return nullptr;
         } else {
             n->value = is("true");
             if (!is("nullptr"))
@@ -10264,9 +10358,9 @@ Node *Parser::unary() {
         Token name = tok;
         next();
         if (!operator_name(&name)) return nullptr;
-        Symbol *function = lookup(name);
+        Symbol *function = name.length > 3 ? literal_lookup(name) : lookup(name);
         if (!function) return bad("unknown operator function");
-        n = call(function, nullptr);
+        n = function_use(function);
     } else if (identifier()) {
         Token name = tok;
         Local *local = locals;
@@ -10360,21 +10454,7 @@ Node *Parser::unary() {
         }
         next();
         if (sym && sym->arity >= 0) {
-            if (is("(")) {
-                n = call(sym, nullptr);
-            } else {
-                if (sym->hidden_friend) return bad("hidden friend requires an associated argument");
-                if (sym->overload) return bad("ambiguous overloaded function address");
-                if (sym->deleted) return bad("address of deleted function");
-                Node *target = node(VAR);
-                if (!target)
-                    return nullptr;
-                target->symbol = sym;
-                n = node(ADDR, target);
-                if (!n || !(n->type = pointer(function_type(sym)))) return nullptr;
-                n->function_designator = true;
-                n->declared_type = n->type->base;
-            }
+            n = function_use(sym);
         } else if (!local && sym && sym->object_reference) {
             n = static_object(sym);
         } else if (!local && sym && sym->bound_object) {
@@ -16243,13 +16323,72 @@ static bool decode(Token token, ObjectImage *bytes, Type *element) {
     return true;
 }
 
-bool Parser::strings(ObjectImage *out, Type **element) {
+Node *Parser::number_literal(Node *arg) {
+    size_t end = 0;
+    while (end < tok.length && tok.text[end] != '_') ++end;
+    if (end == tok.length) return literal(&arg->value, &arg->type) ? arg : nullptr;
+    if (preprocessor) return bad("user-defined literal in preprocessor condition");
+    Token suffix = {TK_WORD, tok.at, tok.text + end, tok.length - end};
+    Token name;
+    if (!literal_name(&name, suffix)) return nullptr;
+    Symbol *integer = nullptr, *raw = nullptr;
+    for (Symbol *s = literal_lookup(name); s; s = s->overload) {
+        if (s->arity != 1) continue;
+        if (s->params->type->kind == ULLONG_TYPE) integer = s;
+        if (s->params->type->kind == POINTER) raw = s;
+    }
+    tok.length = end;
+    Token spelling = tok;
+    if (!literal(&arg->value, &arg->type, true, raw && !integer)) return nullptr;
+    if (integer && arg->type->kind == ULLONG_TYPE)
+        return finish_call(integer, nullptr, arg, false, false, true);
+    if (!raw) return bad("no matching numeric literal operator");
+    ObjectImage bytes = {};
+    if (!bytes.resize(end + 1)) return bad("numeric literal too large");
+    memcpy(bytes.data, spelling.text, end);
+    bytes.data[end] = 0;
+    arg = store_string(spelling, &bytes, &char_type);
+    return arg ? finish_call(raw, nullptr, arg, false, false, true) : nullptr;
+}
+
+// Character and string operators require an exact encoding match. Never
+// promote a character to make an integer literal operator viable.
+Node *Parser::literal_call(Token suffix, Node *arg) {
+    if (!arg || !suffix.length) return arg;
+    if (preprocessor) return bad("user-defined literal in preprocessor condition");
+    Token name;
+    if (!literal_name(&name, suffix)) return nullptr;
+    bool string = arg->type->kind == ARRAY;
+    for (Symbol *s = literal_lookup(name); s; s = s->overload) {
+        if (s->arity != (string ? 2 : 1)) continue;
+        Type *first = s->params->type;
+        if (string) {
+            if (first->kind != POINTER || first->base->kind != arg->type->base->kind) continue;
+            Node *count = node(NUM);
+            if (!count) return nullptr;
+            count->value = arg->type->extent - 1;
+            count->type = &ulong_type;
+            arg->next = count;
+        } else if (first->kind != arg->type->kind) continue;
+        return finish_call(s, nullptr, arg, false, false, true);
+    }
+    return bad("no matching literal operator for character encoding");
+}
+
+bool Parser::strings(ObjectImage *out, Type **element, Token *suffix) {
     // In a concatenation an ordinary fragment inherits the encoding of
     // the prefixed fragment, even when that fragment appears last.
     Lexer scan = lexer;
     Token part = tok;
     Type *type = nullptr;
-    while (part.kind == TK_QUOTED && part.text[part.length - 1] == '"') {
+    while (part.kind == TK_QUOTED) {
+        Token ending = split_quoted(&part);
+        if (part.text[part.length - 1] != '"') break;
+        if (ending.length) {
+            if (!suffix) return fail("unexpected string literal suffix");
+            if (suffix->length && !same(*suffix, ending)) return fail("inconsistent literal suffixes");
+            *suffix = ending;
+        }
         Type *prefix = literal_prefix(part);
         if (prefix && type && prefix != type) return fail("incompatible string literal encodings");
         if (prefix) type = prefix;
@@ -16257,9 +16396,12 @@ bool Parser::strings(ObjectImage *out, Type **element) {
     }
     if (!type) type = &char_type;
     if (element) *element = type;
-    while (tok.kind == TK_QUOTED && tok.text[tok.length - 1] == '"') {
+    while (tok.kind == TK_QUOTED) {
+        part = tok;
+        split_quoted(&part);
+        if (part.text[part.length - 1] != '"') break;
         ObjectImage bytes = {};
-        if (!decode(tok, &bytes, type)) return fail("invalid character or escape sequence");
+        if (!decode(part, &bytes, type)) return fail("invalid character or escape sequence");
         size_t start = out->size ? out->size - type->size : 0;
         if (!out->resize(start + bytes.size)) return fail("string literal too large");
         memcpy(out->data + start, bytes.data, bytes.size);
@@ -16270,10 +16412,12 @@ bool Parser::strings(ObjectImage *out, Type **element) {
 
 Node *Parser::quoted() {
     ObjectImage bytes = {};
-    Type *element = literal_prefix(tok);
-    if (tok.text[tok.length - 1] == 39) {
+    Token first = tok;
+    Token suffix = split_quoted(&first);
+    Type *element = literal_prefix(first);
+    if (first.text[first.length - 1] == 39) {
         if (!element) element = &char_type;
-        if (!decode(tok, &bytes, element)) return bad("invalid character or escape sequence");
+        if (!decode(first, &bytes, element)) return bad("invalid character or escape sequence");
         if (bytes.size != (size_t)element->size * 2) return bad("expected a single character");
         Node *n = node(NUM);
         if (n) {
@@ -16281,19 +16425,22 @@ Node *Parser::quoted() {
             n->type = element;
         }
         next();
-        return n;
+        return literal_call(suffix, n);
     }
-    Token first = tok;
-    if (!strings(&bytes, &element)) return nullptr;
+    if (!strings(&bytes, &element, &suffix)) return nullptr;
+    return literal_call(suffix, store_string(first, &bytes, element));
+}
+
+Node *Parser::store_string(Token first, ObjectImage *data, Type *element) {
     Symbol *s = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
     Type *type = (Type *)unit->persistent.alloc(sizeof(Type));
     size_t offset = (unit->rodata.size + element->align - 1) & ~(size_t)(element->align - 1);
     Type *base = qualified_type(element, true);
-    if (!s || !type || !base || !unit->rodata.resize(offset + bytes.size))
+    if (!s || !type || !base || !unit->rodata.resize(offset + data->size))
         return bad("cannot store string literal");
-    memcpy(unit->rodata.data + offset, bytes.data, bytes.size);
-    *type = {ARRAY, (int)bytes.size, element->align, base, {}, nullptr, nullptr, true, nullptr, nullptr, nullptr,
-             (int)bytes.size / element->size, nullptr};
+    memcpy(unit->rodata.data + offset, data->data, data->size);
+    *type = {ARRAY, (int)data->size, element->align, base, {}, nullptr, nullptr, true, nullptr, nullptr, nullptr,
+             (int)data->size / element->size, nullptr};
     s->name = first;
     s->link_name = ".Lstring";
     s->arity = -1;
@@ -16306,7 +16453,7 @@ Node *Parser::quoted() {
     s->constant_object->count = type->extent;
     s->defined = true;
     s->type = type;
-    s->size = bytes.size;
+    s->size = data->size;
     s->offset = offset;
     s->next = unit->symbols;
     unit->symbols = s;

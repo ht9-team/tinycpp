@@ -137,6 +137,12 @@ static const char raw_ok[] =
 static const char raw_error[] =
     "constexpr char s[]=R\"tag(a\\\nb)wrong\";";
 
+static const char suffix_ok[] =
+    "constexpr unsigned long operator\"\" _n(const char16_t *, unsigned long n){return n;}"
+    "static_assert(u\"ab\"_n==2); int read(){return u\"abc\"_n;}";
+static const char suffix_error[] =
+    "int operator\"\" _n(const char16_t *, unsigned long); int read(){return u\"a\"_n \"b\"_m;}";
+
 static int recovery(TCPPState &plain, TCPPState &enabled, ObjectImage &a, ObjectImage &b,
                     Source valid, Source invalid, int code) {
     if (!tcpp_compile(&plain, valid, &b) || !b.size || plain.error.message) return code;
@@ -220,5 +226,8 @@ int main() {
     status = recovery(plain, enabled, a, b, {raw_ok, sizeof(raw_ok)-1}, {raw_error, sizeof(raw_error)-1}, 51);
     if (status) return status;
     puts("1000 raw literal failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {suffix_ok, sizeof(suffix_ok)-1}, {suffix_error, sizeof(suffix_error)-1}, 54);
+    if (status) return status;
+    puts("1000 literal suffix failure/recovery cycles, identical ELF objects OK");
     return 0;
 }
