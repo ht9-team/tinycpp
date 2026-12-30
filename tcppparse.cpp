@@ -12677,7 +12677,10 @@ bool Parser::enum_specifier(bool scoped, bool local, Type *owner, int access) {
         next();
         if (!attributes()) return false;
         if (take("=")) {
+            bool outer = global_expression;
+            if (!fn.symbol) global_expression = true;
             Node *init = expr();
+            global_expression = outer;
             if (!init || init->type->kind >= FLOAT_TYPE || !evaluate(init, &value))
                 return fail("expected integer enum constant");
             large = unsigned_integer(init->type) && value < 0;

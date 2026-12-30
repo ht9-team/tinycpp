@@ -1007,7 +1007,9 @@ for code in 'int f(){enum class E{a}; enum class E{b}; return 0;}' \
     reject_source "$code"
 done
 echo 'Block enum shadowing, dependent bases, allocation and scope exit OK'
-for code in 'struct X{enum E{a};}; X::E v{0};' \
+for code in 'struct X{enum E{a=[&]{return 1;}()};};' \
+    'int f(); struct X{enum E{a=[]{return f();}()};};' \
+    'struct X{enum E{a};}; X::E v{0};' \
     'struct X{enum E{a};}; X::E v=0;' \
     'struct X{enum E{a}; enum F{b};}; X::E v=X::b;' \
     'struct X{enum {a}; enum {a};};' 'struct X{enum E:int; enum E{a};};' \
