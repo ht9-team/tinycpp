@@ -202,3 +202,30 @@ done
 grep -Fx '42 0.50 1.50 2.50 3.50 4.50 5.50 6.50 7.50 8.50 17' float-output
 grep -Fx '1.5 42 2.5' float-output
 echo 'SysV float promotion, vector count, va_start and overflow area OK'
+for src in va-arg va-arg-main; do
+    file="$root/tests/abi/$src.cpp"
+    "$tcpp" -std=c++17 -I "$root/include" -I "$root/libcxx/include" -c "$file" -o "$src.o"
+    for host in g++ clang++; do
+        "$host" -std=c++17 -pedantic-errors -c "$file" -o "$host-$src.o"
+    done
+done
+for caller in va-arg-main.o g++-va-arg-main.o clang++-va-arg-main.o; do
+    for callee in va-arg.o g++-va-arg.o clang++-va-arg.o; do
+        echo "Checking va_list ABI $caller with $callee"
+        g++ "$caller" "$callee" -o mixed-va
+        timeout 5 ./mixed-va
+    done
+done
+for input in 'void f(int i){va_list ap; va_start(ap,i);}' \
+    'void f(int i,int j,...){va_list ap; va_start(ap,i);}' \
+    'void f(int i,...){long fake[3]; va_start(fake,i);}' \
+    'void f(va_list ap){va_copy(ap,1);}' 'void f(){va_end(42);}' \
+    'void f(va_list ap){va_arg(ap,float);}' 'void f(va_list ap){va_arg(ap,short);}' \
+    'void f(va_list ap){va_arg(ap,int&);}' 'void f(va_list ap){va_arg(ap,void);}' \
+    'struct S{int x;}; void f(va_list ap){va_arg(ap,S);}'; do
+    printf '#include <stdarg.h>\n%s\n' "$input" >invalid.cpp
+    if "$tcpp" -I "$root/include" -c invalid.cpp -o invalid.o 2>log; then exit 1; fi
+    grep -qF '[ERROR]' log
+    test ! -e invalid.o
+done
+echo 'SysV va_arg, va_copy, typed enum arguments and mixed va_list forwarding OK'

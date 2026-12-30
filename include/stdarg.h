@@ -1,10 +1,8 @@
 #ifndef TCPP_STDARG_H
 #define TCPP_STDARG_H
-struct TcppArgs {
-    unsigned gp_offset, fp_offset;
-    void *overflow_arg_area, *reg_save_area;
-};
-typedef TcppArgs va_list;
-#define va_start(ap,last) __tcpp_va_start(&(ap))
-#define va_end(ap) ((void)0)
+typedef __builtin_va_list va_list;
+#define va_start(ap,last) __builtin_va_start((ap),last)
+#define va_arg(ap,type) __builtin_va_arg((ap),type)
+#define va_copy(dst,src) __builtin_va_copy((dst),(src))
+#define va_end(ap) __builtin_va_end((ap))
 #endif

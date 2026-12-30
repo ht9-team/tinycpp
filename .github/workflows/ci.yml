@@ -79,7 +79,7 @@ jobs:
           cp tests/cxx17/lambda-pointer*.cpp tests/cxx17/constexpr-lambda.cpp dist/tests/cxx17/
           cp tests/cxx17/{tuple,tuple-custom,tuple-global,indexed-specialization}.cpp dist/tests/cxx17/
           cp tests/cxx17/unions* tests/cxx17/bitfields* tests/cxx17/runtime-members.cpp tests/cxx17/typeid* tests/cxx17/dynamic* tests/cxx17/virtual* tests/cxx17/result-abi* tests/cxx17/alignment*.cpp tests/cxx17/alignment.h tests/cxx17/range.cpp dist/tests/cxx17/
-          cp tests/abi/{storage,library}.cpp dist/tests/abi/
+          cp tests/abi/{storage,library,va-arg,va-arg-main}.cpp dist/tests/abi/
           cp tests/libcxx/{main,string}.cpp dist/tests/libcxx/
           cp tests/embed.c dist/tests/
           cp README.md dist/
@@ -92,6 +92,7 @@ jobs:
           done
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -DVARIADIC_CALLBACK tests/cxx17/lambda-pointer-lib.cpp -run tests/cxx17/lambda-pointer.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/enum.cpp -run tests/cxx17/enum-main.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include tests/abi/va-arg.cpp -run tests/abi/va-arg-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/value-abi-lib.cpp -run tests/cxx17/value-abi-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/result-abi-lib.cpp -run tests/cxx17/result-abi-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/alignment-lib.cpp -run tests/cxx17/alignment-main.cpp

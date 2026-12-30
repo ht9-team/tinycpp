@@ -24,6 +24,5 @@ extern "C" int puts(const char *);
 extern "C" int fputc(int, FILE *);
 extern "C" int printf(const char *, ...);
 extern "C" int fprintf(FILE *, const char *, ...);
-extern "C" int vfprintf(FILE *, const char *, va_list *);
-#define vfprintf(stream,format,args) vfprintf(stream,format,&(args))
+extern "C" int vfprintf(FILE *, const char *, va_list);
 #endif

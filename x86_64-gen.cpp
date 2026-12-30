@@ -577,6 +577,34 @@ void Generator::expr(Node *n) {
         pair(0x48, 0x89);
         pair(0x48, 16);
         return;
+    case VA_ARG: {
+        // RAX points to the cursor. The two register banks have
+        // independent offsets, but share a single stack overflow area.
+        bool fp = floating(n->type);
+        Label spill = {}, ready = {};
+        expr(n->left);
+        pair(0x8b, 0x48);
+        emit(fp ? 4 : 0); // mov ecx,[rax+offset]
+        pair(0x81, 0xf9);
+        word(fp ? 176 : 48);
+        jump(&spill, 0x83); // jae
+        pair(0x83, 0x40);
+        pair(fp ? 4 : 0, fp ? 16 : 8);
+        pair(0x48, 0x03);
+        pair(0x48, 16); // add rcx,[rax+16]
+        jump(&ready);
+        bind(&spill);
+        pair(0x48, 0x8b);
+        pair(0x48, 8); // mov rcx,[rax+8]
+        pair(0x48, 0x83);
+        pair(0x40, 8);
+        emit(8); // add qword [rax+8],8
+        bind(&ready);
+        pair(0x48, 0x89);
+        emit(0xc8); // mov rax,rcx
+        load(n);
+        return;
+    }
     case NUM:
         immediate(n->type, n->value);
         return;

@@ -18,6 +18,8 @@ cpp0x/constexpr-union7a.C
 cpp0x/constexpr-variadic.C
 cpp0x/constexpr-virtual4.C
 cpp0x/enum10.C
+cpp0x/enum12.C
+cpp0x/enum13.C
 cpp0x/enum14.C
 cpp0x/enum3.C
 cpp0x/enum4.C

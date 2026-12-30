@@ -9,7 +9,6 @@
 #include <time.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
-#undef vfprintf
 
 extern "C" long __tcpp_syscall(long, long, long, long, long, long, long);
 static int last_error;
@@ -218,34 +217,6 @@ int puts(const char *s) {
     return fputc(10, stdout);
 }
 
-static unsigned long argument(va_list *ap) {
-    unsigned char *p;
-    if (ap->gp_offset < 48) {
-        p = (unsigned char *)ap->reg_save_area + ap->gp_offset;
-        ap->gp_offset += 8;
-    } else {
-        p = (unsigned char *)ap->overflow_arg_area;
-        ap->overflow_arg_area = p + 8;
-    }
-    return *(unsigned long *)p;
-}
-
-// SysV reserves 16 bytes per XMM register but spills doubles in 8-byte
-// stack slots shared with the overflowing integer arguments.
-static uint64_t real_argument(va_list *ap) {
-    unsigned char *p;
-    if (ap->fp_offset < 176) {
-        p = (unsigned char *)ap->reg_save_area + ap->fp_offset;
-        ap->fp_offset += 16;
-    } else {
-        p = (unsigned char *)ap->overflow_arg_area;
-        ap->overflow_arg_area = p + 8;
-    }
-    uint64_t bits;
-    memcpy(&bits, p, 8);
-    return bits;
-}
-
 // Exact decimal digits of a nonnegative finite binary64, least significant
 // first. Even the smallest subnormal requires fewer than 800 digits.
 static int decimal_text(char *out, uint64_t bits, char spec, int precision, bool alternate) {
@@ -335,7 +306,7 @@ static int decimal_text(char *out, uint64_t bits, char spec, int precision, bool
     return pos;
 }
 
-static int format_number(const char **cursor, va_list *ap) {
+static int format_number(const char **cursor, va_list ap) {
     const char *p = *cursor;
     int value = 0;
     while (*p >= '0' && *p <= '9') {
@@ -344,13 +315,13 @@ static int format_number(const char **cursor, va_list *ap) {
     }
     if (p == *cursor && *p == '*') {
         ++p;
-        value = (int)argument(ap);
+        value = va_arg(ap, int);
     }
     *cursor = p;
     return value;
 }
 
-int vfprintf(FILE *f, const char *fmt, va_list *ap) {
+int vfprintf(FILE *f, const char *fmt, va_list ap) {
     int written = 0;
     while (*fmt) {
         const char *start = fmt;
@@ -386,7 +357,9 @@ int vfprintf(FILE *f, const char *fmt, va_list *ap) {
         if (!*fmt) return -1;
         char spec = *fmt++;
         if (spec == 'f' || spec == 'F' || spec == 'e' || spec == 'E' || spec == 'g' || spec == 'G') {
-            uint64_t bits = real_argument(ap);
+            double value = va_arg(ap, double);
+            uint64_t bits;
+            memcpy(&bits, &value, 8);
             if (bits >> 63) sign = '-';
             if (((bits >> 52) & 2047) == 2047) zero = false;
             char buffer[1400];
@@ -410,22 +383,20 @@ int vfprintf(FILE *f, const char *fmt, va_list *ap) {
             ++written;
             continue;
         }
-        unsigned long x = argument(ap);
         if (spec == 's') {
-            const char *s = (const char *)x;
+            const char *s = va_arg(ap, const char *);
             if (!s) s = "(null)";
             size_t length = strlen(s);
             if (fwrite(s, 1, length, f) != length) return -1;
             written += (int)length;
         } else if (spec == 'c') {
-            if (fputc((int)x, f) < 0) return -1;
+            if (fputc(va_arg(ap, int), f) < 0) return -1;
             ++written;
         } else if (spec == 'u' || spec == 'd' || spec == 'i') {
             bool sign = spec != 'u';
-            if (!wide) {
-                if (sign) x = (unsigned long)(long)(int)x;
-                else x = (unsigned)x;
-            }
+            unsigned long x;
+            if (sign) x = wide ? (unsigned long)va_arg(ap, long) : (unsigned long)(long)va_arg(ap, int);
+            else x = wide ? va_arg(ap, unsigned long) : va_arg(ap, unsigned);
             bool negative = sign && (long)x < 0;
             if (negative) x = (unsigned long)0 - x;
             char buffer[24];
@@ -445,14 +416,14 @@ int vfprintf(FILE *f, const char *fmt, va_list *ap) {
 int fprintf(FILE *f, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    int result = vfprintf(f, fmt, &ap);
+    int result = vfprintf(f, fmt, ap);
     va_end(ap);
     return result;
 }
 int printf(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    int result = vfprintf(stdout, fmt, &ap);
+    int result = vfprintf(stdout, fmt, ap);
     va_end(ap);
     return result;
 }

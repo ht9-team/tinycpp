@@ -989,8 +989,10 @@ for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 "$@" enum-bool.cpp -o bool-cast
     timeout 5 ./bool-cast || status=$?
     echo "enum : bool direct conversion $compiler mismatch mask=$status (1=256 2=-2)"
-    if test "$compiler" = "$tcpp"; then test "$status" -eq 0; fi
-    test "$status" -le 3
+    case "$compiler:$status" in
+        *:0|g++:3) ;;
+        *) exit 1 ;;
+    esac
 done
 for file in enum enum-main; do
     "$tcpp" -c "$file.cpp" -o "$file.o"

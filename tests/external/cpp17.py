@@ -948,6 +948,9 @@ enum_drivers = {
     "enum6.C": "int main(){return (E::e1 | E::e2) != E::e2 || (E{2} | E{1}) != E{3};}",
     "enum9.C": "E f(){return E{42};} int main(){return !b2;}",
     "enum10.C": None,
+    # C++17 default ABI only. The original enum13 warning is for ABI v5.
+    "enum12.C": None,
+    "enum13.C": None,
     "enum14.C": "int main(){return !(E{3} & char(1)) || (E{2} & char(1));}",
 }
 for row in enum_rows:
@@ -973,7 +976,12 @@ forward_rows = survey("cpp0x", [f"forw_enum{i}" for i in (1, 2, 3, 5, 6, 8, 10, 
                       "enum-forward.json")
 for row in forward_rows:
     name = row["name"]
-    if name in {"forw_enum6.C", "forw_enum8.C", "forw_enum10.C", "forw_enum12.C", "forw_enum15.C"}:
+    if name == "forw_enum10.C":
+        # Clang can accept conflicting dependent bases at instantiation.
+        # G++ and both TinyCPP generations must continue to reject it.
+        if row["accepted"] not in ([False, True, False, False], [False] * 4):
+            raise SystemExit(f"unexpected dependent enum result: {row}")
+    if name in {"forw_enum6.C", "forw_enum8.C", "forw_enum12.C", "forw_enum15.C"}:
         if row["status"] != "all-rejected":
             raise SystemExit(f"expected invalid enum declaration: {row}")
     if name not in {"forw_enum1.C", "forw_enum3.C"}:
@@ -997,7 +1005,7 @@ if len(syntax) != 573 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 287 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 289 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1018,7 +1026,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 190 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 192 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

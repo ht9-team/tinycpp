@@ -112,6 +112,7 @@ struct Unit {
     Arena persistent;
     Symbol *symbols, *bindings; // decomposition names have no separate ELF storage
     Type *records;
+    Type *va_list_type;
     MemberAlias *member_aliases;
     MemberUsing *member_usings;
     Generic *member_templates, *member_type_templates;

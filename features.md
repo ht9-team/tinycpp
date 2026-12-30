@@ -168,7 +168,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
-- 2026-12-30　指定底层类型的普通枚举（in progress）。保留独立类型，支持两种枚举项名称、整数提升和重载排序。核对 bool 显式转换、784 组类型、GCC forw_enum1 与 forw_enum3 的链接和运行。
+- 2026-12-30　SysV 变参读取与复制（in progress）。在 stdarg.h 和 cstdarg 中提供两种 va_list 拼写。运行库改用 va_arg，tests/abi/va-arg*.cpp 交叉链接三种编译器的调用方和接收方。加入 GCC enum12、13 原入口，语法必过清单增至 289 份，运行门槛增至 192 份。
+- 2026-12-30　指定底层类型的普通枚举（in progress）。保留独立类型，支持两种枚举项名称、整数提升和重载排序。核对 bool 显式转换、784 组类型、GCC forw_enum1 与 forw_enum3 的链接和运行。CI 52681514932 两个驱动均通过，另将 forw_enum10 的 Clang++ 接受结果单列。
 - 2026-12-30　命名空间限定枚举、模板实参与类型特征（implemented，CI 52680352808）。跨文件验证前置声明、别名、同名类型重载与 Itanium 前缀替换。tests/external/traits.py 增加 72 个类型组合和 300 条断言，Linux 静态包复验多文件示例。
 - 2026-12-30　全局限定枚举的前置声明、直接列表初始化与枚举项属性（implemented，CI 52678779604）。通过 tests/cxx17/enum* 检查不同底层类型、重复声明、窄化和跨编译器链接，tests/repeat.cpp 增加 1,000 轮枚举失败恢复。GCC 新增 18 份，含 CWG 2374 诊断检查。CI 52678546638 通过混合链接，G++ 默认将运行时窄化降为警告，反例统一使用严格模式。
 - 2026-12-30　成员初值中的 Lambda（implemented，CI 52678779604 修复并验证空包触发未选分支实例化的问题）。静态常量闭包复用同一初值，聚合在立即调用期间允许借用 this 读写前面声明的标量成员。验收见 tests/cxx17/constexpr-lambda.cpp、GCC lambda-this4、lambda-this6 和 constexpr-lambda19，另将函数组合 constexpr-if27 纳入运行测试。

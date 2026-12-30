@@ -843,6 +843,8 @@ struct Parser {
     Node *implicit_member(Type *type, Token name);
     bool signature_parameter(Parameter *param);
     Node *unary();
+    Node *va_operand();
+    Node *va_builtin();
     Node *pointer_cast(bool change_const);
     Node *dynamic_pointer();
     Node *type_information();
@@ -4554,7 +4556,7 @@ bool Parser::starts_type() {
             if (same(l->name, tok)) return false;
         return true;
     }
-    return is("enum") || is("__underlying_type") || is("typename") || is("decltype") || is("auto") || is("constexpr") || is("float") || is("double") || is("long") || is("short") || is("signed") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("struct") || is("class") || is("union") || alias(tok) || generic(tok);
+    return is("enum") || is("__builtin_va_list") || is("__underlying_type") || is("typename") || is("decltype") || is("auto") || is("constexpr") || is("float") || is("double") || is("long") || is("short") || is("signed") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("struct") || is("class") || is("union") || alias(tok) || generic(tok);
 }
 
 // Only a known nested type can turn a qualified name into a declaration.
@@ -5000,6 +5002,9 @@ Type *Parser::callback_signature(Type *result, bool bare, bool method, bool resu
                 if (!pt) return nullptr;
                 ref = by_ref;
                 rv = false;
+            } else if (!ref && pt->kind == ARRAY) {
+                pt = pointer(pt->base);
+                if (!pt) return nullptr;
             }
             *tail = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
             if (!*tail) {
@@ -5770,6 +5775,30 @@ bool Parser::inject_members(Type *owner, Type *group) {
 }
 
 Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int type_access) {
+    if (take("__builtin_va_list")) {
+        if (unit->va_list_type) return unit->va_list_type;
+        // SysV passes the one-element array as a pointer. Keep the tag
+        // private to this unit, even when several headers alias it.
+        Token *tag = (Token *)unit->persistent.alloc(sizeof(Token));
+        Type *entry = (Type *)unit->persistent.alloc(sizeof(Type));
+        Field *fields = (Field *)unit->persistent.alloc(4 * sizeof(Field));
+        Type *address = pointer(&void_type);
+        if (!tag || !entry || !fields || !address) {
+            fail("out of memory");
+            return nullptr;
+        }
+        *tag = {TK_WORD, tok.at, "__va_list_tag", 13};
+        *entry = {RECORD, 24, 8, nullptr, tag, fields, nullptr, false, nullptr, nullptr, nullptr, 0};
+        const char *names[4] = {"gp_offset", "fp_offset", "overflow_arg_area", "reg_save_area"};
+        for (int i = 0; i < 4; ++i) {
+            fields[i].name = {TK_WORD, tok.at, names[i], strlen(names[i])};
+            fields[i].type = i < 2 ? &uint_type : address;
+            fields[i].offset = i < 2 ? i * 4 : (i - 1) * 8;
+            if (i < 3) fields[i].next = &fields[i + 1];
+        }
+        unit->va_list_type = bounded_array(entry, 1);
+        return unit->va_list_type;
+    }
     if (take("__underlying_type")) {
         if (!expect("(", "expected '(' after __underlying_type")) return nullptr;
         bool ref = false;
@@ -7741,6 +7770,8 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
                 arg->abi_slot = -9 - count;
             } else {
                 if (arg->type->kind == FLOAT_TYPE) arg = convert(&double_type, arg);
+                else if (arg->type->kind < UNSCOPED_ENUM && arg->type->size < 4)
+                    arg = convert(&int_type, arg);
                 else arg = promote_enum(arg);
                 if (!arg) return nullptr;
                 if (floating(arg->type)) arg->abi_slot = xmm < 8 ? -(++xmm) : 6 + stack++;
@@ -9183,6 +9214,70 @@ Node *Parser::fold(bool *found) {
     return result;
 }
 
+Node *Parser::va_operand() {
+    Node *ap = expr();
+    if (!ap || !unit->va_list_type || !pointer_like(ap->type) ||
+        !same_type(ap->type->base, unit->va_list_type->base))
+        return bad("expected a writable va_list");
+    return ap;
+}
+
+Node *Parser::va_builtin() {
+    Token op = tok;
+    next();
+    if (!expect("(", "expected '(' after variadic builtin")) return nullptr;
+    Node *ap = va_operand();
+    if (!ap) return nullptr;
+    if (!matches(op, "__builtin_va_end")) {
+        if (!expect(",", "expected second variadic builtin operand")) return nullptr;
+        if (matches(op, "__builtin_va_start")) {
+            if (!fn.symbol || !fn.symbol->variadic)
+                return bad("va_start requires a variadic function");
+            Parameter *last = fn.symbol->params;
+            while (last && last->next) last = last->next;
+            Node *named = expr();
+            if (!last || !named || named->kind != VAR || named->symbol ||
+                named->value != last->local_slot || last->reference)
+                return bad("va_start requires the last named parameter");
+            if (!close()) return nullptr;
+            Node *n = node(VA_START, ap);
+            if (n) {
+                n->type = &void_type;
+                n->symbol = fn.symbol;
+                n->value = fn.save_area;
+            }
+            return n;
+        }
+        if (matches(op, "__builtin_va_arg")) {
+            bool ref = false;
+            Type *type = declaration_type(&ref);
+            if (!type || !close()) return nullptr;
+            if (ref || !(type->kind == POINTER || type->kind == SCOPED_ENUM ||
+                type->kind == DOUBLE_TYPE || (type->kind < UNSCOPED_ENUM && type->size >= 4)))
+                return bad("va_arg requires a supported type after default argument promotions");
+            Node *value = node(VA_ARG, ap);
+            if (value) value->type = type;
+            return value;
+        }
+        // Copy the cursor, not the backing storage. Normal record assignment
+        // evaluates each address once, including forwarded array parameters.
+        Node *source = va_operand();
+        if (!source) return nullptr;
+        Node *from = node(DEREF, source);
+        Node *to = node(DEREF, ap);
+        if (!from || !to) return nullptr;
+        from->type = to->type = unit->va_list_type->base;
+        ap = node(ASSIGN, to, from);
+        if (!ap) return nullptr;
+        ap->type = from->type;
+    }
+    if (!close()) return nullptr;
+    // SysV va_end has no storage to release, but its operand has effects.
+    Node *result = node(CONVERT, ap);
+    if (result) result->type = &void_type;
+    return result;
+}
+
 Node *Parser::unary() {
     if ((member_receiver || active_lambda || (signature_object && unevaluated)) && take("this")) {
         Node *object = member_receiver || (signature_object && unevaluated) ? receiver() : lexical_object();
@@ -9333,20 +9428,8 @@ Node *Parser::unary() {
     }
     if (take("new")) return storage(true);
     if (take("delete")) return storage(false);
-    if (take("__tcpp_va_start")) {
-        if (!fn.symbol || !fn.symbol->variadic || !take("("))
-            return bad("va_start requires a variadic function");
-        Node *dest = expr();
-        if (!dest || dest->type->kind != POINTER || dest->type->base->size != 24 || !close())
-            return bad("expected va_list address");
-        Node *n = node(VA_START, dest);
-        if (n) {
-            n->type = &void_type;
-            n->symbol = fn.symbol;
-            n->value = fn.save_area;
-        }
-        return n;
-    }
+    if (is("__builtin_va_start") || is("__builtin_va_arg") ||
+        is("__builtin_va_copy") || is("__builtin_va_end")) return postfix(va_builtin());
     if (is("sizeof") || is("alignof") || is("__alignof") || is("__alignof__")) {
         bool align = !is("sizeof");
         next();
@@ -13047,6 +13130,9 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         if (!expect("]", "expected ']'")) return false;
                         pt = pointer(array(pt, 1));
                         if (!pt || !pt->base->size) return fail("invalid array parameter");
+                    } else if (!reference && pt->kind == ARRAY) {
+                        pt = pointer(pt->base);
+                        if (!pt) return false;
                     }
                     *tail = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
                     if (!*tail)
