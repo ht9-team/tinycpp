@@ -2948,6 +2948,13 @@ methods_run "$tcpp" methods-address.o
 methods_run g++ gcc-methods-address.o
 methods_run clang++ clang-methods-address.o
 for code in \
+    'struct C{static void f(int); void f(int) const;};' \
+    'struct C{void f(int) &; static void f(const int);};' \
+    'struct C{static int f(long); int f(int);}; int g(){return C::f(0);}' \
+    'struct C{int f(); static int f(int);}; auto p=&C::f;' \
+    'struct C{static int f(int); int f();}; auto p=&C::f;' \
+    'class C{static int f(int); public:int f();}; int g(){return C::f(0);}' \
+    'class C{int f(); public:static int f(int);}; int (C::*p)()=&C::f;' \
     'int f(int); int f(double); long (*p)(int)=f;' \
     'int f(int); int f(double); int (*p)(long)=&f;' \
     'int f(int); int f(long); int (*p)(int) noexcept = f;' \

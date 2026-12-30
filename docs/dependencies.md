@@ -16,6 +16,6 @@ Android 界面只使用系统 SDK 控件、系统文件选择器和 HTTPS API。
 ## 仅供测试的外部源码
 
 - [Writing a C Compiler Test Suite](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d) 采用 MIT 许可。Actions 按提交检出，读取前九章用例和 Linux x86-64 栈对齐检查。保留上游仓库许可文件。
-- [GCC 14.2 testsuite](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 属 GCC 源码树，许可见上游 COPYING3 及各文件声明。[基础对照](../tests/external/run.py) 选取六个运行样例。[专项脚本](../tests/external/cpp17.py) 另取 761 份源码进行语法调查，其中 317 份还会用四个编译器分别尝试构建和执行，参考编译器的拒绝与断言失败单列。CI 按固定提交下载并保留原文，需要入口或额外定义时使用独立驱动。忽略 DejaGNU 指令，不执行其中的额外命令，也不检查 GCC 专属警告与优化选项。
+- [GCC 14.2 testsuite](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 属 GCC 源码树，许可见上游 COPYING3 及各文件声明。[基础对照](../tests/external/run.py) 选取六个运行样例。[专项脚本](../tests/external/cpp17.py) 另取 761 份源码进行语法调查，其中 318 份还会用四个编译器分别尝试构建和执行，参考编译器的拒绝与断言失败单列。CI 按固定提交下载并保留原文，需要入口或额外定义时使用独立驱动。忽略 DejaGNU 指令，不执行其中的额外命令，也不检查 GCC 专属警告与优化选项。
 
 不执行上游驱动或安装脚本。原始程序与其目标文件留在 Actions 临时目录，不进入 TinyCPP 可执行文件、静态库或发布包。报告只包含路径、结果及简短诊断。

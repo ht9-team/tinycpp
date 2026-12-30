@@ -789,6 +789,8 @@ struct Parser {
     Node *lambda_call(Closure *closure, Node *object);
     Closure *lambda_type(Type *type);
     Node *lambda_pointer(Node *input, Closure *closure, Type *target);
+    Symbol *choose_overload(Symbol *head, Node *object, Node *raw, bool converting);
+    Node *mixed_call(Symbol *head, Node *object);
     Node *finish_call(Symbol *sym, Node *object, Node *raw, bool braces = false, bool converting = false, bool selected = false, MemberUsing *via = nullptr, Node *callee = nullptr);
     Node *indirect_call(Node *callee);
     Node *construct(Symbol *ctor, Node *object, bool copy, bool base = false, Node *input = nullptr);
@@ -7082,9 +7084,18 @@ bool Parser::introduce_member(Type *owner, int access, Type *base, Token name, b
     return bind_member(owner, access, declaring, name, field, method);
 }
 
+static bool mixed_members(Symbol *head) {
+    if (!head || !head->owner || head->arity < 0) return false;
+    for (Symbol *s = head->overload; s; s = s->overload)
+        if (s->is_static != head->is_static) return true;
+    return false;
+}
+
 bool Parser::bind_member(Type *owner, int access, Type *declaring, Token name, Field *field, Symbol *method) {
     MemberUsing *prior = introduced(owner, name);
     Symbol *local = lookup(name, owner);
+    if (mixed_members(method) || mixed_members(local))
+        return fail("using a mixed static and non-static overload set is unsupported");
     if (local && (!method || method->arity < 0 || local->arity < 0 ||
                   local->is_static != method->is_static)) return fail("conflicting local member");
     for (MemberUsing *m = prior; m; m = m->overload) {
@@ -8328,7 +8339,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 Generic *methods = member_template(t, name);
                 if (member_enumerator(t, name) || member_alias(t, name) || member_type_template(t, name) ||
                     (methods && (!is("(") || methods->is_static != is_static)) ||
-                    (prior && (prior->arity < 0 || !is("(") || prior->is_static != is_static))) {
+                    (prior && (prior->arity < 0 || !is("(")))) {
                     fail("conflicting member declaration");
                     return nullptr;
                 }
@@ -9247,6 +9258,7 @@ Node *Parser::member(Node *object, Token name, bool invoke) {
     if (g) return member_template_call(g, object);
     Symbol *method = lookup(name, owner);
     if (method) {
+        if (is("(") && mixed_members(method)) return mixed_call(method, object);
         if (method->is_static) return static_member(method, object);
         if (method->constructor || method->destructor)
             return bad("invalid member call");
@@ -9578,7 +9590,7 @@ int Parser::conversion_rank(Parameter *param, Node *arg, ConversionChoice *choic
 
 bool Parser::viable(Symbol *s, Node *object, Node *raw, bool standard_only) {
     Parameter *p = s->params;
-    if (object) {
+    if (object && !s->is_static) {
         if (!p || !accepts_object(s, object))
             return false;
         p = p->next;
@@ -9593,7 +9605,7 @@ bool Parser::viable(Symbol *s, Node *object, Node *raw, bool standard_only) {
 bool Parser::better(Symbol *a, Symbol *b, Node *object, Node *raw, bool *equivalent) {
     Parameter *p = a->params, *q = b->params;
     bool wins = false;
-    if (object) {
+    if (object && !a->is_static && !b->is_static) {
         if (a->ref_qualifier && b->ref_qualifier && a->ref_qualifier != b->ref_qualifier) {
             if (equivalent) *equivalent = false;
             if (a->ref_qualifier != 'O') return false;
@@ -9603,9 +9615,10 @@ bool Parser::better(Symbol *a, Symbol *b, Node *object, Node *raw, bool *equival
             if (a->is_const) return false;
             wins = true;
         }
-        p = p->next;
-        q = q->next;
     }
+    // A static candidate's object binding is neither better nor worse.
+    if (object && !a->is_static) p = p->next;
+    if (object && !b->is_static) q = q->next;
     for (Node *arg = raw; arg; arg = arg->next) {
         ConversionChoice first = {}, second = {};
         int x = conversion_rank(p, arg, &first), y = conversion_rank(q, arg, &second);
@@ -10112,23 +10125,28 @@ Node *Parser::argument_object(Parameter *param, Node *source) {
     return arg;
 }
 
+static bool same_parameters(Parameter *a, Parameter *b) {
+    while (a && b) {
+        if (a->reference != b->reference || a->rvalue != b->rvalue ||
+            !same_unqualified_type(a->type, b->type)) return false;
+        a = a->next;
+        b = b->next;
+    }
+    return !a && !b;
+}
+
 // A declaration in the derived class replaces only a base overload with
 // the same parameter types and implicit-object qualifiers.
 static bool hidden_overload(Symbol *local, Symbol *base) {
     for (Symbol *s = local; s; s = s->overload) {
-        if (s->arity != base->arity || s->variadic != base->variadic ||
+        if (s->is_static != base->is_static || s->arity != base->arity || s->variadic != base->variadic ||
             s->is_const != base->is_const || s->ref_qualifier != base->ref_qualifier) continue;
         Parameter *a = s->params, *b = base->params;
         if (!s->is_static) {
             a = a->next;
             b = b->next;
         }
-        while (a && a->reference == b->reference && a->rvalue == b->rvalue &&
-               same_unqualified_type(a->type, b->type)) {
-            a = a->next;
-            b = b->next;
-        }
-        if (!a) return true;
+        if (same_parameters(a, b)) return true;
     }
     return false;
 }
@@ -10235,18 +10253,55 @@ Node *Parser::default_expression(DefaultExpression *saved, Node *object, Node *d
     return arg;
 }
 
+Symbol *Parser::choose_overload(Symbol *head, Node *object, Node *raw, bool converting) {
+    Symbol *best = nullptr;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (Symbol *s = head; s; s = s->overload) {
+            if (s == best || !associated_friend(s, raw) || (converting && s->direct_only) ||
+                !viable(s, object, raw, converting)) continue;
+            if (!pass) {
+                if (!best || better(s, best, object, raw, nullptr)) best = s;
+            } else if (!better(best, s, object, raw, nullptr)) {
+                fail("ambiguous overload");
+                return nullptr;
+            }
+        }
+        if (!best) {
+            fail("no viable overload");
+            return nullptr;
+        }
+    }
+    return best;
+}
+
+Node *Parser::mixed_call(Symbol *head, Node *object) {
+    Node *explicit_object = object;
+    if (!object) {
+        if (member_receiver || (signature_object && unevaluated)) object = receiver();
+        else if (active_lambda && active_lambda->object) object = lexical_object();
+        else if (!active_lambda && fn.symbol && fn.symbol->owner && !fn.symbol->is_static)
+            object = receiver();
+        if (object && base_offset(object->type, head->owner) < 0) object = nullptr;
+    }
+    Node *raw = nullptr;
+    if (!expect("(", "expected member call") || !arguments(&raw, ")", head)) return nullptr;
+    // With no receiver, rank using a notional lvalue. Never emit it or
+    // silently fall back to a worse static overload if a method wins.
+    Node dummy = {};
+    dummy.kind = VAR;
+    dummy.type = head->owner;
+    Symbol *best = choose_overload(head, object ? object : &dummy, raw, false);
+    if (!best) return nullptr;
+    if (best->is_static)
+        return sequence_receiver(explicit_object, finish_call(best, nullptr, raw, false, false, true));
+    if (!object) return bad("non-static member function requires an object");
+    return finish_call(best, object, raw, false, false, true);
+}
+
 Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, bool converting, bool selected, MemberUsing *via, Node *callee) {
     if ((sym->overload || sym->hidden_friend) && !selected) {
-        Symbol *best = nullptr;
-        for (Symbol *s = sym; s; s = s->overload)
-            if (associated_friend(s, raw) && (!converting || !s->direct_only) && viable(s, object, raw, converting) &&
-                (!best || better(s, best, object, raw, nullptr))) best = s;
-        if (!best) return bad("no viable overload");
-        for (Symbol *s = sym; s; s = s->overload)
-            if (s != best && associated_friend(s, raw) && (!converting || !s->direct_only) && viable(s, object, raw, converting) &&
-                !better(best, s, object, raw, nullptr))
-                return bad("ambiguous overload");
-        sym = best;
+        sym = choose_overload(sym, object, raw, converting);
+        if (!sym) return nullptr;
     }
     if (sym->deleted) return bad("use of deleted function");
     if (converting && sym->direct_only) return bad("implicit conversion requires a non-explicit constructor");
@@ -12859,7 +12914,10 @@ Node *Parser::unary(Type *expected) {
             if (entry && entry->functions && entry->functions->is_static) n = introduced_call(entry, nullptr);
             else if (g && g->is_static) n = template_call(g, nullptr, nullptr, -1, nullptr, nullptr, expected);
             else if (g) n = member_template_call(g, nullptr);
-            else if (member_sym && (member_sym->is_static || (!is("(") && member_sym->overload &&
+            else if (is("(") && mixed_members(member_sym)) {
+                n = mixed_call(member_sym, nullptr);
+                if (n) call_target(n)->virtual_slot = 0;
+            } else if (member_sym && (member_sym->is_static || (!is("(") && member_sym->overload &&
                      address_signature(expected) && !method_pointer(expected))))
                 n = static_member(member_sym, nullptr, nullptr, expected);
             else {
@@ -13026,7 +13084,9 @@ Node *Parser::unary(Type *expected) {
             if (entry && entry->functions && entry->functions->is_static) n = introduced_call(entry, nullptr);
             else if (g && g->is_static) n = template_call(g, nullptr, nullptr, -1, nullptr, nullptr, expected);
             else if (g) n = member_template_call(g, enclosing ? lexical_object() : nullptr);
-            else if (found && found->is_static) n = static_member(found, nullptr, nullptr, expected);
+            else if (is("(") && mixed_members(found)) n = mixed_call(found, nullptr);
+            else if (found && (found->is_static || (found->overload && address_signature(expected) &&
+                     !method_pointer(expected)))) n = static_member(found, nullptr, nullptr, expected);
             else n = enclosing ? member(lexical_object(), name) : implicit_member(owner, name);
             if (n && fn.symbol && matches(fn.symbol->name, "$invoke") && (n->kind == MEMBER || n->kind == DEREF)) {
                 n->captured_name = true;
@@ -17375,6 +17435,18 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     }
     if (local_decl && (!is(";") || saw_default))
         return fail("expected block-scope function prototype without defaults");
+    // Match the source-level signature before inserting this. Out-of-class
+    // definitions do not repeat static, and the newest overload may differ.
+    if (owner && arity >= 0 && head && (in_class || mixed_members(head))) {
+        for (Symbol *s = head; s; s = s->overload) {
+            if (s->arity < 0 || s->variadic != variadic || (in_class && s->is_static == is_static)) continue;
+            Parameter *old = s->is_static ? s->params : s->params->next;
+            if (!same_parameters(old, params)) continue;
+            if (in_class) return fail("static and non-static members need different parameter lists");
+            is_static = s->is_static;
+            break;
+        }
+    }
     bool is_const = owner && !is_static && take("const");
     char ref_qualifier = 0;
     if (arity >= 0 && (is("&") || is("&&"))) {
@@ -17473,15 +17545,9 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     Symbol *sym = head;
     if (head && arity >= 0 && head->arity >= 0) {
         for (; sym; sym = sym->overload) {
-            if (sym->arity != arity || sym->variadic != variadic)
+            if (sym->arity != arity || sym->variadic != variadic || (owner && sym->is_static != is_static))
                 continue;
-            Parameter *old = sym->params, *cur = params;
-            while (cur && cur->reference == old->reference && cur->rvalue == old->rvalue &&
-                   same_unqualified_type(cur->type, old->type)) {
-                cur = cur->next;
-                old = old->next;
-            }
-            if (cur) continue;
+            if (!same_parameters(sym->params, params)) continue;
             if ((!sym->ref_qualifier) != (!ref_qualifier))
                 return fail("cannot mix qualified and unqualified member overloads");
             if (sym->is_const == is_const && sym->ref_qualifier == ref_qualifier) break;

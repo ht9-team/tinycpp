@@ -54,6 +54,30 @@ int Widgets::Reader::check(Item *x) {
 }
 struct Item { int other; };
 
+struct Mixed {
+    int n;
+    static int f(int);
+    int f() const;
+    int g(long) const;
+    static int g(int);
+    int check() const {
+        Unary cb = f;
+        return f() + cb(18) + g(0);
+    }
+};
+int Mixed::f() const { return n; }
+int Mixed::f(int v) { return v + 2; }
+int Mixed::g(int v) { return v + 1; }
+int Mixed::g(long v) const { return n + v; }
+int visits;
+Mixed &visit(Mixed &obj) { ++visits; return obj; }
+class Access {
+public:
+    static int f(int n) { return n + 2; }
+private:
+    int f();
+};
+
 int main() {
     if (global(40) != 42 || late(40) != 42 || run(add, 40) != 42) return 1;
     Unary ptr = &twice;
@@ -95,6 +119,17 @@ int main() {
     Widgets::Reader reader;
     Item outer{1};
     if (reader.check(&item) != 42 || outer.other != 1) return 15;
+    Mixed m{21};
+    Unary by_name = Mixed::f;
+    Unary by_address = &Mixed::f;
+    int (Mixed::*method)() const = &Mixed::f;
+    int (Mixed::*other)(long) const = &Mixed::g;
+    if (by_name(40) != 42 || by_address(40) != 42 || (m.*method)() != 21) return 16;
+    if (m.g(41) != 42 || m.g(21L) != 42 || (m.*other)(21) != 42) return 17;
+    if (Mixed::f(40) != 42 || m.check() != 42 || apply<Mixed::f>(40) != 42) return 18;
+    if (visit(m).f(40) != 42 || visits != 1 || visit(m).f() != 21 || visits != 2) return 19;
+    Unary visible = &Access::f;
+    if (Access::f(40) != 42 || visible(40) != 42) return 20;
     return 0;
 }
 

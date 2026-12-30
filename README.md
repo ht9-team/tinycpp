@@ -20,6 +20,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [静态常量回调表](tests/cxx17/methods-constant.cpp) 支持在类内用 `static constexpr` 定义字面类对象和对象数组。记录可以包含字符串指针及成员函数指针。在常量表达式中可复制记录、比较回调和调用已知的非虚 constexpr 方法。类外可重复声明相同类型及省略最外层数组长度，不能再次提供初值。C++17 的 constexpr 构造函数必须在成员初始化列表或类内默认值中初始化成员指针。用聚合列表初始化时，省略的成员指针取空值。多层聚合建议显式写出每层花括号。当前仅为简单标量字段构成的记录识别部分省略花括号的写法。
 
+同一个类中，`static int f(int)` 和 `int f() const` 可共用函数名。用 `int (*p)(int) = C::f;` 选择静态函数，用 `int (C::*q)() const = &C::f;` 选择实例方法。调用 `get().f(40)` 时即使选中静态函数也会执行一次 `get()`。暂不支持通过 using 引入这一混合重载集或混合静态与非静态成员模板。
+
 [重载函数取址](tests/cxx17/methods-address.cpp) 使用目标回调的参数和返回类型选择普通函数或函数模板。例如 `template<class T> T create(); long (*p)() = create;` 会选中 `create<long>`。成员函数指针还会检查 const 和引用限定，支持 `&C::read<int>`、从 `R C::*` 推导成员与所属类型，以及对非虚基类的显式反向转换。无明确目标且候选不唯一时需要补充指针类型或显式转换。暂未支持所有嵌套依赖类型和多个外层重载同时提供不同回调目标的情形。
 
 [成员函数指针](tests/cxx17/methods-main.cpp) 支持 `int (Counter::*op)(int) = &Counter::add;`、`(c.*op)(22)` 和 `(ptr->*op)(22)`。可以调用虚函数，按值传递、返回或比较指针，也可把基类方法绑定到有唯一可访问基类的派生类。支持 const、引用限定、noexcept 和 `std::is_member_function_pointer_v`。用 [模板示例](tests/cxx17/methods-template.cpp) 查看目标类型如何选择重载。[常量求值](tests/cxx17/methods-constant.cpp) 支持按值传递、选择、返回并调用已知的非虚 constexpr 方法。局部声明和动态数组同样支持成员函数指针。暂未覆盖依赖类名的全部组合和通过虚基类转换成员函数指针。旧版目标文件未保证成员函数地址为偶数，使用此功能前需重编译涉及的类。
@@ -455,7 +457,7 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 317 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 318 份，部分需要附加驱动。
 
 [语法回归清单](tests/external/gcc-required.txt) 列出 469 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
@@ -511,7 +513,7 @@ GCC cpp1z 另选 class-deduction1 至 30，结果见 deduction.json。第 5、6 
 
 另有 39 份 GCC 常量数组及指针用例，见 constexpr-arrays.json。constexpr-array27.C 逐元素检查自引用，并在链接前核对两代编译器各自的 1,765 条 ELF 重定位。constexpr-array-ptr3.C 附驱动验证数组引用和函数指针回调，constexpr-array14.C 验证类模板静态数组及继承查找。另为 constexpr-array-ptr、constexpr-array-ptr4 和 constexpr-array3 补入口验证数组长度推导、谓词调用和类数组构造。
 
-函数取址对照见 template-addresses.json 和 overload-addresses.json。overload3.C、overload8.C 和 pmf2.C 另附驱动或补足定义，overload10.C 要求四方拒绝歧义，ref-qual-mangle1.C 用原入口运行。constexpr-pmf1.C 含无效地址解引用，只做语法检查。
+函数取址对照见 template-addresses.json 和 overload-addresses.json。overload3.C、overload5.C、overload8.C 和 pmf2.C 另附驱动或补足定义，overload10.C 要求四方拒绝歧义，ref-qual-mangle1.C 用原入口运行。constexpr-pmf1.C 含无效地址解引用，只做语法检查。
 
 转换函数模板的 12 份 GCC 原例见 conversion-templates.json。conv2.C、conv3.C 和 conv19.C 用原始入口运行，conv14.C 另附构造入口。conv1.C、conv10.C 检查转换函数取址，conv6.C、conv9.C 检查目标类型推导，conv4.C、conv11.C、conv12.C、conv13.C 必须拒绝。
 

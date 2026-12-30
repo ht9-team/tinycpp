@@ -654,6 +654,8 @@ GCC decomp52.C 要求同一声明区域的结构化绑定名与局部类名互�
 
 ### 回调目标类型与重载取址
 
+静态和非静态普通成员可按不同的显式参数列表重载。declarator 在插入 this 前用 same_parameters 匹配类外定义。mixed_call 和普通调用共用 choose_overload，静态候选的隐式对象不参与优劣比较。没有对象时先用假设的左值排序，若选中非静态函数则报错。只有选中函数才能进入访问检查和调用生成。静态目标通过 sequence_receiver 保留对象表达式副作用。暂不处理通过 using 导入的混合重载集和混合成员模板。GCC 的 template/overload5.C 同时覆盖类内外的非类型模板实参，附加驱动分别调用静态和非静态版本。
+
 按照 C++17 草案 N4659 的 [over.over](https://github.com/cplusplus/draft/blob/n4659/source/overloading.tex) 和 [temp.deduct.funcaddr](https://github.com/cplusplus/draft/blob/n4659/source/templates.tex)，初始化、赋值、返回、已知形参、显式转换和非类型模板实参将目标类型传到 unary。address_signature 提取原型，select_address 比对普通重载，普通函数指针和成员指针分别筛选。显式模板实参列表会排除普通函数。
 
 template_address 复用模板调用的候选与实参绑定，按目标形参和直接返回类型推导。address_match 检查替换后的参数、返回类型和成员限定。候选相同时按参数模式偏序选择，实例化后再核实完整原型及 noexcept 转换。取址不会生成调用。依赖 auto 返回类型仍要解析选中函数的定义。暂未对所有复杂依赖返回模式做反向推导。0.243.0 起普通函数模板和成员函数模板的内部符号包含返回类型模式，链接时请重编译旧有模板对象。

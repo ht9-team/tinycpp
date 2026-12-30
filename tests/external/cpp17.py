@@ -1493,6 +1493,11 @@ for suite, cases, drivers in [
                 template<int N> A foo(){return A{};}
                 A bar(A(*f)()){return f();}
                 int main(){return baz<0>()!=42;}""",
+            "overload5.C": """
+                int foo::f(int n){return n+2;}
+                int foo::g(int n){return n+1;}
+                int main(){foo x; foo::fun p=foo::f;
+                           return x.f() || p(40)!=42 || foo::f(40)!=42;}""",
             "overload8.C": """
                 int main(){A a; int (A::*f)()=&A::foo<0>;
                            void (A::*g)()=&A::foo<0>; (a.*g)(); return (a.*f)();}""",
@@ -1578,7 +1583,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 317 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 318 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:
