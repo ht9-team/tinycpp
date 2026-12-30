@@ -230,6 +230,11 @@ done
 echo 'Runtime default members, receiver binding, abstract bases and override order OK'
 
 cp "$root"/tests/cxx17/bitfields* .
+clang++ -std=c++17 -pedantic-errors -fsyntax-only bitfields-conditional.cpp
+for compiler in "$tcpp" g++; do
+    "$compiler" -std=c++17 bitfields-conditional.cpp -o conditional
+    timeout 5 ./conditional || { status=$?; echo "$compiler bit-field conditional returned $status"; exit "$status"; }
+done
 for unit in bitfields-main bitfields-lib; do
     if ! "$tcpp" -std=c++17 -c "$unit.cpp" -o "$unit.o"; then
         nl -ba "$unit.cpp"

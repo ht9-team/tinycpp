@@ -52,7 +52,7 @@ int main() {
     if (++mask.value || mask.value != 0) return 14;
     Full full{~0UL};
     if (full.word++ != ~0UL || full.word) return 15;
-    (calls ? f.b : initial.b) -= 2;
+    (calls ? f : initial).b -= 2;
     if (f.b != -11 || initial.b != -5) return 16;
     auto raw = reinterpret_cast<const unsigned char *>(&byte);
     if ((*raw & 238) != 106) return 17;
