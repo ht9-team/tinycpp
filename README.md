@@ -4,7 +4,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [宽字符跨文件示例](tests/cxx17/unicode-main.cpp) 可用 `tcpp -std=c++17 -I libcxx/include tests/cxx17/unicode-lib.cpp -run tests/cxx17/unicode-main.cpp` 运行。目标为 Linux x86-64，`wchar_t` 是 32 位有符号独立类型，`char16_t` 和 `char32_t` 分别使用 UTF-16 和 UTF-32 码元。支持 L、u、U 前缀的字符、字符串和原始字符串。一个补充平面的字符在 UTF-16 字符串中占两个码元，不能写成单个 char16_t 字符。相邻的无前缀片段采用整组字符串的编码，不同的显式编码不能混用。
 
-[UTF-8 与原始字符串](tests/cxx17/utf8.cpp) 可用 `tcpp -std=c++17 -run tests/cxx17/utf8.cpp` 运行。C++17 中 `u8'x'` 的类型是 char。普通和 u8 字符串支持十六进制、八进制及 Unicode 转义，支持 `R"(a\nb)"` 和 `u8R"tag(中)tag"` 等原始字符串。原始内容不展开宏，也不删除反斜杠换行。暂不支持用户自定义字面量。精简 `<experimental/type_traits>` 只提供 is_same_v，供 GCC utf8.C 核对类型，utf8-2.C 核对特性宏，utf8-neg.C 检查拒绝非法字符，报告见 utf8.json。
+[UTF-8 与原始字符串](tests/cxx17/utf8.cpp) 可用 `tcpp -std=c++17 -run tests/cxx17/utf8.cpp` 运行。C++17 中 `u8'x'` 的类型是 char。普通和 u8 字符串支持十六进制、八进制及 Unicode 转义，支持 `R"(a\nb)"` 和 `u8R"tag(中)tag"` 等原始字符串。原始内容不展开宏，也不删除反斜杠换行。暂不支持用户自定义字面量。精简 `<experimental/type_traits>` 只提供 is_same_v，供 GCC utf8.C 核对类型，utf8-2.C 要求 G++ 和两代 TinyCPP 报告 __cpp_unicode_characters 为 201411，Clang++ 对此值的诊断单列为参考差异，utf8-neg.C 检查拒绝非法字符，报告见 utf8.json。
 
 [常量构造示例](tests/cxx17/constant-constructors.cpp) 中的 `Snapshot` 在构造函数体中用 `[*this]` 复制已经初始化的字段。`count_effects` 演示带省略号的 constexpr 函数和匿名实参的副作用。可以在同一完整表达式中读取临时对象的数组字段，如 [ShortRow 示例](tests/cxx17/constexpr-array.cpp) 所示。在 C++17 常量表达式里不能使用 `va_start` 遍历实参。运行 `tcpp -std=c++17 -run tests/cxx17/constant-constructors.cpp` 可比较编译期断言与运行期结果。
 
