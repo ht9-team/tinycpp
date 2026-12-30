@@ -983,8 +983,11 @@ cp "$root"/tests/cxx17/enum* .
 for compiler in "$tcpp" g++ clang++; do
     set -- -pedantic-errors
     if test "$compiler" = "$tcpp"; then set --; fi
-    "$compiler" -std=c++17 "$@" enum-local.cpp -o local-enum
-    timeout 5 ./local-enum
+    for src in enum-local enum-member; do
+        "$compiler" -std=c++17 "$@" "$src.cpp" -o "$src"
+        timeout 5 "./$src"
+        echo "Checked $src with $compiler"
+    done
 done
 for code in 'int f(){enum class E{a}; enum class E{b}; return 0;}' \
     'void f(){enum class E:short; enum class E:int{a};}' \
@@ -998,6 +1001,24 @@ for code in 'int f(){enum class E{a}; enum class E{b}; return 0;}' \
     reject_source "$code"
 done
 echo 'Block enum shadowing, dependent bases, allocation and scope exit OK'
+for code in 'struct X{enum class A:int; enum class A:short;};' \
+    'struct X{enum A:int; enum class A:int;};' \
+    'struct X{enum A:int{x}; enum B:int{x};};' \
+    'struct X{enum A:short{x}; int x;};' 'struct X{int x; enum A:short{x};};' \
+    'struct X{enum class A{v};}; auto x=X::v;' \
+    'struct X{enum A:int{v};}; int x=v;' \
+    'class X{enum A:int{v};}; int x=X::v;' \
+    'class X{enum class A:short;}; X::A x;' \
+    'struct X{enum A:int{v};}; auto p=&X::v;' \
+    'struct X{enum A:int;}; enum X::A:short{x};' \
+    'struct X{enum class A;}; enum class X::A;' \
+    'struct X{enum class A;}; namespace N {enum class X::A{v};}' \
+    'struct X{enum class A; using Alias=A;}; enum class X::Alias{v};' \
+    'template<class T> struct X{enum class A:T{v};}; X<int>::A x=X<short>::A::v;'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Member enum identity, access, templates and qualified definitions OK'
 # Some reference versions truncate before converting to bool. Report the
 # exact mismatch without allowing either TinyCPP generation to do so.
 for compiler in "$tcpp" g++ clang++; do

@@ -10,6 +10,7 @@
 struct Node;
 struct Closure;
 struct MemberAlias;
+struct EnumTag;
 struct MemberUsing;
 struct Generic;
 struct ClassArguments;
@@ -114,6 +115,7 @@ struct Unit {
     Type *records;
     Type *va_list_type;
     MemberAlias *member_aliases;
+    EnumTag *member_enums;
     MemberUsing *member_usings;
     Generic *member_templates, *member_type_templates;
     ClassArguments *class_arguments;

@@ -23,10 +23,14 @@ cpp0x/enum13.C
 cpp0x/enum14.C
 cpp0x/enum3.C
 cpp0x/enum4.C
+cpp0x/enum5.C
 cpp0x/enum6.C
 cpp0x/enum8.C
 cpp0x/enum9.C
 cpp0x/forw_enum1.C
+cpp0x/forw_enum11.C
+cpp0x/forw_enum14.C
+cpp0x/forw_enum2.C
 cpp0x/forw_enum3.C
 cpp0x/lambda/lambda-conv.C
 cpp0x/lambda/lambda-conv14.C

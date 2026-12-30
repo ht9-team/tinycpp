@@ -62,7 +62,12 @@ def exercise(index, name, program, source, extra=(), skip=False):
         result["status"] = "compile-failed"
         result["compile"] = subprocess.run(cmd, timeout=10, check=True).returncode
         result["status"] = "run-failed"
-        result["exit"] = subprocess.run([program], timeout=5, check=True).returncode
+        # forw_enum14 returns the value of its class enumerator.
+        expected = 12 if case == "cpp0x/forw_enum14.C" else 0
+        result["expected_exit"] = expected
+        result["exit"] = subprocess.run([program], timeout=5).returncode
+        if result["exit"] != expected:
+            raise subprocess.CalledProcessError(result["exit"], [program])
         result["status"] = "passed"
     except subprocess.CalledProcessError as exc:
         result["compile" if result["status"] == "compile-failed" else "exit"] = exc.returncode
@@ -945,6 +950,8 @@ checkout = sources / "cpp0x"
 enum_rows = survey("cpp0x", [f"enum{i}" for i in range(1, 16)], "scoped-enums.json")
 enum_drivers = {
     "enum3.C": None,
+    "enum5.C": ("int main(){return wrap<int>::val!=0 || dependant<identity<int>>::val!=0 "
+                "|| sizeof(wrap<short>::E)!=2 || sizeof(dependant<identity<unsigned char>>::E)!=1;}"),
     "enum6.C": "int main(){return (E::e1 | E::e2) != E::e2 || (E{2} | E{1}) != E{3};}",
     "enum9.C": "E f(){return E{42};} int main(){return !b2;}",
     "enum10.C": None,
@@ -984,7 +991,22 @@ for row in forward_rows:
     if name in {"forw_enum6.C", "forw_enum8.C", "forw_enum12.C", "forw_enum15.C"}:
         if row["status"] != "all-rejected":
             raise SystemExit(f"expected invalid enum declaration: {row}")
-    if name not in {"forw_enum1.C", "forw_enum3.C"}:
+    if name in {"forw_enum8.C", "forw_enum10.C"} and not all(
+            "inconsistent enum underlying type" in error for error in row["diagnostics"][2:]):
+        raise SystemExit(f"missing instantiated enum conflict diagnostic: {row}")
+    if name in {"forw_enum11.C", "forw_enum14.C"}:
+        if row["status"] != "accepted":
+            raise SystemExit(f"lost class enum definition: {row}")
+        source = checkout / name
+        if name == "forw_enum11.C":
+            source = checkout / f"invoke-{name}"
+            source.write_text(f'#include "{name}"\nint main(){{T t{{}}; t.f(); '
+                              'return t.A1!=1 || T::E2::A2!=23;}\n')
+        for i in range(len(compilers)):
+            exercise(i, name, checkout / f"member-{name}-{i}", source)
+        print("GCC class enum runtime OK", name, flush=True)
+        continue
+    if name not in {"forw_enum1.C", "forw_enum2.C", "forw_enum3.C"}:
         continue
     if row["status"] != "accepted":
         raise SystemExit(f"lost forward declaration coverage: {row}")
@@ -1005,7 +1027,7 @@ if len(syntax) != 573 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 290 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 294 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1026,7 +1048,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 192 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 196 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

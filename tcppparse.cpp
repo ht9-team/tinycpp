@@ -44,18 +44,22 @@ struct Alias {
 
 // An opaque declaration is already a complete type, even before the
 // single definition that introduces its enumerators.
+struct Enumerator;
 struct EnumTag {
     Token name;
     Type type;
     bool defined;
     EnumTag *next;
+    Type *owner;
+    int access;
+    Enumerator *items, *stop;
 };
 
 struct MemberAlias {
     Type *owner;
     Alias info;
     int access;
-    bool nested_class;
+    bool nested_class, enum_tag;
     MemberAlias *next;
 };
 
@@ -845,9 +849,12 @@ struct Parser {
     Node *declared_value(Type *type, int slot, Symbol *global);
     bool type_alias(Token name, Type *type, bool reference = false, bool rvalue = false, bool repeat = false);
     bool enumeration();
-    bool fixed_enum(bool scoped, bool local = false);
+    bool fixed_enum(bool scoped, bool local = false, Type *owner = nullptr, int access = 0);
+    Enumerator *member_enumerator(Type *owner, Token name, int *access = nullptr);
+    Node *enum_value(Enumerator *entry);
     bool block_enum_name(bool redeclare);
-    bool block_enum_start();
+    bool enum_declaration_start();
+    MemberAlias *qualified_enum();
     Type *alias(Token name);
     Enumerator *enumerator(Token name);
     Node *scalar(Node *input, Type *target, bool direct = false);
@@ -1350,7 +1357,8 @@ Generic *Parser::member_type_template(Type *owner, Token name) {
 }
 
 bool Parser::valid_member_type(Type *owner, Token name) {
-    if (same(*owner->name, name) || lookup(name, owner) || introduced(owner, name) || member_alias(owner, name) ||
+    if (same(*owner->name, name) || lookup(name, owner) || member_enumerator(owner, name) ||
+        introduced(owner, name) || member_alias(owner, name) ||
         member_template(owner, name)) return fail("conflicting member type template");
     for (Field *f = owner->fields; f; f = f->next)
         if (same(f->name, name)) return fail("member type template conflicts with field");
@@ -5348,7 +5356,8 @@ bool Parser::declare_member_alias(Type *owner, int access) {
     Type *target = using_name ? type_id(&ref, &rv) : declaration_type(&ref, &rv);
     if (!using_name) target = typedef_declarator(target, &name, &ref, &rv, false);
     if (!target || !semi()) return false;
-    if (same(*owner->name, name) || lookup(name, owner) || introduced(owner, name) || member_alias(owner, name) ||
+    if (same(*owner->name, name) || lookup(name, owner) || member_enumerator(owner, name) ||
+        introduced(owner, name) || member_alias(owner, name) ||
         member_template(owner, name) || member_type_template(owner, name))
         return fail("conflicting nested type");
     for (Field *f = owner->fields; f; f = f->next)
@@ -5879,8 +5888,15 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
     if (take("char"))
         return &char_type;
     if (take("enum")) {
+        if (record(tok)) {
+            MemberAlias *m = qualified_enum();
+            if (!m || !accessible(m->owner, m->access)) return nullptr;
+            next();
+            return m->info.type;
+        }
         Type *known = alias(tok);
-        if (!known || (enum_type(known) && !same(tok, *known->name))) {
+        MemberAlias *m = visible_member_alias(tok);
+        if (!known || (enum_type(known) && !same(tok, *known->name) && !(m && m->enum_tag))) {
             fail("expected an enum name");
             return nullptr;
         }
@@ -6057,6 +6073,12 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     return nullptr;
                 continue;
             }
+            if (is("enum") && enum_declaration_start()) {
+                next();
+                bool scoped = take("class") || take("struct");
+                if (!attributes() || !fixed_enum(scoped, false, t, access)) return nullptr;
+                continue;
+            }
             if (!local_tag && take("friend")) {
                 if (!friend_function()) return nullptr;
                 continue;
@@ -6226,7 +6248,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     fail("member conflicts with using declaration");
                     return nullptr;
                 }
-                if (member_alias(t, name) || member_template(t, name) || member_type_template(t, name) || (prior && (prior->arity < 0 || !is("(") || prior->is_static != is_static))) {
+                if (member_enumerator(t, name) || member_alias(t, name) || member_template(t, name) || member_type_template(t, name) || (prior && (prior->arity < 0 || !is("(") || prior->is_static != is_static))) {
                     fail("conflicting member declaration");
                     return nullptr;
                 }
@@ -6838,6 +6860,13 @@ Node *Parser::query_operand(int minimum) {
 }
 
 Node *Parser::implicit_member(Type *type, Token name) {
+    Type *declaring = member_owner(type, name);
+    int access = 0;
+    Enumerator *item = member_enumerator(declaring, name, &access);
+    if (item) {
+        if (!check_base(type, declaring) || !accessible(declaring, access)) return nullptr;
+        return enum_value(item);
+    }
     Type *context = signature_object ? signature_object :
                     fn.symbol && !fn.symbol->is_static ? fn.symbol->owner : nullptr;
     if (unevaluated && (!context || base_offset(context, type) < 0)) {
@@ -7001,7 +7030,8 @@ Node *Parser::member_template_call(Generic *g, Node *object, int index) {
 // members base_object additionally requires a unique subobject.
 Type *Parser::member_owner(Type *type, Token name) {
     if (!type || type->kind != RECORD) return nullptr;
-    if (lookup(name, type) || introduced(type, name) || member_alias(type, name) || member_template(type, name) ||
+    if (lookup(name, type) || member_enumerator(type, name) || introduced(type, name) ||
+        member_alias(type, name) || member_template(type, name) ||
         member_type_template(type, name)) return type;
     for (Field *f = type->fields; f; f = f->next)
         if (f->name.length && (same(f->name, name) || variant_named(f, name))) return type;
@@ -7042,6 +7072,12 @@ Node *Parser::member(Node *object, Token name, bool invoke) {
     Type *owner = member_owner(object->type, name);
     if (!owner) return bad("unknown member");
     if (!check_base(object->type, owner)) return nullptr;
+    int access = 0;
+    Enumerator *item = member_enumerator(owner, name, &access);
+    if (item) {
+        if (!accessible(owner, access)) return nullptr;
+        return sequence_receiver(object, enum_value(item));
+    }
     MemberUsing *entry = introduced(owner, name);
     if (entry && entry->functions) return introduced_call(entry, object);
     Generic *g = member_template(owner, name);
@@ -9653,10 +9689,7 @@ Node *Parser::unary() {
                 !combine(&key, *type->name, member)) return bad("expected enumerator name");
             Enumerator *entry = enumerator(key);
             if (!entry) return bad("unknown enumerator");
-            n = node(NUM);
-            if (!n) return nullptr;
-            n->type = entry->type;
-            n->value = entry->value;
+            n = enum_value(entry);
             next();
         } else if (take("::")) {
             bool disambiguator = take("template");
@@ -12180,7 +12213,7 @@ Node *Parser::statement() {
     if (take("static_assert")) {
         if (!assertion()) return nullptr;
         n = node(BLOCK);
-    } else if (is("enum") && block_enum_start()) {
+    } else if (is("enum") && enum_declaration_start()) {
         next();
         bool scoped = take("class") || take("struct");
         if (!attributes() || !fixed_enum(scoped, true)) return nullptr;
@@ -12422,10 +12455,38 @@ Type *Parser::alias(Token name) {
     return nullptr;
 }
 
+Node *Parser::enum_value(Enumerator *entry) {
+    Node *value = node(NUM);
+    if (value) {
+        value->type = entry->type;
+        value->value = entry->value;
+    }
+    return value;
+}
+
+// The class table outlives a template's parser. Keep the original entries
+// and expose just the unscoped ones in class member lookup.
+Enumerator *Parser::member_enumerator(Type *owner, Token name, int *access) {
+    if (!owner) return nullptr;
+    for (EnumTag *tag = unit->member_enums; tag; tag = tag->next) {
+        if (tag->owner->name != owner->name || tag->type.kind != UNSCOPED_ENUM) continue;
+        size_t prefix = tag->name.length + 1;
+        for (Enumerator *e = tag->items; e != tag->stop; e = e->next) {
+            if (e->name.length != prefix + name.length ||
+                memcmp(e->name.text + prefix, name.text, name.length)) continue;
+            if (access) *access = tag->access;
+            return e;
+        }
+    }
+    return nullptr;
+}
+
 Enumerator *Parser::enumerator(Token name) {
     for (Enumerator *e = enumerators; e; e = e->next)
-        if (same(e->name, name))
-            return e;
+        if (same(e->name, name)) return e;
+    for (EnumTag *tag = unit->member_enums; tag; tag = tag->next)
+        for (Enumerator *e = tag->items; e != tag->stop; e = e->next)
+            if (same(e->name, name)) return e;
     return nullptr;
 }
 
@@ -12454,7 +12515,7 @@ bool Parser::type_alias(Token name, Type *type, bool reference, bool rvalue, boo
 }
 
 // Leave "enum E variable" to the ordinary declaration parser.
-bool Parser::block_enum_start() {
+bool Parser::enum_declaration_start() {
     Lexer look = lexer;
     Token name, marker;
     if (!next_token(&look, &name, &state->error)) return false;
@@ -12496,8 +12557,12 @@ bool Parser::block_enum_name(bool redeclare) {
     return true;
 }
 
-bool Parser::fixed_enum(bool scoped, bool local) {
-    if (!identifier() || !(local ? block_enum_name(true) : qualify())) return fail("expected enum name");
+bool Parser::fixed_enum(bool scoped, bool local, Type *owner, int access) {
+    if (!identifier()) return fail("expected enum name");
+    Token member = tok;
+    if (owner) {
+        if (!combine(&tok, *owner->name, member)) return false;
+    } else if (!(local ? block_enum_name(true) : qualify())) return false;
     Token name = tok;
     next();
     Type *base = take(":") ? base_type() : &int_type;
@@ -12505,7 +12570,8 @@ bool Parser::fixed_enum(bool scoped, bool local) {
     if (base->read_only) base = qualified_type(base, false);
     if (!base) return false;
     TypeKind kind = scoped ? SCOPED_ENUM : UNSCOPED_ENUM;
-    EnumTag *tag = enum_tags;
+    EnumTag **head = owner ? &unit->member_enums : &enum_tags;
+    EnumTag *tag = *head;
     while (tag && !same(tag->name, name)) tag = tag->next;
     if (!tag) {
         tag = (EnumTag *)unit->persistent.alloc(sizeof(EnumTag));
@@ -12514,9 +12580,24 @@ bool Parser::fixed_enum(bool scoped, bool local) {
         tag->type = {kind, base->size, base->align, base, &tag->name,
                      nullptr, nullptr, false, nullptr, nullptr, nullptr, 0};
         tag->defined = false;
-        tag->next = enum_tags;
-        enum_tags = tag;
-        if (!type_alias(name, &tag->type)) return false;
+        tag->next = *head;
+        *head = tag;
+        tag->owner = owner;
+        tag->access = access;
+        if (owner) {
+            if (!valid_member_type(owner, member) || member_type_template(owner, member))
+                return fail("conflicting member enum name");
+            MemberAlias *m = (MemberAlias *)unit->persistent.alloc(sizeof(MemberAlias));
+            if (!m) return fail("out of memory");
+            m->info = {member, &tag->type, nullptr, false, false, nullptr, 0};
+            m->enum_tag = true;
+            m->owner = owner;
+            m->access = access;
+            m->next = unit->member_aliases;
+            unit->member_aliases = m;
+        } else if (!type_alias(name, &tag->type)) return false;
+    } else if (owner && tag->access != access) {
+        return fail("member enum redeclared with different access");
     } else if (tag->type.kind != kind) {
         return fail("inconsistent scoped and unscoped declarations");
     } else if (!same_type(tag->type.base, base)) {
@@ -12525,7 +12606,7 @@ bool Parser::fixed_enum(bool scoped, bool local) {
     Token enclosing = area;
     // A definition outside its namespace must be in an enclosing
     // namespace. Opaque redeclarations require a simple identifier.
-    for (ScopeName *entry = local ? nullptr : names; entry; entry = entry->next) {
+    for (ScopeName *entry = local || owner ? nullptr : names; entry; entry = entry->next) {
         if (!same(entry->qualified, name)) continue;
         if (!same(entry->area, area) && (is(";") || (area.length &&
             (entry->area.length <= area.length || entry->area.text[area.length] != '$' ||
@@ -12538,6 +12619,8 @@ bool Parser::fixed_enum(bool scoped, bool local) {
     if (tag->defined) return fail("redefinition of enum");
     tag->defined = true;
     Type *type = &tag->type;
+    Type *prior_class = class_scope;
+    if (owner) class_scope = owner;
     Token saved = area;
     area = name;
     if (!expect("{", "expected enum definition")) return false;
@@ -12545,7 +12628,7 @@ bool Parser::fixed_enum(bool scoped, bool local) {
     bool overflow = false;
     Enumerator *before = enumerators;
     while (!is("}")) {
-        if (local) {
+        if (local || owner) {
             // A member spelling may also denote an outer variable or enum.
             for (ScopeName *s = names; s; s = s->next) {
                 if (!same(s->qualified, tok) || same(s->area, name)) continue;
@@ -12585,6 +12668,11 @@ bool Parser::fixed_enum(bool scoped, bool local) {
         size_t prefix = name.length + 1;
         if (e->name.length <= prefix) return fail("invalid enum scope");
         tok = {TK_WORD, e->name.at, e->name.text + prefix, e->name.length - prefix};
+        if (owner) {
+            if (!valid_member_type(owner, tok) || member_type_template(owner, tok))
+                return fail("conflicting member enumerator");
+            continue;
+        }
         if (!(local ? block_enum_name(false) : qualify()) || enumerator(tok) || lookup(tok) || alias(tok))
             return fail("conflicting unscoped enumerator");
         Enumerator *entry = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
@@ -12592,14 +12680,49 @@ bool Parser::fixed_enum(bool scoped, bool local) {
         *entry = {tok, e->value, enumerators, type, nullptr};
         enumerators = entry;
     }
+    if (owner) {
+        tag->items = enumerators;
+        tag->stop = before;
+        enumerators = before;
+    }
     tok = closing;
     area = saved;
+    class_scope = prior_class;
     return expect("}", "expected '}' after enumerators") && semi();
+}
+
+// Walk a class path without allowing an alias to introduce a new tag.
+// Leave the last identifier for fixed_enum or an elaborated-type use.
+MemberAlias *Parser::qualified_enum() {
+    Type *owner = record(tok);
+    while (owner) {
+        next();
+        if (!expect("::", "expected qualified enum name") || !identifier()) break;
+        MemberAlias *m = member_alias(owner, tok);
+        if (!m) break;
+        if (m->enum_tag) return m;
+        if (!m->nested_class || !accessible(owner, m->access)) break;
+        owner = m->info.type;
+    }
+    fail("expected declared member enum");
+    return nullptr;
 }
 
 bool Parser::enumeration() {
     bool scoped = take("class") || take("struct");
     if (!attributes()) return false;
+    if (record(tok)) {
+        MemberAlias *m = qualified_enum();
+        if (!m) return false;
+        Lexer look = lexer;
+        Token marker;
+        if (!next_token(&look, &marker, &state->error)) return false;
+        if (matches(marker, ";")) return fail("qualified enum requires a definition");
+        Token parent = *m->owner->name;
+        if (area.length && (parent.length <= area.length || parent.text[area.length] != '$' ||
+            memcmp(parent.text, area.text, area.length))) return fail("invalid qualified enum declaration");
+        return fixed_enum(scoped, false, m->owner, m->access);
+    }
     if (scoped) return fixed_enum(true);
     if (identifier()) {
         Lexer look = lexer;
@@ -12676,7 +12799,17 @@ bool Parser::top_level() {
         // "enum E object" is an elaborated type specifier. Leave it to
         // base_type so pointers, references and arrays work as usual.
         Type *known = identifier() ? alias(tok) : nullptr;
-        if (!known || !enum_type(known)) return enumeration();
+        if (record(tok)) {
+            Lexer look = lexer;
+            Token marker;
+            do {
+                if (!next_token(&look, &marker, &state->error)) return false;
+                if (!matches(marker, "::")) break;
+                if (!next_token(&look, &marker, &state->error)) return false;
+            } while (marker.kind == TK_WORD);
+            if (matches(marker, ":") || matches(marker, "{") || matches(marker, ";"))
+                return enumeration();
+        } else if (!known || !enum_type(known)) return enumeration();
         Lexer look = lexer;
         Token marker;
         if (!next_token(&look, &marker, &state->error)) return false;
