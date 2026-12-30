@@ -3230,6 +3230,8 @@ for code in \
     'struct B{int operator+(int);};class D:public B{using B::operator+;};int f(D d){return d+1;}' \
     'struct B{int operator+(int);};struct D:B{using B::operator-;};' \
     'struct A{int operator+(int);};struct B{int operator+(int);};struct D:A,B{using A::operator+,B::operator+;};int f(D d){return d+1;}' \
+    'struct A{int operator+(int);};struct B{int operator+(long);};struct D:A,B{using A::operator+,B::operator+;};auto p=&D::operator+;' \
+    'struct A{int operator+(int);};struct D:A{using A::operator+;int operator+(long);};auto p=&D::operator+;' \
     'struct B{int operator+(int);};class D:public B{using B::operator+;};auto p=&D::operator+;' \
     'template<class T>struct B{operator T() const;};template<class U>B<U>::operator U(){return U();} B<int> b;' \
     'template<class T>struct B{operator T();};template<class U>B<U>::operator long(){return 1;} B<int> b;'; do

@@ -12726,8 +12726,10 @@ Node *Parser::member_address(Type *owner, Token name, Type *expected) {
         MemberUsing *selected = nullptr, *via = nullptr;
         do {
             for (Symbol *s = via ? via->functions : local; s; s = s->overload) {
-                if (s->is_static || (via && hidden_overload(local, s))) continue;
-                if (method_pointer(expected) && !matches_instance(expected->base, s, true)) continue;
+                if (via && hidden_overload(local, s)) continue;
+                // Only a target member pointer excludes static functions.
+                // With auto the whole overload set must be unambiguous.
+                if (method_pointer(expected) && (s->is_static || !matches_instance(expected->base, s, true))) continue;
                 if (method) return bad("ambiguous member function address");
                 method = s;
                 selected = via;

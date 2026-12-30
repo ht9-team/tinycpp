@@ -6,7 +6,7 @@
 
 using_item 对普通运算符复用 operator_name，对转换函数复用 conversion_target。转换目标的类型及引用类别共同决定名称。base_pattern 扫描展开边界时区分 operator 后的标点、模板实参分隔符和比较符号。同一展开里的基类限定名及目标类型共享参数绑定。
 
-普通运算符的候选保留 MemberUsing。派生类声明只隐藏同一签名，其他基类候选与非成员函数一起排序。转换函数按目标类型和对象限定选出声明，conversion_import 再按原声明类与转换名称查找派生类的导入。finish_call 检查导入权限并将接收对象调整到实际声明的基类。取址同样检查导入处权限，成员指针仍指向原声明类。
+普通运算符的候选保留 MemberUsing。派生类声明只隐藏同一签名，其他基类候选与非成员函数一起排序。转换函数按目标类型和对象限定选出声明，conversion_import 再按原声明类与转换名称查找派生类的导入。finish_call 检查导入权限并将接收对象调整到实际声明的基类。取址同样检查导入处权限，成员指针仍指向原声明类。只有明确的成员函数指针目标才能排除静态函数，auto 取址要求全部可见候选唯一。
 
 class_member_name 在读取返回类型前识别类模板的类外转换定义。class_member_definition 保存目标类型起始位置，attach_member 绑定每个主模板实例的类型形参后重新生成转换名称，复用既有的函数声明匹配和延迟实例化。tests/external/using-conversions.cpp 为 GCC using-variadic3.C 补充定义和执行入口。当前类外定义限于普通类型形参的主模板，未覆盖转换函数模板的导入或任意嵌套展开。
 
