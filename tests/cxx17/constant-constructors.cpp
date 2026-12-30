@@ -7,6 +7,14 @@ struct Delegated {
 };
 constexpr Delegated delegated{};
 static_assert(delegated.value == 42 && delegated.step == 2);
+struct DefaultTarget {
+    int value;
+    int extra = 2;
+    DefaultTarget() = default;
+    constexpr explicit DefaultTarget(int n) : DefaultTarget() { value += n + extra; }
+};
+constexpr DefaultTarget zero_then_add(40);
+static_assert(zero_then_add.value == 42 && zero_then_add.extra == 2);
 struct Element {
     int n;
     constexpr Element(int start) : n(start) {}
@@ -101,6 +109,8 @@ static_assert(row.prefix == 7 && row.part.sum() == 43 && row.suffix == 11);
 
 long read_scale(const Scale &s) { return s.left + s.right + s.step; }
 int main(int argc, char **argv) {
+    DefaultTarget runtime_zero(argc + 39);
+    if (runtime_zero.value != 42 || runtime_zero.extra != 2) return 13;
     Delegated direct;
     Delegated other(argc + 18, 23);
     if (direct.value != 42 || other.value != 42 || delegated.value != 42) return 9;

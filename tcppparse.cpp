@@ -7864,6 +7864,7 @@ Node *Parser::constructor_args(Symbol *ctor, Node *object, bool copy, bool base,
         return bad("copy-list-initialization selected an explicit constructor");
     Node *action = base ? base_action(invoke) : node(EXPR, invoke);
     if (empty && invoke->symbol->defaulted && !invoke->symbol->defaulted_late) {
+        invoke->value_initialized = true;
         Node *zero = node(ZERO_FILL, object);
         if (!zero || !action) return nullptr;
         zero->next = action;
@@ -14409,7 +14410,7 @@ bool Parser::definition(Symbol *sym) {
     if (!x86_64_generate(unit, &fn))
         return fail("cannot emit function");
     if (sym->is_constexpr || (sym->constructor && sym->defaulted && !sym->defaulted_late &&
-                              sym->arity == 1 && !sym->owner->fields)) {
+                              sym->arity == 1 && literal_record(sym->owner))) {
         sym->constant_body = fn.body;
         unit->persistent.absorb(&temporary);
     }
@@ -14901,6 +14902,10 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
     // noexcept, but only the proven target supplies a constexpr body.
     if (n->right && !resolve_address(n->right, &sym)) return false;
     if (!sym || !sym->constant_body || depth >= 64) return false;
+    // An uninitialized member cannot acquire a zero merely because the
+    // constructor was defaulted. Require an actual value initialization.
+    if (sym->constructor && sym->defaulted && !sym->is_constexpr && sym->owner->fields &&
+        !n->value_initialized) return false;
     if (sym->returns_reference && (!array_output || sym->returns_rvalue || !scalar_pointer(sym->type)))
         return false;
     if ((sym->constructor || sym->type->kind == RECORD) != (target != nullptr)) return false;
@@ -14968,6 +14973,12 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
         }
         if (!expression(arg, &cell->value)) return false;
         cell->value = narrowed(p->type, cell->value);
+    }
+    if (sym->constructor && n->value_initialized && !union_type(sym->owner)) {
+        for (Field *f = sym->owner->fields; f; f = f->next) {
+            if (f->type->kind >= VOID_TYPE) continue;
+            if (!target->store(storage, f->offset, 0, f->bit_width ? f : nullptr)) return false;
+        }
     }
     ConstantFrame *parent = frame;
     frame = &callee;
@@ -15098,6 +15109,11 @@ int ConstantEvaluation::step(Node *n, int64_t *result) {
         return expression(n->left, &value) ? EVAL_NEXT : EVAL_ERROR;
     }
     case ZERO_FILL: {
+        // The following constructor call records zero-initialized fields
+        // before executing default member initializers on this receiver.
+        if (frame->construction && n->left->kind == DEREF && constant_offset(n->left, 0) == 0 &&
+            n->next && n->next->kind == EXPR && n->next->left->kind == CALL &&
+            n->next->left->value_initialized) return EVAL_NEXT;
         if (frame->construction && n->left->kind == MEMBER && !union_type(n->left->left->type) &&
             (scalar_array(n->left->type) || record_element(n->left->type))) return EVAL_NEXT;
         if (n->left->kind == VAR && !n->left->symbol && initializer_list_type(n->left->type)) {

@@ -2070,6 +2070,7 @@ status=0
 timeout 10 "$tcpp" -std=c++17 -fsyntax-only bad.cpp >out 2>log || status=$?
 test "$status" = 1 && grep -Fq 'constructor delegation cycle' log || { cat log >&2; exit 1; }
 for code in 'struct A{int n; constexpr A(){} };' \
+    'struct A{int n; A()=default; constexpr A(int):A(){}}; constexpr A a;' \
     'struct A{A():A(){}};' \
     'struct A{int x; A(int n):x(n){} A():A(1),x(2){}};' \
     'struct A{int x; A(int n):x(n){} A():x(2),A(1){}};' \
