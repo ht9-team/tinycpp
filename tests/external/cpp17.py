@@ -144,7 +144,8 @@ def survey(suite, cases, report, includes=()):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = {"enum-init.json": "cpp1z enum initialization", "scoped-enums.json": "cpp0x enumerations",
+    label = {"enum-forward.json": "cpp0x enum forward declarations",
+             "enum-init.json": "cpp1z enum initialization", "scoped-enums.json": "cpp0x enumerations",
              "unions.json": "cpp0x constexpr unions", "members.json": "cpp0x default member initializers", "typeid.json": "rtti typeid", "dynamic.json": "rtti dynamic_cast",
              "overrides.json": "cpp0x override and virtual", "virtual.json": "inherit virtual",
              "alignment.json": "cpp0x alignment", "noexcept.json": "cpp1z exception specifications", "namespaces.json": "cpp1z namespaces and using", "deduction.json": "cpp1z class deduction", "initlists.json": "cpp0x constexpr initializer lists", "folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture",
@@ -966,13 +967,37 @@ for row in enum_rows:
         exercise(i, name, checkout / f"enum-{name}-{i}", source)
     print("GCC enum runtime OK", name, flush=True)
 
-if len(syntax) != 562 or not runtime.keys() <= syntax.keys():
+# Pairs of global and nested namespace declarations use the same
+# unmodified upstream sources and both spellings of unscoped enumerators.
+forward_rows = survey("cpp0x", [f"forw_enum{i}" for i in (1, 2, 3, 5, 6, 8, 10, 11, 12, 14, 15)],
+                      "enum-forward.json")
+for row in forward_rows:
+    name = row["name"]
+    if name in {"forw_enum6.C", "forw_enum8.C", "forw_enum10.C", "forw_enum12.C", "forw_enum15.C"}:
+        if row["status"] != "all-rejected":
+            raise SystemExit(f"expected invalid enum declaration: {row}")
+    if name not in {"forw_enum1.C", "forw_enum3.C"}:
+        continue
+    if row["status"] != "accepted":
+        raise SystemExit(f"lost forward declaration coverage: {row}")
+    prefix = "" if name == "forw_enum1.C" else "S1::S2::"
+    source = checkout / f"invoke-{name}"
+    source.write_text(f'#include "{name}"\nint main(){{'
+                      f'a1={prefix}E1::e12; b2={prefix}E2::e22; a3={prefix}E3::e32;'
+                      f'b4={prefix}e42; a5={prefix}E5::e52;'
+                      f'return a1==b1 || a2==b2 || a3==b3 || a4==b4 || a5==b5 || '
+                      f'b4!=1 || a5!={prefix}e52 || sizeof(a5)!=2;}}\n')
+    for i in range(len(compilers)):
+        exercise(i, name, checkout / f"forward-{name}-{i}", source)
+    print("GCC forward enum runtime OK", name, flush=True)
+
+if len(syntax) != 573 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 285 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 287 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -993,7 +1018,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 188 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 190 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

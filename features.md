@@ -168,7 +168,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
-- 2026-12-30　命名空间限定枚举、模板实参与类型特征（in progress）。跨文件验证前置声明、别名、同名类型重载与 Itanium 前缀替换。tests/external/traits.py 增加 72 个类型组合和 300 条断言，Linux 静态包复验多文件示例。
+- 2026-12-30　指定底层类型的普通枚举（in progress）。保留独立类型，支持两种枚举项名称、整数提升和重载排序。核对 bool 显式转换、784 组类型、GCC forw_enum1 与 forw_enum3 的链接和运行。
+- 2026-12-30　命名空间限定枚举、模板实参与类型特征（implemented，CI 52680352808）。跨文件验证前置声明、别名、同名类型重载与 Itanium 前缀替换。tests/external/traits.py 增加 72 个类型组合和 300 条断言，Linux 静态包复验多文件示例。
 - 2026-12-30　全局限定枚举的前置声明、直接列表初始化与枚举项属性（implemented，CI 52678779604）。通过 tests/cxx17/enum* 检查不同底层类型、重复声明、窄化和跨编译器链接，tests/repeat.cpp 增加 1,000 轮枚举失败恢复。GCC 新增 18 份，含 CWG 2374 诊断检查。CI 52678546638 通过混合链接，G++ 默认将运行时窄化降为警告，反例统一使用严格模式。
 - 2026-12-30　成员初值中的 Lambda（implemented，CI 52678779604 修复并验证空包触发未选分支实例化的问题）。静态常量闭包复用同一初值，聚合在立即调用期间允许借用 this 读写前面声明的标量成员。验收见 tests/cxx17/constexpr-lambda.cpp、GCC lambda-this4、lambda-this6 和 constexpr-lambda19，另将函数组合 constexpr-if27 纳入运行测试。
 - 2026-12-30　连续调用、递归闭包及整数模板常量转换（implemented，CI 52676120498）。tests/cxx17/constexpr-lambda.cpp 检查求值顺序、独立副本、递归和转换。tests/repeat.cpp 增加 1,000 轮失败恢复。GCC constexpr-lambda12.C 在保留参考分歧的同时复查严格模式诊断。

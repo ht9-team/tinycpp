@@ -177,7 +177,7 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
         p = write_type(a, p, t->base, list, t->base->read_only, false);
     } else {
         if (!t->name) return nullptr;
-        p = t->kind == SCOPED_ENUM ? write_enum(a, p, *t->name, list) : write_name(p, t->name);
+        p = enum_type(t) ? write_enum(a, p, *t->name, list) : write_name(p, t->name);
     }
     if (!p)
         return nullptr;
@@ -193,7 +193,7 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
 static bool type_capacity(Type *t, size_t *cap, int depth) {
     if (depth > 128 || *cap > 16777216) return false;
     *cap += (t->name ? t->name->length : 0) + 24;
-    if (t->kind == SCOPED_ENUM) *cap += t->name->length;
+    if (enum_type(t)) *cap += t->name->length;
     if (t->kind == MEMBER_POINTER)
         return type_capacity(t->member_of, cap, depth + 1) && type_capacity(t->base, cap, depth + 1);
     if (pointer_like(t)) return type_capacity(t->base, cap, depth + 1);

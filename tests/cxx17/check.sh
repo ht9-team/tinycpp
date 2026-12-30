@@ -995,6 +995,9 @@ done
 "$tcpp" enum.o enum-main.o -o scoped
 ./scoped
 for code in 'int x=Code::next;' 'Code x=250;' 'Code x=Status::ok;' \
+    'Mode m=41;' 'Mode m={41};' 'Mode m{256};' 'Mode m=high_bit;' \
+    'Mode m{1}; m++;' 'Mode m{1}; ++m;' 'Mode m{1}; m+=1;' \
+    'Mode m{1}; m=1;' 'Mode m{Status::ok};' \
     'Code x = {250};' 'Code x{256};' 'Code x{-1};' 'Code x{2.5};' \
     'int n=1; Code x{n};' 'Switch x{2};' 'Code x{1,2};' 'Code x{Status::ok};' \
     'auto x=Code{Status::ok};' 'static Code x = {250};' 'Code a[]={{1}};' \
@@ -1015,6 +1018,10 @@ for code in 'enum class A; enum class A : short {};' \
     'enum class A; enum A : int {};' 'enum class A : bool { a, b, c };' \
     'enum class A; enum class B; extern A a; B b{a};' \
     'enum class A; struct S { A a = {1}; };' 'enum class A; struct S{A a;}; S s{{1}};' \
+    'enum E : short; enum E : int;' 'enum A : int; enum class A;' \
+    'enum A : short {x}; enum B : int {x};' 'enum A : short {x}; enum B : A {y};' \
+    'enum A : unsigned char {x=255,y};' 'enum A : int {x}; enum A : int {y};' \
+    'namespace n {enum A : int {x};} int y=x;' 'enum E : short; int n; E e{n};' \
     'namespace n {enum class E {x};} auto a = n::x;' \
     'namespace n {enum class E {x};} auto a = E::x;' \
     'namespace n {enum class E {x};} using F=n::E; auto a = F::missing;' \
@@ -1031,7 +1038,7 @@ do
     echo "$code" >bad.cpp
     reject_source "$code"
 done
-echo 'Scoped enums, opaque declarations, direct lists and mixed ABI OK'
+echo 'Scoped and fixed unscoped enums, promotions, direct lists and mixed ABI OK'
 
 cp "$root/tests/cxx17/functions.cpp" .
 for compiler in "$tcpp" g++ clang++; do

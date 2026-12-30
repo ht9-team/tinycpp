@@ -31,3 +31,11 @@ int route(wire::rx::Code a, wire::tx::Code b, wire::rx::Code c) {
 int route(wire::tx::Code a, wire::rx::Code b, wire::tx::Code c) {
     return wire::tx::sum(a, c) - static_cast<int>(b);
 }
+
+int classify(Mode mode) { return mode; }
+int classify(int n) { return n + 1; }
+int promoted(unsigned char n) { return n + 1; }
+int promoted(int n) { return n + 2; }
+wire::rx::Temp read_temp(wire::rx::Temp t) {
+    return t == wire::rx::mild ? wire::rx::cold : t;
+}

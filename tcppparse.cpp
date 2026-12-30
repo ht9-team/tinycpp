@@ -828,10 +828,11 @@ struct Parser {
     bool type_expression(bool expression_only = false);
     Node *functional(Type *type);
     Node *enum_input(Type *type, Node *value);
+    Node *promote_enum(Node *value);
     Node *declared_value(Type *type, int slot, Symbol *global);
     bool type_alias(Token name, Type *type, bool reference = false, bool rvalue = false, bool repeat = false);
     bool enumeration();
-    bool scoped_enum();
+    bool fixed_enum(bool scoped);
     Type *alias(Token name);
     Enumerator *enumerator(Token name);
     Node *scalar(Node *input, Type *target, bool direct = false);
@@ -2674,7 +2675,7 @@ bool Parser::type_key(Type *type, Token *key) {
         part.length = 9;
         return combine(key, *key, part) && combine(key, *key, *type->name);
     }
-    part.text = &"0123456789ABFDCV"[(int)type->kind];
+    part.text = &"0123456789ABUFDCV"[(int)type->kind];
     return combine(key, *key, part);
 }
 
@@ -2793,9 +2794,9 @@ Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *v
         *value = 0;
         return type;
     }
-    // Scoped enums are valid C++17 non-type arguments. The parameter
+    // Fixed enums are valid C++17 non-type arguments. The parameter
     // and argument must name the same enumeration, even for equal bits.
-    if (type && type->kind == SCOPED_ENUM) {
+    if (type && enum_type(type)) {
         if ((g->dependent_value && reference) || !compatible(type, arg->type) || !evaluate(arg, value)) {
             fail("expected constant of the declared enum type");
             return nullptr;
@@ -2804,7 +2805,7 @@ Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *v
     }
     // A converted constant expression may use one non-explicit constexpr
     // conversion. Keep its original width until the narrowing check below.
-    if (type && type->kind < FLOAT_TYPE && arg->type->kind == RECORD &&
+    if (type && type->kind < UNSCOPED_ENUM && arg->type->kind == RECORD &&
         !(g->dependent_value && reference)) {
         arg = scalar(arg, type);
         if (!arg) return nullptr;
@@ -5616,7 +5617,7 @@ static const char *operator_code(const char *spelling) {
 }
 
 static bool operator_type(Type *type) {
-    return type->kind == RECORD || type->kind == SCOPED_ENUM;
+    return type->kind == RECORD || enum_type(type);
 }
 
 bool Parser::operator_name(Token *name, bool importing) {
@@ -5774,7 +5775,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         bool ref = false;
         Type *type = declaration_type(&ref);
         if (!type || !close()) return nullptr;
-        if (ref || type->kind != SCOPED_ENUM) {
+        if (ref || !enum_type(type)) {
             fail("expected enum type");
             return nullptr;
         }
@@ -5835,7 +5836,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         return &char_type;
     if (take("enum")) {
         Type *known = alias(tok);
-        if (!known || (known->kind == SCOPED_ENUM && !same(tok, *known->name))) {
+        if (!known || (enum_type(known) && !same(tok, *known->name))) {
             fail("expected an enum name");
             return nullptr;
         }
@@ -6531,7 +6532,7 @@ Node *Parser::scalar(Node *input, Type *target, bool direct) {
     }
     if (input && direct && target->kind == BOOL_TYPE && floating(input->type))
         return convert(target, input);
-    if (!input || input->type->kind != RECORD || target->kind >= SCOPED_ENUM) return input;
+    if (!input || input->type->kind != RECORD || enum_type(target) || target->kind >= VOID_TYPE) return input;
     bool boolean = target->kind == BOOL_TYPE;
     Token key = {TK_WORD, tok.at, boolean ? "$cvb" : "$cvi", 4};
     Symbol *method = member_symbol(input->type, key);
@@ -6602,14 +6603,22 @@ static bool promote_bits(Node *value) {
     return width < 32 || (width == 32 && signed_bits(value->type));
 }
 
+// Apply promotions only after overload lookup. An unscoped enumeration
+// with a fixed underlying type promotes exactly as that type would.
+Node *Parser::promote_enum(Node *value) {
+    if (!value || value->type->kind != UNSCOPED_ENUM) return value;
+    Type *base = value->type->base;
+    return convert(base->size < 4 || promote_bits(value) ? &int_type : base, value);
+}
+
 Node *Parser::binary(Kind kind, Node *a, Node *b) {
     if (kind == ASSIGN && a) {
         b = scalar(b, a->type);
     } else if (kind != ASSIGN) {
         bool condition = kind == LAND || kind == LOR;
         Type *target = condition ? &bool_type : &int_type;
-        a = scalar(a, target, condition);
-        b = scalar(b, target, condition);
+        a = promote_enum(scalar(a, target, condition));
+        b = promote_enum(scalar(b, target, condition));
         if (promote_bits(a)) a = convert(&int_type, a);
         if (promote_bits(b)) b = convert(&int_type, b);
     }
@@ -7076,6 +7085,7 @@ static int conversion_rank(Parameter *param, Node *arg) {
             dst->base->name != src->base->name) return 2;
         if (dst->base->kind != VOID_TYPE) return 1;
     }
+    if (src->kind == UNSCOPED_ENUM && dst->kind == src->base->kind) return 1;
     if (src->kind == FLOAT_TYPE && dst->kind == DOUBLE_TYPE) return 2;
     if (src->size < 4 && src->kind < VOID_TYPE && dst->kind == INT_TYPE) return 2;
     return 3;
@@ -7731,6 +7741,7 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
                 arg->abi_slot = -9 - count;
             } else {
                 if (arg->type->kind == FLOAT_TYPE) arg = convert(&double_type, arg);
+                else arg = promote_enum(arg);
                 if (!arg) return nullptr;
                 if (floating(arg->type)) arg->abi_slot = xmm < 8 ? -(++xmm) : 6 + stack++;
                 else arg->abi_slot = gp < 6 ? gp++ : 6 + stack++;
@@ -8726,7 +8737,7 @@ Node *Parser::enum_input(Type *type, Node *value) {
 
 Node *Parser::declared_value(Type *type, int slot, Symbol *global) {
     bool copy = take("=");
-    if (!copy && type->kind == SCOPED_ENUM && is("{"))
+    if (!copy && enum_type(type) && is("{"))
         return init_value(type, slot, global, 0, functional(type));
     return initializer(type, slot, global, 0, 0);
 }
@@ -8808,7 +8819,7 @@ bool Parser::member_default(Field *field) {
         member_receiver->type = class_scope;
         Node *self = member_receiver;
         Node *value = aggregate ? subobject_initializer(direct_base(self, field)) : expr();
-        if (braces && direct && type->kind == SCOPED_ENUM) value = enum_input(type, value);
+        if (braces && direct && enum_type(type)) value = enum_input(type, value);
         if (field->reference) value = member_reference(field, value);
         member_receiver = outer;
         cleanups = stop;
@@ -8857,12 +8868,12 @@ Node *Parser::functional(Type *type) {
     if (!input) return nullptr;
     if (list) take(",");
     if (!expect(end, "expected one conversion operand")) return nullptr;
-    if (list && type->kind == SCOPED_ENUM) return enum_input(type, input);
+    if (list && enum_type(type)) return enum_input(type, input);
     if (type->kind != VOID_TYPE) {
         if (list && type->kind < VOID_TYPE && !list_integer(type, input))
             return bad("narrowing list conversion");
         if (!accepts(type, input) && !(type->kind < VOID_TYPE && input->type->kind < VOID_TYPE &&
-              (type->kind == SCOPED_ENUM || (!list && input->type->kind == SCOPED_ENUM))) &&
+              (enum_type(type) || (!list && input->type->kind == SCOPED_ENUM))) &&
             !(type->kind == BOOL_TYPE && !list && pointer_like(input->type)))
             return bad("invalid functional conversion");
     }
@@ -8997,7 +9008,7 @@ Node *Parser::pointer_cast(bool change_const) {
         valid = cast_pointee(to->base, from->base, change_const);
     else if (!change_const && to->kind == POINTER)
         valid = !value->null_literal && (from->kind < FLOAT_TYPE || from->kind == SCOPED_ENUM);
-    else if (!change_const && to->kind < FLOAT_TYPE)
+    else if (!change_const && to->kind < UNSCOPED_ENUM)
         valid = (pointer_like(from) || value->null_literal) ? to->size == 8 : to->kind == from->kind;
     if (!valid) return bad(change_const ? "invalid const_cast" : "invalid reinterpret_cast");
     Node *result = node(change_const ? CONVERT : REINTERPRET, value);
@@ -9224,8 +9235,8 @@ Node *Parser::unary() {
         if (value) {
             value->type = &bool_type;
             value->value = !ref && (member_test ? type->kind == MEMBER_POINTER :
-                                    enum_test ? type->kind == SCOPED_ENUM :
-                                    integral_test ? type->kind < FLOAT_TYPE :
+                                    enum_test ? enum_type(type) :
+                                    integral_test ? type->kind < UNSCOPED_ENUM :
                                     real_test ? floating(type) :
                                     union_test ? union_type(type) :
                                     record_test ? type->kind == RECORD && !union_type(type) :
@@ -9310,7 +9321,7 @@ Node *Parser::unary() {
         if (target->kind != VOID_TYPE && (target->kind == RECORD ||
             (!accepts(target, operand) &&
              !(target->kind < VOID_TYPE && operand->type->kind < VOID_TYPE &&
-               (target->kind == SCOPED_ENUM || operand->type->kind == SCOPED_ENUM)) &&
+               (enum_type(target) || operand->type->kind == SCOPED_ENUM)) &&
              !(target->kind == BOOL_TYPE && pointer_like(operand->type)) &&
              !(target->kind == POINTER && operand->type->kind == POINTER &&
                operand->type->base->kind == VOID_TYPE &&
@@ -9443,7 +9454,7 @@ Node *Parser::unary() {
             if (overloaded || state->error.message) return overloaded;
             Closure *c = lambda_type(positive->type);
             if (c) return lambda_pointer(positive, c, nullptr);
-            positive = scalar(positive, &int_type);
+            positive = promote_enum(scalar(positive, &int_type));
         }
         if (!positive || positive->type->kind == MEMBER_POINTER || positive->type->kind == SCOPED_ENUM ||
             positive->type->kind == VOID_TYPE || positive->type->kind == RECORD)
@@ -9468,12 +9479,12 @@ Node *Parser::unary() {
             Node *result = operator_call(kind == NEG ? "@mi" : kind == INV ? "@co" : "@nt", operand);
             if (result || state->error.message) return result;
         }
-        if (kind != PREINC) operand = scalar(operand, kind == NOT ? &bool_type : &int_type, kind == NOT);
+        if (kind != PREINC) operand = promote_enum(scalar(operand, kind == NOT ? &bool_type : &int_type, kind == NOT));
         if (!operand) return nullptr;
         if ((kind == NEG || kind == INV) && promote_bits(operand)) operand = convert(&int_type, operand);
         if (!operand) return nullptr;
         if (operand->type->kind == MEMBER_POINTER) return bad("invalid unary operator on data member pointer");
-        if (operand->type->kind == SCOPED_ENUM) return bad("invalid unary operator on scoped enum");
+        if (enum_type(operand->type)) return bad("invalid unary operator on enum");
         if (kind == INV && floating(operand->type)) return bad("expected integer operand");
         if (kind == PREINC && (!writable(operand) || operand->type->signature || operand->type == &bool_type))
             return bad("increment requires a variable");
@@ -9535,7 +9546,7 @@ Node *Parser::unary() {
         }
         Type *type = base_type();
         if (!type) return nullptr;
-        if (type->kind == SCOPED_ENUM && is("::")) {
+        if (enum_type(type) && is("::")) {
             // A namespace or a using-alias may precede the enum name.
             // Lookup the raw member in the canonical enum scope, ignoring
             // any identically named variable in the caller's namespace.
@@ -9543,7 +9554,7 @@ Node *Parser::unary() {
             if (!next_token(&lexer, &member, &state->error) || member.kind != TK_WORD ||
                 !combine(&key, *type->name, member)) return bad("expected enumerator name");
             Enumerator *entry = enumerator(key);
-            if (!entry) return bad("unknown scoped enumerator");
+            if (!entry) return bad("unknown enumerator");
             n = node(NUM);
             if (!n) return nullptr;
             n->type = entry->type;
@@ -9865,7 +9876,7 @@ Node *Parser::postfix(Node *n) {
             next();
             return increment_method(n, change, true);
         }
-        if (!writable(n) || n->type->kind == MEMBER_POINTER || n->type->signature || n->type == &bool_type || n->type->kind == SCOPED_ENUM)
+        if (!writable(n) || n->type->kind == MEMBER_POINTER || n->type->signature || n->type == &bool_type || enum_type(n->type))
             return bad("increment requires a variable");
         int delta = is("--") ? -1 : 1;
         next();
@@ -9998,9 +10009,17 @@ Node *Parser::expr(int minimum) {
                     lhs->right = convert(lhs->type, yes);
                     no = convert(lhs->type, no);
                 } else {
+                    if ((a->kind == UNSCOPED_ENUM || b->kind == UNSCOPED_ENUM) &&
+                        !same_unqualified_type(a, b)) {
+                        yes = promote_enum(yes);
+                        no = promote_enum(no);
+                        if (!yes || !no) return nullptr;
+                        a = yes->type;
+                        b = no->type;
+                    }
                     if (!compatible(a, b))
                         return bad("incompatible conditional operands");
-                    lhs->type = a->kind == SCOPED_ENUM ? a :
+                    lhs->type = enum_type(a) ? a :
                                 a->kind == DOUBLE_TYPE || b->kind == DOUBLE_TYPE ? &double_type :
                                 floating(a) || floating(b) ? &float_type :
                                 wide_integer(a) || wide_integer(b) ? wide_common(a, b) :
@@ -10395,7 +10414,7 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
                 Node *value = default_expression(f->initializer, self);
                 // The definition already checked the initializer form. Replay
                 // the enum conversion on the new object's scalar expression.
-                if (part->kind == SCOPED_ENUM) value = enum_input(part, value);
+                if (enum_type(part)) value = enum_input(part, value);
                 if (f->reference) value = member_reference(f, value);
                 if (!value || !accepts(part, value)) return bad("invalid member initializer expression");
                 Node *store = node(ASSIGN, dest, convert(part, value));
@@ -11472,10 +11491,10 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required, i
         }
         if (braces && take("}")) {
             value = type->kind == MEMBER_POINTER ? null_member(type) : node(NUM);
-            if (value && type->kind == SCOPED_ENUM) value->type = type;
+            if (value && enum_type(type)) value->type = type;
         } else {
             value = expr();
-            if (braces && !equal && type->kind == SCOPED_ENUM) value = enum_input(type, value);
+            if (braces && !equal && enum_type(type)) value = enum_input(type, value);
             if (!value || (parens && !close())) return nullptr;
             if (braces) {
                 take(",");
@@ -12319,29 +12338,33 @@ bool Parser::type_alias(Token name, Type *type, bool reference, bool rvalue, boo
     return true;
 }
 
-bool Parser::scoped_enum() {
-    if (!attributes() || !identifier() || !qualify()) return fail("expected scoped enum name");
+bool Parser::fixed_enum(bool scoped) {
+    if (!identifier() || !qualify()) return fail("expected enum name");
     Token name = tok;
     next();
     Type *base = take(":") ? base_type() : &int_type;
-    if (!base || base->kind >= FLOAT_TYPE) return fail("expected integer enum base");
+    if (!base || base->kind >= UNSCOPED_ENUM) return fail("expected integer enum base");
     if (base->read_only) base = qualified_type(base, false);
     if (!base) return false;
+    TypeKind kind = scoped ? SCOPED_ENUM : UNSCOPED_ENUM;
     EnumTag *tag = enum_tags;
     while (tag && !same(tag->name, name)) tag = tag->next;
     if (!tag) {
         tag = (EnumTag *)unit->persistent.alloc(sizeof(EnumTag));
         if (!tag) return fail("out of memory");
         tag->name = name;
-        tag->type = {SCOPED_ENUM, base->size, base->align, base, &tag->name,
+        tag->type = {kind, base->size, base->align, base, &tag->name,
                      nullptr, nullptr, false, nullptr, nullptr, nullptr, 0};
         tag->defined = false;
         tag->next = enum_tags;
         enum_tags = tag;
         if (!type_alias(name, &tag->type)) return false;
+    } else if (tag->type.kind != kind) {
+        return fail("inconsistent scoped and unscoped declarations");
     } else if (!same_type(tag->type.base, base)) {
         return fail("inconsistent enum underlying type");
     }
+    Token enclosing = area;
     // A definition outside its namespace must be in an enclosing
     // namespace. Opaque redeclarations require a simple identifier.
     for (ScopeName *entry = names; entry; entry = entry->next) {
@@ -12350,10 +12373,11 @@ bool Parser::scoped_enum() {
             (entry->area.length <= area.length || entry->area.text[area.length] != '$' ||
              memcmp(entry->area.text, area.text, area.length)))))
             return fail("invalid qualified enum declaration");
+        enclosing = entry->area;
         break;
     }
     if (take(";")) return true;
-    if (tag->defined) return fail("redefinition of scoped enum");
+    if (tag->defined) return fail("redefinition of enum");
     tag->defined = true;
     Type *type = &tag->type;
     Token saved = area;
@@ -12363,7 +12387,7 @@ bool Parser::scoped_enum() {
     bool overflow = false;
     Enumerator *before = enumerators;
     while (!is("}")) {
-        if (!identifier() || !qualify() || enumerator(tok)) return fail("invalid scoped enumerator");
+        if (!identifier() || !qualify() || enumerator(tok)) return fail("invalid enumerator");
         Token key = tok;
         next();
         if (!attributes()) return false;
@@ -12385,15 +12409,37 @@ bool Parser::scoped_enum() {
     }
     // Inside the definition, earlier enumerators have the fixed underlying
     // type. After the closing brace they have their own distinct enum type.
-    for (Enumerator *e = enumerators; e != before; e = e->next) e->type = type;
+    Token closing = tok;
+    area = enclosing;
+    for (Enumerator *e = enumerators; e != before; e = e->next) {
+        e->type = type;
+        if (scoped) continue;
+        // An unscoped enumerator is also visible in the containing
+        // namespace. Both spellings designate the same nominal type.
+        size_t prefix = name.length + 1;
+        if (e->name.length <= prefix) return fail("invalid enum scope");
+        tok = {TK_WORD, e->name.at, e->name.text + prefix, e->name.length - prefix};
+        if (!qualify() || enumerator(tok) || lookup(tok) || alias(tok))
+            return fail("conflicting unscoped enumerator");
+        Enumerator *entry = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
+        if (!entry) return fail("out of memory");
+        *entry = {tok, e->value, enumerators, type, nullptr};
+        enumerators = entry;
+    }
+    tok = closing;
     area = saved;
     return expect("}", "expected '}' after enumerators") && semi();
 }
 
 bool Parser::enumeration() {
-    if (take("class") || take("struct")) return scoped_enum();
+    bool scoped = take("class") || take("struct");
     if (!attributes()) return false;
+    if (scoped) return fixed_enum(true);
     if (identifier()) {
+        Lexer look = lexer;
+        Token marker;
+        if (!next_token(&look, &marker, &state->error)) return false;
+        if (matches(marker, ":")) return fixed_enum(false);
         if (!qualify() || !type_alias(tok, &int_type))
             return false;
         next();
@@ -12464,7 +12510,7 @@ bool Parser::top_level() {
         // "enum E object" is an elaborated type specifier. Leave it to
         // base_type so pointers, references and arrays work as usual.
         Type *known = identifier() ? alias(tok) : nullptr;
-        if (!known || known->kind != SCOPED_ENUM) return enumeration();
+        if (!known || !enum_type(known)) return enumeration();
         Lexer look = lexer;
         Token marker;
         if (!next_token(&look, &marker, &state->error)) return false;
@@ -14896,7 +14942,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         Node *list = list_literal(type);
         return list ? init_value(type, slot, global, offset, list) : nullptr;
     }
-    if (type->kind == SCOPED_ENUM && take("{")) {
+    if (enum_type(type) && take("{")) {
         // Only copy-list or subaggregate initialization reaches here.
         // An empty list value-initializes the enum, including constexpr.
         Node *value = nullptr;

@@ -354,7 +354,7 @@ examples/cxx17 的 Makefile 引入生成的 .d，CMake 对未知编译器显式�
 
 ### GCC C++17 专项语法调查
 
-整个调查按上游子目录和文件名构造唯一键。tests/external/gcc-required.txt 保存普通版和自举独立版必须同时接受的 285 个键。清单缺项、重复、条目少于 285 或必需源码在任一代编译器中退步都会令验证失败。参考编译器更换版本后即使对某个文件产生分歧，也不能隐去 TinyCPP 的退步。新增的四方共同接受文件写入 gcc-summary.json 的 gained 数组，复核后可加入清单。
+整个调查按上游子目录和文件名构造唯一键。tests/external/gcc-required.txt 保存普通版和自举独立版必须同时接受的 287 个键。清单缺项、重复、条目少于 287 或必需源码在任一代编译器中退步都会令验证失败。参考编译器更换版本后即使对某个文件产生分歧，也不能隐去 TinyCPP 的退步。新增的四方共同接受文件写入 gcc-summary.json 的 gained 数组，复核后可加入清单。
 
 tests/external/cpp17.py 固定 GCC 14.2 的 cpp1z 目录中 125 个原始文件，覆盖结构化绑定、常量条件、选择初始化、求值顺序等。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。只比较整份文件的接受情况。未处理 DejaGNU 的预期警告、平台限制或特殊编译选项，因此单独列出参考分歧、共同拒绝、意外接受和未支持输入。下载失败、异常退出、超时或两代 TinyCPP 不一致会导致作业失败，结果与 539 组原有运行和诊断对照分开。cpp17.json 逐文件记录四个布尔值和首条诊断。
 
@@ -374,15 +374,17 @@ if、switch 的标量条件声明复用初始化语句的作用域。while 使�
 
 外部 inline 变量、inline 和 constexpr 函数及类内定义以 STB_WEAK 输出。内置链接器在两个弱定义中选首个，强定义优先。弱定义所在对象内部的重定位也查询最终符号表，保证跨文件共享地址。归档内弱定义能满足强引用，未解析的弱引用不触发提取。宿主的 STB_GNU_UNIQUE 在单个静态映像中按弱定义选择。仍不做 COMDAT 节组消重、跨单元定义一致性验证或动态初始化。tests/cxx17/inline*.cpp 覆盖 G++ 双向交叉链接和反序链接，tests/link 另测强弱优先级。属性列表支持常见声明位置与语句起始，限定属性不作为标准属性处理。fallthrough 仅支持紧邻目标标签的空语句。专项调查新增 GCC fallthrough1 和 fallthrough2 两个接受门槛。
 
-### 限定枚举
+### 固定底层类型的枚举
 
 enum class 和 enum struct 保留独立的类型名称与枚举作用域。定义体内按指定整数底层类型求值并检查范围，闭合后枚举项取得枚举类型。赋值、比较、重载、case 和返回值遵循枚举身份，可用 static_cast 显式转换。后端按底层类型的大小和符号扩展，名称修饰仍使用枚举名称。全局 EnumTag 保存首次声明的类型和定义状态。前置声明即确定大小，之后可重复声明，定义必须唯一，省略底层类型按 int 处理。bool 和窄整数的显式值、自动递增均检查范围。枚举项可使用属性，预处理器定义 __cpp_enumerator_attributes 为 201411L。
 
-C++17 直接列表通过 enum_input 先核对源枚举身份，再检查向底层类型转换时的窄化，保留运行时表达式的单次求值。赋值式列表、函数传参和聚合子对象不开放整数隐式转换。默认成员初值按每个对象重放转换。普通枚举仍按 int 实现，暂未覆盖类内枚举。GCC direct-enum-init2.C 必须由两代编译器给出类型不匹配诊断。tests/cxx17/enum*.cpp 对照 G++ 的 1、4、8 字节传参和返回，并覆盖长整型模板实参的唯一命名。
+C++17 直接列表通过 enum_input 先核对源枚举身份，再检查向底层类型转换时的窄化，保留运行时表达式的单次求值。赋值式列表、函数传参和聚合子对象不开放整数隐式转换。默认成员初值按每个对象重放转换。未指定底层类型的普通枚举仍按 int 实现，暂未覆盖类内枚举。GCC direct-enum-init2.C 必须由两代编译器给出类型不匹配诊断。tests/cxx17/enum*.cpp 对照 G++ 的 1、4、8 字节传参和返回，并覆盖长整型模板实参的唯一命名。
+
+指定底层类型的普通枚举使用 UNSCOPED_ENUM。定义闭合后在所属命名空间引入第二个可见名称，两个名称共用原枚举类型。重载优先匹配枚举本身，再匹配底层类型。算术、移位和一元运算在重载查找后才提升窄整数。直接列表和显式转换可以构造该枚举，赋值禁止从整数反向转换。x86-64 在转换到 bool 底层类型时检查整个输入值。GCC forw_enum1 和 forw_enum3 的执行驱动交叉读写两种形式的名称。
 
 嵌套命名空间内的枚举沿用 ScopeName 的限定键。通过类型别名和 using 引入的枚举从原类型查找枚举项，避免同名变量干扰。Itanium 名称修饰为命名空间各级前缀及参数类型共用一张替换表，优先使用最长的已有前缀。测试中的 wire::rx::Code 和 wire::tx::Code 分别参与重载、同类型参数复用、const 引用与跨文件调用。CI 用 G++ 交叉链接，并从静态包运行两个源文件。
 
-非类型模板形参允许限定枚举，按枚举身份和常量值构造实例键，不接受整数或不同的限定枚举替代。自研 type_traits 通过 __is_enum 和 __underlying_type 查询限定枚举，顶层 const 不改变底层类型。尚未把按 int 简化的普通枚举与整数区分。
+非类型模板形参允许固定底层类型的枚举，按枚举身份和常量值构造实例键，不接受整数或不同的限定枚举替代。自研 type_traits 通过 __is_enum 和 __underlying_type 查询两类固定底层类型的枚举，顶层 const 不改变底层类型。尚未把省略底层类型的普通枚举与整数区分。
 
 ### 函数模板与返回推导
 
@@ -602,7 +604,7 @@ __has_include 在 #if 和 #elif 里收集配对括号中的头名，复用 #incl
 
 精简 type_traits 通过普通模板实现引用、指针、const 判断和移除。tests/libcxx/traits.cpp 用两套宿主标准库接口与自研头文件编译同一组断言。tests/cxx17/class-patterns.cpp 检查定义顺序、显式特化优先级、单项参数包和多项回退。
 
-tests/external/traits.py 在 CI 按八种基础类型、零至两层指针、每层独立的 const 和三种引用形式生成 336 个类型。每个类型检查九项判断和三项移除操作。预期结果由声明的层次直接构造，G++ 和 Clang++ 使用宿主头文件，两代 TinyCPP 使用自研头文件。另为 32 种函数签名各生成五种指针与引用组合。再加入 36 种成员指针组合和 108 种类、联合体、常量、指针与引用组合。限定枚举按六种底层类型各生成十二种包装，比较枚举身份、整数、算术、类和底层类型。四方分别对相同的预期执行 7,100 条静态断言，结果随对照制品发布。
+tests/external/traits.py 在 CI 按八种基础类型、零至两层指针、每层独立的 const 和三种引用形式生成 336 个类型。每个类型检查九项判断和三项移除操作。预期结果由声明的层次直接构造，G++ 和 Clang++ 使用宿主头文件，两代 TinyCPP 使用自研头文件。另为 32 种函数签名各生成五种指针与引用组合。再加入 36 种成员指针组合和 108 种类、联合体、常量、指针与引用组合。限定和非限定枚举分别按六种底层类型各生成十二种包装，比较枚举身份、整数、算术、类和底层类型。四方分别对相同的预期执行 7,400 条静态断言，结果随对照制品发布。
 
 ### 非虚基类子对象
 
@@ -724,7 +726,7 @@ tests/cxx17/data-members-main.cpp 和 data-members-lib.cpp 由三个编译器各
 
 非类型模板参数支持 `template<int Point::*M = nullptr>`、`template<class C, int C::*M>`、`template<class T, T M>` 和自动推导包。依赖类名在实例化时绑定。特化键包含所属类、字段类型和偏移，首字段偏移 0 与空值 −1 分开编码。普通指针转换不会把首字段当作空地址。
 
-常量解释器对 `fixed.*M` 先计算偏移，再匹配接收对象已声明的字段并沿用常量对象的字段读取路径。拒绝空值、可变字段和非常量接收对象。普通 const 成员指针不具备 constexpr 资格。类型特征区分成员指针、引用和指向成员指针的普通指针，空值的非零存储表示不改变平凡性。tests/external/traits.py 用四种编译器配置各验证 712 种类型和 7,100 条断言。
+常量解释器对 `fixed.*M` 先计算偏移，再匹配接收对象已声明的字段并沿用常量对象的字段读取路径。拒绝空值、可变字段和非常量接收对象。普通 const 成员指针不具备 constexpr 资格。类型特征区分成员指针、引用和指向成员指针的普通指针，空值的非零存储表示不改变平凡性。tests/external/traits.py 用四种编译器配置各验证 784 种类型和 7,400 条断言。
 
 ### 无名类和舍弃分支的成员访问
 
@@ -998,7 +1000,7 @@ tests/cxx17/global-bindings.cpp 检查嵌套字段偏移、数组副本、初始
 
 ### GCC 语法调查汇总
 
-tests/external/cpp17.py 按上游目录与文件名去重，将 562 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。members.json 保留 nsdmi1 至 17、nsdmi-defer1 至 6 和五份专项输入。对递归初值要求四方拒绝。nsdmi10.C 要求两代编译器明确诊断外层类尚未完成。只有实际需要缺省字段的构造才触发该检查。base_type 在解析限定类型后合并前后 const，重复限定报错，指针自身的 const 仍由 stars 处理。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
+tests/external/cpp17.py 按上游目录与文件名去重，将 573 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。members.json 保留 nsdmi1 至 17、nsdmi-defer1 至 6 和五份专项输入。对递归初值要求四方拒绝。nsdmi10.C 要求两代编译器明确诊断外层类尚未完成。只有实际需要缺省字段的构造才触发该检查。base_type 在解析限定类型后合并前后 const，重复限定报错，指针自身的 const 仍由 stars 处理。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
 
 ## 未求值操作数与函数原型
 

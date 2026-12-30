@@ -66,21 +66,22 @@ with tempfile.TemporaryDirectory() as directory:
             print(f"Checking {base} on {name}", flush=True)
             subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
-    # A scoped enum remains distinct from its representation, even in an
-    # opaque declaration. Only a top-level cv qualifier preserves enum-ness.
-    for base in ("bool", "signed char", "unsigned short", "int", "long", "unsigned long long"):
-        lines = ["#include <type_traits>", f"enum class Code : {base};"]
+    # Both scoped and unscoped enums remain distinct from their underlying
+    # types, even before the definition introduces the enumerators.
+    for key, base in product(("enum class", "enum"), (
+            "bool", "signed char", "unsigned short", "int", "long", "unsigned long long")):
+        lines = ["#include <type_traits>", f"{key} Code : {base};"]
         for prefix, suffix in product(("", "const "), ("", " &", " &&", " *", " *const", " **")):
             t = prefix + "Code" + suffix
             expected = {"is_enum": not suffix, "is_integral": False, "is_arithmetic": False,
                         "is_class": False}
             if not suffix:
                 expected["underlying_type"] = base
-            records.append(dict(type=t, base=base, expected=expected))
+            records.append(dict(type=t, declaration=key, base=base, expected=expected))
             lines.extend(assertions(t, expected))
         src.write_text("\n".join(lines) + "\n")
         for name, cmd in compilers.items():
-            print(f"Checking enum : {base} on {name}", flush=True)
+            print(f"Checking {key} : {base} on {name}", flush=True)
             subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
     # A fixed alias allows us to compare function types with their own
@@ -165,7 +166,7 @@ with tempfile.TemporaryDirectory() as directory:
         subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
 count = sum(len(record["expected"]) for record in records)
-if len(records) != 712 or count != 7100:
+if len(records) != 784 or count != 7400:
     raise RuntimeError("incomplete trait matrix")
 out = root / "build/comparison/traits.json"
 out.parent.mkdir(parents=True, exist_ok=True)

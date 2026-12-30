@@ -590,11 +590,11 @@ void Generator::expr(Node *n) {
             word(n->value);
             return;
         }
-        if (n->type->kind != BOOL_TYPE && (floating(n->type) || floating(n->left->type))) {
+        if (representation(n->type)->kind != BOOL_TYPE && (floating(n->type) || floating(n->left->type))) {
             real_convert(n->left->type, n->type);
             if (n->type->size >= 4) return;
         }
-        if (n->type->kind == BOOL_TYPE) {
+        if (representation(n->type)->kind == BOOL_TYPE) {
             test(n->left->type);
             boolean(0x95);
         } else if (n->type->size == 2) {

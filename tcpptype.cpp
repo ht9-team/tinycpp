@@ -24,8 +24,12 @@ Type char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nu
 Type const_int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, true, nullptr, nullptr, nullptr, 0};
 Type const_char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, true, nullptr, nullptr, nullptr, 0};
 
+bool enum_type(Type *type) {
+    return type->kind == SCOPED_ENUM || type->kind == UNSCOPED_ENUM;
+}
+
 Type *representation(Type *t) {
-    return t->kind == SCOPED_ENUM ? t->base : t;
+    return enum_type(t) ? t->base : t;
 }
 
 bool unsigned_integer(Type *t) {
@@ -64,7 +68,7 @@ bool same_type(Type *a, Type *b) {
             }
             return true;
         }
-        if (a->kind == SCOPED_ENUM || !a->base)
+        if (enum_type(a) || !a->base)
             return a->name == b->name;
         a = a->base;
         b = b->base;
@@ -148,7 +152,7 @@ bool compatible(Type *dst, Type *src) {
         return false;
     if (dst->kind == MEMBER_POINTER || src->kind == MEMBER_POINTER)
         return dst->kind == src->kind && dst->name == src->name && same_type(dst->base, src->base);
-    if (dst->kind == SCOPED_ENUM || src->kind == SCOPED_ENUM)
+    if (enum_type(dst) || src->kind == SCOPED_ENUM)
         return dst->kind == src->kind && dst->name == src->name;
     if (dst->kind == RECORD || src->kind == RECORD)
         return base_offset(src, dst) >= 0;
@@ -180,7 +184,7 @@ bool compatible(Type *dst, Type *src) {
             b = b->base;
         }
         return same_type(a, b) ||
-            (a->read_only && (!a->base || a->kind == SCOPED_ENUM) &&
+            (a->read_only && (!a->base || enum_type(a)) &&
              a->kind == b->kind && a->name == b->name);
     }
     return !pointer_like(src);

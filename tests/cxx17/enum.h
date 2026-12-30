@@ -37,3 +37,14 @@ namespace wire::tx {
 int route(wire::rx::Code, wire::tx::Code, wire::rx::Code);
 int route(wire::tx::Code, wire::rx::Code, wire::tx::Code);
 namespace flags { enum { low = 10 }; }
+
+enum Mode : unsigned char;
+int classify(Mode);
+int classify(int);
+int promoted(unsigned char);
+int promoted(int);
+enum Mode : unsigned char { off_mode, safe_mode = 41, next_mode = safe_mode + 1 };
+enum Size : unsigned int { high_bit = 0x80000000u };
+namespace wire::rx { enum Temp : short; }
+enum wire::rx::Temp : short { cold = -3, mild = 12 };
+wire::rx::Temp read_temp(wire::rx::Temp);
