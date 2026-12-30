@@ -5,4 +5,6 @@
 
 // Ordinary new and delete are language operators. Their implementation
 // is supplied on demand, including in translation units without this header.
+inline void *operator new(size_t, void *storage) noexcept { return storage; }
+inline void operator delete(void *, void *) noexcept {}
 #endif

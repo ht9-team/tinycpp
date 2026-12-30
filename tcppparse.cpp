@@ -994,7 +994,7 @@ struct Parser {
     Symbol *type_descriptor(Type *type);
     bool dependent_receiver(Node *n);
     Node *postfix(Node *n);
-    Node *storage(bool create);
+    Node *storage(bool create, bool global = false);
     Node *runtime_call(const char *name, Node *a, Node *b = nullptr);
     Node *statement();
     Node *selection();
@@ -6058,7 +6058,9 @@ static bool operator_type(Type *type) {
 
 bool Parser::operator_name(Token *name, bool importing) {
     if (!matches(*name, "operator")) return true;
-    if (take("[")) {
+    if (take("new")) name->text = "@nw";
+    else if (take("delete")) name->text = "@dl";
+    else if (take("[")) {
         if (!expect("]", "expected ']' after operator[")) return false;
         name->text = "@ix";
     } else if (take("(")) {
@@ -6080,6 +6082,8 @@ bool Parser::operator_name(Token *name, bool importing) {
 bool Parser::free_operator_name(Token *name) {
     if (!operator_name(name)) return false;
     if (!area.length) return true;
+    if (matches(*name, "@nw") || matches(*name, "@dl"))
+        return fail("allocation functions must be global or class members");
     Token resume = tok;
     tok = *name;
     if (!qualify()) return false;
@@ -6648,6 +6652,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     return nullptr;
                 }
                 if (!operator_name(&name)) return nullptr;
+                if (matches(name, "@nw") || matches(name, "@dl")) is_static = true;
                 if (nested_definition && is("(")) {
                     fail("cannot define a class in a function return type");
                     return nullptr;
@@ -8425,13 +8430,18 @@ Node *Parser::runtime_call(const char *name, Node *a, Node *b) {
 
 // Materialize a pointer and element index in the current frame. Synthesize
 // ordinary statements so constructor calls use the normal ABI and alignment.
-Node *Parser::storage(bool create) {
+Node *Parser::storage(bool create, bool global) {
     bool array = false;
     Type *element = nullptr, *result_type = nullptr;
     int per_row = 1;
-    Node *value = nullptr;
+    Node *value = nullptr, *placement = nullptr;
     if (create) {
         bool grouped = take("("), ref = false, rv = false;
+        if (grouped && (!starts_type() || type_expression(true))) {
+            if (!arguments(&placement, ")", nullptr, nullptr) || !placement)
+                return bad("expected placement arguments");
+            grouped = take("(");
+        }
         element = grouped ? type_id(&ref, &rv) : stars(base_type());
         if (!element || ref || (grouped && !close())) return bad("expected allocated object type");
         Node *length = node(NUM);
@@ -8476,7 +8486,22 @@ Node *Parser::storage(bool create) {
         Node *width = node(NUM);
         if (!width) return nullptr;
         width->value = result_type->base->size;
-        value = runtime_call("__tcpp_allocate", length, width);
+        Token key = {TK_WORD, tok.at, "@nw", 3};
+        Symbol *allocate = !global && !array ? member_symbol(element, key) : nullptr;
+        if (allocate && !check_base(element, allocate->owner)) return nullptr;
+        if (placement) {
+            if (array) return bad("placement array allocation is unsupported");
+            if (!allocate) allocate = lookup(key);
+            if (!allocate) return bad("no matching placement operator new");
+            width->type = &ulong_type;
+            width->next = placement;
+            Node *call = finish_call(allocate, nullptr, width);
+            if (!call) return nullptr;
+            value = node(CONVERT, call);
+        } else {
+            if (allocate) return bad("class placement operator hides ordinary operator new");
+            value = runtime_call("__tcpp_allocate", length, width);
+        }
         if (value) value->type = result_type->base->kind == ARRAY ? result_type : pointer(element);
     } else {
         array = take("[");
@@ -8512,17 +8537,27 @@ Node *Parser::storage(bool create) {
         if (seq) seq->type = &void_type;
         return seq;
     }
-    if (create && !array && (method || has_template || is("(") || is("{"))) {
+    if (create && !array && (method || has_template || is("(") || is("{") ||
+                             has_defaults(element) || needs_constructor(element, 0))) {
         // Keep argument evaluation inside the allocation-success branch.
         Node *object = node(DEREF, ptr);
         if (!object) return nullptr;
         object->type = element;
         Node *init = nullptr;
         if (method || has_template) init = construct(method, object, false);
-        else if (element->kind == RECORD && take("(")) {
-            // calloc has already zeroed the destination. Default references
-            // must bind to this storage, never to a temporary copy.
-            init = take(")") ? fill_defaults(element, object, node(BLOCK)) : record_operand(object);
+        else if (element->kind == RECORD && !is("{")) {
+            bool parens = take("(");
+            if (parens && !take(")")) init = record_operand(object);
+            else {
+                init = fill_defaults(element, object, node(BLOCK));
+                // Caller-provided storage has not been zeroed by calloc.
+                if (init && placement && parens) {
+                    Node *zero = node(ZERO_FILL, object);
+                    if (!zero) return nullptr;
+                    zero->next = init;
+                    init = node(BLOCK, zero);
+                }
+            }
         } else if (element->kind == RECORD) {
             Node *source = temporary_record(element);
             if (!source) return nullptr;
@@ -9913,6 +9948,16 @@ Node *Parser::unary() {
         Node *cast = node(CONVERT, operand);
         if (cast) cast->type = target;
         return postfix(cast);
+    }
+    if (is("::")) {
+        Lexer look = lexer;
+        Token keyword;
+        if (!next_token(&look, &keyword, &state->error)) return nullptr;
+        if (matches(keyword, "new") || matches(keyword, "delete")) {
+            lexer = look;
+            next();
+            return storage(matches(keyword, "new"), true);
+        }
     }
     if (take("new")) return storage(true);
     if (take("delete")) return storage(false);
@@ -13994,7 +14039,19 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     if (arity >= 0 && type->kind == RECORD && type != owner && type != grantor && !type->size)
         return fail("expected complete record result");
     if (conversion && (arity || variadic)) return fail("conversion function cannot take arguments");
-    if (!operator_parameters(name, owner, params, arity, variadic, saw_default, c_linkage, is_static))
+    if (matches(name, "@nw") || matches(name, "@dl")) {
+        // Only placement overloads are supported. Ordinary allocation still
+        // uses a private header and must never call a placement deallocator.
+        bool allocation = matches(name, "@nw");
+        if (arity < 2 || c_linkage || (internal && !owner) || compile_time || infer ||
+            returns_reference || variadic || !params || params->reference || params->has_default ||
+            params->next->has_default || (owner && !is_static))
+            return fail("expected a placement allocation or deallocation function");
+        Type *address = allocation ? type : params->type;
+        if (address->kind != POINTER || address->base->kind != VOID_TYPE || address->base->read_only ||
+            (allocation ? params->type->kind != ULONG_TYPE : type->kind != VOID_TYPE))
+            return fail("invalid placement function signature");
+    } else if (!operator_parameters(name, owner, params, arity, variadic, saw_default, c_linkage, is_static))
         return false;
     if (owner && !is_static) {
         if ((constructor || destructor) && is_const)

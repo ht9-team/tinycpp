@@ -317,12 +317,16 @@ inherit/virtual11.C
 inherit/virtual14.C
 inherit/virtual5.C
 inherit/virtual6.C
+init/new1.C
 init/new10.C
 init/new12.C
 init/new14.C
 init/new15.C
+init/new16.C
+init/new2.C
 init/new3.C
 init/new4.C
+init/new8.C
 rtti/dyncast1.C
 rtti/dyncast5.C
 rtti/no-rtti-voidptr.C

@@ -226,16 +226,28 @@ for row in alignment_rows:
 allocation_cases = [f"new{i}" for i in range(1, 17)] + [f"delete{i}" for i in range(1, 6)]
 allocation_rows = survey("init", allocation_cases, "allocation.json")
 for row in allocation_rows:
-    if row["name"] in {"new3.C", "new4.C", "new10.C", "new12.C", "new14.C", "new15.C"} and row["status"] != "accepted":
+    if row["name"] in {"new1.C", "new2.C", "new3.C", "new4.C", "new8.C", "new10.C", "new12.C", "new14.C", "new15.C", "new16.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost new-expression coverage: {row}")
     if row["name"] in {"new7.C", "delete3.C", "delete5.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid allocation declaration not rejected: {row}")
 checkout = sources / "init"
-for name, body in [
-        ("new3.C", "if (!A::p) return 1; *A::p = 42; int x = *A::p; delete[] A::p; return x != 42;"),
-        ("new4.C", "if (!x) return 1; int sum = x[0] + x[1]; delete[] x; return sum;")]:
+for i in range(len(compilers)):
+    exercise(i, "new16.C", checkout / f"placement-{i}", checkout / "new16.C")
+print("GCC init runtime OK new16.C", flush=True)
+for name, setup, body in [
+        ("new1.C", "int calls; void *bar::operator new(size_t size, void *p) {"
+                   "if(size==sizeof(bar) && p) ++calls; return p;}",
+         "foo f; f.mem(); return calls!=1;"),
+        ("new8.C", "alignas(16) unsigned char storage[64]; int stage;"
+                   "void *d0_Unknown_Object::operator new(size_t bytes, size_t n, Refcount_Type t) {"
+                   "if(bytes==sizeof(d0_Unknown_Object) && n==10 && t==NO_REFCOUNT) stage=1; return storage;}"
+                   "void d0_Unknown_Object::operator delete(void*, size_t, Refcount_Type) {}"
+                   "d0_Unknown_Object::d0_Unknown_Object(){ if(stage==1) stage=2; }",
+         "make(); return stage!=2;"),
+        ("new3.C", "", "if (!A::p) return 1; *A::p = 42; int x = *A::p; delete[] A::p; return x != 42;"),
+        ("new4.C", "", "if (!x) return 1; int sum = x[0] + x[1]; delete[] x; return sum;")]:
     driver = checkout / f"execute-{name}"
-    driver.write_text(f'#include "{name}"\nint main() {{ {body} }}\n')
+    driver.write_text(f'#include "{name}"\n{setup}\nint main() {{ {body} }}\n')
     for i, compiler in enumerate(compilers):
         exercise(i, name, checkout / f"init-{name}-{i}", driver)
     print("GCC init runtime OK", name, flush=True)
@@ -1155,7 +1167,7 @@ if len(syntax) != 625 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 334 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 338 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1176,7 +1188,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 232 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 235 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

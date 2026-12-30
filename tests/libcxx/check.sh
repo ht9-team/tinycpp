@@ -5,6 +5,22 @@ bin=${TCPP_PLAIN:-$root/build/plain/tcpp}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
+src="$root/tests/libcxx/placement.cpp"
+for compiler in g++ clang++; do
+    "$compiler" -std=c++17 -pedantic-errors "$src" -o placement
+    timeout 5 ./placement
+done
+if ! "$bin" -std=c++17 -I "$root/include" -I "$root/libcxx/include" -c "$src" -o placement.o; then
+    "$bin" -I "$root/include" -I "$root/libcxx/include" -E "$src" | nl -ba
+    exit 1
+fi
+nm -u placement.o >imports
+if grep -E ' (calloc|free|malloc)$' imports; then exit 1; fi
+"$bin" placement.o -o placement
+timeout 5 ./placement
+cc -fsanitize=address -no-pie placement.o -o placement-host
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 timeout 5 ./placement-host
+echo 'Placement new preserves caller storage, overload selection and null handling OK'
 for example in lifetime nested array string main; do
     src="$root/tests/libcxx/$example.cpp"
     if ! "$bin" -I "$root/include" -I "$root/libcxx/include" -c "$src" -o demo.o; then
