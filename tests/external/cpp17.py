@@ -1115,12 +1115,10 @@ delegating = survey("cpp0x", ["constexpr-delegating", "constexpr-delegating2", "
                     "delegating.json")
 for row in delegating:
     name = row["name"]
-    if name == "constexpr-delegating2.C":
-        # The array pack definition and pointer member are surveyed independently.
-        continue
     if row["status"] != "accepted":
         raise SystemExit(f"delegating constructor disagreement: {row}")
     body = ("S x{19}; return x.i != 19 || s.i != 42;" if name == "constexpr-delegating.C"
+            else "return b1.b != b2.b || b1.b[0] != 10 || b2.b[2] != 30;" if name == "constexpr-delegating2.C"
             else "test x(7); return x.m != 0;")
     driver = checkout / f"exercise-{name}"
     driver.write_text(f'#include "{name}"\nint main(){{{body}}}\n')
@@ -1154,7 +1152,7 @@ if len(syntax) != 625 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 331 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 332 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1175,7 +1173,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 229 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 230 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

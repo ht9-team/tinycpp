@@ -32,6 +32,7 @@ cpp0x/constexpr-array7.C
 cpp0x/constexpr-array8.C
 cpp0x/constexpr-array9.C
 cpp0x/constexpr-delegating.C
+cpp0x/constexpr-delegating2.C
 cpp0x/constexpr-delegating3.C
 cpp0x/constexpr-initlist11.C
 cpp0x/constexpr-initlist2.C

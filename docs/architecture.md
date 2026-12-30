@@ -692,7 +692,9 @@ tests/cxx17/virtual-main.cpp 和 virtual-lib.cpp 分别经三种编译器生成�
 
 ### 基类构造与析构
 
-委托初始化器指定本类时，member_initializer 用当前接收者调用 construct，复用已有重载、访问控制、显式构造和列表窄化检查。Symbol::delegates_to 记录已选目标，沿目标链检查当前翻译单元内可见的循环。定义委托构造函数时跳过基类和成员补齐，常量求值在同一个对象上执行内层调用并恢复外层构造状态。tests/cxx17/constant-constructors.cpp 验证多级委托、仅一次成员默认初始化、构造和析构顺序。空括号选中类内默认化的构造函数时，constructor_args 保留 ZERO_FILL 并将调用标记为 value_initialized，求值器先建立标量零值再执行默认成员初值。无初值的默认初始化不会获得这个标记。有默认成员初值时，C++17 中的非平凡默认构造函数仍须初始化全部标量，缺失的初值不能由零填充代替。delegating.json 记录 GCC constexpr-delegating 系列 3 份原例，其中第 1、3 份验证静态常量及局部运行值。GCC constexpr-array15.C 使用原入口，constexpr-array25.C 增加运行期的非零首项并检查其余元素的委托默认值。
+C++17 中类内的 static constexpr 数据成员隐含 inline。array_redeclaration 对单形参或单包类模板的标量数组重声明匹配模板头和限定名，按 member_body 保存的词法位置查找原始静态常量成员。当前仅支持省略数组界限、没有初值、元素类型不依赖模板参数的类外声明，直接复用原成员的存储。形如 Series<I...> 的参数模式保留原始类模板，deduce_call 匹配其身份，candidate_signature 用绑定的参数包还原类型以参与构造函数重载。调用实参中遇到模板实参列表末尾的展开，由内层模板处理。
+
+委托初始化器指定本类时，member_initializer 用当前接收者调用 construct，复用已有重载、访问控制、显式构造和列表窄化检查。Symbol::delegates_to 记录已选目标，沿目标链检查当前翻译单元内可见的循环。定义委托构造函数时跳过基类和成员补齐，常量求值在同一个对象上执行内层调用并恢复外层构造状态。tests/cxx17/constant-constructors.cpp 验证多级委托、仅一次成员默认初始化、构造和析构顺序。空括号选中类内默认化的构造函数时，constructor_args 保留 ZERO_FILL 并将调用标记为 value_initialized，求值器先建立标量零值再执行默认成员初值。无初值的默认初始化不会获得这个标记。有默认成员初值时，C++17 中的非平凡默认构造函数仍须初始化全部标量，缺失的初值不能由零填充代替。delegating.json 记录 GCC constexpr-delegating 系列 3 份原例，其中第 1、3 份验证静态常量及局部运行值，第 2 份检查构造模板委托前后静态数组的地址和内容。GCC constexpr-array15.C 使用原入口，constexpr-array25.C 增加运行期的非零首项并检查其余元素的委托默认值。
 
 构造函数按直接基类和字段的声明序号排序初始化操作。未显式指定的基类调用可用的默认构造函数，若没有用户声明的构造函数则继续初始化其基类。局部派生对象支持默认初始化和嵌套聚合列表。作用域清理按相反顺序执行，显式析构函数先执行自身函数体和字段清理，再逆序析构基类。动态分配的非平凡派生对象及异常展开仍待完善。
 

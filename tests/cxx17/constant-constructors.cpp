@@ -129,8 +129,25 @@ constexpr Anchor anchor{cells[1] + 1};
 constexpr Anchor copied = anchor;
 static_assert(copied.at[-1] == 19);
 
+template<int... Values> struct Series {
+    static constexpr int data[sizeof...(Values)] = {Values...};
+};
+template<int... Entries> constexpr int Series<Entries...>::data[];
+struct SeriesView {
+    const int *const values;
+    template<unsigned Count> constexpr SeriesView(const int (&values)[Count]) : values(values) {}
+    template<int... Entries> constexpr SeriesView(Series<Entries...>) : SeriesView(Series<Entries...>::data) {}
+};
+constexpr SeriesView from_array = Series<7, 19, 23>::data;
+constexpr SeriesView from_series = Series<7, 19, 23>();
+constexpr SeriesView shorter = Series<42>();
+static_assert(from_series.values == from_array.values);
+static_assert(from_series.values[1] + from_array.values[2] == shorter.values[0]);
+
 long read_scale(const Scale &s) { return s.left + s.right + s.step; }
 int main(int argc, char **argv) {
+    if (from_series.values[argc] != 19 || from_array.values != from_series.values ||
+        shorter.values[argc - 1] != 42) return 16;
     if (last_cell.data != &cells[1][1] || last_cell.name[1] != 'i' || *copied.at != 23) return 14;
     if (rows[argc].texts[1].message[0] != 'o' || blank.at != nullptr) return 15;
     DefaultTarget runtime_zero(argc + 39);

@@ -498,7 +498,7 @@ struct Generic {
     TemplateDefault *first_default, *second_default;
     Generic *equal_types, *nonempty, *value_tail;
     Generic *pointer_case, *const_pointer_case, *const_case, *lvalue_case, *rvalue_case;
-    Lexer after_pattern;
+    Lexer after_pattern, member_body;
     size_t name_end;
     Pattern *parameters;
     Pattern result;
@@ -650,6 +650,7 @@ struct Parser {
     Type *default_argument(TemplateDefault *source, Type *first, bool first_ref, bool first_rv,
                            bool *ref, bool *rv, int64_t *value = nullptr, Symbol **address = nullptr,
                            Type *first_value = nullptr, int64_t number = 0, Symbol *target = nullptr);
+    bool array_redeclaration(Generic *owner, Generic *head, Type *element);
     bool function_template(Generic *g);
     bool template_parameters(Generic *g);
     bool template_callback(Generic *g, Pattern *p);
@@ -2226,6 +2227,7 @@ bool Parser::generic_definition(Type *owner, int access) {
             next();
         }
     }
+    g->member_body = lexer;
     if (!expect("{", "expected class template body")) return false;
     int nesting = 1;
     bool member_start = true, direct = false, variadic = false;
@@ -2417,6 +2419,8 @@ bool Parser::nested_pattern(Generic *g, Pattern *p) {
             if (!expect("...", "expected nested pack expansion") ||
                 !expect(">", "expected end of nested template arguments")) return false;
             p->nested_pack = true;
+            if (g->first_pack && container->first_pack && !container->alias_template && !p->skip_head)
+                p->wrapper = container->imported_type ? container->imported_type : container;
             return true;
         }
     }
@@ -2633,6 +2637,57 @@ bool Parser::skip_member_initializers() {
     return true;
 }
 
+// C++17 constexpr static members are inline. A redundant out-of-class
+// declaration neither instantiates the primary nor allocates new storage.
+// Check the original member tokens even if no specialization is ever used.
+bool Parser::array_redeclaration(Generic *owner, Generic *head, Type *element) {
+    if (owner->forward || owner->alias_template || owner->owner || !same_template_head(owner, head) ||
+        head->second.length || (head->pack.length && !head->first_pack) ||
+        head->first_default || head->second_default || !element || element->kind >= VOID_TYPE)
+        return fail("mismatched template for static array redeclaration");
+    next();
+    if (!take("<") || !same(tok, head->parameter)) return fail("expected primary template argument");
+    next();
+    if ((head->first_pack && !take("...")) || !take(">") || !take("::") || !identifier())
+        return fail("invalid static array qualifier");
+    Token member = tok;
+    next();
+    if (!take("[") || !take("]") || !is(";")) return fail("expected an uninitialized array redeclaration");
+
+    Lexer scan = owner->member_body, start = scan;
+    Token part;
+    int nesting = 1;
+    bool is_static = false, required = false;
+    while (nesting && next_token(&scan, &part, &state->error) && part.kind != TK_END) {
+        if (matches(part, "{")) ++nesting;
+        if (matches(part, "}")) --nesting;
+        if (nesting != 1) continue;
+        if (matches(part, ";") || matches(part, "}") || matches(part, ":")) {
+            start = scan;
+            is_static = required = false;
+        } else if (matches(part, "static")) is_static = true;
+        else if (matches(part, "constexpr")) required = true;
+        else if (is_static && required && same(part, member)) {
+            Parser probe = {};
+            probe.state = state;
+            probe.unit = unit;
+            probe.aliases = owner->captured;
+            probe.area = owner->area;
+            probe.lexer = start;
+            probe.next();
+            while (probe.take("inline") || probe.take("static") || probe.take("constexpr")) {}
+            Type *original = probe.base_type();
+            probe.take("const");
+            if (!original || !same_unqualified_type(original, element) || !same(probe.tok, member))
+                return fail("conflicting static array element type");
+            probe.next();
+            if (!probe.is("[")) return fail("expected static constexpr array member");
+            return semi();
+        }
+    }
+    return fail("missing static constexpr array member");
+}
+
 // Save patterns for deduction. Parse each body on first use of its specialization.
 bool Parser::function_template(Generic *g) {
     g->function = true;
@@ -2697,6 +2752,13 @@ bool Parser::function_template(Generic *g) {
                 next();
             }
         }
+    }
+    if (!g->owner && required && result->fixed && !result->pointer && !result->reference) {
+        Generic *container = generic(tok);
+        Lexer look = lexer;
+        Token angle;
+        if (container && next_token(&look, &angle, &state->error) && matches(angle, "<"))
+            return array_redeclaration(container, g, result->fixed);
     }
     if (!identifier() || (!g->owner && !qualify())) return fail("invalid function template name");
     Symbol *ordinary = lookup(tok, g->owner);
@@ -3623,7 +3685,7 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
             array_length = length;
             argument = argument->base;
         }
-        if (p->wrapper) {
+        if (p->wrapper && !p->nested_pack) {
             Type *actual = argument;
             if (p->pointer) {
                 if (!pointer_like(actual)) return fail("expected pointer to class template");
@@ -3651,7 +3713,8 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
             if (actual->kind != RECORD) return fail("expected a class template argument");
             ClassArguments *list = unit->class_arguments;
             while (list && !same(list->key, *actual->name)) list = list->next;
-            if (!list || !list->has_pack || list->source->model_pack || list->values != (g->value_parameter || g->extent))
+            if (!list || !list->has_pack || (p->wrapper && list->source != p->wrapper) ||
+                list->source->model_pack || list->values != (g->value_parameter || g->extent))
                 return fail("incompatible class template pack");
             PackItem *source = list->items;
             if (p->skip_head && !source) return fail("missing leading class template argument");
@@ -3830,10 +3893,12 @@ bool Parser::candidate_signature(CallCandidate *choice) {
     PackItem *item = args->items;
     Pattern *p = choice->source->parameters;
     while (p && (!p->expansion || item)) {
-        if (p->nested_pack) return false;
         Type *type = p->fixed;
         bool ref = false, rv = false;
-        if (p->callback_pack) {
+        if (p->nested_pack) {
+            if (!p->wrapper) return false;
+            type = instantiate(p->wrapper, nullptr, nullptr, nullptr, nullptr, args);
+        } else if (p->callback_pack) {
             type = packed_signature(p, args);
         } else if (p->wrapper) {
             // A reference inside Wrapper<int&> belongs to its type argument,
@@ -7717,6 +7782,11 @@ bool Parser::arguments(Node **out, const char *end, Symbol *sym, Parameter *hint
             while (part.kind != TK_END) {
                 if (!nesting && (matches(part, ",") || matches(part, end) || matches(part, ";"))) break;
                 if (!nesting && matches(part, "...") && !size_query) {
+                    // In f(Box<T...>::value), the template-id owns the pack.
+                    Lexer look = resume;
+                    Token after;
+                    if (!next_token(&look, &after, &state->error)) return false;
+                    if (matches(after, ">") || matches(after, ">>")) break;
                     if (!used) return fail("argument expansion requires a parameter pack");
                     if (used == 3 && pack_size != instantiating->enclosing_count)
                         return fail("mismatched argument pack lengths");
