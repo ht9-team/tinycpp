@@ -9,6 +9,7 @@ cpp0x/constexpr-array-ptr3.C
 cpp0x/constexpr-array-ptr4.C
 cpp0x/constexpr-array-ptr5.C
 cpp0x/constexpr-array.C
+cpp0x/constexpr-array10.C
 cpp0x/constexpr-array11.C
 cpp0x/constexpr-array14.C
 cpp0x/constexpr-array18.C
@@ -16,7 +17,11 @@ cpp0x/constexpr-array2.C
 cpp0x/constexpr-array20.C
 cpp0x/constexpr-array21.C
 cpp0x/constexpr-array22.C
+cpp0x/constexpr-array24.C
 cpp0x/constexpr-array3.C
+cpp0x/constexpr-array7.C
+cpp0x/constexpr-array8.C
+cpp0x/constexpr-array9.C
 cpp0x/constexpr-initlist11.C
 cpp0x/constexpr-initlist2.C
 cpp0x/constexpr-initlist3.C

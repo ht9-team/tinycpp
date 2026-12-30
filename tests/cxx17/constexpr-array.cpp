@@ -87,6 +87,34 @@ static_assert(Shape<6>::area == 42 && Shape<6, 3>::area == 18);
 template<auto A, auto B> constexpr int widths() { return sizeof(A) * 10 + sizeof(B); }
 static_assert(widths<1, 1L>() == 48 && widths<1L, 1>() == 84);
 
+struct PairValues { int left, right; };
+struct Cell {
+    int tag;
+    PairValues value = {19, 23};
+    int samples[2];
+};
+constexpr Cell cells[2][2] = {{{7, {21, 13}, {3, 5}}}, {{9}}};
+constexpr const int *second_sample = &cells[0][0].samples[1];
+constexpr const int *last_value = &cells[1][1].value.right;
+const int *selected_value = &cells[1][0].value.left;
+static_assert(cells[1][0].tag == 9 && cells[0][1].tag == 0);
+static_assert(cells[0][0].value.left + cells[0][0].value.right == 34);
+static_assert(*last_value + cells[1][0].value.left == 42);
+static_assert(*second_sample == 5 && second_sample[-1] == 3 && cells[1][1].samples[0] == 0);
+struct DefaultAnswer {
+    int answer;
+    constexpr DefaultAnswer() : answer(42) {}
+};
+constexpr DefaultAnswer answers[2];
+static_assert(answers[1].answer == 42);
+constexpr int local_cells() {
+    constexpr PairValues data[] = {{10, 12}, {8, 12}};
+    int total = 0;
+    for (int i = 0; i < 2; ++i) total += data[i].left + data[i].right;
+    return total;
+}
+static_assert(local_cells() == 42);
+
 constexpr int matrix_sum() {
     constexpr int data[2][3] = {{10, 12}, {1, 2, 17}};
     int total = 0;
@@ -162,6 +190,10 @@ template<class T> constexpr int captured() {
 static_assert(captured<int>() == 24 && captured<short>() == 24);
 
 int main() {
+    if (selected_value != &cells[1][0].value.left || *selected_value != 19) return 16;
+    if (second_sample != cells[0][0].samples + 1 || *second_sample != 5) return 17;
+    if (last_value != &cells[1][1].value.right || *last_value != 23) return 18;
+    if (local_cells() != 42 || answers[0].answer != 42 || answers[1].answer != 42) return 19;
     if (at_grid<second_row, second_row>() != 20 || combine<4,2>() != 42) return 14;
     if (Shape<6>::area != 42 || Shape<5,6>::area != 30 || widths<1,1L>() != 48) return 15;
     if (*single != 42 || after_single != &answer + 1) return 11;

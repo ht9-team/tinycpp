@@ -140,6 +140,15 @@ struct ConstantReceiver {
 
 static bool scalar_array(Type *type);
 
+static Type *record_element(Type *type) {
+    if (type->kind != ARRAY) return nullptr;
+    while (type->kind == ARRAY) {
+        if (type->extent <= 0) return nullptr;
+        type = type->base;
+    }
+    return type->kind == RECORD ? type : nullptr;
+}
+
 struct ConstantObject {
     ConstantCell *fields;
     ConstantObject *elements;
@@ -181,6 +190,13 @@ struct ConstantObject {
     }
 
     bool write_data(unsigned char *bytes, Type *type, int offset) {
+        if (type->kind == ARRAY) {
+            Type *element = record_element(type);
+            if (!element || !element->size || type->size / element->size > 4096) return false;
+            for (int i = 0; i < type->size; i += element->size)
+                if (!write_data(bytes, element, offset + i)) return false;
+            return true;
+        }
         bool found = !union_type(type) || !type->fields;
         for (Field *f = type->fields; f; f = f->next) {
             int pos = offset + f->offset;
@@ -11659,6 +11675,10 @@ bool Parser::constant_definition(Symbol *storage, Node *value, ClassInit *parsed
         !storage->constant_object->write_data(unit->data.data + storage->offset, type, 0))
         return fail("expected constant construction");
     storage->constant_object->array_symbol = storage;
+    if (type->kind == ARRAY) {
+        storage->constant_object->array_type = type;
+        storage->constant_object->count = type->extent;
+    }
     return true;
 }
 
@@ -12099,7 +12119,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
         } else implicit_constexpr = false;
         if (!required && (floating(type) || type->kind == MEMBER_POINTER)) locals->constant_value = nullptr;
         if (!required) locals->constant_address = nullptr;
-        if (required && (type->kind == RECORD || scalar_array(type))) {
+        if (required && (type->kind == RECORD || scalar_array(type) || record_element(type))) {
             locals->constant_object = constant_record(&temporary, *initial, locals->slot);
             if (!locals->constant_object) return bad("expected constant aggregate initializer");
             if (type->kind == ARRAY || (type->kind == RECORD && (*initial)->kind == BLOCK &&
@@ -13176,7 +13196,8 @@ bool Parser::top_level() {
         return ok && semi();
     }
     if (required && ((!reference && type->kind > VOID_TYPE && type->kind != MEMBER_POINTER &&
-                     type->kind != POINTER && !scalar_array(type) && !literal_record(type)) || matches(name, "main")))
+                     type->kind != POINTER && !scalar_array(type) && !literal_record(type) &&
+                     !literal_record(record_element(type))) || matches(name, "main")))
         return fail("expected constexpr integer declaration");
     if (owner || type->kind == FUNCTION_TYPE || (is("(") && !direct_global(type)))
         return specified ? fail("alignment on function declaration") : declarator(type, name, owner, false, false, internal, external,
@@ -13202,7 +13223,8 @@ bool Parser::top_level() {
     for (;;) {
         if (required) {
             if (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER && !type->signature &&
-                !scalar_pointer(type) && !scalar_array(type) && !integer_record(type))
+                !scalar_pointer(type) && !scalar_array(type) && !integer_record(type) &&
+                !literal_record(record_element(type)))
                 return fail("expected constexpr scalar, array, callback or record");
             type = qualified_type(type, true);
             if (!type) return false;
@@ -13804,7 +13826,11 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     if (arity < 0) {
         if (abstract_object(type)) return fail("cannot instantiate an abstract class");
         bool lifetime = nontrivial(type, 0);
-        bool constant_class = compile_time && literal_record(type) && !initializer_list_type(type);
+        Type *element = compile_time ? record_element(type) : nullptr;
+        bool constant_class = compile_time && (literal_record(type) || literal_record(element)) &&
+                              !initializer_list_type(type);
+        if (element && !is("=") && !is("{") && !special(element, true))
+            return fail("expected constant array initializer");
         if (lifetime && (owner || shared || (compile_time && !constant_class) || (deduced_init && !constant_class)))
             return fail("unsupported global object lifetime");
         if (!type->size)
@@ -13821,7 +13847,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             object->symbol = sym;
         }
         Symbol *ctor = lifetime ? special(type, true) : nullptr;
-        if (constant_class && (parsed || lifetime || deduced_init || is("="))) {
+        if (constant_class && (element || parsed || lifetime || deduced_init || is("="))) {
             global_expression = true;
             initializing_record = sym;
             bool ok = constant_definition(sym, deduced_init, parsed);
@@ -14313,9 +14339,9 @@ struct ConstantEvaluation {
     ConstantObject *row(ConstantObject *root, Type *type, int offset) {
         ConstantObject *view = (ConstantObject *)views->alloc(sizeof(ConstantObject));
         if (!view) return nullptr;
-        view->array_root = root;
+        view->array_root = root->root_array();
         view->array_type = type;
-        view->row_offset = offset;
+        view->row_offset = root->row_offset + offset;
         view->count = type->kind == ARRAY ? type->extent : 1;
         return view;
     }
@@ -14481,13 +14507,36 @@ ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage, bool extende
         }
         return list;
     }
-    if (n->kind == MEMBER && n->type->kind == RECORD) {
-        ConstantObject *parent = object(n->left, storage);
+    if (n->type->kind == RECORD && (n->kind == MEMBER ||
+        (n->kind == DEREF && n->left->kind != ADDR &&
+         (n->left->kind == ADD || n->left->kind == SUB || n->left->type->kind == ARRAY)))) {
+        ConstantObject *parent = nullptr;
+        int start = 0;
+        if (n->kind == MEMBER) {
+            parent = object(n->left, storage);
+            start = (int)n->value;
+        } else {
+            int64_t index;
+            ConstantObject *range = array_position(n->left, &index, storage);
+            if (!range || !range->array_type || range->array_type->kind != ARRAY ||
+                !same_unqualified_type(range->array_type->base, n->type) ||
+                index < 0 || index >= range->count) return nullptr;
+            parent = range->root_array();
+            start = range->row_offset + (int)index * n->type->size;
+        }
         if (!parent || n->mutable_member || (n->variant && !parent->selected(n->value, n->variant))) return nullptr;
         ConstantObject *part = (ConstantObject *)storage->alloc(sizeof(ConstantObject));
-        if (!part) return nullptr;
+        if (!part || parent->root_array()->expired) return nullptr;
+        // Copies use relative field offsets, but addresses retain the
+        // original complete object and an absolute byte displacement.
+        if ((parent->array_symbol || parent->array_type) && !parent->constructing &&
+            !n->variant && !union_type(n->type)) {
+            part->array_root = parent->root_array();
+            part->array_type = n->type;
+            part->row_offset = parent->row_offset + start;
+        }
         for (ConstantCell *f = parent->fields; f; f = f->next) {
-            int offset = f->slot - n->value;
+            int offset = f->slot - start;
             if (offset >= 0 && offset < n->type->size && !part->store(storage, offset, f->value, f->key))
                 return nullptr;
         }
@@ -14529,7 +14578,7 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
             return nullptr;
         return row(owner, n->type, (int)n->value);
     }
-    if (n->kind == VAR && scalar_array(n->type)) {
+    if (n->kind == VAR && (scalar_array(n->type) || record_element(n->type))) {
         ConstantObject *array = frame && !n->symbol ? frame->record(n->value) : nullptr;
         return array ? array : n->constant_object;
     }
@@ -14541,7 +14590,7 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
         int64_t test;
         return expression(n->left, &test) ? array_position(test ? n->right : n->third, index, temporaries) : nullptr;
     }
-    if (n->kind == DEREF && scalar_array(n->type)) {
+    if (n->kind == DEREF && (scalar_array(n->type) || record_element(n->type))) {
         ConstantObject *array = array_position(n->left, index, temporaries);
         if (!array || !array->array_type) return nullptr;
         // A reference to an array already denotes the whole bound array.
@@ -15590,9 +15639,9 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
             else locals->constant_value = saved;
         }
     }
-    if (scalar_pointer(type) && type->read_only &&
-        (global ? global->is_constexpr && global->type == type :
-         locals && locals->slot == slot && locals->type == type && !locals->reference)) {
+    if (scalar_pointer(type) &&
+        (global ? global->type == type && (global->is_constexpr || n->kind == ADDR) :
+         type->read_only && locals && locals->slot == slot && locals->type == type && !locals->reference)) {
         // Only named static storage can provide a link-time address. Keep
         // element positions until the ELF relocation needs a byte addend.
         Arena views = {};
@@ -15607,7 +15656,7 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
             if (!address) return bad("out of memory");
             *address = {source, (int)index, array->row_offset, array->array_root ? array->array_type : nullptr};
             if (global) {
-                global->constant_address = address;
+                if (global->is_constexpr) global->constant_address = address;
                 if (!data_address(global, offset, source, address->row_offset + address->index * type->base->size))
                     return nullptr;
                 return node(BLOCK);

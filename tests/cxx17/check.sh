@@ -1245,6 +1245,12 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./constant-array
 done
 for code in \
+    'struct A{int x;}; constexpr A a[2]={{1},{2}}; static_assert(a[2].x==0);' \
+    'struct A{int x;}; constexpr A a[2]={{1},{2}}; static_assert(a[-1].x==0);' \
+    'struct A{mutable int x;}; constexpr A a[2]={{1},{2}}; static_assert(a[0].x==1);' \
+    'struct A{int x;}; int n; constexpr A a[2]={{n}};' \
+    'struct A{int x;}; constexpr A a[2];' \
+    'struct A{int x;}; constexpr const int *f(){constexpr A a[]={{1}};return &a[0].x;} static_assert(*f()==1);' \
     'template<int I,int J> int f(); int n=f<1>();' \
     'template<int I,int J> struct A{}; A<1,2,3> a;' \
     'template<int I,int I> struct A{};' \
