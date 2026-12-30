@@ -33,6 +33,12 @@ reject_source() {
             echo 'G++ accepts a literal operator declaration with a default argument'
             continue
         fi
+        # GCC may accept this unreachable handler in syntax-only mode.
+        # TinyCPP and Clang must still diagnose its deleted copy constructor.
+        if test "$compiler" = g++ && test "$description" = 'struct X{X(const X&)=delete;}; void f(){try{}catch(X x){}}' && test "$status" = 0; then
+            echo 'G++ accepts a deleted catch copy after an empty try block'
+            continue
+        fi
         if test "$status" -ne 1; then
             cat log >&2
             echo "unexpected exit $status from $compiler for $description" >&2
