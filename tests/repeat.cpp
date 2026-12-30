@@ -231,6 +231,12 @@ static const char rtti_throw_ok[] = RTTI_THROW_CASE "}";
 static const char rtti_throw_error[] = RTTI_THROW_CASE "catch(int){return 3;}}";
 #undef RTTI_THROW_CASE
 
+#define ALLOCATION_THROW_CASE "struct E{E(){throw 42;} ~E(){}};" \
+    "int test(int n){try{auto p=new E[n][2]; delete[] p;} catch(int k){return k;} return 0;}"
+static const char new_throw_ok[] = ALLOCATION_THROW_CASE;
+static const char new_throw_error[] = ALLOCATION_THROW_CASE "void bad(){new E[-2];}";
+#undef ALLOCATION_THROW_CASE
+
 static const char null_ok[] =
     "using N=decltype(nullptr); int pick(int*){return 1;} int pick(N){return 42;}"
     "int test(){auto n=nullptr; return pick(n);}";
@@ -360,5 +366,9 @@ int main() {
                       {rtti_throw_error, sizeof(rtti_throw_error)-1}, 90);
     if (status) return status;
     puts("1000 RTTI exception failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {new_throw_ok, sizeof(new_throw_ok)-1},
+                      {new_throw_error, sizeof(new_throw_error)-1}, 93);
+    if (status) return status;
+    puts("1000 array construction failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

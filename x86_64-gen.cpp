@@ -396,6 +396,7 @@ struct Generator {
 
     void call(Node *n);
     void transfer(Node *n, int condition);
+    void guarded_init(Node *init, Node *release);
     void emit_landings(Symbol *symbol);
     void exception_word(bool store) {
         Symbol *state = exception_storage(unit);
@@ -513,6 +514,21 @@ void Generator::transfer(Node *n, int condition) {
     path->next = landings;
     landings = path;
     jump(&path->label, condition);
+}
+
+// Only guard initialization after the allocation has returned. A landing
+// can outlive this recursive walk and shares the outer rollback chain.
+void Generator::guarded_init(Node *init, Node *release) {
+    Rollback *r = (Rollback *)unit->persistent.alloc(sizeof(Rollback));
+    if (!r) {
+        failed = true;
+        return;
+    }
+    r->release = release;
+    r->previous = rollback;
+    rollback = r;
+    statement(init);
+    rollback = r->previous;
 }
 
 void Generator::emit_landings(Symbol *symbol) {
@@ -894,16 +910,7 @@ void Generator::expr(Node *n) {
     case RAISE:
         if (n->right) {
             expr(n->right); // reserve the exception object
-            Rollback *r = (Rollback *)unit->persistent.alloc(sizeof(Rollback));
-            if (!r) {
-                failed = true;
-                return;
-            }
-            r->release = n->fourth;
-            r->previous = rollback;
-            rollback = r;
-            statement(n->third); // construct directly in that allocation
-            rollback = r->previous;
+            guarded_init(n->third, n->fourth);
         }
         expr(n->left);
         pair(0x49, 0x89);
@@ -1191,6 +1198,9 @@ void Generator::statement(Node *n) {
     if (!n || failed)
         return;
     switch (n->kind) {
+    case ROLLBACK_SCOPE:
+        guarded_init(n->left, n->right);
+        break;
     case PROTECTED_BLOCK: {
         Node *outer = handler;
         handler = n;

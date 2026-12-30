@@ -1,4 +1,7 @@
 // Ordinary allocation expressions require no standard library headers.
+#ifdef TCPP_CHECK_SHORT_BOUND
+#include <new>
+#endif
 int count, destroyed;
 struct Ticket {
     int n;
@@ -67,8 +70,13 @@ int main() {
     delete[] data;
 #ifdef TCPP_CHECK_SHORT_BOUND
     int short_bound = 1;
-    int *rejected = new int[short_bound]{++next, ++next};
-    if (rejected || next != 22) return 29;
+    try {
+        int *rejected = new int[short_bound]{++next, ++next};
+        delete[] rejected;
+        return 29;
+    } catch (const std::bad_array_new_length &) {
+        if (next != 22) return 30;
+    }
 #endif
     Sink sink;
     int source = 42;

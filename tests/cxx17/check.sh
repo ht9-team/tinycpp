@@ -1680,16 +1680,16 @@ do
 done
 echo 'Captureless lambda callback conversion and nine cross-compiler combinations OK'
 
-for sample in exception exception-objects exception-rtti; do
+for sample in exception exception-objects exception-rtti exception-allocation; do
     cp "$root/tests/cxx17/$sample-main.cpp" "$root/tests/cxx17/$sample-lib.cpp" "$root/tests/cxx17/$sample.h" .
     for compiler in "$tcpp" g++ clang++; do
         set -- -std=c++17
-        if test "$compiler" = "$tcpp"; then set -- "$@" -I "$root/libcxx/include"; fi
+        if test "$compiler" = "$tcpp"; then set -- "$@" -I "$root/include" -I "$root/libcxx/include"; fi
         "$compiler" "$@" "$sample-lib.cpp" "$sample-main.cpp" -o exceptions
         timeout 5 ./exceptions || { echo "$compiler $sample program exited $?"; exit 1; }
     done
     "$tcpp" -std=c++17 -c "$sample-lib.cpp" -o thrown.o
-    "$tcpp" -std=c++17 -I "$root/libcxx/include" -c "$sample-main.cpp" -o caught.o
+    "$tcpp" -std=c++17 -I "$root/include" -I "$root/libcxx/include" -c "$sample-main.cpp" -o caught.o
     ar rcs libthrown.a thrown.o
     "$tcpp" caught.o libthrown.a -o exceptions
     timeout 5 ./exceptions
@@ -2968,7 +2968,10 @@ for compiler in g++ clang++; do
     "$compiler" -std=c++17 -pedantic-errors allocation.cpp -o allocation
     timeout 5 ./allocation
 done
-"$tcpp" -std=c++17 -DTCPP_CHECK_SHORT_BOUND -c allocation.cpp -o allocation.o
+"$tcpp" -std=c++17 -I "$root/include" -I "$root/libcxx/include" -DTCPP_CHECK_SHORT_BOUND -c allocation.cpp -o allocation.o
+"$tcpp" -std=c++17 -I "$root/include" -I "$root/libcxx/include" "$root/tests/cxx17/allocation-failure.cpp" -o allocation-failure
+timeout 5 ./allocation-failure || { echo "allocator failure checks exited $?"; exit 1; }
+echo 'bad_alloc, bad_array_new_length and balanced standalone frees OK'
 for linker in "$tcpp" cc; do
     "$linker" allocation.o -o allocation
     timeout 5 ./allocation
@@ -2993,6 +2996,9 @@ for code in 'int main(){int *&p=new int;}' \
     'int main(){int n; auto p=new int*[2]{&n,1};}' \
     'void f(void (*p)()){delete p;}' \
     'int main(){auto p=new int[-2];}' \
+    'int main(){auto p=new int[~0UL];}' \
+    'struct X{X();private: ~X();}; int main(){auto p=new X[2];}' \
+    'struct X{void *operator new(unsigned long, int); X(); private: void operator delete(void*, int);}; void f(){new(1) X;}' \
     'struct T{int *operator new(unsigned long,void*);};' \
     'struct T{void *operator new(int,void*);};' \
     'struct T{void operator delete(int*,void*);};' \

@@ -39,8 +39,9 @@ public:
     }
     bool reserve(size_t count) {
         if (count <= capacity_) return true;
-        T *next = new T[count];
-        if (!next) return false;
+        T *next;
+        try { next = new T[count]; }
+        catch (const std::bad_alloc &) { return false; }
         for (size_t i = 0; i < size_; ++i) {
             if constexpr (__is_trivial(T)) __tiny_assign(next[i], data_[i]);
             else __tiny_move(next[i], data_[i]);

@@ -429,6 +429,7 @@ rtti/dyncast5.C
 rtti/dyncast7.C
 rtti/no-rtti-voidptr.C
 rtti/typeid1.C
+rtti/typeid10.C
 rtti/typeid11.C
 rtti/typeid12.C
 rtti/typeid2.C

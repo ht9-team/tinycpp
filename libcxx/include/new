@@ -1,6 +1,14 @@
 #ifndef TCPP_NEW
 #define TCPP_NEW
-#include <stddef.h>
+#include <cstddef>
+
+// TinyCPP completes these declarations on use. Including only the two
+// placement functions below does not require any heap routines.
+namespace std {
+class exception;
+class bad_alloc;
+class bad_array_new_length;
+}
 
 // Ordinary new and delete are language operators. Their implementation
 // is supplied on demand, including in translation units without this header.

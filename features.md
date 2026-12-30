@@ -57,7 +57,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **结果**　能编译并运行使用 `std::vector<std::string>` 的小程序。[通过 M4 验收](https://github.com/ht9-team/tinycpp/actions/runs/52479352951/job/162349802093)，范围见 README。
 - **实现**　include 提供基础类型和可变参数头，libcxx/include 提供六个 C 包装头、new、type_traits 的基础 value 和 _v 查询、utility 的 pair、make_pair 和 swap、array、vector、string、algorithm 和 numeric 子集。vector 区分平凡值和显式复制及移动的对象，array、vector 和 string 支持指针区间。
-- **风险与验收**　容器测试覆盖扩容、拷贝、移动、析构次数和分配失败。异常、RTTI、完整 iostream 和系统 libstdc++ 兼容暂缓，避免扩大自举依赖。
+- **风险与验收**　容器测试覆盖扩容、拷贝、移动、析构次数和分配失败。完整 iostream 和系统 libstdc++ 兼容暂缓，避免扩大自举依赖。
 
 ### F07 可选代码生成扩展 · implemented
 
@@ -86,7 +86,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **结果**　[工作流](.github/workflows/ci.yml) 交付纯静态 Linux CLI 和三个宿主平台的静态内核包。支持 `--version`、`--verison`、`-h`、`-d` 和 `-color`。
 - **实现**　普通版和扩展版独立构建。Linux 发布型 CLI 超过 20 MiB 时才使用 UPX，随后执行校验和回归。检测构建独立启用 ASan、LeakSanitizer、UBSan。
-- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 30 类各 1,000 轮失败恢复测试及 ELF 重定位检查。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
+- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 31 类各 1,000 轮失败恢复测试及 ELF 重定位检查。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
 
 ### F12 外部测试集与差分验证 · implemented
 
@@ -96,8 +96,9 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
-- **验收进度**　[0.233.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52777734266) 中，744 份 GCC 源码有 435 份共同接受、196 份共同拒绝、38 份参考分歧、75 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 436 份必过项，分别通过 296 份运行样例。292 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **运行时类型异常（进行中）**　[跨文件捕获](tests/cxx17/exception-rtti-main.cpp) 验证无头文件的引用转换、空多态解引用、基类捕获、重抛与虚函数调用。加入 GCC typeid10.C，复用现有单线程异常实现。
+- **验收进度**　[0.234.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52781889386) 中，744 份 GCC 源码有 436 份共同接受、196 份共同拒绝、38 份参考分歧、74 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 437 份必过项，分别通过 297 份运行样例。293 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **动态分配异常（进行中）**　[跨文件构造失败](tests/cxx17/exception-allocation-main.cpp) 验证已构造前缀的逆序清理、嵌套分配和定位释放。[分配计数](tests/cxx17/allocation-failure.cpp) 区分资源耗尽与长度错误。后续补齐定位数组、替换分配以及异常存储耗尽时的处理。
+- **运行时类型异常（已验证子集）**　[跨文件捕获](tests/cxx17/exception-rtti-main.cpp) 验证无头文件的引用转换、空多态解引用、基类捕获、重抛与虚函数调用。加入 GCC typeid10.C，复用现有单线程异常实现。
 - **类异常与函数 try 块（已验证子集）**　[对象生命周期](tests/cxx17/exception-objects-main.cpp) 检查不可复制对象、跨文件析构、按值捕获、失败回退及构造函数处理器。后续补齐数组及复杂临时对象的清理。
 - **异常传播（已验证）**　[跨文件用例](tests/cxx17/exception-main.cpp) 覆盖单线程传播、嵌套重抛、按类型分派、逆序清理和静态初始化重试。采用自有调用约定。
 - **显式析构与限定调用（已验证）**　[存储复用](tests/cxx17/virtual-destroy.cpp) 检查完整析构槽、直接析构、隐式成员清理、接收者求值和标量伪析构。GCC virtual8.C 复核对象边界，thunk7.C 覆盖多层基类限定调用。
@@ -179,7 +180,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
-- 2026-12-30　类型检查失败时抛出标准异常（in progress）。增加第 30 类错误恢复及静态库和制品测试。将已通过的 elide1.C 纳入 437 份必过清单。
+- 2026-12-30　动态分配和定位构造异常清理（in progress）。复用回退链和逆序析构循环，加入第 31 类失败恢复。将 typeid10.C 纳入 438 份语法必过清单。
+- 2026-12-30　类型检查失败时抛出标准异常（implemented，[CI 52781889386](https://github.com/ht9-team/tinycpp/actions/runs/52781889386)）。增加第 30 类错误恢复及静态库和制品测试。将已通过的 elide1.C 纳入 437 份必过清单。
 - 2026-12-30　类异常对象与函数 try 块（implemented，[CI 52777734266](https://github.com/ht9-team/tinycpp/actions/runs/52777734266)）。加入第 29 类错误恢复、GCC noexcept-type8 和 elide1 运行用例。[首次对照](https://github.com/ht9-team/tinycpp/actions/runs/52777046151) 中 G++ 接受空 try 块后的已删除复制构造捕获，仅单列这条参考分歧，保留 TinyCPP 和 Clang 的拒绝要求。将上一批新增的七份共同接受项纳入 436 份必过清单。
 - 2026-12-30　首批原生异常处理（implemented，CI 52774159896）。加入 GCC nullptr21、nullptr35、covariant5、6、8、11 六份运行用例，加入第 28 类错误恢复及异常分配释放检查。将 thunk7 和 virtual8 纳入 429 份语法必过清单。
 - 2026-12-30　显式析构与多级基类限定调用（implemented，CI 52769725418）。新增四份 GCC 运行样例、八个负例和第 27 类恢复检查。将上批新增的 23 份共同接受项纳入 427 份语法必过清单。虚继承扩展类型矩阵至 1,528 组。CI 52767736831 的四方类型断言通过，汇总时发现预期总数少计 48 条。改为每个类组合 15 条、总计 28,328 条，类型矩阵和 GCC 调查独立报告。

@@ -1062,6 +1062,8 @@ struct Parser {
     Node *postfix(Node *n);
     Node *destroy_named(Node *object, bool qualified);
     Node *storage(bool create, bool global = false);
+    Node *destroy_prefix(Node *object, Node *index, Node *count);
+    Node *placement_cleanup(Type *element, bool global, Node *allocation, Node *ptr);
     bool standard_exceptions();
     Node *runtime_call(const char *name, Node *a, Node *b = nullptr, Node *c = nullptr);
     Node *statement();
@@ -7243,6 +7245,11 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         fail("expected type");
         return nullptr;
     }
+    // <new> alone must not pull in vtables and heap dependencies for
+    // placement-only code. Complete its exception declarations on use.
+    if (!tag && !t->size && (matches(tok, "std$bad_alloc") || matches(tok, "std$bad_array_new_length") ||
+                             matches(tok, "std$exception")) && !standard_exceptions())
+        return nullptr;
     if (tag && union_type(t) != overlap) {
         fail("union and class tags do not match");
         return nullptr;
@@ -9275,8 +9282,8 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
 static const char storage_source[] =
     "extern \"C\" void *calloc(unsigned long, unsigned long);\n"
     "extern \"C\" void free(void *);\n"
-    "static void *__tcpp_allocate(unsigned long count, unsigned long width) {\n"
-    "  if (!width || count > (~0UL - 16) / width) return nullptr;\n"
+    "static void *__tcpp_try_allocate(unsigned long count, unsigned long width) noexcept {\n"
+    "  if (!width || count > ((~0UL >> 1) - 16) / width) return nullptr;\n"
     "  unsigned long *p = (unsigned long *)calloc(1, 16 + count * width);\n"
     "  if (!p) return nullptr;\n"
     "  *p = count; return p + 2;\n"
@@ -9284,10 +9291,22 @@ static const char storage_source[] =
     "static unsigned long __tcpp_array_bound(unsigned long n, unsigned long required) {\n"
     "  return n < required ? ~0UL : n;\n"
     "}\n"
-    "static unsigned long __tcpp_count(const void *p) {\n"
+    "static unsigned long __tcpp_count(const void *p) noexcept {\n"
     "  if (!p) return 0; return *((const unsigned long *)p - 2);\n"
     "}\n"
-    "static void __tcpp_release(void *p) { if (p) free((unsigned long *)p - 2); }\n";
+    "static void __tcpp_release(void *p) noexcept { if (p) free((unsigned long *)p - 2); }\n";
+
+// Keep throwing allocation separate from the raw helpers. Defining the
+// standard exception classes itself emits deleting destructors.
+static const char checked_allocation_source[] =
+    "__builtin_tcpp_standard_exceptions;\n"
+    "namespace std { class bad_alloc; class bad_array_new_length; }\n"
+    "static void *__tcpp_allocate(unsigned long count, unsigned long width) {\n"
+    "  void *p = __tcpp_try_allocate(count, width);\n"
+    "  if (p) return p;\n"
+    "  if (!width || count > ((~0UL >> 1) - 16) / width) throw std::bad_array_new_length();\n"
+    "  throw std::bad_alloc();\n"
+    "}\n";
 
 // The signed parent index encodes both ancestry and edge access. First
 // look for an enclosing target on the source's public path. A cross-cast
@@ -9331,8 +9350,8 @@ static const char cast_source[] =
     "  return nullptr;\n"
     "}\n";
 
-// A reference cast may precede <typeinfo>, or be compiled without any
-// headers. Keep a single definition in the unit. Each parser sees only
+// Allocation and reference casts can be compiled without headers.
+// Keep a single definition in the unit. Each parser sees only
 // the names it explicitly introduces through forward declarations.
 static const char standard_exception_source[] =
     "namespace std {\n"
@@ -9340,6 +9359,14 @@ static const char standard_exception_source[] =
     "  public:\n"
     "    virtual ~exception() noexcept {}\n"
     "    virtual const char *what() const noexcept { return \"std::exception\"; }\n"
+    "  };\n"
+    "  class bad_alloc : public exception {\n"
+    "  public:\n"
+    "    const char *what() const noexcept override { return \"std::bad_alloc\"; }\n"
+    "  };\n"
+    "  class bad_array_new_length : public bad_alloc {\n"
+    "  public:\n"
+    "    const char *what() const noexcept override { return \"std::bad_array_new_length\"; }\n"
     "  };\n"
     "  class bad_cast : public exception {\n"
     "  public:\n"
@@ -9429,6 +9456,11 @@ Node *Parser::runtime_call(const char *name, Node *a, Node *b, Node *c) {
     Symbol *sym = lookup(key);
     if (!sym) {
         Source source = {storage_source, sizeof(storage_source) - 1};
+        if (matches(key, "__tcpp_allocate")) {
+            Token raw = {TK_WORD, tok.at, "__tcpp_try_allocate", sizeof("__tcpp_try_allocate") - 1};
+            if (!lookup(raw) && !parse_unit(state, source, unit)) return nullptr;
+            source = {checked_allocation_source, sizeof(checked_allocation_source) - 1};
+        }
         if (!strncmp(name, "__tcpp_eh_", 10)) source = {exception_source, sizeof(exception_source) - 1};
         if (matches(key, "__tcpp_dynamic")) source = {cast_source, sizeof(cast_source) - 1};
         if (matches(key, "__tcpp_checked_ref")) source = {checked_ref_source, sizeof(checked_ref_source) - 1};
@@ -9463,6 +9495,86 @@ Node *Parser::runtime_call(const char *name, Node *a, Node *b, Node *c) {
         result->type = sym->type;
     }
     return result;
+}
+
+// delete[] starts from the cookie count. A failed array construction
+// already has the number of completed elements in the same index slot.
+Node *Parser::destroy_prefix(Node *object, Node *index, Node *count) {
+    Node *stop = cleanups;
+    if (!schedule(object, 0)) return nullptr;
+    if (cleanups == stop) return node(BLOCK);
+    Node *actions = cleanup(stop);
+    cleanups = stop;
+    Node *step = node(PREINC, index);
+    Node *loop = node(LOOP);
+    Node *zero = node(NUM);
+    if (!actions || !step || !loop || !zero) return nullptr;
+    step->type = index->type;
+    step->value = -1;
+    // Decrement once per object, even when it has several member destructors.
+    Node *decrement = node(EXPR, step);
+    if (!decrement) return nullptr;
+    decrement->next = actions;
+    if (count) loop->left = node(EXPR, binary(ASSIGN, index, count));
+    loop->right = binary(GT, index, zero);
+    loop->fourth = node(BLOCK, decrement);
+    if (!loop->right || !loop->fourth || (count && !loop->left)) return nullptr;
+    return loop;
+}
+
+// Match the selected placement function by parameter types, without
+// overload conversions. Save the lowered arguments in evaluation order:
+// the cleanup must never evaluate the user's placement expressions again.
+Node *Parser::placement_cleanup(Type *element, bool global, Node *allocation, Node *ptr) {
+    Token key = {TK_WORD, tok.at, "@dl", 3};
+    Symbol *head = global ? nullptr : member_symbol(element, key);
+    if (!head) head = lookup(key);
+    Symbol *selected = nullptr;
+    for (Symbol *s = head; s; s = s->overload) {
+        if (s->arity != allocation->symbol->arity) continue;
+        Parameter *a = allocation->symbol->params->next, *b = s->params->next;
+        while (a && b && a->reference == b->reference && a->rvalue == b->rvalue &&
+               same_type(a->type, b->type)) {
+            a = a->next;
+            b = b->next;
+        }
+        if (a || b) continue;
+        if (selected) return nullptr;
+        selected = s;
+    }
+    if (!selected) return nullptr;
+    if (selected->deleted) return bad("deleted placement deallocation function");
+    if (selected->owner && (!check_base(element, selected->owner) ||
+                            !accessible(selected->owner, selected->access))) return nullptr;
+    Node *release = node(CALL);
+    if (!release) return nullptr;
+    release->symbol = selected;
+    release->type = &void_type;
+    release->value = selected->arity;
+    Node **out = &release->left;
+    // finish_call stores the size argument last. The corresponding first
+    // argument of operator delete is the returned address, not the size.
+    Node **link = &allocation->left;
+    while (*link && (*link)->next) {
+        Node *arg = *link;
+        if (arg->after_call) return bad("unsupported temporary in placement deallocation");
+        Node *saved = hidden(arg->type);
+        Node *capture = node(ASSIGN, saved, arg);
+        if (!saved || !capture) return nullptr;
+        capture->type = saved->type;
+        capture->abi_slot = saved->abi_slot = arg->abi_slot;
+        capture->abi_tail = saved->abi_tail = arg->abi_tail;
+        capture->next = arg->next;
+        arg->next = nullptr;
+        *link = capture;
+        link = &capture->next;
+        *out = saved;
+        out = &saved->next;
+    }
+    *out = node(CONVERT, ptr);
+    if (!*out) return nullptr;
+    (*out)->type = selected->params->type;
+    return node(EXPR, release);
 }
 
 // Materialize a pointer and element index in the current frame. Synthesize
@@ -9519,6 +9631,10 @@ Node *Parser::storage(bool create, bool global) {
             element = qualified_type(element, false);
             if (!element) return nullptr;
         }
+        int64_t extent;
+        if (array && evaluate(length, &extent) &&
+            (uint64_t)extent > (((uint64_t)-1 >> 1) - 16) / (uint64_t)result_type->base->size)
+            return bad("array allocation exceeds target object size");
         if (array && take("(")) {
             if (!close()) return nullptr;
         } else if (array && take("{")) {
@@ -9588,6 +9704,7 @@ Node *Parser::storage(bool create, bool global) {
     idx->type = &ulong_type;
     body->left = node(EXPR, binary(ASSIGN, ptr, value));
     if (!body->left) return nullptr;
+    Node *partial = nullptr;
     Symbol *method = special(element, create);
     bool has_template = create && constructor_template(element);
     if (!create && !array && method && method->virtual_slot) {
@@ -9667,9 +9784,7 @@ Node *Parser::storage(bool create, bool global) {
     } else if (create ? (has_defaults(element) || needs_constructor(element, 0))
                       : nontrivial(element, 0)) {
         Node *limit = runtime_call("__tcpp_count", ptr);
-        Node *zero = node(NUM);
-        Node *loop = node(LOOP);
-        if (!limit || !zero || !loop) return nullptr;
+        if (!limit) return nullptr;
         Node *first = ptr;
         if (ptr->type->base->kind == ARRAY) {
             first = node(CONVERT, ptr);
@@ -9681,35 +9796,40 @@ Node *Parser::storage(bool create, bool global) {
             limit = binary(MUL, limit, width);
             if (!first->type || !limit) return nullptr;
         }
-        body->left->next = loop;
-        loop->left = node(EXPR, binary(ASSIGN, idx, create ? zero : limit));
-        loop->right = create ? binary(LT, idx, limit) : binary(GT, idx, zero);
-        Node *step = node(PREINC, idx);
-        if (!step) return nullptr;
-        step->type = idx->type;
-        step->value = create ? 1 : -1;
-        if (create) loop->third = step;
         Node *object = node(DEREF, binary(ADD, first, idx));
         if (!object) return nullptr;
         object->type = element;
         if (create) {
+            Node *zero = node(NUM);
+            Node *loop = node(LOOP);
+            if (!zero || !loop) return nullptr;
+            body->left->next = loop;
+            loop->left = node(EXPR, binary(ASSIGN, idx, zero));
+            loop->right = binary(LT, idx, limit);
+            loop->third = node(PREINC, idx);
+            if (!loop->left || !loop->right || !loop->third) return nullptr;
+            loop->third->type = idx->type;
+            loop->third->value = 1;
             if (has_template) loop->fourth = constructor_args(method, object, false, false, nullptr, false, false);
             else loop->fourth = method ? node(EXPR, call(method, object, true)) : fill_defaults(element, object, node(BLOCK));
-            if (!loop->fourth) return nullptr;
+            if (!loop->fourth || !(partial = destroy_prefix(object, idx, nullptr))) return nullptr;
         } else {
-            // All member destructors must see the same array index. Move
-            // the decrement out of the receiver and perform it once.
-            Node *stop = cleanups;
-            if (!schedule(object, 0)) return nullptr;
-            if (cleanups == stop) body->left->next = nullptr;
-            else {
-                Node *decrement = node(EXPR, step);
-                if (!decrement) return nullptr;
-                decrement->next = cleanup(stop);
-                loop->fourth = node(BLOCK, decrement);
-                if (!decrement->next || !loop->fourth) return nullptr;
-                cleanups = stop;
+            body->left->next = destroy_prefix(object, idx, limit);
+            if (!body->left->next) return nullptr;
+        }
+    }
+    if (create && body->left->next) {
+        Node *release = placement ? placement_cleanup(element, global, value->left, ptr)
+                                  : node(EXPR, runtime_call("__tcpp_release", ptr));
+        if (state->error.message || (!placement && !release)) return nullptr;
+        if (release) {
+            if (partial) {
+                partial->next = release;
+                release = node(BLOCK, partial);
+                if (!release) return nullptr;
             }
+            body->left->next = node(ROLLBACK_SCOPE, body->left->next, release);
+            if (!body->left->next) return nullptr;
         }
     }
     // The hidden slot is an lvalue. Expose only the pointer value, so
