@@ -10,6 +10,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [跨文件异常示例](tests/cxx17/exception-main.cpp) 演示 `throw`、按值或引用捕获、`catch (...)`、重抛、局部对象逆序析构和静态初始化失败后重试。运行 `tcpp -std=c++17 tests/cxx17/exception-lib.cpp -run tests/cxx17/exception-main.cpp`。异常传播使用 TinyCPP 自有的单线程实现。参与传播的所有函数和静态库都要用同版 TinyCPP 重编译，异常不能跨越 GCC 或 Clang 生成的栈帧。暂不支持并发异常。
 
+[运行时类型异常](tests/cxx17/exception-rtti-main.cpp) 可按具体类型或 `const std::exception &` 捕获，支持虚函数 `what()` 和重抛。抛出端使用引用 `dynamic_cast` 无需头文件。使用 `<typeinfo>` 声明两种具体异常，或仅包含 `<exception>` 使用基类。运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/exception-rtti-lib.cpp -run tests/cxx17/exception-rtti-main.cpp`。精简头文件依赖 TinyCPP 内建类型，异常传播只适用于同一套 TinyCPP 调用约定。
+
 [类异常对象](tests/cxx17/exception-objects-main.cpp) 支持直接构造不可复制的异常、按值复制和通过基类捕获。普通函数、成员函数和构造函数可以使用函数 try 块。用 `tcpp -std=c++17 tests/cxx17/exception-objects-lib.cpp -run tests/cxx17/exception-objects-main.cpp` 观察构造失败时的成员析构顺序及构造函数处理器的隐式重抛。0.233.0 扩展了异常对象的内部布局，请重编译相关目标文件。析构函数 try 块、超出 16 字节对齐的异常、数组部分初始化和复杂临时对象清理仍有缺口。
 
 [虚继承示例](tests/cxx17/virtual-base-main.cpp) 让两个分支共享一个 Root。最派生类决定 Root 的初值，每个构造和析构阶段都通过 Root 指针核对当前覆盖函数。还检查共享地址、协变返回、横向转换、复制和非多态虚基类。运行命令为 `tcpp -std=c++17 -I libcxx/include tests/cxx17/virtual-base-lib.cpp -run tests/cxx17/virtual-base-main.cpp`。0.230.0 的虚基类布局和构造入口为 TinyCPP 专用。含虚继承的所有翻译单元和静态库须用同版 TinyCPP 重编译，不能与宿主编译器生成的这类对象混链。
@@ -52,9 +54,9 @@ tcpp -std=c++17 -run tests/cxx17/methods-constant.cpp
 
 [位域示例](tests/cxx17/bitfields-main.cpp) 覆盖有符号和无符号整数、布尔值、匿名填充、零宽分隔、结构化绑定和常量构造。用 `tcpp -std=c++17 tests/cxx17/bitfields-lib.cpp -run tests/cxx17/bitfields-main.cpp` 运行。布局以 Linux x86-64 SysV 为准。宽于底层类型的位域保留填充位，声明宽度上限为 127 位，有效数据最多 64 位。[条件位域](tests/cxx17/bitfields-conditional.cpp) 可在不同宽度的字段或普通变量中选择写入目标。
 
-[类型查询示例](tests/cxx17/typeid-main.cpp) 使用精简的 `<typeinfo>`。支持 `typeid(T)`、`typeid(expr)`、类型比较、`name()`、`before()` 和 `hash_code()`。运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/typeid-lib.cpp -run tests/cxx17/typeid-main.cpp`。查询时区分函数与函数指针，忽略数组元素的顶层 const。可查询外层长度未知的数组和元素类仅有前置声明的数组。即使另一翻译单元已定义元素类，类型仍按元素名和每一维的长度匹配。类型名使用 TinyCPP 内部编码，类型描述符只适用于本编译器。暂不支持异常，查询空指针解引用的多态类型会终止程序，不能捕获 `std::bad_typeid`。
+[类型查询示例](tests/cxx17/typeid-main.cpp) 使用精简的 `<typeinfo>`。支持 `typeid(T)`、`typeid(expr)`、类型比较、`name()`、`before()` 和 `hash_code()`。运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/typeid-lib.cpp -run tests/cxx17/typeid-main.cpp`。查询时区分函数与函数指针，忽略数组元素的顶层 const。可查询外层长度未知的数组和元素类仅有前置声明的数组。即使另一翻译单元已定义元素类，类型仍按元素名和每一维的长度匹配。类型名使用 TinyCPP 内部编码，类型描述符只适用于本编译器。查询空指针解引用的多态类型会抛出 `std::bad_typeid`，非多态表达式保持不求值。
 
-[dynamic_cast 示例](tests/cxx17/dynamic-main.cpp) 覆盖非虚继承的向上、向下和横向转换，以及从次基类转为 `void *`。指针转换失败返回空指针。引用支持类左值和已有的亡值，运行时匹配失败会终止程序，尚不能捕获 `std::bad_cast`。用 `tcpp -std=c++17 tests/cxx17/dynamic-lib.cpp -run tests/cxx17/dynamic-main.cpp` 运行。TinyCPP 自有的类型描述符在 0.228.0 更新。请重编译使用 RTTI 的所有翻译单元，不能混用宿主 RTTI。
+[dynamic_cast 示例](tests/cxx17/dynamic-main.cpp) 覆盖非虚继承的向上、向下和横向转换，以及从次基类转为 `void *`。指针转换失败返回空指针。引用支持类左值和已有的亡值，运行时匹配失败会抛出 `std::bad_cast`。用 `tcpp -std=c++17 tests/cxx17/dynamic-lib.cpp -run tests/cxx17/dynamic-main.cpp` 运行。TinyCPP 自有的类型描述符在 0.228.0 更新。请重编译使用 RTTI 的所有翻译单元，不能混用宿主 RTTI。
 
 [虚函数示例](tests/cxx17/virtual-main.cpp) 覆盖非虚单继承和多重继承、主次虚表、成员指针、纯虚函数、隐式覆盖、`override`、`final` 和显式基类调用。在仓库或 Linux 开发包根目录运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/virtual-lib.cpp -run tests/cxx17/virtual-main.cpp`。[虚析构示例](tests/cxx17/virtual-delete.cpp) 验证经基类指针释放、纯虚析构的类外定义、隐式派生析构、数组逆序清理和空指针删除。用 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/virtual-delete.cpp` 运行。分配与释放须使用同一套 TinyCPP 运行时。覆盖方法支持返回指向派生类的指针或引用，要求基类可访问且唯一。非零偏移的协变返回保留空指针，并支持跨多层覆盖的累积偏移。支持类模板的 `final`。暂不支持虚基类、需要调整返回地址的 C 式变参方法或完整 RTTI。
 
@@ -426,9 +428,9 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 296 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 297 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 436 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 437 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 

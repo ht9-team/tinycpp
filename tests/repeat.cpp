@@ -225,6 +225,12 @@ static const char thrown_ok[] = THROWN_CASE;
 static const char thrown_error[] = THROWN_CASE "void bad(){try{}catch(E e){}}";
 #undef THROWN_CASE
 
+#define RTTI_THROW_CASE "struct A{virtual int f(){return 1;}}; struct B:A{};" \
+    "int test(A &a){try{return dynamic_cast<B&>(a).f();} catch(...){return 2;}"
+static const char rtti_throw_ok[] = RTTI_THROW_CASE "}";
+static const char rtti_throw_error[] = RTTI_THROW_CASE "catch(int){return 3;}}";
+#undef RTTI_THROW_CASE
+
 static const char null_ok[] =
     "using N=decltype(nullptr); int pick(int*){return 1;} int pick(N){return 42;}"
     "int test(){auto n=nullptr; return pick(n);}";
@@ -350,5 +356,9 @@ int main() {
     status = recovery(plain, enabled, a, b, {thrown_ok, sizeof(thrown_ok)-1}, {thrown_error, sizeof(thrown_error)-1}, 87);
     if (status) return status;
     puts("1000 exception object failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {rtti_throw_ok, sizeof(rtti_throw_ok)-1},
+                      {rtti_throw_error, sizeof(rtti_throw_error)-1}, 90);
+    if (status) return status;
+    puts("1000 RTTI exception failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

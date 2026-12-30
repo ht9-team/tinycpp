@@ -1,7 +1,11 @@
 #ifndef TCPP_TYPEINFO
 #define TCPP_TYPEINFO
+#include <exception>
 
 namespace std {
+class bad_cast;
+class bad_typeid;
+
 // Matches the three-word descriptor emitted by Parser::type_descriptor.
 // Names are implementation-defined and stay valid for the entire program.
 class type_info {

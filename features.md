@@ -86,22 +86,23 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **结果**　[工作流](.github/workflows/ci.yml) 交付纯静态 Linux CLI 和三个宿主平台的静态内核包。支持 `--version`、`--verison`、`-h`、`-d` 和 `-color`。
 - **实现**　普通版和扩展版独立构建。Linux 发布型 CLI 超过 20 MiB 时才使用 UPX，随后执行校验和回归。检测构建独立启用 ASan、LeakSanitizer、UBSan。
-- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 25 类各 1,000 轮失败恢复测试及 ELF 重定位检查。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
+- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 30 类各 1,000 轮失败恢复测试及 ELF 重定位检查。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
 
 ### F12 外部测试集与差分验证 · implemented
 
 - **范围**　引入 Writing a C Compiler 前九章与 GCC 14.2 的六个 C++ 回归用例。记录正例、反例、参考编译器差异和不支持的输入。
 - **验收**　tests/external/run.py 对照 GCC、Clang，比较普通版与独立版对象，运行并核对结果。上游源码仅供 CI 测试。[第一轮修复后的 Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/52485617863/job/162370727894) 对照通过 270 个正例与 186 个反例。后续增加 6 个 C++ 专属反例、64 个模板组合及布局版复验。
-- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 744 份源码，其中 296 份要求运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
+- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 744 份源码，其中 297 份要求运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
 
 ### F13 自研 C++17 语法与构建 · in progress
 
-- **验收进度**　[0.232.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52774159896) 中，744 份 GCC 源码有 434 份共同接受、196 份共同拒绝、38 份参考分歧、76 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 429 份必过项，分别通过 294 份运行样例。290 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **类异常与函数 try 块（进行中）**　[对象生命周期](tests/cxx17/exception-objects-main.cpp) 检查不可复制对象、跨文件析构、按值捕获、失败回退及构造函数处理器。后续补齐数组及复杂临时对象的清理。
+- **验收进度**　[0.233.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52777734266) 中，744 份 GCC 源码有 435 份共同接受、196 份共同拒绝、38 份参考分歧、75 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 436 份必过项，分别通过 296 份运行样例。292 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **运行时类型异常（进行中）**　[跨文件捕获](tests/cxx17/exception-rtti-main.cpp) 验证无头文件的引用转换、空多态解引用、基类捕获、重抛与虚函数调用。加入 GCC typeid10.C，复用现有单线程异常实现。
+- **类异常与函数 try 块（已验证子集）**　[对象生命周期](tests/cxx17/exception-objects-main.cpp) 检查不可复制对象、跨文件析构、按值捕获、失败回退及构造函数处理器。后续补齐数组及复杂临时对象的清理。
 - **异常传播（已验证）**　[跨文件用例](tests/cxx17/exception-main.cpp) 覆盖单线程传播、嵌套重抛、按类型分派、逆序清理和静态初始化重试。采用自有调用约定。
 - **显式析构与限定调用（已验证）**　[存储复用](tests/cxx17/virtual-destroy.cpp) 检查完整析构槽、直接析构、隐式成员清理、接收者求值和标量伪析构。GCC virtual8.C 复核对象边界，thunk7.C 覆盖多层基类限定调用。
 - **虚继承（已验证子集）**　[跨文件菱形继承](tests/cxx17/virtual-base-main.cpp) 覆盖共享布局、构造阶段派发、唯一清理、虚基协变、RTTI 和非多态虚基。使用 TinyCPP 自有构造表约定，未支持与宿主的虚继承 ABI 混链。
-- **多态多重继承（已验证子集）**　[跨文件虚调用](tests/cxx17/virtual-main.cpp)、[虚析构](tests/cxx17/virtual-delete.cpp) 和[动态转换](tests/cxx17/dynamic-main.cpp) 验证主基类重排、次表槽、this 调整、重复基类和非公开路径。bad_cast 异常待补。
+- **多态多重继承（已验证子集）**　[跨文件虚调用](tests/cxx17/virtual-main.cpp)、[虚析构](tests/cxx17/virtual-delete.cpp) 和[动态转换](tests/cxx17/dynamic-main.cpp) 验证主基类重排、次表槽、this 调整、重复基类和非公开路径。
 - **协变返回与静态库（已验证子集）**　每个虚槽单独累计固定返回偏移，支持接收者、栈参数和非空返回地址调整。[静态库示例](examples/dispatch/) 用两种 CMake 生成器检查横向转换、引用返回和虚析构。带省略号的非零返回调整待补。
 - **成员函数指针（已验证子集）**　[方法调用](tests/cxx17/methods-main.cpp) 与[模板参数](tests/cxx17/methods-template.cpp) 覆盖双字表示、重载取址、判空、虚调用、签名限定、跨基类调整和按值传递。[首轮 CI](https://github.com/ht9-team/tinycpp/actions/runs/52753348977) 在局部声明处误判函数式转换，已修正并补上[非虚常量调用](tests/cxx17/methods-constant.cpp)、动态数组和 14 份 GCC 原例。验收包含九种交叉链接、独立链接、类型特征、GCC eval-order3.C 和 1,000 轮失败恢复。
 - **后续验收**　优先跟踪成员函数指针的重载与常量求值、模板偏序和依赖名、异常展开与析构、虚继承及 long double。每项增加独立正反例、运行结果和自举检查。对照中的 GNU 扩展与 C++17 标准功能分开评估。
@@ -178,7 +179,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
-- 2026-12-30　类异常对象与函数 try 块（in progress）。加入第 29 类错误恢复、GCC noexcept-type8 和 elide1 运行用例。[首次对照](https://github.com/ht9-team/tinycpp/actions/runs/52777046151) 中 G++ 接受空 try 块后的已删除复制构造捕获，仅单列这条参考分歧，保留 TinyCPP 和 Clang 的拒绝要求。将上一批新增的七份共同接受项纳入 436 份必过清单。
+- 2026-12-30　类型检查失败时抛出标准异常（in progress）。增加第 30 类错误恢复及静态库和制品测试。将已通过的 elide1.C 纳入 437 份必过清单。
+- 2026-12-30　类异常对象与函数 try 块（implemented，[CI 52777734266](https://github.com/ht9-team/tinycpp/actions/runs/52777734266)）。加入第 29 类错误恢复、GCC noexcept-type8 和 elide1 运行用例。[首次对照](https://github.com/ht9-team/tinycpp/actions/runs/52777046151) 中 G++ 接受空 try 块后的已删除复制构造捕获，仅单列这条参考分歧，保留 TinyCPP 和 Clang 的拒绝要求。将上一批新增的七份共同接受项纳入 436 份必过清单。
 - 2026-12-30　首批原生异常处理（implemented，CI 52774159896）。加入 GCC nullptr21、nullptr35、covariant5、6、8、11 六份运行用例，加入第 28 类错误恢复及异常分配释放检查。将 thunk7 和 virtual8 纳入 429 份语法必过清单。
 - 2026-12-30　显式析构与多级基类限定调用（implemented，CI 52769725418）。新增四份 GCC 运行样例、八个负例和第 27 类恢复检查。将上批新增的 23 份共同接受项纳入 427 份语法必过清单。虚继承扩展类型矩阵至 1,528 组。CI 52767736831 的四方类型断言通过，汇总时发现预期总数少计 48 条。改为每个类组合 15 条、总计 28,328 条，类型矩阵和 GCC 调查独立报告。
 - 2026-12-30　虚继承（implemented，CI 52764907376）。新增八份 GCC 运行样例、十个负例和第 26 类失败恢复检查。将上批新增的五份共同接受项纳入 404 份语法必过清单。

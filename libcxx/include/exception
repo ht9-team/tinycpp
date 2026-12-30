@@ -1,0 +1,9 @@
+#ifndef TCPP_EXCEPTION
+#define TCPP_EXCEPTION
+
+// The compiler supplies the same definitions to headerless reference casts.
+__builtin_tcpp_standard_exceptions;
+namespace std {
+class exception;
+}
+#endif

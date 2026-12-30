@@ -1062,6 +1062,7 @@ struct Parser {
     Node *postfix(Node *n);
     Node *destroy_named(Node *object, bool qualified);
     Node *storage(bool create, bool global = false);
+    bool standard_exceptions();
     Node *runtime_call(const char *name, Node *a, Node *b = nullptr, Node *c = nullptr);
     Node *statement();
     Node *raise_expression();
@@ -9330,17 +9331,47 @@ static const char cast_source[] =
     "  return nullptr;\n"
     "}\n";
 
-// Until exceptions are available a null polymorphic dereference ends
-// execution instead of continuing with a fabricated type identity.
+// A reference cast may precede <typeinfo>, or be compiled without any
+// headers. Keep a single definition in the unit. Each parser sees only
+// the names it explicitly introduces through forward declarations.
+static const char standard_exception_source[] =
+    "namespace std {\n"
+    "  class exception {\n"
+    "  public:\n"
+    "    virtual ~exception() noexcept {}\n"
+    "    virtual const char *what() const noexcept { return \"std::exception\"; }\n"
+    "  };\n"
+    "  class bad_cast : public exception {\n"
+    "  public:\n"
+    "    const char *what() const noexcept override { return \"std::bad_cast\"; }\n"
+    "  };\n"
+    "  class bad_typeid : public exception {\n"
+    "  public:\n"
+    "    const char *what() const noexcept override { return \"std::bad_typeid\"; }\n"
+    "  };\n"
+    "}\n";
+
+bool Parser::standard_exceptions() {
+    Token key = {TK_WORD, tok.at, "std$bad_typeid", 14};
+    Type *known = record(key);
+    if (known && known->size) return true;
+    Source source = {standard_exception_source, sizeof(standard_exception_source) - 1};
+    return parse_unit(state, source, unit);
+}
+
 static const char checked_ref_source[] =
+    "__builtin_tcpp_standard_exceptions;\n"
+    "namespace std { class bad_cast; }\n"
     "static void *__tcpp_checked_ref(void *p) {\n"
-    "  if (!p) __builtin_abort();\n"
+    "  if (!p) throw std::bad_cast();\n"
     "  return p;\n"
     "}\n";
 
 static const char typeid_source[] =
+    "__builtin_tcpp_standard_exceptions;\n"
+    "namespace std { class bad_typeid; }\n"
     "static void *__tcpp_typeid(void *p) {\n"
-    "  if (!p) __builtin_abort();\n"
+    "  if (!p) throw std::bad_typeid();\n"
     "  void **table = *(void ***)p;\n"
     "  return table[-1];\n"
     "}\n";
@@ -15159,6 +15190,7 @@ bool Parser::direct_global(Type *type) {
 
 bool Parser::top_level() {
     if (!attributes()) return false;
+    if (take("__builtin_tcpp_standard_exceptions")) return semi() && standard_exceptions();
     if (take("static_assert")) return assertion();
     if (take(";")) return true;
     if (is("namespace")) return namespace_body();

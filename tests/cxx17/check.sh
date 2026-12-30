@@ -1680,14 +1680,16 @@ do
 done
 echo 'Captureless lambda callback conversion and nine cross-compiler combinations OK'
 
-for sample in exception exception-objects; do
+for sample in exception exception-objects exception-rtti; do
     cp "$root/tests/cxx17/$sample-main.cpp" "$root/tests/cxx17/$sample-lib.cpp" "$root/tests/cxx17/$sample.h" .
     for compiler in "$tcpp" g++ clang++; do
-        "$compiler" -std=c++17 "$sample-lib.cpp" "$sample-main.cpp" -o exceptions
+        set -- -std=c++17
+        if test "$compiler" = "$tcpp"; then set -- "$@" -I "$root/libcxx/include"; fi
+        "$compiler" "$@" "$sample-lib.cpp" "$sample-main.cpp" -o exceptions
         timeout 5 ./exceptions || { echo "$compiler $sample program exited $?"; exit 1; }
     done
     "$tcpp" -std=c++17 -c "$sample-lib.cpp" -o thrown.o
-    "$tcpp" -std=c++17 -c "$sample-main.cpp" -o caught.o
+    "$tcpp" -std=c++17 -I "$root/libcxx/include" -c "$sample-main.cpp" -o caught.o
     ar rcs libthrown.a thrown.o
     "$tcpp" caught.o libthrown.a -o exceptions
     timeout 5 ./exceptions
