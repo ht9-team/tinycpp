@@ -168,6 +168,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　增加类模板和成员对齐参数包、最外层长度未知的数组的 alignof 及严格的类型操作数检查。接入 GCC cpp0x 的全部 28 份 alignas 和 alignof 用例，五份进入运行矩阵。
+- 2026-12-30　[静态对象](https://github.com/ht9-team/tinycpp/actions/runs/52641947712) 和 [类与字段对齐](https://github.com/ht9-team/tinycpp/actions/runs/52642500122) 七项通过。
 - 2026-12-30　小型空类的按值参数省略传输槽，保留表达式求值及形参存储，扩展跨编译器寄存器与栈参数互操作测试。
 - 2026-12-30　类及非静态字段支持最高 16 字节对齐，区分数据和尾部填充占用的传参寄存器，校正栈参数及返回值槽对齐。alignment.h 增加跨编译器按值调用。
 - 2026-12-30　[括号表达式](https://github.com/ht9-team/tinycpp/actions/runs/52641097944) 与 [局部对齐](https://github.com/ht9-team/tinycpp/actions/runs/52641594232) 七项通过。

@@ -21,3 +21,11 @@ struct alignas(16) Flag : Tag {};
 EmptyRow make_empty(int &calls);
 int empty_args(Tag, int, EmptyRow, int, Flag, int);
 int empty_stack(int, int, int, int, int, int, Tag, int, Flag, int);
+
+template<class... Ts> struct alignas(Ts...) Storage { char byte; };
+template<class... Ts> struct Cell { alignas(alignof(Ts)...) char byte; };
+static_assert(alignof(Storage<>) == 1);
+static_assert(alignof(Storage<char, long, int>) == 8);
+static_assert(sizeof(Storage<ShortRow, int>) == 16);
+static_assert(alignof(Cell<>) == 1 && alignof(Cell<short, int, double>) == 8);
+static_assert(alignof(int[]) == alignof(int) && alignof(long[][3]) == 8);

@@ -82,7 +82,7 @@ chmod +x tcpp-standalone
 
 [浮点示例](tests/cxx17/float-main.cpp) 展示十进制与十六进制字面量、混合运算、转换、constexpr、负零和无序比较。Linux x86-64 按 SysV ABI 传递和返回 float 与 double 标量。整数复合赋值按运算类型计算后写回，支持不同宽度的操作数。局部函数指针可以直接声明为 `double (*fp)(double) = identity;`。自然对齐的平凡聚合体可混合浮点和整数字段，支持按值传参和返回。需要在 static_assert 中读取浮点变量时应声明为 constexpr。尚不支持 long double 或浮点环境控制。字面量有固定精度工作区，超出范围会诊断。
 
-[局部对齐示例](tests/cxx17/range.cpp) 支持 `alignas(16) char buffer[8];`、`alignas(long) auto x = 42;` 和按值结构化绑定。可指定完整对象类型或整数常量，重复指定取最大值，0 不改变对齐。自动对象最大对齐为 16 字节。[全局变量和局部静态标量](tests/cxx17/alignment-lib.cpp) 可要求最高 4096 字节对齐，如 `alignas(64) int counter;`。显式减弱自然对齐会报错。[类及非静态字段](tests/cxx17/alignment.h) 支持最高 16 字节对齐，例如 `struct alignas(16) Row { int x; };`。字段上的对齐只影响布局，不改变字段类型。按值传递没有数据成员的空类时保留实参求值和形参对象，普通空类不占用参数寄存器或栈参数位置。暂不支持引用和类内静态成员的显式对齐。局部声明前也接受 GNU `__attribute__((unused))`。
+[局部对齐示例](tests/cxx17/range.cpp) 支持 `alignas(16) char buffer[8];`、`alignas(long) auto x = 42;` 和按值结构化绑定。可指定完整对象类型或整数常量，重复指定取最大值，0 不改变对齐。自动对象最大对齐为 16 字节。[全局变量和局部静态标量](tests/cxx17/alignment-lib.cpp) 可要求最高 4096 字节对齐，如 `alignas(64) int counter;`。显式减弱自然对齐会报错。[类及非静态字段](tests/cxx17/alignment.h) 支持最高 16 字节对齐，例如 `struct alignas(16) Row { int x; };`。字段上的对齐只影响布局，不改变字段类型。按值传递没有数据成员的空类时保留实参求值和形参对象，普通空类不占用参数寄存器或栈参数位置。暂不支持引用和类内静态成员的显式对齐。支持 `alignas(Ts...)` 和 `alignas(alignof(Ts)...)` 的类型包展开，空包不附加要求。`alignof(int[])` 取元素对齐，标准 `alignof` 仅接受括号包围的类型。局部声明前也接受 GNU `__attribute__((unused))`。
 
 [范围循环对象生存期](tests/cxx17/range-lifetime.cpp) 区分临时范围与每轮的值副本。按值结构化绑定会调用对象或数组元素的复制构造，按引用绑定直接访问原对象。Lambda 可按值捕获定长数组，非 mutable 闭包中的元素保持只读。可以运行 `tcpp -run tests/cxx17/range-lifetime.cpp` 验证。
 
@@ -280,7 +280,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 ## 外部测试
 
-下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 113 份，部分需要附加驱动。
+下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 118 份，部分需要附加驱动。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
@@ -296,7 +296,7 @@ GCC cpp0x 目录下的 30 份变参模板原始样例按 C++17 模式单独统�
 
 另有 22 份 GCC cpp1y 的 `lambda-init` 原始样例按 C++17 模式调查，逐例结果保存在 `captures.json`。其中 12 份由四种编译器配置分别运行，包括用 lambda-init8.C 检查两次复制和四次析构，以及用独立驱动核对嵌套 Lambda 对外部函数的两次调用。lambda-init12.C 直接执行，lambda-init13.C 仅声明 get，检查语法。另对 lambda-init20.C 单列参考编译器的 decltype 差异，两代 TinyCPP 都必须编译并运行原例。
 
-另有 24 份 GCC cpp1z 的 `nontype-auto` 用例，结果存放在 `nontype-auto.json`。对其中 10 份无 main 的原例另写驱动，并为第 4 例补齐三个模板定义，分别编译、链接和运行。另有 8 份复制消除原例，语法结果见 `elision.json`。其中 `elide2.C` 直接运行，`elide5.C`、`elide6.C` 和 `elide8.C` 用独立驱动检查带基类的聚合初始化、不可复制子对象的常量构造与不可移动对象的返回。另有 21 份 GCC init 目录的动态分配原例，见 allocation.json。new3.C 和 new4.C 使用独立驱动检查进入 main 前的静态成员和全局数组初始化，再释放数组。new10.C 和 new15.C 的分配表达式未保存结果，仅作语法对照，相应的构造、析构和释放由 allocation.cpp 验证。另有 18 份 GCC inherit 原例，见 inheritance.json。access1、4、7、9 各附独立驱动，using1 直接编译链接并运行，using8 由驱动补全类外定义，分别传入基类和派生类限定的嵌套模板实例。GCC cpp1z 另选 class-deduction1 至 30，结果见 deduction.json。第 5、6 例补充复制检查驱动，第 15、16、18、19 例直接运行。第 20 例通过驱动调用两个函数。第 2、13、24 例只声明了构造函数，语法检查保留上游原文。第 27、29、30 例补入口验证推导类型。另选 18 份 GCC cpp1z 命名空间及 using 声明原例，见 namespaces.json。using2.C 补上两个基类方法定义后运行，using4.C 补入口验证基类类型包展开后的类型与成员调用，using7.C 通过回调调用验证异常说明，using8.C 从函数类型偏特化重建两种异常说明的别名并执行。另选 26 份 noexcept-type 原例，见 noexcept.json。第 5、16、17、18 例使用上游入口，第 2、12、13、15、22、25 例通过驱动验证函数地址、模板推导和声明合并。第 12 例保留原入口，补齐两个函数的定义，不检查 GCC 的汇编符号命名。全部 GCC 专项调查共 387 份，gcc-summary.json 逐文件列出分类及总数，互有分歧的参考结果单列。
+另有 24 份 GCC cpp1z 的 `nontype-auto` 用例，结果存放在 `nontype-auto.json`。对其中 10 份无 main 的原例另写驱动，并为第 4 例补齐三个模板定义，分别编译、链接和运行。另有 8 份复制消除原例，语法结果见 `elision.json`。其中 `elide2.C` 直接运行，`elide5.C`、`elide6.C` 和 `elide8.C` 用独立驱动检查带基类的聚合初始化、不可复制子对象的常量构造与不可移动对象的返回。另有 21 份 GCC init 目录的动态分配原例，见 allocation.json。new3.C 和 new4.C 使用独立驱动检查进入 main 前的静态成员和全局数组初始化，再释放数组。new10.C 和 new15.C 的分配表达式未保存结果，仅作语法对照，相应的构造、析构和释放由 allocation.cpp 验证。另有 18 份 GCC inherit 原例，见 inheritance.json。access1、4、7、9 各附独立驱动，using1 直接编译链接并运行，using8 由驱动补全类外定义，分别传入基类和派生类限定的嵌套模板实例。GCC cpp1z 另选 class-deduction1 至 30，结果见 deduction.json。第 5、6 例补充复制检查驱动，第 15、16、18、19 例直接运行。第 20 例通过驱动调用两个函数。第 2、13、24 例只声明了构造函数，语法检查保留上游原文。第 27、29、30 例补入口验证推导类型。另选 18 份 GCC cpp1z 命名空间及 using 声明原例，见 namespaces.json。using2.C 补上两个基类方法定义后运行，using4.C 补入口验证基类类型包展开后的类型与成员调用，using7.C 通过回调调用验证异常说明，using8.C 从函数类型偏特化重建两种异常说明的别名并执行。另选 26 份 noexcept-type 原例，见 noexcept.json。第 5、16、17、18 例使用上游入口，第 2、12、13、15、22、25 例通过驱动验证函数地址、模板推导和声明合并。第 12 例保留原入口，补齐两个函数的定义，不检查 GCC 的汇编符号命名。另有 28 份 GCC cpp0x 对齐原例，见 alignment.json。其中 alignof、alignof4 使用原入口，alignof5、alignas14 和 alignas19 增加驱动。全部 GCC 专项调查共 415 份，gcc-summary.json 逐文件列出分类及总数，互有分歧的参考结果单列。
 
 [类型特征对照](tests/external/traits.py) 枚举 336 个对象类型组合、160 个函数相关组合和 36 个成员指针相关组合。函数组合还检查偏特化选择、结果类型和参数包。每个编译器分别核对 6,152 条静态断言，预期值和类型清单写入 `traits.json`。
 

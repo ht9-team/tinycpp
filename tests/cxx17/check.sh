@@ -150,6 +150,7 @@ done
 for code in 'alignas(1) int x;' 'alignas(8192) char x;' \
     'alignas(64) extern int x; alignas(16) int x;' \
     'alignas(64) extern int x; int x;' 'int x; alignas(64) extern int x;' \
+    'template<class...T> struct S{alignas(int...) char c;}; S<> x;' \
     'struct alignas(1) S{int x;};' 'struct S{alignas(1) long x;};' \
     'struct alignas(8) S; struct alignas(16) S{int x;};' \
     'struct alignas(16) S; struct S{int x;};' 'struct S{alignas(8) int f();};' \
@@ -267,6 +268,7 @@ for code in 'auto [a] = v;' 'auto [a,b,c] = v;' 'auto [a,a] = v;' \
     done
 done
 for code in 'alignas(3) int n;' 'alignas(-8) char c;' 'int n=8; alignas(n) int x;' \
+    'int x=alignof(1);' 'int x=alignof(void);' 'int x=alignof(int[2][]);' \
     'alignas(void) int n;'; do
     echo "int main(){ $code }" >bad.cpp
     reject_source "$code"

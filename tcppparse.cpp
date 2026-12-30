@@ -658,6 +658,8 @@ struct Parser {
     bool skip_trailing_result();
     bool exception_spec(bool *nonthrowing);
     bool attributes(bool *fall = nullptr);
+    bool alignment_end(Lexer *end, bool *expand);
+    bool alignment_argument(int *alignment);
     bool object_alignment(int *alignment);
 
     Type *base_type(bool *reference = nullptr, bool *rvalue = nullptr);
@@ -1586,6 +1588,15 @@ bool Parser::generic_definition(Type *owner, int access) {
         return function_template(g);
     }
     next();
+    // Keep dependent alignment tokens in the saved definition. They can
+    // only be evaluated when the template arguments have been bound.
+    while (take("alignas")) {
+        Lexer end = lexer;
+        bool expand = false;
+        if (!alignment_end(&end, &expand)) return false;
+        lexer = end;
+        next();
+    }
     if (!identifier() || (owner ? !valid_member_type(owner, tok) : !qualify() || record(tok)))
         return fail("invalid class template name");
     g->name = tok;
@@ -1895,7 +1906,7 @@ static const Operator *operator_token(Token token);
 static bool conditional_fold(Lexer look, Diagnostic *error) {
     int level = 0;
     bool conditional = false;
-    Token part, prior = {};
+    Token part = {}, prior = {};
     while (next_token(&look, &part, error)) {
         if (part.kind == TK_END || (!level && (matches(part, ")") || matches(part, ";")))) break;
         if (!level && matches(part, "?")) conditional = true;
@@ -8202,8 +8213,8 @@ Node *Parser::unary() {
         }
         return n;
     }
-    if (is("sizeof") || is("alignof")) {
-        bool align = is("alignof");
+    if (is("sizeof") || is("alignof") || is("__alignof") || is("__alignof__")) {
+        bool align = !is("sizeof");
         next();
         if (!align && take("...")) {
             if (!expect("(", "expected '(' after sizeof...")) return nullptr;
@@ -8222,8 +8233,22 @@ Node *Parser::unary() {
         Type *type = nullptr;
         if (paren && starts_type() && !type_expression()) {
             bool ref = false;
-            type = array(declaration_type(&ref));
+            type = declaration_type(&ref);
+            if (!type) return nullptr;
+            // An array of unknown bound still has its element alignment.
+            if (align && is("[")) {
+                Lexer look = lexer;
+                Token bound;
+                if (!next_token(&look, &bound, &state->error)) return nullptr;
+                if (matches(bound, "]")) {
+                    if (ref) return bad("invalid array of references");
+                    lexer = look;
+                    next();
+                }
+            }
+            type = array(type, align ? 1 : 0);
         } else {
+            if (align) return bad("alignof requires a parenthesized type");
             Node *operand = query_operand(paren ? 0 : 14);
             if (operand)
                 type = operand->type;
@@ -9895,25 +9920,68 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required, i
     return node(STATIC_INIT, guard, assign);
 }
 
+// Scan to the outer closing parenthesis. A trailing ellipsis expands
+// the whole operand, while sizeof...(T) is one constant expression.
+bool Parser::alignment_end(Lexer *end, bool *expand) {
+    if (!is("(")) return fail("expected '(' after alignas");
+    Token part = {}, prior = {};
+    int nesting = 0;
+    bool found = false;
+    while (next_token(end, &part, &state->error)) {
+        if (part.kind == TK_END || matches(part, ";")) break;
+        if (matches(part, ")") && !nesting) {
+            *expand = matches(prior, "...");
+            if (*expand && instantiating && !found) return fail("alignment expansion requires a pack");
+            return true;
+        }
+        if (pack_name(part)) found = true;
+        if (matches(part, "(")) ++nesting;
+        if (matches(part, ")")) --nesting;
+        prior = part;
+    }
+    return fail("unterminated alignment specifier");
+}
+
+bool Parser::alignment_argument(int *alignment) {
+    int32_t n = 0;
+    if (starts_type() && !type_expression()) {
+        bool ref = false, rv = false;
+        Type *type = type_id(&ref, &rv);
+        if (!type || !type->size) return fail("expected complete type in alignas");
+        n = type->align;
+    } else {
+        Node *value = expr();
+        if (!value || value->type->kind >= SCOPED_ENUM || !constant(value, &n))
+            return fail("expected constant integer alignment");
+    }
+    if (n < 0 || n > 4096 || (n & (n - 1))) return fail("unsupported object alignment");
+    if (n > *alignment) *alignment = n;
+    return true;
+}
+
 // Object alignment is distinct from type alignment. The ELF linker accepts
 // up to a page, while automatic storage uses the SysV frame alignment.
 bool Parser::object_alignment(int *alignment) {
     while (take("alignas")) {
-        if (!expect("(", "expected '(' after alignas")) return false;
-        int32_t n = 0;
-        if (starts_type() && !type_expression()) {
-            bool ref = false, rv = false;
-            Type *type = type_id(&ref, &rv);
-            if (!type || !type->size) return fail("expected complete type in alignas");
-            n = type->align;
+        Lexer start = lexer, end = lexer;
+        bool expand = false;
+        if (!alignment_end(&end, &expand)) return false;
+        if (expand) {
+            if (!pack_type.length || expanding) return fail("expected alignment parameter pack");
+            for (PackItem *item = pack; item; item = item->next) {
+                expanding = item;
+                lexer = start;
+                next();
+                if (!alignment_argument(alignment) || !take("...") || !is(")") || lexer.offset != end.offset)
+                    return fail("invalid alignment pack pattern");
+            }
+            expanding = nullptr;
+            lexer = end;
+            next();
         } else {
-            Node *value = expr();
-            if (!value || value->type->kind >= SCOPED_ENUM || !constant(value, &n))
-                return fail("expected constant integer alignment");
+            next();
+            if (!alignment_argument(alignment) || !close()) return false;
         }
-        if (!close()) return false;
-        if (n < 0 || n > 4096 || (n & (n - 1))) return fail("unsupported object alignment");
-        if (n > *alignment) *alignment = n;
         if (!attributes()) return false;
     }
     return true;

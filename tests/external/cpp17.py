@@ -27,7 +27,7 @@ compilers = ["g++", "clang++", root / "build/plain/tcpp", root / "build/standalo
 def compiler_flags(index, name):
     flags = ["-std=c++17"]
     if index >= 2 and (name.startswith("constexpr-initlist") or
-                       name in {"fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
+                       name in {"alignof7.C", "alignof8.C", "fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
                                 "class-deduction16.C", "class-deduction17.C", "decomp12.C", "decomp17.C", "decomp23.C", "decomp29.C"}):
         flags += ["-I", root / "libcxx/include"]
     return flags
@@ -118,11 +118,14 @@ def inspect(checkout, name):
     return dict(name=src.name, status=status, accepted=accepted, diagnostics=details)
 
 
-def survey(suite, cases, report):
+def survey(suite, cases, report, includes=()):
     checkout = sources / suite
     checkout.mkdir(parents=True, exist_ok=True)
+    # Compile any original sources included by their siblings first. This
+    # also ensures that the dependent probes see the same pinned contents.
+    rows = [inspect(checkout, name) for name in includes]
     with ThreadPoolExecutor(max_workers=5) as pool:
-        rows = list(pool.map(lambda name: inspect(checkout, name), cases))
+        rows.extend(pool.map(lambda name: inspect(checkout, name), cases))
     for row in rows:
         key = f"{suite}/{row['name']}"
         if key in syntax:
@@ -133,7 +136,7 @@ def survey(suite, cases, report):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = {"noexcept.json": "cpp1z exception specifications", "namespaces.json": "cpp1z namespaces and using", "deduction.json": "cpp1z class deduction", "initlists.json": "cpp0x constexpr initializer lists", "folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture",
+    label = {"alignment.json": "cpp0x alignment", "noexcept.json": "cpp1z exception specifications", "namespaces.json": "cpp1z namespaces and using", "deduction.json": "cpp1z class deduction", "initlists.json": "cpp0x constexpr initializer lists", "folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture",
              "nontype-auto.json": "cpp1z nontype-auto", "elision.json": "cpp1z copy elision"}.get(report, suite)
     print("GCC", label, len(rows), dict(counts))
     for status in sorted(counts):
@@ -154,6 +157,36 @@ def survey(suite, cases, report):
         raise SystemExit(f"Incomplete or inconsistent C++17 survey, see {report}")
     return rows
 
+
+# alignof8 includes alignof7, which must already be present during inspection.
+alignment_cases = [f"alignas{i}" for i in range(1, 21)] + ["alignof"] + [
+    f"alignof{i}" for i in range(2, 9) if i != 7]
+alignment_rows = survey("cpp0x", alignment_cases, "alignment.json", includes=("alignof7",))
+alignment_drivers = {
+    "alignof.C": None,
+    "alignof4.C": None,
+    "alignof5.C": "int main(){return c != 4 || reinterpret_cast<unsigned long>(&d) % c != 0;}",
+    "alignas14.C": "int main(){A<char,double> b; return sizeof(a) != 1 || alignof(decltype(b)) != 8;}",
+    "alignas19.C": "int main(){S s{}; s.fn(); return sizeof(S) != 8 || alignof(S) != 8;}",
+}
+checkout = sources / "cpp0x"
+for row in alignment_rows:
+    name = row["name"]
+    if name in {"alignas6.C", "alignas8.C", "alignas9.C", "alignas12.C", "alignas13.C",
+                "alignas20.C", "alignof2.C", "alignof3.C"} and row["status"] != "all-rejected":
+        raise SystemExit(f"expected invalid alignment case: {row}")
+    if name not in alignment_drivers:
+        continue
+    if row["status"] != "accepted":
+        raise SystemExit(f"lost alignment coverage: {row}")
+    source = checkout / name
+    body = alignment_drivers[name]
+    if body:
+        source = checkout / f"execute-{name}"
+        source.write_text(f'#include "{name}"\n{body}\n')
+    for i in range(len(compilers)):
+        exercise(i, name, checkout / f"alignment-{name}-{i}", source)
+    print("GCC cpp0x alignment runtime OK", name, flush=True)
 
 # Include both successful and invalid declarations from the same consecutive
 # ranges. Only add runtime drivers where ownership can be recovered and released.
@@ -637,7 +670,7 @@ for number, source in [(2, checkout / "elide2.C"), (5, bases), (6, constructed),
         exercise(i, row["name"], checkout / f"elide-{number}-{i}", source, skip=gcc_rejects and i == 0)
     print("GCC cpp1z runtime", row["name"], runtime["cpp1z/" + row["name"]], flush=True)
 
-if len(syntax) != 387 or not runtime.keys() <= syntax.keys():
+if len(syntax) != 415 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 counts = dict(sorted(Counter(syntax.values()).items()))
 print("GCC syntax total", len(syntax), counts)
@@ -649,7 +682,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 113 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 118 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())
