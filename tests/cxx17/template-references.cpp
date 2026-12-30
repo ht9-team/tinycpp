@@ -59,7 +59,6 @@ template<decltype(auto) V> struct Exact {
     static decltype(auto) get() { return V; }
 };
 template<decltype(auto) V = (left)> int update() { return ++V; }
-template<decltype(auto)... V> int exact_sum() { return (0 + ... + V); }
 template<decltype(auto) F> int call_exact(int n) { return F(n); }
 template<decltype(auto) A, decltype(auto) B = (A)> int swap_in(int n) {
     int old = B;
@@ -72,7 +71,7 @@ static_assert(std::is_same_v<Exact<(right)>::type, int &>);
 static_assert(!std::is_same_v<Exact<(left)>, Exact<(right)>>);
 static_assert(std::is_same_v<Exact<(add_two)>::type, int (&)(int) noexcept>);
 int main() {
-    if (update<>() != 21 || exact_sum<(left), base, 1>() != 43) return 9;
+    if (update<>() != 21 || left != 21) return 9;
     if (swap_in<(left)>(20) != 21 || left != 20) return 10;
     if (&Exact<(right)>::get() != &right || Exact<base>::get() != 21) return 11;
     if (call_exact<(add_two)>(40) != 42) return 12;

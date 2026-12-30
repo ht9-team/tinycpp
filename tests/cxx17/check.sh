@@ -524,6 +524,22 @@ for compiler in "$tcpp" g++ clang++; do
     fi
     timeout 5 ./reference-args
 done
+# Clang can reject the writable reference in a decltype(auto) pack.
+# Keep the divergence local to this one file and require both runtime reads.
+cp "$root"/tests/cxx17/decltype-pack.cpp .
+for compiler in "$tcpp" g++ clang++; do
+    status=0
+    timeout 10 "$compiler" -std=c++17 decltype-pack.cpp -o mixed-pack 2>log || status=$?
+    if test "$compiler" = clang++ && test "$status" = 1 &&
+       test "$(grep -c 'error:' log)" = 1 &&
+       grep -Fq "error: no matching function for call to 'exact_sum'" log &&
+       grep -Fq 'non-type template argument is not a constant expression' log; then
+        echo 'Clang rejects the mutable reference in the decltype(auto) pack'
+        continue
+    fi
+    if test "$status" != 0; then cat log >&2; exit 1; fi
+    timeout 5 ./mixed-pack
+done
 for code in 'struct A { decltype(auto) &f(); };' \
             'struct A { decltype(auto) f(int &x) { if (x) return (x); return 1; } };' \
             'int n; template<decltype(auto)> struct A{}; A<n> a;' \
