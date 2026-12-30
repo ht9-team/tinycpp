@@ -1868,9 +1868,14 @@ for part in lib main; do
     "$tcpp" -std=c++17 -c "explicit-$part.cpp" -o "explicit-$part.o"
 done
 # Each consumer reference must have a matching weak definition in the provider.
-readelf -sW explicit-main.o | awk '$7=="UND" && /[$](fn|MR|KR|MO|MM)[$]/ {print $8}' | sort >imports
-readelf -sW explicit-lib.o | awk '$5=="WEAK" && $7!="UND" && /[$](fn|MR|KR|MO|MM)[$]/ {print $8}' | sort >exports
-test "$(wc -l <imports)" -eq 12
+readelf -sW explicit-main.o | awk '$7=="UND" && /[$](fn|MR|KR|MO|KO|MM|KM)[$]/ {print $8}' | sort >imports
+readelf -sW explicit-lib.o | awk '$5=="WEAK" && $7!="UND" && /[$](fn|MR|KR|MO|KO|MM|KM)[$]/ {print $8}' | sort >exports
+if test "$(wc -l <imports)" -ne 12; then
+    echo "Unexpected explicit template imports" >&2
+    cat imports exports >&2
+    exit 1
+fi
+test "$(grep -Fc 'rank$KM$' imports)" -eq 2
 cmp imports exports
 "$tcpp" explicit-main.o explicit-lib.o -o explicit
 timeout 5 ./explicit
