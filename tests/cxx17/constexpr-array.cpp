@@ -10,6 +10,16 @@ struct PlainRow { int data[2]; };
 constexpr PlainRow make_row(int n) { return PlainRow{{n, n+1}}; }
 static_assert(make_row(41).data[1] == 42 && PlainRow{{20,22}}.data[0] == 20);
 
+using Numbers = int[];
+typedef int TableRows[][2];
+using Label = char[];
+constexpr Numbers one_value{42}, two_values = {19, 23};
+constexpr TableRows table_rows = {{7, 11}, {19, 23}};
+constexpr Label greeting = "tiny";
+static_assert(sizeof(one_value) == sizeof(int) && sizeof(two_values) == 2*sizeof(int));
+static_assert(sizeof(table_rows) == 4*sizeof(int) && table_rows[1][1] == 23);
+static_assert(sizeof(greeting) == 5 && greeting[4] == 0);
+
 constexpr int weights[5] = {7, 11, 24};
 constexpr char label[] = "abc";
 constexpr int sequence[4] = {10, sequence[0] + 2, sequence[1] + 8};
@@ -291,6 +301,12 @@ constexpr Owner copied = original;
 static_assert(original.where == &original && copied.where == &original);
 int main() {
     if (distance(registry.entries[1], registry.entries[1][2].self) != -2) return 35;
+    constexpr Numbers local_values = {11, 12, 19};
+    static_assert(local_values[1] == 12 && sizeof(local_values) == 3*sizeof(int));
+    Numbers writable{17, 24};
+    ++writable[1];
+    if (writable[0]+writable[1] != one_value[0] || two_values[1] != 23) return 36;
+    if (local_values[2] + table_rows[1][1] != 42 || greeting[3]!='y') return 37;
     Registry automatic;
     for (int r=0; r<2; ++r) for (int c=0; c<3; ++c) {
         if (automatic.entries[r][c].self != &automatic.entries[r][c]) return 32;

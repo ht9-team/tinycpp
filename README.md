@@ -8,7 +8,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
-[类型特征](tests/libcxx/traits.cpp) 新增 `is_signed`、`is_unsigned`、`is_object`、`is_void`、`is_array` 和对应的 `_v` 写法。支持 `using Rows = const int[][3];` 和 `std::is_array_v<int[]>`。未知外层长度可用于类型判断，不能直接用于 sizeof 或无初值的 new。执行 `tcpp -std=c++17 -I libcxx/include -run tests/libcxx/traits.cpp`。
+[类型特征](tests/libcxx/traits.cpp) 新增 `is_signed`、`is_unsigned`、`is_object`、`is_void`、`is_array` 和对应的 `_v` 写法。支持 `using Rows = const int[][3];` 和 `std::is_array_v<int[]>`。未知外层长度可用于类型判断，不能直接用于 sizeof 或无初值的 new。定义对象时可用初值确定长度，例如 `using Row = int[]; Row a{42}, b{19, 23};`。两个数组分别有一个和两个元素，Row 仍为未知长度。执行 `tcpp -std=c++17 -I libcxx/include -run tests/libcxx/traits.cpp`。
 
 [动态数组](tests/cxx17/allocation.cpp) 支持 `new int[n]{19, 23}`、指针和浮点元素及参数包展开。初值按顺序执行，未列出的元素清零。常量长度不足时编译报错，动态长度不足时当前无异常运行时返回空指针。暂不支持带非空列表的多维数组或类数组。运行 `tcpp -std=c++17 -run tests/cxx17/allocation.cpp`。
 

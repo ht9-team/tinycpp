@@ -5579,13 +5579,18 @@ bool Parser::array_expansions(int *extra) {
 }
 
 Type *Parser::array(Type *base, int level, bool identity) {
-    if (!base || !take("[")) return base;
+    if (!base) return nullptr;
+    // Each definition completes its own array. Never overwrite the type
+    // shared by another declarator or by the alias itself.
+    bool complete_alias = !level && !identity && base->kind == ARRAY && !base->extent &&
+                          (is("=") || is("{"));
+    if (!complete_alias && !take("[")) return base;
     if (level >= 32) {
         fail("too many array dimensions");
         return nullptr;
     }
     int32_t count = 0;
-    bool inferred = take("]");
+    bool inferred = complete_alias || take("]");
     if (inferred && level) {
         fail("only the outer array bound may be omitted");
         return nullptr;
@@ -5594,7 +5599,7 @@ Type *Parser::array(Type *base, int level, bool identity) {
         fail("expected constant array bound");
         return nullptr;
     }
-    base = array(base, level + 1, identity);
+    base = complete_alias ? base->base : array(base, level + 1, identity);
     // Aliases, template arguments and type queries do not allocate storage.
     // Only the outermost dimension can have an unknown bound.
     if (base && base->kind == ARRAY && !base->extent) {
@@ -6204,7 +6209,7 @@ Type *Parser::typedef_declarator(Type *type, Token *name, bool *reference, bool 
         }
         *name = tok;
         next();
-        if (is("[") && !*reference) return array(type, 1);
+        if (is("[") && !*reference) return array(type, 0, true);
         if (!is("(")) return type;
     }
     bool ref = *reference, rv = *rvalue;
@@ -13202,10 +13207,15 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop, in
             tail = &(*tail)->next;
             continue;
         }
+        if (type->kind == ARRAY && !type->extent && (is("=") || is("{"))) {
+            type = array(type);
+            if (!type) return nullptr;
+        }
         if (required) {
             if (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER && !type->signature &&
-                !object_pointer(type) && !literal_record(type))
-                return bad("expected constexpr scalar or literal record");
+                !object_pointer(type) && !scalar_array(type) && !literal_record(type) &&
+                !literal_record(record_element(type)))
+                return bad("expected constexpr scalar, array or literal record");
             type = qualified_type(type, true);
             if (!type) return nullptr;
         }
