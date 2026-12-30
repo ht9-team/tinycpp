@@ -269,6 +269,11 @@ static const char address_error[] = ADDRESS_CASE
     "int test(C c,int *p){int(C::*f)(int)const=&C::get;return (c.*f)(*p);}";
 #undef ADDRESS_CASE
 
+#define MOVE_RETURN_CASE "struct I{int n;};struct R{int n;R(I&& v):n(v.n){} R(I&)=delete;};"
+static const char move_return_ok[] = MOVE_RETURN_CASE "R test(I v){return (v);}";
+static const char move_return_error[] = MOVE_RETURN_CASE "R test(I &v){return (v);}";
+#undef MOVE_RETURN_CASE
+
 #define OP_CASE "struct A{int n;};template<class T> int operator+(A a,T x){return a.n+x.value;}"
 static const char op_ok[] = OP_CASE
     "struct B{int value;};int test(){A a{20};B b{22};return a+b;}";
@@ -455,5 +460,9 @@ int main() {
                       {address_error, sizeof(address_error)-1}, 117);
     if (status) return status;
     puts("1000 overloaded address failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {move_return_ok, sizeof(move_return_ok)-1},
+                      {move_return_error, sizeof(move_return_error)-1}, 120);
+    if (status) return status;
+    puts("1000 implicit move failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

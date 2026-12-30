@@ -2520,8 +2520,19 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./conversion-qualified || { status=$?; echo "$compiler qualified conversions returned $status"; exit "$status"; }
     "$compiler" -std=c++17 conversion-arguments.cpp -o conversion-arguments
     timeout 5 ./conversion-arguments || { status=$?; echo "$compiler conversion arguments returned $status"; exit "$status"; }
+    "$compiler" -std=c++17 conversion-return.cpp -o conversion-return
+    timeout 5 ./conversion-return || { status=$?; echo "$compiler implicit move returned $status"; exit "$status"; }
 done
 for code in \
+    'struct A{}; struct B{B(A&&);}; B f(A& a){return a;}' \
+    'struct A{}; struct B{B(A&&);}; B f(){static A a; return a;}' \
+    'struct A{}; struct B{B(A&&);}; B f(const A a){return a;}' \
+    'struct A{}; struct B{B(A&&);}; struct H{A a;}; B f(H h){return h.a;}' \
+    'struct A{}; struct B{B(A&&);}; B f(A a,A b,bool c){return c?a:b;}' \
+    'struct A{}; struct B{explicit B(A&&);}; B f(A a){return a;}' \
+    'struct B{}; struct A{operator B() &&;}; B f(A& a){return (a);}' \
+    'template<class T>struct X{}; template<class T>struct X<T&>; X<int&> x;' \
+    'template<class T>struct X{}; template<class T>struct X<T&>; template<class U>struct X<U&>{}; template<class V>struct X<V&>{};' \
     'template<class A,class B,class C> struct Box{}; Box<int,int> x;' \
     'template<class A,class B=int,class C> struct Box{};' \
     'template<class A,class B,class B> struct Box{};' \

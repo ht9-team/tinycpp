@@ -1260,7 +1260,7 @@ struct Parser {
     Node *call(Symbol *sym, Node *object, bool implicit = false);
     Symbol *special(Type *owner, bool constructor);
     Generic *constructor_template(Type *type);
-    Symbol *select_constructor(Generic *templates, Symbol *ordinary, Node *object, Node *raw, bool implicit);
+    Symbol *select_constructor(Generic *templates, Symbol *ordinary, Node *object, Node *raw, bool implicit, bool probe = false);
     bool skip_member_initializers();
     Node *default_expression(DefaultExpression *saved, Node *object = nullptr, Node *dest = nullptr);
     Node *subobject_initializer(Node *dest);
@@ -1285,6 +1285,7 @@ struct Parser {
     bool constant_definition(Symbol *storage, Node *value, ClassInit *parsed);
     bool trivial_assignment(Type *type, int level);
     Node *copy_part(Node *dest, Node *source, bool assign, bool base, int level, bool converting = false);
+    Node *return_input(Type *target, Node *value);
     Node *return_object(Node *value);
     Node *copy_fields(Node *dest, Node *source, bool assign, int level);
     bool needs_constructor(Type *type, int level);
@@ -2659,7 +2660,18 @@ bool Parser::generic_definition(Type *owner, int access) {
                 else if (take("&&")) slot = &prior->rvalue_case;
                 else if (take("&")) slot = &prior->lvalue_case;
                 if (!slot || !is(">")) return fail("unsupported unary partial specialization");
-                if (*slot) return fail("duplicate partial specialization");
+                // A declaration reserves this pattern without completing it.
+                // Reuse pending class identities when the definition follows.
+                Lexer look = lexer;
+                Token after;
+                if (!next_token(&look, &after, &state->error)) return false;
+                if (matches(after, ";")) {
+                    if (!*slot) *slot = g;
+                    g->forward = true;
+                    next();
+                    return semi();
+                }
+                if (*slot && !(*slot)->forward) return fail("duplicate partial specialization");
                 *slot = g;
             } else if (g->pack.length) {
                 // X<Head, Tail...> matches every nonempty type list.
@@ -9949,7 +9961,7 @@ Generic *Parser::constructor_template(Type *type) {
 
 // Compare user arguments only. Actual constructors keep the hidden receiver
 // and ABI slots. No specialization is emitted until ordering has finished.
-Symbol *Parser::select_constructor(Generic *templates, Symbol *ordinary, Node *object, Node *raw, bool implicit) {
+Symbol *Parser::select_constructor(Generic *templates, Symbol *ordinary, Node *object, Node *raw, bool implicit, bool probe) {
     if (template_depth >= 16) {
         fail("template nesting limit exceeded");
         return nullptr;
@@ -9992,7 +10004,7 @@ Symbol *Parser::select_constructor(Generic *templates, Symbol *ordinary, Node *o
         choices = choice;
     }
     if (!choices) {
-        fail("no viable constructor");
+        if (!probe) fail("no viable constructor");
         return nullptr;
     }
     CallCandidate *best = choices;
@@ -10000,10 +10012,13 @@ Symbol *Parser::select_constructor(Generic *templates, Symbol *ordinary, Node *o
         if (preferred(c, best, raw)) best = c;
     for (CallCandidate *c = choices; c; c = c->next) {
         if (c != best && !preferred(best, c, raw)) {
-            fail("ambiguous constructor");
+            if (!probe) fail("ambiguous constructor");
             return nullptr;
         }
     }
+    // For a return probe only the visible parameters matter. In particular,
+    // do not instantiate a template body before the lvalue retry.
+    if (probe) return best->signature;
     if (best->ordinary) return best->ordinary;
     return materialize_function(best->source, &best->binding);
 }
@@ -13124,6 +13139,8 @@ Node *Parser::unary(Type *expected) {
             }
             n->declared_type = n->type;
             n->declared_rvalue = local && local->rvalue;
+            n->automatic_name = local && !local->linkage && !local->structured &&
+                                (!local->reference || local->indirect) && !matches(name, "this");
             if (local) n->bits = local->bits;
             n->declared_reference = local && local->reference && !local->indirect &&
                                     (!local->structured || local->structured_reference);
@@ -13788,6 +13805,54 @@ Node *Parser::copy_part(Node *dest, Node *source, bool assign, bool base, int le
     return node(EXPR, store);
 }
 
+// A parenthesized local name keeps its eligibility. Member access,
+// dereference, calls and compound expressions create distinct nodes.
+Node *Parser::return_input(Type *target, Node *value) {
+    if (!value->automatic_name || !lvalue(value) || value->type->kind == ARRAY) return value;
+    Symbol *ctor = special(target, true);
+    if (value->type->kind == RECORD && base_offset(value->type, target) >= 0) {
+        // Implicit moves of subobjects are suppressed by an explicit copy
+        // constructor or destructor. A declared move still participates.
+        bool implicit = !special(target, false);
+        for (Symbol *s = ctor; s; s = s->overload) {
+            if (!transfer_parameter(s)) continue;
+            implicit = false;
+            Parameter *p = s->params->next;
+            if (!s->direct_only && p->rvalue && (!value->type->read_only || p->type->base->read_only)) {
+                value->xvalue = true;
+                return value;
+            }
+        }
+        if (implicit && !value->type->read_only) value->xvalue = true;
+        return value;
+    }
+    // Probe as an xvalue without changing the declaration, emitting a
+    // constructor, or scheduling destruction. Access and deletion are
+    // checked on the selected function, never reasons to retry.
+    Node trial = *value;
+    trial.xvalue = true;
+    ConversionChoice choice = {};
+    if (trial.type->kind == RECORD) {
+        if (!class_choice(target, &trial, false, &choice) || choice.ambiguous)
+            return state->error.message ? nullptr : value;
+        if (choice.method) {
+            if (choice.method->ref_qualifier == 'R') return value;
+            value->xvalue = true;
+            return apply_conversion(&choice, value);
+        }
+    }
+    Generic *templates = constructor_template(target);
+    if (!ctor && !templates) return value;
+    Node object = {};
+    object.kind = VAR;
+    object.type = target;
+    Symbol *signature = select_constructor(templates, ctor, &object, &trial, true, true);
+    if (!signature) return state->error.message ? nullptr : value;
+    Parameter *p = signature->params;
+    if (p && (p->rvalue || (!p->reference && p->type->kind == RECORD))) value->xvalue = true;
+    return value;
+}
+
 // Copy-initialize the function result before destroying any local objects.
 // The incoming buffer is a real object location, including for small classes
 // that cannot be transported in registers under the C++ ABI.
@@ -13804,20 +13869,6 @@ Node *Parser::return_object(Node *value) {
     value = class_input(type, value, false);
     if (!value) return nullptr;
     if (value->type->kind == RECORD && base_offset(value->type, type) >= 0) {
-        bool local = value->kind == VAR && !value->symbol;
-        if (value->kind == DEREF && value->left->kind == VAR && !value->left->symbol) {
-            for (Parameter *p = fn.symbol->params; p; p = p->next)
-                if (p->abi_pointer && p->local_slot == value->left->value) local = true;
-        }
-        if (local && !value->type->read_only) {
-            bool copy_only = false, move = false;
-            for (Symbol *s = ctor; s; s = s->overload) {
-                if (!transfer_parameter(s)) continue;
-                if (s->params->next->rvalue) move = true;
-                else copy_only = true;
-            }
-            if (move || (!copy_only && !dtor)) value->xvalue = true;
-        }
         value = base_object(value, type);
         init = copy_part(dest, value, false, false, 0, true);
     } else if (ctor || constructor_template(type)) {
@@ -16195,6 +16246,8 @@ Node *Parser::statement() {
             if (!address || !(address->type = pointer(value->type))) return nullptr;
             value = address;
         }
+        if (value && fn.symbol->type->kind == RECORD)
+            value = return_input(fn.symbol->type, value);
         if (value && fn.symbol->type->kind == RECORD && !nontrivial(fn.symbol->type, 0) &&
             !accepts(fn.symbol->type, value)) {
             value = implicit_object(fn.symbol->type, value);

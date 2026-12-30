@@ -8,6 +8,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[返回时的隐式移动](tests/cxx17/conversion-return.cpp) 支持从局部变量和按值参数返回不同类型的类对象。若 `R` 同时提供 `R(Input &)` 和 `R(Input &&)`，则 `R f(Input in) { return in; }` 优先使用后者。引用参数、静态对象和成员表达式保留左值语义。测试还覆盖只接受左值的转换函数和先声明、后定义的引用类型偏特化。运行 `tcpp -std=c++17 -run tests/cxx17/conversion-return.cpp`。当前未覆盖全部隐式特殊成员规则和可选的具名返回值优化。
+
 [运算符模板](tests/cxx17/operator-templates.cpp) 支持成员和非成员模板、普通重载竞争、按实参命名空间查找、链式引用返回及显式调用。例如 `sink << 20 << 22L` 可分别推导 int 和 long，`operator+<int>(m, 22)` 指定模板实参。还可从 `Pair<A,B>` 或 `Pair<B,A>` 推导两个类型。运行 `tcpp -std=c++17 -run tests/cxx17/operator-templates.cpp`。当前未覆盖分配运算符模板、任意嵌套推导和完整的偏序规则。模板实例采用 TinyCPP 内部符号。后置自增和自减的占位形参必须为 int，TinyCPP 会在声明时拒绝明确写成 long 的形参。
 
 [跨文件异常示例](tests/cxx17/exception-main.cpp) 演示 `throw`、按值或引用捕获、`catch (...)`、重抛、局部对象逆序析构和静态初始化失败后重试。运行 `tcpp -std=c++17 tests/cxx17/exception-lib.cpp -run tests/cxx17/exception-main.cpp`。异常传播使用 TinyCPP 自有的单线程实现。参与传播的所有函数和静态库都要用同版 TinyCPP 重编译，异常不能跨越 GCC 或 Clang 生成的栈帧。暂不支持并发异常。
@@ -449,7 +451,7 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 ## 外部测试
 
-从 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml) 下载 `tinycpp-comparison`。GCC 专项调查选择了 761 份源码，涵盖正例、反例和编译器扩展。以下数字不能换算为 C++17 标准覆盖率。
+从 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml) 下载 `tinycpp-comparison`。GCC 专项调查选择了 767 份源码，涵盖正例、反例和编译器扩展。以下数字不能换算为 C++17 标准覆盖率。
 
 | 报告 | 用途 |
 |---|---|
@@ -457,13 +459,15 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 318 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 323 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 469 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 476 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
-761 份源码中的首组 125 个 GCC cpp1z 原始文件用于 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 26 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C、decomp29.C、decomp31.C 与 decomp34.C 另补入口或缺失函数，decomp57.C 直接链接运行，decomp17.C 仅做语法检查。这 33 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
+767 份源码中的首组 125 个 GCC cpp1z 原始文件用于 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 26 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C、decomp29.C、decomp31.C 与 decomp34.C 另补入口或缺失函数，decomp57.C 直接链接运行，decomp17.C 仅做语法检查。这 33 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
+
+返回值专项见 `move-return.json`。move-return1.C 和 elision_conv.C 附加调用入口，move-return3.C 使用原有 main，move-return5.C 检查被删除的移动构造不能回退到复制。ref-qual19.C 与 ref-qual20.C 使用原有 main，在两代 TinyCPP 上包含自研 `<utility>`，比较隐式移动和 std::move 的结果。
 
 另从 GCC cpp0x 目录选取 23 份成员函数引用限定样例和 3 份右值样例，同样按 C++17 模式检查，结果单列于 `references.json`。ref-qual12.C 直接运行原入口，覆盖类外定义的两种成员模板引用限定。ref-qual13.C 另附入口验证函数类型偏特化与未匹配时的回退。自研 [Cell 示例](tests/cxx17/rvalue.h) 通过 TinyCPP、G++ 和 Clang++ 交叉编译调用端与实现端，验证符号兼容性与重载结果。
 
@@ -517,7 +521,7 @@ GCC cpp1z 另选 class-deduction1 至 30，结果见 deduction.json。第 5、6 
 
 转换函数模板的 12 份 GCC 原例见 conversion-templates.json。conv2.C、conv3.C 和 conv19.C 用原始入口运行，conv14.C 另附构造入口。conv1.C、conv10.C 检查转换函数取址，conv6.C、conv9.C 检查目标类型推导，conv4.C、conv11.C、conv12.C、conv13.C 必须拒绝。
 
-另有 3 份 GCC 常量委托构造原例，见 delegating.json。三份均附加运行入口。第二份检查从静态数组引用和类模板参数包构造的两个对象，确认指针指向同一数组且首尾数值正确。constant-addresses.json 收录 8 份空指针、常量对象及地址比较原例。constexpr-nullptr-1.C 附入口运行原例的三个测试函数。全部 GCC 专项调查共 761 份，gcc-summary.json 逐文件列出分类及总数，互有分歧的参考结果单列。
+另有 3 份 GCC 常量委托构造原例，见 delegating.json。三份均附加运行入口。第二份检查从静态数组引用和类模板参数包构造的两个对象，确认指针指向同一数组且首尾数值正确。constant-addresses.json 收录 8 份空指针、常量对象及地址比较原例。constexpr-nullptr-1.C 附入口运行原例的三个测试函数。全部 GCC 专项调查共 767 份，gcc-summary.json 逐文件列出分类及总数，互有分歧的参考结果单列。
 
 GCC 的 14 份成员指针用例单列在 `member-pointers.json`，覆盖方法别名、常量表达式、模板参数、列表初始化和错误转换。initlist-pmf1.C 运行原入口，constexpr-ptrmem2.C、4.C、5.C、6.C 使用补充入口。constexpr-ptrmem3.C 验证私有嵌套类型和省略内层花括号的静态数组声明。initlist-pmf2.C 缺少方法定义，仅检查语法，另用 [allocation.cpp](tests/cxx17/allocation.cpp) 验证动态数组首项调用、尾项判空和释放。
 

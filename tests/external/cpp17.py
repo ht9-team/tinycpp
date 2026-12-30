@@ -32,7 +32,7 @@ def compiler_flags(index, name):
     if index >= 2 and name in {"eval-order2.C", "udlit-raw-op.C", "nullptr20.C", "virtual8.C"}:
         flags += ["-I", root / "include", "-I", root / "libcxx/include", "-DTCPP_FREESTANDING"]
     if index >= 2 and (name.startswith(("udlit-", "constexpr-initlist", "typeid", "nsdmi12")) or
-                       name in {"utf8.C", "alignof7.C", "alignof8.C", "fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
+                       name in {"ref-qual19.C", "ref-qual20.C", "utf8.C", "alignof7.C", "alignof8.C", "fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
                                 "class-deduction16.C", "class-deduction17.C", "decomp12.C", "decomp17.C", "decomp23.C", "decomp29.C"}):
         flags += ["-I", root / "libcxx/include"]
     if index >= 2 and name in {"thunk1.C", "thunk7.C", "udlit-addr.C", "udlit-args2.C", "alignof7.C", "alignof8.C", "typeid9.C"}:
@@ -434,6 +434,14 @@ for number, driver in {
 ref_cases = [f"ref-qual{i}" for i in range(1, 22)] + [
     "ref-qual-mangle1", "ref-qual-multi-neg", "rv-cast", "rv-this", "rv-this2"]
 ref_rows = survey("cpp0x", ref_cases, "references.json")
+move_rows = survey("cpp0x", [f"move-return{i}" for i in range(1, 6)] + ["elision_conv"], "move-return.json")
+for row in move_rows:
+    if row["name"] == "move-return5.C":
+        if row["accepted"][2:] != [False, False] or not all(
+                "deleted function" in msg for msg in row["diagnostics"][2:]):
+            raise SystemExit(f"deleted move must not fall back to a copy: {row}")
+    elif row["status"] != "accepted":
+        raise SystemExit(f"lost implicit move support: {row}")
 rows = survey("cpp1z", cases, "cpp17.json")
 fold_cases = [f"fold{i}" for i in range(1, 14)] + [
     "fold-ice1", "fold-lambda", "fold-lambda2", "fold-lambda3", "fold-lambda4", "fold-mangle"]
@@ -455,7 +463,7 @@ ref_diagnostics = {
 }
 for row in ref_rows:
     name = row["name"]
-    if name in {"ref-qual1.C", "ref-qual6.C", "ref-qual9.C", "ref-qual12.C", "ref-qual13.C", "ref-qual15.C", "ref-qual16.C", "ref-qual-mangle1.C", "ref-qual17.C", "ref-qual18.C", "ref-qual21.C", "rv-cast.C", "rv-this.C", "rv-this2.C"} and row["status"] != "accepted":
+    if name in {"ref-qual1.C", "ref-qual6.C", "ref-qual9.C", "ref-qual12.C", "ref-qual13.C", "ref-qual15.C", "ref-qual16.C", "ref-qual-mangle1.C", "ref-qual17.C", "ref-qual18.C", "ref-qual19.C", "ref-qual20.C", "ref-qual21.C", "rv-cast.C", "rv-this.C", "rv-this2.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost reference coverage for {name}")
     if name in ref_diagnostics and (row["status"] != "all-rejected" or
                                     not all(ref_diagnostics[name] in d for d in row["diagnostics"][2:])):
@@ -473,6 +481,16 @@ ref_source = sources / "cpp0x" / "ref-qual12.C"
 for i in range(len(compilers)):
     exercise(i, ref_source.name, ref_source.with_name(f"qualified-template-{i}"), ref_source)
 print("GCC cpp0x runtime OK ref-qual12.C", flush=True)
+# Use upstream assertions where present. Two compile-only cases have
+# complete definitions and need only a caller to exercise the result.
+for name in ("ref-qual19.C", "ref-qual20.C", "move-return3.C", "move-return1.C", "elision_conv.C"):
+    source = sources / "cpp0x" / name
+    if name in {"move-return1.C", "elision_conv.C"}:
+        source = source.with_name(f"execute-{name}")
+        source.write_text(f'#include "{name}"\nint main(){{f();}}\n')
+    for i in range(len(compilers)):
+        exercise(i, name, source.with_name(f"move-{name}-{i}"), source)
+    print("GCC implicit move runtime OK", name, flush=True)
 ref_source = sources / "cpp0x" / "ref-qual-mangle1.C"
 for i in range(len(compilers)):
     exercise(i, ref_source.name, ref_source.with_name(f"qualified-member-{i}"), ref_source)
@@ -1524,13 +1542,13 @@ for suite, cases, drivers in [
             exercise(i, name, checkout / f"execute-{name}-{i}", source)
         print("GCC function address runtime OK", name, flush=True)
 
-if len(syntax) != 761 or not runtime.keys() <= syntax.keys():
+if len(syntax) != 767 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 469 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 476 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1583,7 +1601,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 318 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 323 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

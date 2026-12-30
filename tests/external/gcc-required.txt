@@ -69,6 +69,7 @@ cpp0x/constexpr-virtual.C
 cpp0x/constexpr-virtual2.C
 cpp0x/constexpr-virtual4.C
 cpp0x/constexpr-virtual6.C
+cpp0x/elision_conv.C
 cpp0x/enum10.C
 cpp0x/enum12.C
 cpp0x/enum13.C
@@ -94,6 +95,10 @@ cpp0x/lambda/lambda-conv4.C
 cpp0x/lambda/lambda-conv5.C
 cpp0x/lambda/lambda-conv6.C
 cpp0x/lambda/lambda-conv9.C
+cpp0x/move-return1.C
+cpp0x/move-return2.C
+cpp0x/move-return3.C
+cpp0x/move-return4.C
 cpp0x/nsdmi-aggr1.C
 cpp0x/nsdmi-array1.C
 cpp0x/nsdmi-array2.C
@@ -150,6 +155,8 @@ cpp0x/ref-qual15.C
 cpp0x/ref-qual16.C
 cpp0x/ref-qual17.C
 cpp0x/ref-qual18.C
+cpp0x/ref-qual19.C
+cpp0x/ref-qual20.C
 cpp0x/ref-qual21.C
 cpp0x/ref-qual6.C
 cpp0x/ref-qual9.C

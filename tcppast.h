@@ -33,6 +33,7 @@ struct Node {
     ConstantObject *constant_object;
     bool zero_literal; // integer literal eligible for a null pointer conversion
     bool declared_reference, declared_rvalue, xvalue, mutable_member, function_designator, captured_name;
+    bool automatic_name; // eligible local or by-value parameter in a return operand
     bool local_aggregate; // braced automatic object with its own evaluation lifetime
     bool lexical_scope; // ends automatic object lifetimes, unlike an initializer group
     bool deferred_member; // dependent member in a discarded template arm
