@@ -187,6 +187,9 @@ for compiler in "$bin" g++ clang++; do
     fi
     timeout 5 ./array-bound
     for code in \
+        'struct A{int a[2];}; constexpr A x{{1,2}}; constexpr const int *f(A y){return y.a;} static_assert(*f(x)==1);' \
+        'struct A{int n;}; constexpr A x{42}; constexpr const int *f(A y){return &y.n;} static_assert(*f(x)==42);' \
+        'struct A{int a[2];}; constexpr const int *f(){constexpr A y{{1,2}};return y.a;} static_assert(*f()==1);' \
         'struct A{int a[2]; constexpr A(){} }; constexpr A x{};' \
         'struct A{int a[2]; int b;}; constexpr A x{{1,2},3}; static_assert(x.a[2]==3);' \
         'struct A{mutable int a[2];}; constexpr A x{{1,2}}; static_assert(x.a[0]==1);' \

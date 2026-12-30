@@ -12102,11 +12102,12 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
         if (required && (type->kind == RECORD || scalar_array(type))) {
             locals->constant_object = constant_record(&temporary, *initial, locals->slot);
             if (!locals->constant_object) return bad("expected constant aggregate initializer");
-            if (type->kind == ARRAY) {
+            if (type->kind == ARRAY || (type->kind == RECORD && (*initial)->kind == BLOCK &&
+                (*initial)->left && (*initial)->left->kind == ZERO_FILL)) {
                 locals->constant_object->array_type = type;
                 locals->constant_object->count = type->extent;
-                // Keep the emitted stores for runtime. During constant evaluation
-                // the validated initializer denotes one immutable array.
+                // Runtime still executes the stores. Each constant execution
+                // gives this immutable aggregate a fresh identity instead.
                 (*initial)->constant_object = locals->constant_object;
             }
         } else if (required && !locals->constant_value && !locals->constant_address) return bad("expected constant initializer");
@@ -14441,8 +14442,9 @@ static ConstantObject *constant_record(Arena *storage, Node *init, int slot) {
 ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage, bool extended) {
     if (!n || --budget < 0) return nullptr;
     if (n->kind == VAR) {
-        if (n->constant_object || !frame || n->symbol) return n->constant_object;
-        return frame->record(n->value);
+        if (!frame || n->symbol) return n->constant_object;
+        ConstantObject *local = frame->record(n->value);
+        return local ? local : n->constant_object;
     }
     if (n->kind == CHOOSE) {
         int64_t cond;
@@ -14523,7 +14525,8 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
     if (n->kind == MEMBER && scalar_array(n->type) && temporaries &&
         !n->mutable_member && !n->variant && !union_type(n->left->type)) {
         ConstantObject *owner = object(n->left, temporaries);
-        if (!owner || !owner->array_symbol || owner->constructing) return nullptr;
+        if (!owner || (!owner->array_symbol && !owner->array_type) || owner->constructing || owner->expired)
+            return nullptr;
         return row(owner, n->type, (int)n->value);
     }
     if (n->kind == VAR && scalar_array(n->type)) {
@@ -14557,7 +14560,7 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
         if (source->kind == MEMBER && !source->bits && !source->variant && !source->mutable_member &&
             !union_type(source->left->type) && temporaries) {
             ConstantObject *owner = object(source->left, temporaries);
-            if (owner && owner->array_symbol && !owner->constructing)
+            if (owner && (owner->array_symbol || owner->array_type) && !owner->constructing && !owner->expired)
                 return row(owner, source->type, (int)source->value);
         }
         return nullptr;
@@ -14717,6 +14720,14 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
                 if (!copy || !copy->append(&callee.storage, 0, value)) return false;
                 copy->live_closure = true;
                 value = copy;
+            } else if (value && !p->reference && !initializer_list_type(p->type)) {
+                // A by-value parameter does not refer to the argument's
+                // storage, even if the argument is a static constant object.
+                ConstantObject *copy = (ConstantObject *)callee.storage.alloc(sizeof(ConstantObject));
+                if (!copy || !copy->append(&callee.storage, 0, value)) return false;
+                copy->array_type = p->type;
+                copy->array_owner = &callee.storage;
+                value = copy;
             }
             if (!callee.bind(p->local_slot, value)) return false;
             continue;
@@ -14815,7 +14826,7 @@ int ConstantEvaluation::step(Node *n, int64_t *result) {
     switch (n->kind) {
     case BLOCK:
         if (n->constant_object && n->left && n->left->kind == ZERO_FILL &&
-            scalar_array(n->left->left->type)) {
+            n->constant_object->array_type == n->left->left->type) {
             // Preserve distinct identities across calls and loop iterations.
             ConstantObject *copy = (ConstantObject *)frame->storage.alloc(sizeof(ConstantObject));
             if (!copy) return EVAL_ERROR;
@@ -14924,10 +14935,12 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
         return true;
     }
     if (dest->kind == VAR && dest->type->kind == POINTER && !dest->type->signature) {
-        if (n->kind == ASSIGN && n->right->kind == ADDR && initializer_list_type(dest->type->base)) {
-            // A range-for holds one descriptor for both begin() and end().
+        if (n->kind == ASSIGN && n->right->kind == ADDR && dest->type->base->kind == RECORD) {
+            // The hidden range reference must denote the same object
+            // for begin() and end(), including ordinary class ranges.
             *result = 1;
-            return bind_list(dest->value, n->right->left);
+            if (initializer_list_type(dest->type->base)) return bind_list(dest->value, n->right->left);
+            return frame->bind(dest->value, object(n->right->left, &frame->storage));
         }
         ConstantCell *c = frame->cell(dest->value, n->kind == ASSIGN);
         if (!c || c->immutable) return false;

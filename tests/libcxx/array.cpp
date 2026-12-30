@@ -13,12 +13,23 @@ constexpr int total_fixed() {
     return result;
 }
 static_assert(total_fixed() == 42);
+constexpr int local_total() {
+    constexpr std::array<int, 3> values = {{4, 12, 26}};
+    static_assert(values[1] == 12);
+    int result = 0;
+    for (const int &v : values) result += v;
+    return result;
+}
+static_assert(local_total() == 42);
 struct Layout {
     int first;
     int rows[2][3];
     int last;
 };
 constexpr Layout layout{7, {{19}, {23, 42}}, 9};
+constexpr int copy_value(Layout copy) { return copy.rows[1][1]; }
+constexpr const int *borrow(const Layout &source) { return source.rows[1]; }
+static_assert(copy_value(layout) == 42 && borrow(layout)[1] == 42);
 constexpr auto position = &layout.rows[1][1];
 static_assert(*position == 42 && position[-1] == 23 && position[1] == 0);
 static_assert(layout.rows[0][0] + layout.rows[1][0] == 42);
@@ -29,6 +40,7 @@ struct Clear {
 constexpr Clear cleared{};
 static_assert(cleared.words[0] == 0 && cleared.words[255] == 0);
 int main() {
+    if (local_total() != 42 || copy_value(layout) != 42 || borrow(layout) != layout.rows[1]) return 6;
     if (total_fixed() != 42 || fixed[1] != 23 || middle != &fixed[1]) return 3;
     if (layout.first != 7 || layout.last != 9 || position != &layout.rows[1][1] || *position != 42) return 4;
     Clear local;
