@@ -201,6 +201,35 @@ with tempfile.TemporaryDirectory() as directory:
             print(f"Checking {field} Owner::* on {name}", flush=True)
             subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
+    # Vary the method qualifiers independently of the member pointer's
+    # own const qualification. Distinguish an empty pack from a C ellipsis.
+    for cv, ref, safe, variadic in product(("", " const"), ("", " &", " &&"), (False, True), (False, True)):
+        lines = ["#include <type_traits>", "struct Owner {};", "template<class...> struct Parts {};",
+                 "template<class> struct Inspect;"]
+        for tag, top in enumerate(("", " const")):
+            pack = "A..., ..." if variadic else "A..."
+            lines.append(f"template<class C, class R, class... A, bool B> "
+                         f"struct Inspect<R(C::*{top})({pack}){cv}{ref} noexcept(B)> {{ "
+                         "using owner = C; using result = R; using params = Parts<A...>; "
+                         f"static constexpr bool safe = B; static constexpr int tag = {tag}; }};")
+        for k, (result, args) in enumerate((("int", ""), ("long", "int, const long &"), ("int &", "int &&"))):
+            parameters = args + ((", " if args else "") + "..." if variadic else "")
+            signature = f"{result}({parameters}){cv}{ref}" + (" noexcept" if safe else "")
+            lines += [f"using Fn{k} = {signature};", f"using Method{k} = Fn{k} Owner::*;"]
+            for tag, top in enumerate(("", " const")):
+                member = f"Method{k}{top}"
+                view = f"Inspect<{member}>"
+                expected = dict(owner="Owner", result=result, params=f"Parts<{args}>", safe=safe, tag=tag)
+                records.append(dict(type=member, signature=signature, expected=expected))
+                for key in ("owner", "result", "params"):
+                    lines.append(f"static_assert(std::is_same_v<{view}::{key}, {expected[key]}>);")
+                lines += [f"static_assert({view}::safe == {str(safe).lower()});",
+                          f"static_assert({view}::tag == {tag});"]
+        src.write_text("\n".join(lines) + "\n")
+        for name, cmd in compilers.items():
+            print(f"Checking method decomposition {cv}{ref} {safe=} {variadic=} on {name}", flush=True)
+            subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
+
     # Concrete, abstract and final describe independent properties. A
     # pointer/reference wrapper must not inherit any of them from its target.
     first_class = len(records)
@@ -240,9 +269,9 @@ count = sum(len(record["expected"]) for record in records)
 class_rows = records[first_class:]
 if len(class_rows) != 156 or any(len(row["expected"]) != 15 for row in class_rows):
     raise RuntimeError(f"incomplete class matrix: {len(class_rows)} rows, expected 156 x 15")
-if len(records) != 1528 or count != 28328:
+if len(records) != 1672 or count != 29048:
     raise RuntimeError(f"incomplete trait matrix: got {len(records)} types and {count} assertions, "
-                       "expected 1528 types and 28328 assertions")
+                       "expected 1672 types and 29048 assertions")
 out = root / "build/comparison/traits.json"
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps(dict(compilers=list(compilers), assertions=count, cases=records), indent=2) + "\n")

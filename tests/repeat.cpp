@@ -274,6 +274,13 @@ static const char move_return_ok[] = MOVE_RETURN_CASE "R test(I v){return (v);}"
 static const char move_return_error[] = MOVE_RETURN_CASE "R test(I &v){return (v);}";
 #undef MOVE_RETURN_CASE
 
+#define METHOD_PACK_CASE "template<class C,class R,class...A>int arity(R(C::*)(A...)const &){return sizeof...(A);}"
+static const char method_pack_ok[] = METHOD_PACK_CASE
+    "struct C{int f(int)const &;};int test(){return arity(&C::f);}";
+static const char method_pack_error[] = METHOD_PACK_CASE
+    "struct C{int f(int)const &&;};int test(){return arity(&C::f);}";
+#undef METHOD_PACK_CASE
+
 #define OP_CASE "struct A{int n;};template<class T> int operator+(A a,T x){return a.n+x.value;}"
 static const char op_ok[] = OP_CASE
     "struct B{int value;};int test(){A a{20};B b{22};return a+b;}";
@@ -464,5 +471,9 @@ int main() {
                       {move_return_error, sizeof(move_return_error)-1}, 120);
     if (status) return status;
     puts("1000 implicit move failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {method_pack_ok, sizeof(method_pack_ok)-1},
+                      {method_pack_error, sizeof(method_pack_error)-1}, 123);
+    if (status) return status;
+    puts("1000 member pointer pack failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

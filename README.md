@@ -8,6 +8,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[成员函数指针的参数包推导](tests/cxx17/methods-packs.cpp) 支持从 `R(C::*)(A...) const & noexcept(B)` 提取所属类、返回类型、参数列表和异常说明。可以按左值与右值限定重载、通过返回引用修改对象，也可以声明 `template<class X, class Y, class... P>`。回调参数中的 `noexcept(T::value)` 在选择候选时检查，缺少成员或值不是常量时可以选用备用重载。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/methods-packs.cpp`。当前模式支持至多两个固定类型后接一个类型包，尚未覆盖任意嵌套声明符与完整表达式替换规则。
+
 [返回时的隐式移动](tests/cxx17/conversion-return.cpp) 支持从局部变量和按值参数返回不同类型的类对象。若 `R` 同时提供 `R(Input &)` 和 `R(Input &&)`，则 `R f(Input in) { return in; }` 优先使用后者。引用参数、静态对象和成员表达式保留左值语义。测试还覆盖只接受左值的转换函数和先声明、后定义的引用类型偏特化。运行 `tcpp -std=c++17 -run tests/cxx17/conversion-return.cpp`。当前未覆盖全部隐式特殊成员规则和可选的具名返回值优化。
 
 [运算符模板](tests/cxx17/operator-templates.cpp) 支持成员和非成员模板、普通重载竞争、按实参命名空间查找、链式引用返回及显式调用。例如 `sink << 20 << 22L` 可分别推导 int 和 long，`operator+<int>(m, 22)` 指定模板实参。还可从 `Pair<A,B>` 或 `Pair<B,A>` 推导两个类型。运行 `tcpp -std=c++17 -run tests/cxx17/operator-templates.cpp`。当前未覆盖分配运算符模板、任意嵌套推导和完整的偏序规则。模板实例采用 TinyCPP 内部符号。后置自增和自减的占位形参必须为 int，TinyCPP 会在声明时拒绝明确写成 long 的形参。
@@ -459,9 +461,9 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 323 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 325 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 476 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 478 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
@@ -529,6 +531,6 @@ GCC cpp0x/nullptr01.C 至 nullptr46.C 全部纳入 `nullptr.json`，不跳过涉
 
 [位域布局对照](tests/external/bitfields.py) 遍历 64 位单元内的全部起始位、可用宽度和两种符号，共 4,160 种布局。G++、Clang++ 和两代 TinyCPP 分别核对自增前后的内存字节、表达式旧值和字段新值。每个编译器检查 16,640 项，清单保存在 `bitfields.json`。
 
-[类型特征对照](tests/external/traits.py) 枚举 798 个对象类型组合、42 个数组及不完整类型等组合、160 个函数相关组合、84 个成员指针相关组合、156 个类和联合体相关组合，216 个固定底层类型的枚举组合和 72 个按值域推导底层类型的枚举组合。函数组合还检查偏特化选择、结果类型和参数包。每个编译器分别核对 28,328 条静态断言，预期值和类型清单写入 `traits.json`。
+[类型特征对照](tests/external/traits.py) 枚举 798 个对象类型组合、42 个数组及不完整类型等组合、160 个函数相关组合、84 个成员指针相关组合、144 个成员函数指针分解组合、156 个类和联合体相关组合，216 个固定底层类型的枚举组合和 72 个按值域推导底层类型的枚举组合。函数组合还检查偏特化选择、结果类型和参数包。每个编译器分别核对 29,048 条静态断言，预期值和类型清单写入 `traits.json`。
 
 [浮点按位对照](tests/external/floating.py) 使用固定种子。对每种浮点宽度，G++、Clang++、普通 TinyCPP 和独立 TinyCPP 各核对 1,248 个字面量的原始位模式和 512 项运行时算术结果。舍入边界按相邻浮点数的精确十进制中点构造，汇总写入 `floating.json`。

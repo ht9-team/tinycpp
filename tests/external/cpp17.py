@@ -349,7 +349,7 @@ exception_rows = survey("cpp1z", exception_cases, "noexcept.json")
 for row in exception_rows:
     if row["name"] in {"noexcept-type2.C", "noexcept-type5.C", "noexcept-type11.C", "noexcept-type11a.C",
                        "noexcept-type12.C", "noexcept-type13.C", "noexcept-type15.C", "noexcept-type16.C", "noexcept-type18.C",
-                       "noexcept-type17.C", "noexcept-type22.C", "noexcept-type25.C", "noexcept-type27.C"} and row["status"] != "accepted":
+                       "noexcept-type17.C", "noexcept-type22.C", "noexcept-type25.C", "noexcept-type26.C", "noexcept-type27.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost exception specification: {row}")
     if row["name"] in {"noexcept-type1.C", "noexcept-type3.C", "noexcept-type4.C", "noexcept-type6.C",
                        "noexcept-type7.C"} and row["status"] != "all-rejected":
@@ -359,11 +359,12 @@ exception_drivers = {
     12: 'void g(int) {} void h(int) noexcept {}',
     13: 'int main(){ static_assert(noexcept(foo())); baz(); decl(); }',
     15: 'int main(){ return foo<int()>::value || !foo<int() noexcept>::value; }',
+    26: 'template<class U> void f(...) {}',
     25: 'void f() noexcept {} void g() {} int main(){return !h(f) || h(g);}',
     22: 'int calls; void t() noexcept { ++calls; } '
         'int main(){static_assert(noexcept(t())); t(); return calls!=1;}',
 }
-for number in (2, 5, 8, 12, 13, 15, 16, 17, 18, 22, 25, 27):
+for number in (2, 5, 8, 12, 13, 15, 16, 17, 18, 22, 25, 26, 27):
     name = f"noexcept-type{number}.C"
     source = checkout / name
     if number in exception_drivers:
@@ -467,7 +468,7 @@ ref_diagnostics = {
 }
 for row in ref_rows:
     name = row["name"]
-    if name in {"ref-qual1.C", "ref-qual6.C", "ref-qual9.C", "ref-qual12.C", "ref-qual13.C", "ref-qual15.C", "ref-qual16.C", "ref-qual-mangle1.C", "ref-qual17.C", "ref-qual18.C", "ref-qual19.C", "ref-qual20.C", "ref-qual21.C", "rv-cast.C", "rv-this.C", "rv-this2.C"} and row["status"] != "accepted":
+    if name in {"ref-qual1.C", "ref-qual6.C", "ref-qual9.C", "ref-qual12.C", "ref-qual13.C", "ref-qual14.C", "ref-qual15.C", "ref-qual16.C", "ref-qual-mangle1.C", "ref-qual17.C", "ref-qual18.C", "ref-qual19.C", "ref-qual20.C", "ref-qual21.C", "rv-cast.C", "rv-this.C", "rv-this2.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost reference coverage for {name}")
     if name in ref_diagnostics and (row["status"] != "all-rejected" or
                                     not all(ref_diagnostics[name] in d for d in row["diagnostics"][2:])):
@@ -513,6 +514,14 @@ ref_driver.write_text('#include "ref-qual13.C"\n'
 for i in range(len(compilers)):
     exercise(i, "ref-qual13.C", ref_driver.with_name(f"qualified-types-{i}"), ref_driver)
 print("GCC cpp0x runtime OK ref-qual13.C", flush=True)
+ref_driver = sources / "cpp0x" / "qualified-members.cpp"
+ref_driver.write_text('#include "ref-qual14.C"\n'
+                      'struct M {}; int main(){target_class<int(M::*)()> a; '
+                      'target_class<int(M::*)(int) &> b; target_class<long(M::*)() &&> c; '
+                      'return sizeof(a)!=1 || sizeof(b)!=1 || sizeof(c)!=1;}\n')
+for i in range(len(compilers)):
+    exercise(i, "ref-qual14.C", ref_driver.with_name(f"qualified-members-{i}"), ref_driver)
+print("GCC cpp0x runtime OK ref-qual14.C", flush=True)
 
 # Keep verified C++17 milestones as per-file regressions, independent of the
 # exploratory counts and of changes in acceptance elsewhere in the corpus.
@@ -1559,7 +1568,7 @@ if len(syntax) != 767 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 476 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 478 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1614,7 +1623,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 323 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 325 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

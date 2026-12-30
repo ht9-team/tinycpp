@@ -151,6 +151,7 @@ cpp0x/ref-qual1.C
 cpp0x/ref-qual11.C
 cpp0x/ref-qual12.C
 cpp0x/ref-qual13.C
+cpp0x/ref-qual14.C
 cpp0x/ref-qual15.C
 cpp0x/ref-qual16.C
 cpp0x/ref-qual17.C
@@ -364,6 +365,7 @@ cpp1z/noexcept-type2.C
 cpp1z/noexcept-type20.C
 cpp1z/noexcept-type22.C
 cpp1z/noexcept-type25.C
+cpp1z/noexcept-type26.C
 cpp1z/noexcept-type27.C
 cpp1z/noexcept-type5.C
 cpp1z/noexcept-type8.C

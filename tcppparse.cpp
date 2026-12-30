@@ -440,16 +440,27 @@ struct QualifiedRecord {
     QualifiedRecord *next;
 };
 
+struct ResultPattern {
+    Token first, key;
+    Lexer cursor;
+    size_t end;
+};
+
 // Bind only a direct noexcept(B) at the outermost function type.
 struct ExceptionPattern {
     Token parameter;
     bool matched;
+    Generic *model;
+    ResultPattern *deferred;
 };
 
 struct Pattern {
     bool dependent, reference, pointer, read_only, second, forwarding, expansion, has_default;
     bool nested_pack, deduce_head, skip_head, array_bound, exception_bound;
     bool callback_pack, callback_noexcept, type_pair;
+    bool callback_const, callback_variadic;
+    char callback_ref;
+    ResultPattern *condition;
     Type *fixed;
     Token name;
     Pattern *next;
@@ -530,12 +541,6 @@ struct Guide {
 struct ClassInit {
     Node *args;
     bool copy, braces, default_init;
-};
-
-struct ResultPattern {
-    Token first, key;
-    Lexer cursor;
-    size_t end;
 };
 
 struct Generic {
@@ -729,6 +734,7 @@ struct Parser {
     bool fixed_type_case(Generic *prior, Generic *g, bool first);
     bool function_template(Generic *g);
     bool template_parameters(Generic *g);
+    bool fixed_callback(Generic *g, Pattern *p);
     bool template_callback(Generic *g, Pattern *p);
     bool match_exception(Token parameter);
     Type *packed_signature(Pattern *pattern, FunctionBinding *args);
@@ -1040,6 +1046,8 @@ struct Parser {
     }
     bool assertion();
     bool skip_exception_spec();
+    bool save_condition(ExceptionPattern *condition);
+    bool callback_condition(Generic *g, FunctionBinding *args, ResultPattern *condition, bool *nonthrowing);
     bool skip_trailing_result();
     bool exception_spec(bool *nonthrowing);
     bool attributes(bool *fall = nullptr);
@@ -1939,10 +1947,20 @@ Generic *Parser::pack_container(Generic *g) {
 // A function type in a class argument retains its cv/ref qualifiers.
 // R(A...) &, R(&)(A...) and R(*)(A...) are distinct patterns.
 bool Parser::signature_pattern(Generic *g, bool named) {
+    Pattern *pattern = &g->result;
+    pattern->second = g->second.length && same(tok, g->second);
     next();
     if (!expect("(", "expected function type in specialization")) return false;
-    Pattern *pattern = &g->result;
-    if (is("*") || is("&") || is("&&")) {
+    if (g->second.length && !named) {
+        // The return type and class may occur in either template-head order.
+        if (!same(tok, pattern->second ? g->parameter : g->second))
+            return fail("expected distinct class parameter in member function type");
+        pattern->class_parameter = pattern->second ? 1 : 2;
+        next();
+        if (!expect("::", "expected member qualifier") || !expect("*", "expected member pointer")) return false;
+        pattern->read_only = take("const");
+        if (!close() || !expect("(", "expected member function parameters")) return false;
+    } else if (is("*") || is("&") || is("&&")) {
         pattern->pointer = is("*");
         pattern->reference = !pattern->pointer;
         pattern->forwarding = is("&&");
@@ -1986,7 +2004,8 @@ bool Parser::signature_specialization(Generic *prior, Generic *g) {
     } else if (!signature_pattern(g, false)) return false;
     Pattern *pattern = &g->result;
     for (Generic *c = prior->signature_cases; c; c = c->next_case) {
-        if (c->result.pointer == pattern->pointer && c->result.read_only == pattern->read_only &&
+        if ((c->result.class_parameter != 0) == (pattern->class_parameter != 0) &&
+            c->result.pointer == pattern->pointer && c->result.read_only == pattern->read_only &&
             c->result.reference == pattern->reference && c->result.forwarding == pattern->forwarding &&
             c->is_const == g->is_const && c->ref_qualifier == g->ref_qualifier &&
             c->ellipsis == g->ellipsis && c->result.exception_bound == pattern->exception_bound &&
@@ -2216,6 +2235,14 @@ bool Parser::type_parameters(Generic *g) {
     while (take(",")) {
         if (!take("class") && !take("typename")) return fail("expected trailing type parameter");
         if (++index > 256) return fail("too many template parameters");
+        if (index == 3 && take("...")) {
+            if (identifier()) {
+                if (same(tok, g->parameter) || same(tok, g->second)) return fail("repeated template parameter");
+                g->pack = tok;
+                next();
+            } else g->pack = {TK_WORD, tok.at, "$types", 6};
+            return true;
+        }
         Token name = tok;
         if (identifier()) {
             if (same(name, g->parameter) || same(name, g->second)) return fail("repeated template parameter");
@@ -2417,7 +2444,7 @@ bool Parser::generic_definition(Type *owner, int access) {
         if (!g->first_pack && same(tok, g->parameter)) {
             if (!signature_pattern(g, true)) return false;
         } else {
-            if (!take("bool") || !identifier() || same(tok, g->parameter) || same(tok, g->pack))
+            if (!take("bool") || !identifier() || same(tok, g->parameter) || same(tok, g->second) || same(tok, g->pack))
                 return fail("expected a distinct boolean parameter after the type pack");
             g->exception_parameter = tok;
             next();
@@ -2522,7 +2549,7 @@ bool Parser::generic_definition(Type *owner, int access) {
         !prior->automatic_value || prior->auto_pointers > 1 || prior->pack.length || prior->second.length))
         return fail("expected unary auto primary for callback specialization");
     if (take("<")) {
-        if (g->exception_parameter.length && !same(tok, g->parameter))
+        if (g->exception_parameter.length && !same(tok, g->parameter) && !same(tok, g->second))
             return fail("expected function type for noexcept deduction");
         if (prior && prior->model_pack) return fail("unsupported template pack specialization");
         if (g->extra_types || (prior && prior->extra_types)) return fail("unsupported extended partial specialization");
@@ -2543,7 +2570,7 @@ bool Parser::generic_definition(Type *owner, int access) {
             if (!signature_specialization(prior, g)) return false;
         } else if (prior && !prior->value_parameter && !prior->extent && !prior->pack.length &&
             !g->value_parameter && !g->extent && g->pack.length) {
-            if (!prior->second.length && !g->first_pack && same(tok, param)) {
+            if (!prior->second.length && !g->first_pack && (same(tok, param) || same(tok, g->second))) {
                 if (!signature_specialization(prior, g)) return false;
             } else if (!nested_specialization(prior, g)) return false;
         } else if (prior && prior->value_parameter && prior->automatic_value && !prior->pack.length &&
@@ -2596,7 +2623,7 @@ bool Parser::generic_definition(Type *owner, int access) {
                    g->value_parameter && !g->second.length && !g->pack.length &&
                    (g->value_type == &bool_type || (g->automatic_value && !g->auto_pointers))) {
             bool ref = false, rv = false;
-            ExceptionPattern condition = {param, false};
+            ExceptionPattern condition = {param, false, nullptr, nullptr};
             g->exception_type = type_id(&ref, &rv, &condition);
             if (!g->exception_type || ref || !condition.matched)
                 return fail("expected a function type with a deducible noexcept parameter");
@@ -3018,13 +3045,15 @@ static bool same_template_head(Generic *a, Generic *b) {
 
 static bool matching_pattern(Pattern *a, Pattern *b) {
     while (a && b) {
-        if (a->member_class != b->member_class || a->class_parameter != b->class_parameter ||
+        if ((!a->condition != !b->condition) || (a->condition && !same(a->condition->key, b->condition->key)) ||
+            a->member_class != b->member_class || a->class_parameter != b->class_parameter ||
             a->type_pair != b->type_pair || a->wrapper != b->wrapper || a->dependent != b->dependent || a->second != b->second ||
             a->reference != b->reference || a->forwarding != b->forwarding ||
             a->pointer != b->pointer || ((a->pointer || a->reference || a->member_class || a->class_parameter) && a->read_only != b->read_only) ||
             a->expansion != b->expansion || a->nested_pack != b->nested_pack || a->array_bound != b->array_bound ||
             a->exception_bound != b->exception_bound || a->callback_pack != b->callback_pack ||
-            a->callback_noexcept != b->callback_noexcept ||
+            a->callback_noexcept != b->callback_noexcept || a->callback_const != b->callback_const ||
+            a->callback_ref != b->callback_ref || a->callback_variadic != b->callback_variadic ||
             (!a->fixed != !b->fixed) || (a->fixed && !same_type(a->fixed, b->fixed))) return false;
         a = a->next;
         b = b->next;
@@ -3051,13 +3080,45 @@ bool Parser::match_exception(Token parameter) {
     return true;
 }
 
+bool Parser::fixed_callback(Generic *g, Pattern *p) {
+    ExceptionPattern condition = {};
+    condition.model = g;
+    if ((g->value_parameter || g->extent) && !g->pack.length &&
+        (g->value_type == &bool_type || (g->automatic_value && !g->auto_pointers)))
+        condition.parameter = g->extent ? g->second : g->parameter;
+    Type *result = p->read_only ? qualified_type(p->fixed, true) : p->fixed;
+    p->read_only = false;
+    p->fixed = callback_signature(result, p->reference, false, false, false, &condition);
+    p->exception_bound = condition.matched;
+    p->condition = condition.deferred;
+    return true;
+}
+
 // A grouped pointer or reference followed by a parameter list is a
 // callback. Leave (&name)[N] to array-bound deduction.
 bool Parser::template_callback(Generic *g, Pattern *p) {
     if (!is("(") || (!p->fixed && (!p->dependent || p->expansion || p->wrapper))) return false;
     Lexer look = lexer;
     Token op, part;
-    if (!next_token(&look, &op, &state->error) || (!matches(op, "*") && !matches(op, "&")) ||
+    if (!next_token(&look, &op, &state->error)) return false;
+    int owner = 0;
+    Type *fixed_owner = nullptr;
+    // A parameter written as R(Args) is adjusted to a function pointer.
+    // Retain the original cursor so the selected declaration is replayed.
+    if (p->fixed && (matches(op, ")") || matches(op, "...") ||
+        (op.kind == TK_WORD && !g->pack.length))) return fixed_callback(g, p);
+    if (op.kind == TK_WORD && g->pack.length) {
+        if (!next_token(&look, &part, &state->error) || !matches(part, "::")) return false;
+        if (!g->value_parameter && same(op, g->parameter)) owner = 1;
+        else if (g->has_other_type() && same(op, g->other_type())) owner = 2;
+        else {
+            fixed_owner = record(op);
+            if (!fixed_owner) fixed_owner = alias(op);
+            if (!fixed_owner || fixed_owner->kind != RECORD) return false;
+        }
+        if (!next_token(&look, &op, &state->error) || !matches(op, "*")) return false;
+    }
+    if ((!matches(op, "*") && !matches(op, "&")) ||
         !next_token(&look, &part, &state->error)) return false;
     Token name = {};
     if (part.kind == TK_WORD) {
@@ -3075,26 +3136,32 @@ bool Parser::template_callback(Generic *g, Pattern *p) {
         if (next_token(&look, &item, &state->error) && same(item, g->pack)) {
             lexer = look;
             next();
-            if (!expect("...", "expected callback parameter pack expansion") || !close()) return true;
+            if (!expect("...", "expected callback parameter pack expansion")) return true;
+            if (take(",")) {
+                if (!expect("...", "expected trailing ellipsis")) return true;
+                p->callback_variadic = true;
+            } else p->callback_variadic = take("...");
+            if (!close()) return true;
             p->callback_pack = true;
+            if (owner || fixed_owner) {
+                p->class_parameter = owner;
+                p->member_class = fixed_owner;
+                p->callback_const = take("const");
+                if (is("&") || is("&&")) {
+                    p->callback_ref = is("&") ? 'R' : 'O';
+                    next();
+                }
+            }
             p->exception_bound = match_exception(g->exception_parameter);
             if (!p->exception_bound && !exception_spec(&p->callback_noexcept)) return true;
             return true;
         }
     }
-    if (!p->fixed) {
+    if (!p->fixed || owner || fixed_owner) {
         fail("expected a callback with a dependent parameter pack");
         return true;
     }
-    ExceptionPattern condition = {};
-    if ((g->value_parameter || g->extent) && !g->pack.length &&
-        (g->value_type == &bool_type || (g->automatic_value && !g->auto_pointers)))
-        condition.parameter = g->extent ? g->second : g->parameter;
-    Type *result = p->read_only ? qualified_type(p->fixed, true) : p->fixed;
-    p->read_only = false;
-    p->fixed = callback_signature(result, p->reference, false, false, false, &condition);
-    p->exception_bound = condition.matched;
-    return true;
+    return fixed_callback(g, p);
 }
 
 static bool member_star(Lexer *look, Diagnostic *error);
@@ -3648,9 +3715,9 @@ bool Parser::function_template(Generic *g) {
             return fail("conflicting function template signature");
         g->pending_calls = prior->pending_calls;
     }
-    if ((g->constructor || g->conversion_template) && take("=")) {
-        if (g->outside) return fail("deleted function must be the first declaration");
-        if (!expect("delete", "expected deleted member template") || !semi()) return false;
+    if (take("=")) {
+        if (prior || g->outside) return fail("deleted function must be the first declaration");
+        if (!expect("delete", "expected deleted function template") || !semi()) return false;
     } else if (take(";")) {
         if (g->placeholder_result) return fail("forward declaration requires explicit result");
         g->forward = true;
@@ -4495,6 +4562,10 @@ bool Parser::explicit_arguments(Generic *g, FunctionBinding *args) {
             value_type = template_value(g, type, ref, &value, &address, &value_ref);
             if (!value_type) return false;
         }
+        if (g->pack.length && g->has_other_type() && !g->extent && take(",")) {
+            second = type_identity(&second_ref, &second_rv);
+            if (!second) return false;
+        }
         if (g->pack.length && (g->first_pack ? !is(">") && !is(">>") : take(","))) {
             ++template_depth;
             append = read_pack(g->value_tail ? g->value_tail : g, type, ref, append, &count);
@@ -4570,6 +4641,14 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
             Token owner = {TK_WORD, tok.at, p->member_class ? "M" : p->class_parameter == 1 ? "M1" : "M2",
                            p->member_class ? 1u : 2u};
             if (!combine(key, *key, owner) || (p->member_class && !type_key(p->member_class, key))) return false;
+        }
+        if (p->condition && !combine(key, *key, p->condition->key)) return false;
+        if (p->callback_pack && (p->member_class || p->class_parameter || p->callback_variadic)) {
+            head[0] = p->callback_const ? 'K' : '_';
+            head[1] = p->callback_ref ? p->callback_ref : '_';
+            head[2] = p->callback_variadic ? 'Z' : '_';
+            Token qualifiers = {TK_WORD, tok.at, head, 3};
+            if (!combine(key, *key, qualifiers)) return false;
         }
         if (p->wrapper && ((p->wrapper->owner && !type_key(p->wrapper->owner, key)) ||
                            !combine(key, *key, p->wrapper->name))) return false;
@@ -4664,7 +4743,9 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
         }
         if (p->callback_pack) {
             Symbol *sig = argument->signature;
-            if (!sig || sig->variadic || (p->callback_noexcept && !sig->nonthrowing))
+            if (!sig || sig->variadic != p->callback_variadic || sig->is_const != p->callback_const ||
+                sig->ref_qualifier != p->callback_ref || (p->callback_noexcept && !sig->nonthrowing) ||
+                ((p->member_class || p->class_parameter) && argument->kind != FUNCTION_TYPE))
                 return fail("expected compatible function for callback pack");
             if (p->exception_bound) {
                 if (value_type && value != sig->nonthrowing) return fail("inconsistent noexcept deduction");
@@ -4676,11 +4757,14 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
                 if (sig->returns_reference || !same_type(p->fixed, result))
                     return fail("incompatible fixed callback result");
             } else {
-                if (type && (ref != sig->returns_reference || rv != sig->returns_rvalue ||
-                    !same_type(type, result))) return fail("inconsistent callback result");
-                type = result;
-                ref = sig->returns_reference;
-                rv = sig->returns_rvalue;
+                Type **slot = p->second ? &second : &type;
+                bool *by_ref = p->second ? &second_ref : &ref;
+                bool *by_rv = p->second ? &second_rv : &rv;
+                if (*slot && (*by_ref != sig->returns_reference || *by_rv != sig->returns_rvalue ||
+                    !same_type(*slot, result))) return fail("inconsistent callback result");
+                *slot = result;
+                *by_ref = sig->returns_reference;
+                *by_rv = sig->returns_rvalue;
             }
             if (!signature_pack(sig, &items, &count, pack_bound)) return false;
             while (*append) append = &(*append)->next;
@@ -4955,9 +5039,13 @@ Type *Parser::packed_signature(Pattern *pattern, FunctionBinding *args) {
         return nullptr;
     }
     sig->nonthrowing = pattern->exception_bound ? args->value != 0 : pattern->callback_noexcept;
-    sig->returns_reference = !pattern->fixed && args->ref;
-    sig->returns_rvalue = !pattern->fixed && args->rv;
-    sig->type = pattern->fixed ? pattern->fixed : sig->returns_reference ? pointer(args->type) : args->type;
+    sig->is_const = pattern->callback_const;
+    sig->ref_qualifier = pattern->callback_ref;
+    sig->variadic = pattern->callback_variadic;
+    Type *result = pattern->second ? args->second : args->type;
+    sig->returns_reference = !pattern->fixed && (pattern->second ? args->second_ref : args->ref);
+    sig->returns_rvalue = !pattern->fixed && (pattern->second ? args->second_rv : args->rv);
+    sig->type = pattern->fixed ? pattern->fixed : sig->returns_reference ? pointer(result) : result;
     if (!sig->type) return nullptr;
     PackItem *saved = pack;
     pack = args->items;
@@ -4966,7 +5054,8 @@ Type *Parser::packed_signature(Pattern *pattern, FunctionBinding *args) {
     pack = saved;
     if (!ok) return nullptr;
     Type *type = function_type(sig);
-    return !type || pattern->reference ? type : pointer(type);
+    // candidate_signature wraps a bare method type in C::* exactly once.
+    return !type || pattern->reference || pattern->class_parameter || pattern->member_class ? type : pointer(type);
 }
 
 // Form parameter types without replaying a candidate's body. In particular,
@@ -5020,7 +5109,13 @@ bool Parser::candidate_signature(CallCandidate *choice) {
             rv = p->second ? args->second_rv : args->rv;
         }
         if (!type || (ref && p->pointer)) return false;
-        if (!p->callback_pack && p->exception_bound && args->value) {
+        bool nonthrowing = p->exception_bound && args->value;
+        if (p->condition && !callback_condition(choice->source, args, p->condition, &nonthrowing)) {
+            if (state->error.message && !strcmp(state->error.message, "out of memory")) return false;
+            state->error = {};
+            return false;
+        }
+        if (!p->callback_pack && nonthrowing) {
             Symbol *sig = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
             if (!sig) return fail("out of memory");
             *sig = *type->signature;
@@ -5065,7 +5160,9 @@ static bool covers(Pattern *broad, Pattern *narrow, Node *raw) {
         if (!broad || !narrow) return false;
         if (narrow->expansion && !broad->expansion) return false;
         if (broad->array_bound && !narrow->array_bound) return false;
-        if (broad->callback_pack && !narrow->callback_pack) return false;
+        if (broad->callback_pack && (!narrow->callback_pack ||
+            broad->callback_const != narrow->callback_const || broad->callback_ref != narrow->callback_ref ||
+            broad->callback_variadic != narrow->callback_variadic)) return false;
         if (broad->callback_noexcept && !narrow->callback_noexcept) return false;
         if (broad->wrapper && (broad->wrapper != narrow->wrapper || broad->type_pair != narrow->type_pair)) return false;
         if (broad->member_class && broad->member_class != narrow->member_class) return false;
@@ -5739,6 +5836,20 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         omitted = is(">") || is(">>");
     }
     if (!supplied && g->second.length && !omitted && !expect(",", "missing second template argument")) return nullptr;
+    if (g->has_other_type() && !g->extent) {
+        ++template_depth;
+        if (binding) {
+            second = binding->second;
+            second_ref = binding->second_ref;
+            second_rv = binding->second_rv;
+        } else if (omitted) second = default_argument(g->second_default, arg, ref, rv, &second_ref, &second_rv,
+                                               nullptr, nullptr, value_type, bound, address, value_ref);
+        else second = type_identity(&second_ref, &second_rv);
+        reference_tag.text = second_rv ? "O" : "R";
+        --template_depth;
+        if (!second || (second_ref && !combine(&unique, unique, reference_tag)) ||
+            !type_key(second, &unique)) return nullptr;
+    }
     if (g->pack.length) {
         if (g->value_tail) {
             if (omitted) value_type = default_argument(g->first_default, nullptr, false, false,
@@ -5774,19 +5885,6 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         } else value_type = template_value(g, arg, ref, &bound, &address, &value_ref);
         if (!value_type) return nullptr;
         if (!type_key(value_type, &unique) || !value_key(&unique, bound, address, value_ref)) return nullptr;
-    } else if (g->second.length) {
-        ++template_depth;
-        if (binding) {
-            second = binding->second;
-            second_ref = binding->second_ref;
-            second_rv = binding->second_rv;
-        } else if (omitted) second = default_argument(g->second_default, arg, ref, rv, &second_ref, &second_rv,
-                                               nullptr, nullptr, value_type, bound, address, value_ref);
-        else second = type_identity(&second_ref, &second_rv);
-        reference_tag.text = second_rv ? "O" : "R";
-        --template_depth;
-        if (!second || (second_ref && !combine(&unique, unique, reference_tag)) ||
-            !type_key(second, &unique)) return nullptr;
     }
     PackItem second_arg = {};
     if (g->extra_types) {
@@ -5864,12 +5962,15 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
     // A value specialization decomposes the declared pointer type, not
     // the target symbol. A constexpr pointer may have dropped noexcept.
     Type *signature_type = g->value_parameter ? value_type : arg;
-    if (!known && !definition && signature_type && signature_type->signature &&
-        (signature_type->kind == FUNCTION_TYPE || signature_type->kind == POINTER)) {
-        Symbol *sig = signature_type->signature;
+    bool member_signature = method_pointer(signature_type);
+    Type *signature_base = member_signature ? signature_type->base : signature_type;
+    if (!known && !definition && signature_base && signature_base->signature &&
+        (signature_base->kind == FUNCTION_TYPE || signature_base->kind == POINTER)) {
+        Symbol *sig = signature_base->signature;
         for (Generic *c = g->signature_cases; c; c = c->next_case) {
             Pattern *pattern = &c->result;
-            if (pattern->pointer != (signature_type->kind == POINTER) || pattern->read_only != signature_type->read_only ||
+            if ((pattern->class_parameter != 0) != member_signature ||
+                pattern->pointer != (signature_type->kind == POINTER) || pattern->read_only != signature_type->read_only ||
                 pattern->reference != ref || (ref && pattern->forwarding != rv) ||
                 c->is_const != sig->is_const || c->ref_qualifier != sig->ref_qualifier ||
                 c->ellipsis != sig->variadic ||
@@ -6012,7 +6113,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             return nullptr;
         }
         g = signature_case;
-        Symbol *sig = signature_type->signature;
+        Symbol *sig = signature_base->signature;
         if (!signature_pack(sig, &items, &count, false)) return nullptr;
         if (g->result.exception_bound) {
             value_type = &bool_type;
@@ -6021,6 +6122,16 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         ref = sig->returns_reference;
         rv = sig->returns_rvalue;
         arg = ref ? sig->type->base : sig->type;
+        if (member_signature) {
+            second = signature_type->member_of;
+            if (g->result.second) {
+                second = arg;
+                second_ref = ref;
+                second_rv = rv;
+                arg = signature_type->member_of;
+                ref = rv = false;
+            }
+        }
     } else if (nested) {
         g = nested;
         if (g->first_pack) arg = nullptr;
@@ -6855,8 +6966,11 @@ Type *Parser::callback_signature(Type *result, bool bare, bool method, bool resu
             next();
         }
     }
-    if (condition) condition->matched = match_exception(condition->parameter);
-    if (!parameter_slots(sym) || (!(condition && condition->matched) &&
+    if (condition) {
+        condition->matched = match_exception(condition->parameter);
+        if (!condition->matched && condition->model && is("noexcept") && !save_condition(condition)) return nullptr;
+    }
+    if (!parameter_slots(sym) || (!(condition && (condition->matched || condition->deferred)) &&
         !exception_spec(&sym->nonthrowing))) return nullptr;
     locals = saved;
     Type *type = function_type(sym);
@@ -11653,6 +11767,49 @@ static bool can_throw(Node *n) {
             can_throw(n->third) || can_throw(n->fourth)) return true;
     }
     return false;
+}
+
+// A dependent exception specification on a parameter is part of the
+// immediate substitution context. Preserve its tokens until T is known.
+bool Parser::save_condition(ExceptionPattern *condition) {
+    Lexer start = lexer;
+    Token first = tok;
+    Generic *g = condition->model;
+    next();
+    if (take("(")) {
+        Token key = {TK_WORD, first.at, "$noex", 5};
+        int depth = 1;
+        bool dependent = false;
+        while (depth) {
+            if (tok.kind == TK_END || state->error.message || is(";")) return fail("unterminated noexcept");
+            Token part = tok;
+            if (same(tok, g->parameter)) part = {TK_WORD, tok.at, "$T", 2};
+            else if (same(tok, g->second)) part = {TK_WORD, tok.at, "$U", 2};
+            if (part.text != tok.text) dependent = true;
+            if (is("(")) ++depth;
+            if (is(")")) --depth;
+            if (!combine(&key, key, part)) return false;
+            next();
+        }
+        if (dependent) {
+            condition->deferred = (ResultPattern *)unit->persistent.alloc(sizeof(ResultPattern));
+            if (!condition->deferred) return fail("out of memory");
+            *condition->deferred = {first, key, start, lexer.offset};
+            return true;
+        }
+    }
+    lexer = start;
+    tok = first;
+    return true;
+}
+
+bool Parser::callback_condition(Generic *g, FunctionBinding *args, ResultPattern *condition, bool *nonthrowing) {
+    Parser child = {};
+    if (!prepare_function(child, g, args)) return false;
+    child.class_scope = g->owner;
+    child.tok = condition->first;
+    child.lexer = condition->cursor;
+    return child.exception_spec(nonthrowing) && child.lexer.offset == condition->end;
 }
 
 // Templates and generic lambdas retain their original suffix tokens.
@@ -17404,14 +17561,22 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                     if (pt == &void_type && !arity && is(")"))
                         break;
                     bool result_ref = reference, result_rv = rvalue;
+                    Lexer start = lexer;
+                    Token opening = tok;
                     bool grouped = take("(");
                     Type *method_class = grouped ? method_owner() : nullptr;
+                    if (pt && grouped && !method_class && (is(")") || is("...") || starts_type())) {
+                        lexer = start;
+                        tok = opening;
+                        pt = callback_signature(pt, false, false, reference, rvalue);
+                        grouped = reference = rvalue = false;
+                    }
                     bool const_method_pointer = method_class && take("const");
                     if (grouped) {
                         rvalue = false;
                         reference = !method_class && take("&");
                         if (!method_class && !reference && !take("*")) return fail("expected grouped parameter");
-                    } else if (reference || (pt && pt->kind == FUNCTION_TYPE)) pt = pointer(pt);
+                    } else if (pt && (reference || pt->kind == FUNCTION_TYPE)) pt = pointer(pt);
                     if (!pt || (pt->kind == RECORD && !(grantor && pt->name == grantor->name) &&
                                 !pt->size))
                         return fail("expected scalar or complete record parameter");

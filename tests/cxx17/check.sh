@@ -1755,7 +1755,7 @@ if rc != -signal.SIGABRT:
 END_TERMINATE
 done
 echo 'Exceptions, cross-object rethrow, static retry, cleanup, ASan and termination OK'
-cp "$root/tests/cxx17/noexcept.cpp" "$root/tests/cxx17/type-queries.cpp" "$root/tests/cxx17/lambda-signatures.cpp" "$root/tests/cxx17/exception-deduction.cpp" "$root/tests/cxx17/callback-packs.cpp" .
+cp "$root/tests/cxx17/noexcept.cpp" "$root/tests/cxx17/type-queries.cpp" "$root/tests/cxx17/lambda-signatures.cpp" "$root/tests/cxx17/exception-deduction.cpp" "$root/tests/cxx17/callback-packs.cpp" "$root/tests/cxx17/methods-packs.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 noexcept.cpp -o exception-spec
     timeout 5 ./exception-spec
@@ -1781,8 +1781,24 @@ for compiler in "$tcpp" g++ clang++; do
         exit 1
     fi
     timeout 5 ./callback-packs
+    if ! "$compiler" -std=c++17 "$@" methods-packs.cpp -o methods-packs; then
+        nl -ba methods-packs.cpp
+        exit 1
+    fi
+    timeout 5 ./methods-packs
 done
 for code in \
+    'template<class C,class R,class...A> void f(C&,R(C::*)(A...)){} struct X{}; struct Y{int a();}; void g(X& x){f(x,&Y::a);}' \
+    'template<class R,class C,class...A> void f(R(C::*)(A...) &, A...){} struct X{int a(int)&;}; void g(){f(&X::a,1L);}' \
+    'template<class R,class C,class...A> void f(R(C::*)(A...) const &){} struct X{int a()&;}; void g(){f(&X::a);}' \
+    'template<class R,class C,class...A> void f(R(C::*)(A...) &&){} struct X{int a()&;}; void g(){f(&X::a);}' \
+    'template<class R,class C,class...A> void f(R(C::*)(A...) noexcept){} struct X{int a();}; void g(){f(&X::a);}' \
+    'template<class R,class C,class...A> void f(R(C::*)(A..., ...)){} struct X{int a(int);}; void g(){f(&X::a);}' \
+    'template<class R,class C,class...C> struct Bad{};' \
+    'template<class R,class C,class...A> struct Pack{}; Pack<int> p;' \
+    'template<class T> void f(T); template<class U> void f(U)=delete;' \
+    'template<class T> void f(T)=delete; void g(){f(1);}' \
+    'template<class T> void f(void() noexcept(T::value)){} struct X{}; void g(){f<X>(nullptr);}' \
     'template<class R,class...A> void f(R(*)(A...) noexcept){} int g(int); void run(){f(g);}' \
     'template<class R,class...A> void f(R(*)(A...),R(*)(A...)){} int g(); int h(int); void run(){f(g,h);}' \
     'template<class R,class...A> void f(R(*)(A...),R(*)(A...)){} int g(int); int h(long); void run(){f(g,h);}' \
