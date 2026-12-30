@@ -503,7 +503,7 @@ struct Parser {
     Generic *member_type_template(Type *owner, Token name);
     MemberAlias *visible_member_alias(Token name);
     bool valid_member_type(Type *owner, Token name);
-    Node *member_template_call(Generic *g, Node *object);
+    Node *member_template_call(Generic *g, Node *object, int index = -1);
     bool member_instance(Generic *g);
     Node *sequence_receiver(Node *object, Node *result);
     Node *sequence_before(Node *before, Node *result);
@@ -544,7 +544,8 @@ struct Parser {
     bool deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter *declared, bool taking_address);
     bool candidate_signature(CallCandidate *choice);
     bool function_pattern_key(Generic *g, Token *key);
-    Node *template_call(Generic *g, Instantiation *request = nullptr, Node *object = nullptr);
+    Node *template_call(Generic *g, Instantiation *request = nullptr, Node *object = nullptr,
+                        int index = -1, Node *argument = nullptr);
     bool arguments(Node **out, const char *end, Symbol *sym = nullptr, Parameter *hint = nullptr,
                    bool *expanded = nullptr);
     bool pack_name(Token name);
@@ -839,6 +840,9 @@ struct Parser {
     Node *hidden(Type *type, int alignment = 0);
     Symbol *range_function(Type *type, Token name);
     Node *range_element(Node *loop, Node *range, Node *group);
+    Symbol *tuple_size_member(Type *type);
+    Node *tuple_get(Node *object, int index);
+    Node *tuple_bindings(Type *type, Node *object, bool as_lvalue, Local *list, Symbol *size);
     Node *decompose(Node *loop, bool reference, bool read_only, bool forwarding, Node **iteration_stop, int alignment = 0);
     Symbol *static_storage(Type *type, bool guard, int alignment = 0);
     bool global_reference(Type *target, Token name, Node *value, bool internal,
@@ -3821,10 +3825,12 @@ Type *Parser::deduce_class(Generic *g, ClassInit *init, Token *name) {
     return guide_result(g, best);
 }
 
-Node *Parser::template_call(Generic *g, Instantiation *request, Node *object) {
+// A synthesized get<I> supplies its index and operand directly. It must
+// leave the lexer's current token (usually a semicolon or ')') untouched.
+Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, int index, Node *argument) {
     if (template_depth >= 16) return bad("template nesting limit exceeded");
-    if (!g->owner) next();
-    bool written = is("<");
+    if (!g->owner && index < 0) next();
+    bool written = index >= 0 || is("<");
     Symbol *ordinary = g->owner || written || request || g->variable ? nullptr : lookup(g->name);
     if (ordinary && (ordinary->block_only || ordinary->arity < 0)) ordinary = nullptr;
     Lexer before = lexer, after = lexer;
@@ -3838,7 +3844,13 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object) {
         entry->source = candidate;
         lexer = before;
         tok = first_token;
-        if (!explicit_arguments(candidate, &entry->binding)) {
+        if (index >= 0) {
+            Type *target = candidate->automatic_value ? &ulong_type : candidate->value_type;
+            if (!candidate->value_parameter || candidate->first_pack || !target ||
+                target->kind >= FLOAT_TYPE || narrowed(target, index) != index) continue;
+            entry->binding.value_type = target;
+            entry->binding.value = index;
+        } else if (!explicit_arguments(candidate, &entry->binding)) {
             if (!g->overload || (state->error.message && !strcmp(state->error.message, "out of memory")))
                 return nullptr;
             state->error = {};
@@ -3854,8 +3866,8 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object) {
     // The last attempted candidate may have rejected the explicit arguments.
     lexer = after;
     tok = following;
-    bool taking_address = written && !request && !g->variable && !g->owner && !is("(");
-    Node *raw = nullptr;
+    bool taking_address = index < 0 && written && !request && !g->variable && !g->owner && !is("(");
+    Node *raw = argument;
     bool expanded = false;
     Type *signature = nullptr;
     Parameter *declared = nullptr;
@@ -3870,7 +3882,7 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object) {
             if (!g) return bad("no member template with matching object qualifiers");
         }
         declared = signature->signature->params;
-    } else if (!taking_address && !g->variable && (!expect("(", "expected template call") ||
+    } else if (index < 0 && !taking_address && !g->variable && (!expect("(", "expected template call") ||
         !arguments(&raw, ")", nullptr, nullptr, &expanded))) return nullptr;
     // Pack expansion makes the call dependent, even when substitution
     // yields zero arguments. A discarded branch never instantiates it.
@@ -6761,13 +6773,14 @@ Generic *Parser::member_template(Type *owner, Token name) {
     return nullptr;
 }
 
-Node *Parser::member_template_call(Generic *g, Node *object) {
-    if (g->is_static) return template_call(g, nullptr, object);
+Node *Parser::member_template_call(Generic *g, Node *object, int index) {
+    if (g->is_static) return template_call(g, nullptr, object, index);
     if (!object) object = receiver();
     if (!object) return nullptr;
     Generic *best = nullptr;
     for (Generic *m = g; m; m = m->next) {
         if (m->owner != g->owner || !same(m->name, g->name)) continue;
+        if (index >= 0 && !m->value_parameter) continue;
         if (object->type->read_only && !m->is_const) continue;
         if (m->ref_qualifier == 'O' && lvalue(object)) continue;
         if (m->ref_qualifier == 'R' && !m->is_const && !lvalue(object)) continue;
@@ -6775,7 +6788,7 @@ Node *Parser::member_template_call(Generic *g, Node *object) {
             (best->is_const == m->is_const && m->ref_qualifier == 'O')) best = m;
     }
     if (!best) return bad("no viable member template for object");
-    return template_call(best, nullptr, object);
+    return template_call(best, nullptr, object, index);
 }
 
 // A declaration in the derived class hides all matching base declarations.
@@ -10553,6 +10566,98 @@ static bool binding_fields(Type *type) {
     return false;
 }
 
+// Only a complete specialization with a member named value opts in.
+// Once selected, an invalid size or element is a diagnostic, even if the
+// class also happens to have the right number of public fields.
+Symbol *Parser::tuple_size_member(Type *type) {
+    Token name = {TK_WORD, tok.at, "std$tuple_size", 14};
+    Generic *g = generic(name);
+    if (!g || g->value_parameter || g->second.length || g->pack.length || g->alias_template)
+        return nullptr;
+    Type *size = instantiate(g, nullptr, nullptr, nullptr, type);
+    if (!size || !size->size) return nullptr;
+    Token value = {TK_WORD, tok.at, "value", 5};
+    Type *owner = member_owner(size, value);
+    if (!owner) return nullptr;
+    Symbol *member = lookup(value, owner);
+    if (!member || !member->is_static || member->arity >= 0 || member->type->kind >= FLOAT_TYPE ||
+        !member->constant_value || *member->constant_value < 0) {
+        fail("expected nonnegative constant tuple_size::value");
+        return nullptr;
+    }
+    if (!check_base(size, owner, size) || !accessible(owner, member->access, size)) return nullptr;
+    return member;
+}
+
+Node *Parser::tuple_get(Node *object, int index) {
+    Token get = {TK_WORD, tok.at, "get", 3};
+    Type *type = object->type;
+    Type *owner = member_owner(type, get);
+    if (state->error.message) return nullptr;
+    for (Generic *m = member_template(owner, get); m; m = m->next) {
+        if (m->owner->name != owner->name || !same(m->name, get) || !m->value_parameter) continue;
+        Node *base = base_object(object, owner);
+        return base ? member_template_call(m, base, index) : nullptr;
+    }
+    // Free get is found via ADL only, independently of the caller's scope.
+    for (ScopeName *s = names; s; s = s->next) {
+        if (!same(s->qualified, *type->name)) continue;
+        ScopeName *f = names;
+        while (f && (!same(f->area, s->area) || !same(f->spelling, get))) f = f->next;
+        if (!f) return bad("missing get in associated namespace");
+        get = f->qualified;
+        break;
+    }
+    Generic *g = generic(get, true);
+    if (!g || g->variable) return bad("missing get for structured binding");
+    return template_call(g, nullptr, nullptr, index, object);
+}
+
+Node *Parser::tuple_bindings(Type *type, Node *object, bool as_lvalue, Local *list, Symbol *size) {
+    int count = 0;
+    for (Local *l = list; l; l = l->next) ++count;
+    if (count != *size->constant_value) return bad("structured binding count differs from tuple_size");
+    Token name = {TK_WORD, tok.at, "std$tuple_element", 17};
+    Generic *g = generic(name);
+    if (!g || !g->value_parameter || !g->second.length || !g->value_type ||
+        g->value_type->kind >= FLOAT_TYPE || g->alias_template)
+        return bad("expected indexed tuple_element template");
+    Token key = {TK_WORD, tok.at, "type", 4};
+    Node *block = node(BLOCK);
+    if (!block) return nullptr;
+    Node **tail = &block->left;
+    int index = 0;
+    for (Local *l = list; l; l = l->next) {
+        FunctionBinding args = {};
+        args.value_type = g->value_type;
+        if (narrowed(args.value_type, index) != index) return bad("tuple_element index out of range");
+        args.value = index;
+        args.second = type;
+        Type *element = instantiate(g, nullptr, nullptr, nullptr, nullptr, &args);
+        if (!element) return nullptr;
+        Type *owner = member_owner(element, key);
+        MemberAlias *alias = member_alias(owner, key);
+        if (!alias) return bad("missing tuple_element::type");
+        if (!check_base(element, owner, element) || !accessible(owner, alias->access, element)) return nullptr;
+        // Each call gets a distinct expression for the same hidden object.
+        Node *view = node(MEMBER, object);
+        if (!view) return nullptr;
+        view->type = type;
+        view->xvalue = !as_lvalue;
+        Node *value = tuple_get(view, index);
+        if (!value) return nullptr;
+        bool rv = !lvalue(value) && (!alias->info.reference || alias->info.rvalue);
+        *tail = binding(alias->info.type, l->name, value, true, rv);
+        if (!*tail) return nullptr;
+        locals->structured = true;
+        locals->structured_reference = alias->info.reference;
+        locals->rvalue = alias->info.rvalue;
+        tail = &(*tail)->next;
+        ++index;
+    }
+    return block;
+}
+
 Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forwarding, Node **iteration_stop, int alignment) {
     bool global = !fn.symbol;
     Local *names_list = nullptr;
@@ -10651,6 +10756,31 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
     }
     if (!object || !*tail) return nullptr;
     tail = &(*tail)->next;
+    // The bundled tuple stores each element followed by the remaining
+    // tuple. Only unwrap that primary, never an unrelated two-field class.
+    bool tuple = false;
+    if (!array) {
+        for (ClassArguments *a = unit->class_arguments; a; a = a->next) {
+            if (!same(a->key, *type->name)) continue;
+            tuple = matches(a->primary, "std$tuple") && a->has_pack;
+            break;
+        }
+    }
+    if (!array && !tuple) {
+        Type *subject = qualified_type(type, read_only || (reference && type->read_only));
+        if (!subject) return nullptr;
+        Symbol *size = tuple_size_member(subject);
+        if (state->error.message) return nullptr;
+        if (size) {
+            if (global) return bad("unsupported namespace tuple binding");
+            bool as_lvalue = reference && (!forwarding || lvalue(source));
+            *tail = tuple_bindings(subject, object, as_lvalue, names_list, size);
+            if (!*tail) return nullptr;
+            if (!range) return semi() ? bindings : nullptr;
+            loop->fourth = bindings;
+            return group;
+        }
+    }
     Type *declaring = type;
     Field *field = type->fields;
     int offset = 0;
@@ -10671,16 +10801,6 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
     }
     for (Field *f = field; f; f = f->next)
         if (anonymous_union(f)) return bad("cannot decompose a class with an anonymous union");
-    // The bundled tuple stores each element followed by the remaining
-    // tuple. Only unwrap that primary, never an unrelated two-field class.
-    bool tuple = false;
-    if (!array) {
-        for (ClassArguments *a = unit->class_arguments; a; a = a->next) {
-            if (!same(a->key, *type->name)) continue;
-            tuple = matches(a->primary, "std$tuple") && a->has_pack;
-            break;
-        }
-    }
     for (Local *l = names_list; l; l = l->next) {
         if (array ? offset >= type->size : !field) return bad("too many structured binding names");
         if (!array && (!check_base(type, declaring, type) ||

@@ -34,6 +34,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [按类型偏特化](tests/cxx17/indexed-specialization.cpp) 支持 `template<int I> struct Index<I, Sample>`，包括固定的 const、左值引用和右值引用类型。固定下标与固定类型同时命中时需要更具体的显式特化。精简库允许为自定义类型特化 `std::tuple_size` 和 `std::tuple_element`。
 
+[自定义结构化绑定](tests/cxx17/tuple-custom.cpp) 演示如何用成员模板或关联命名空间的 `get<I>` 改变元素次序和共享引用。支持局部变量和范围循环，const 类型目前需显式提供特化。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/tuple-custom.cpp`。
+
 [精简 tuple 示例](tests/cxx17/tuple.cpp) 使用 `std::tuple row{19, 20L, 3.0};`、`auto &[x,y,z] = row;` 和 `std::get<1>(row)`。提供 tuple_size、tuple_element、make_tuple 与按下标访问可写左值。自研库使用递归存储，暂不支持与其他标准库的 tuple 二进制混用、任意用户定义类的 tuple 协议或全部 get 重载。
 
 [类模板实参推导](tests/cxx17/class-deduction.cpp) 支持从普通构造函数、复制候选和用户声明的推导指引选择类模板实例，例如 `Box b(42);` 和 `std::pair p{20, 22L};`。支持局部与全局对象和临时表达式。无实参时可以使用模板默认类型。对同类型元素的花括号列表，优先考虑形如 `Series(std::initializer_list<T>)` 的构造函数。C++17 聚合类不能直接从字段推导。暂不支持多个可行列表构造函数之间的排序、一般非类型推导指引及别名模板推导。
@@ -297,9 +299,9 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 ## 外部测试
 
-下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 149 份，部分需要附加驱动。
+下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 150 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 244 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 245 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 

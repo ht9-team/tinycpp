@@ -168,7 +168,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
-- 2026-12-30　固定第二个类型参数的偏特化（in progress）。支持整数下标和固定类型、引用的匹配，允许为自定义类型特化 tuple_element。tests/cxx17/indexed-specialization.cpp 和 check.sh 核对优先级及冲突诊断。
+- 2026-12-30　自定义结构化绑定（in progress）。局部和范围声明按 tuple_size 和 tuple_element 实例化，调用成员或关联命名空间的 get。tests/cxx17/tuple-custom.cpp 核对引用、访问顺序和副本，GCC decomp9.C 加入语法与运行门槛。
+- 2026-12-30　固定第二个类型参数的偏特化（implemented，CI 52668171059）。支持整数下标和固定类型、引用的匹配，允许为自定义类型特化 tuple_element。tests/cxx17/indexed-specialization.cpp 和 check.sh 核对优先级及冲突诊断。
 - 2026-12-30　静态库数据符号与增量构建（implemented，CI 52666687771）。examples/records 的 Policy::limit 引用库私有字段。tests/cxx17/toolchain.sh 用 Ninja 和 Unix Makefiles 修改阈值并验证只重编译 limits.cpp，检查静态链接程序的新输出。
 - 2026-12-30　静态引用的跨文件声明和定义（implemented，CI 52666001527）。支持类外定义、命名空间 extern 引用和常量引用。tests/cxx17/unions.h、unions-lib.cpp、unions-main.cpp、check.sh 通过九种混合链接及内置链接器验证地址、写回、声明类型与错误诊断。
 - 2026-12-30　GCC 逐文件回归清单与类成员错误恢复（implemented，CI 52665565805）。tests/external/gcc-required.txt 锁定 244 个必需用例，在 gcc-summary.json 中单列丢失和新增。tests/repeat.cpp 增加 1,000 轮经静态引用读取非活动类成员后的编译恢复，逐字节比较 ELF。

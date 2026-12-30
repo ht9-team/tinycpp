@@ -75,7 +75,7 @@ cmake --build ninja --verbose
 ctest --test-dir ninja --output-on-failure
 ./ninja/demo >reference
 cmp actual reference
-cp "$root/tests/cxx17/indexed-specialization.cpp" .
+cp "$root/tests/cxx17/indexed-specialization.cpp" "$root/tests/cxx17/tuple-custom.cpp" .
 cp "$root/tests/cxx17/global-bindings.cpp" "$root/tests/cxx17/using-list.cpp" .
 cp "$root/tests/cxx17/constructor-templates.cpp" "$root/tests/cxx17/default-expressions.cpp" .
 cp "$root/tests/cxx17/local-classes.cpp" "$root/tests/cxx17/class-deduction.cpp" "$root/tests/cxx17/tuple.cpp" .
@@ -88,6 +88,11 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./tuple
     "$compiler" -std=c++17 "$@" indexed-specialization.cpp -o indexed
     timeout 5 ./indexed
+    if ! "$compiler" -std=c++17 "$@" tuple-custom.cpp -o custom; then
+        if test "$compiler" = "$tcpp"; then "$compiler" "$@" -E tuple-custom.cpp | nl -ba | tail -90; fi
+        exit 1
+    fi
+    timeout 5 ./custom
     "$compiler" -std=c++17 "$@" local-classes.cpp -o local-classes
     timeout 5 ./local-classes
     if ! "$compiler" -std=c++17 "$@" constructor-templates.cpp -o constructor-templates; then
@@ -102,6 +107,30 @@ for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 "$@" using-list.cpp -o using-list
     timeout 5 ./using-list
 done
+for code in \
+    'struct A { int x; }; template<int I> struct std::tuple_element<I,A> {using type = int;};' \
+    'struct A { template<int I> int &get(); };' \
+    'struct A { template<int I> int &get(); }; template<int I> struct std::tuple_element<I,A> { };' \
+    'namespace other {struct B {int x;};} using A = other::B; template<int I> int &get(A &a){return a.x;} template<int I> struct std::tuple_element<I,A> {using type = int;};'
+do
+    cat >bad.cpp <<EOF
+namespace std {template<class> struct tuple_size; template<int,class> struct tuple_element;}
+$code
+template<> struct std::tuple_size<A> { static const int value = 1; };
+void test(A &object) { auto &[x] = object; }
+EOF
+    reject_source "$code"
+done
+cat >bad.cpp <<'EOF'
+#include <tuple>
+struct A {int x; template<unsigned long I> int &get() {return x;}};
+template<> struct std::tuple_size<A> {static constexpr unsigned long value = 2;};
+template<unsigned long I> struct std::tuple_element<I, A> {using type = int;};
+void test(A &a) { auto &[x] = a; }
+EOF
+reject_source 'tuple_size overrides field count'
+echo 'C++17 custom tuple member, ADL, range, alias and size checks OK'
+
 for code in \
     'template<int,class> struct X; template<int I> struct X<I,int>{}; template<int J> struct X<J,int>{};' \
     'template<int,class> struct X; template<int I> struct X<I,int>{}; template<class T> struct X<1,T>{}; X<1,int> x;' \
