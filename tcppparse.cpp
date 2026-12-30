@@ -307,6 +307,8 @@ struct Generic {
     Lexer cursor;
     Generic *next;
     Generic *overload, *enclosing, *imported_type;
+    PackItem *enclosing_items;
+    int enclosing_count;
     Generic *value_cases, *next_case;
     Generic *deduced_cases, *single_value, *address_cases;
     Generic *nested_cases, *left_pack, *right_pack, *signature_cases, *applied_case;
@@ -400,7 +402,7 @@ struct Parser {
     Generic *generics, *instantiating, *lexical;
     ExplicitClass *explicit_classes;
     Token pack_type, pack_argument;
-    PackItem *pack, *expanding;
+    PackItem *pack, *expanding, *alignment_parent;
     int pack_size;
     int template_depth;
     bool discarded, declaration_only, preprocessor, global_expression;
@@ -506,6 +508,10 @@ struct Parser {
         }
         if (tok.kind != TK_WORD)
             return;
+        if (alignment_parent && same(tok, instantiating->enclosing->pack)) {
+            tok = alignment_parent->type_name;
+            return;
+        }
         if (expanding) {
             if (same(tok, pack_type)) {
                 tok = expanding->type_name;
@@ -658,7 +664,7 @@ struct Parser {
     bool skip_trailing_result();
     bool exception_spec(bool *nonthrowing);
     bool attributes(bool *fall = nullptr);
-    bool alignment_end(Lexer *end, bool *expand);
+    bool alignment_end(Lexer *end, bool *expand, int *sources = nullptr);
     bool alignment_argument(int *alignment);
     bool object_alignment(int *alignment);
 
@@ -1426,7 +1432,11 @@ bool Parser::generic_definition(Type *owner, int access) {
     Generic *g = (Generic *)unit->persistent.alloc(sizeof(Generic));
     if (!g) return fail("out of memory");
     g->owner = owner;
-    if (owner) g->enclosing = instantiating;
+    if (owner) {
+        g->enclosing = instantiating;
+        g->enclosing_items = pack;
+        g->enclosing_count = pack_size;
+    }
     g->access = access;
     if (take(">")) {
         if (owner) return fail("explicit specialization in class scope");
@@ -9929,19 +9939,26 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required, i
 
 // Scan to the outer closing parenthesis. A trailing ellipsis expands
 // the whole operand, while sizeof...(T) is one constant expression.
-bool Parser::alignment_end(Lexer *end, bool *expand) {
+bool Parser::alignment_end(Lexer *end, bool *expand, int *sources) {
     if (!is("(")) return fail("expected '(' after alignas");
     Token part = {}, prior = {};
     int nesting = 0;
-    bool found = false;
+    Generic *outer = instantiating ? instantiating->enclosing : nullptr;
+    int used = 0;
     while (next_token(end, &part, &state->error)) {
         if (part.kind == TK_END || matches(part, ";")) break;
         if (matches(part, ")") && !nesting) {
             *expand = matches(prior, "...");
-            if (*expand && instantiating && !found) return fail("alignment expansion requires a pack");
+            if (sources && *expand) {
+                if (!used) return fail("alignment expansion requires a pack");
+                if (used == 3 && pack_size != instantiating->enclosing_count)
+                    return fail("mismatched alignment pack lengths");
+                *sources = used;
+            }
             return true;
         }
-        if (pack_name(part)) found = true;
+        if (pack_name(part)) used |= 1;
+        if (outer && outer->pack.length && same(part, outer->pack)) used |= 2;
         if (matches(part, "(")) ++nesting;
         if (matches(part, ")")) --nesting;
         prior = part;
@@ -9972,17 +9989,25 @@ bool Parser::object_alignment(int *alignment) {
     while (take("alignas")) {
         Lexer start = lexer, end = lexer;
         bool expand = false;
-        if (!alignment_end(&end, &expand)) return false;
+        int sources = 0;
+        if (!alignment_end(&end, &expand, &sources)) return false;
         if (expand) {
-            if (!pack_type.length || expanding) return fail("expected alignment parameter pack");
-            for (PackItem *item = pack; item; item = item->next) {
-                expanding = item;
+            if (expanding || alignment_parent) return fail("nested alignment expansion");
+            PackItem *inner = (sources & 1) ? pack : nullptr;
+            PackItem *outer = (sources & 2) ? instantiating->enclosing_items : nullptr;
+            // Compare cardinalities before entering the loop, including
+            // mismatches where either side has no elements.
+            while (inner || outer) {
+                expanding = inner;
+                alignment_parent = outer;
                 lexer = start;
                 next();
                 if (!alignment_argument(alignment) || !take("...") || !is(")") || lexer.offset != end.offset)
                     return fail("invalid alignment pack pattern");
+                if (inner) inner = inner->next;
+                if (outer) outer = outer->next;
             }
-            expanding = nullptr;
+            expanding = alignment_parent = nullptr;
             lexer = end;
             next();
         } else {

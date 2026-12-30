@@ -29,3 +29,11 @@ static_assert(alignof(Storage<char, int, long>) == 8);
 static_assert(sizeof(Storage<int, ShortRow>) == 16);
 static_assert(alignof(Cell<>) == 1 && alignof(Cell<short, int, double>) == 8);
 static_assert(alignof(int[]) == alignof(int) && alignof(long[][3]) == 8);
+
+template<class... Outer> struct Matrix {
+    template<class... Inner>
+    struct alignas(alignof(Outer) * alignof(Inner)...) RowType { char byte; };
+};
+using BothEmpty = Matrix<>::RowType<>;
+using Combined = Matrix<char, short>::RowType<int, long>;
+static_assert(alignof(BothEmpty) == 1 && alignof(Combined) == 16);

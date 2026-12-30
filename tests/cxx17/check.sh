@@ -159,6 +159,10 @@ for code in 'alignas(1) int x;' 'alignas(8192) char x;' \
     if "$tcpp" -std=c++17 -fsyntax-only bad.cpp 2>log; then exit 1; fi
     grep -Fq 'alignment' log
 done
+for type in 'Matrix<int>::RowType<>' 'Matrix<>::RowType<int>' 'Matrix<char,short>::RowType<int>'; do
+    printf '#include "alignment.h"\n%s value;\n' "$type" >bad.cpp
+    reject_source "$type"
+done
 echo 'ELF data alignment, static storage and cross-compiler address checks OK'
 for compiler in "$tcpp" clang++ g++; do
     "$compiler" -std=c++17 alignment-pack.cpp -o alignment-pack

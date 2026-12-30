@@ -30,6 +30,8 @@ def compiler_flags(index, name):
                        name in {"alignof7.C", "alignof8.C", "fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
                                 "class-deduction16.C", "class-deduction17.C", "decomp12.C", "decomp17.C", "decomp23.C", "decomp29.C"}):
         flags += ["-I", root / "libcxx/include"]
+    if index >= 2 and name in {"alignof7.C", "alignof8.C"}:
+        flags += ["-I", root / "include"]
     return flags
 
 
@@ -172,9 +174,16 @@ alignment_drivers = {
 checkout = sources / "cpp0x"
 for row in alignment_rows:
     name = row["name"]
-    if name in {"alignas6.C", "alignas8.C", "alignas9.C", "alignas12.C", "alignas13.C",
-                "alignas20.C", "alignof2.C", "alignof3.C"} and row["status"] != "all-rejected":
+    if name in {"alignas6.C", "alignas8.C", "alignas9.C", "alignas10.C", "alignas11.C",
+                "alignas12.C", "alignas13.C", "alignas20.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"expected invalid alignment case: {row}")
+    if name == "alignas10.C" and not all("mismatched alignment pack lengths" in d
+                                         for d in row["diagnostics"][2:]):
+        raise SystemExit(f"missing alignment pack diagnostic: {row}")
+    # The survey suppresses warnings, including some references' extension
+    # diagnostics. The strict TinyCPP type-only rule also has local fixtures.
+    if name in {"alignof2.C", "alignof3.C"} and any(row["accepted"][2:]):
+        raise SystemExit(f"invalid alignof accepted: {row}")
     if name not in alignment_drivers:
         continue
     if row["status"] != "accepted":
