@@ -31,6 +31,7 @@ struct Type {
     Symbol *signature;
     Type *member_of;
     ClassInfo *info;
+    int extent; // array bound, zero for an unknown outer bound
 };
 
 extern Type int_type;

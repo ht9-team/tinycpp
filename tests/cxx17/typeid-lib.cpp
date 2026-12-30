@@ -5,3 +5,5 @@ bool from_other_unit() {
     DerivedType obj;
     return observe_type(&obj);
 }
+const std::type_info &unknown_id() { return typeid(Pending[]); }
+const std::type_info &fixed_id() { return typeid(Pending[3]); }

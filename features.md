@@ -168,8 +168,9 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　数组类型查询（in progress）。独立保存数组维度，在 typeid 中保留未知外层长度及不完整元素类的身份。验收使用 tests/cxx17/typeid-*.cpp、check.sh、GCC typeid5.C。
 - 2026-12-30　局部静态常量类对象（in progress）。复用全局常量构造和序列化路径。支持通过结构化引用读取常量字段，按具名成员识别参与分解的基类。验收见 tests/cxx17/static-local.cpp、check.sh 和 GCC decomp36.C。
-- 2026-12-30　C++17 位域（in progress）。增加 SysV x86-64 布局、带符号读写、按位更新、常量对象、结构化绑定和非法取址诊断。验收见 tests/cxx17/bitfields-*.cpp、check.sh、GCC typeid12.C。超出类型宽度的声明和异构条件左值写回待补。
+- 2026-12-30　C++17 位域（implemented，CI 52658171444）。增加 SysV x86-64 布局、带符号读写、按位更新、常量对象、结构化绑定和非法取址诊断。验收见 tests/cxx17/bitfields-*.cpp、check.sh、GCC typeid12.C。超出类型宽度的声明和异构条件左值写回待补。
 - 2026-12-30　依赖类字段的构造函数按需实例化（implemented，CI 52655572647）。首个模板类型参数直接用作类字段时，显式初始化可绕过无效的依赖初值，选中默认构造或显式实例化时仍须检查。另加单一列表实参 T({a,b})。验收见 tests/cxx17/runtime-members.cpp、check.sh、GCC nsdmi-defer3 与 nsdmi13。
 - 2026-12-30　[引用成员表达式](https://github.com/ht9-team/tinycpp/actions/runs/52653795398)（implemented）支持静态字段、基类、数组、已有引用和返回引用的函数。runtime-members.cpp 检查绑定次数、写回与复制，GCC nsdmi7.C 增加共享静态数据的执行驱动。0.139.0 调查发现 nsdmi10.C 误接受和 nsdmi-const1.C 误拒绝，本次加入嵌套类完整性检查与后置 const。
 - 2026-12-30　[类和数组字段初值及动态嵌套对象](https://github.com/ht9-team/tinycpp/actions/runs/52653795398)（implemented）。tests/cxx17/runtime-members.cpp 检查常量构造、成员指针地址、数组覆盖和嵌套析构顺序。GCC 运行门槛增至 133 份。

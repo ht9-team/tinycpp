@@ -145,6 +145,11 @@ for compiler in "$tcpp" g++ clang++; do
     fi
 done
 for code in 'struct X; int f(){return typeid(X)==typeid(int);}' \
+            'int f(){return typeid(int[2][])==typeid(int);}' \
+            'int f(){return typeid(void[])==typeid(int);}' \
+            'int f(){return typeid(int[0])==typeid(int);}' \
+            'struct X; int f(){return sizeof(X[3]);}' \
+            'int f(){return sizeof(int[]);}' \
             'int f(){auto copy = typeid(int); return 0;}' \
             'int f(){typeid(int)=typeid(int); return 0;}'; do
     printf '#include <typeinfo>\n%s\n' "$code" >bad.cpp

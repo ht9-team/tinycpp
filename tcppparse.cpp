@@ -739,7 +739,7 @@ struct Parser {
     Type *instance_signature(Instantiation *request, bool method);
     Type *function_type(Symbol *signature);
     Type *type_id(bool *reference, bool *rvalue, ExceptionPattern *condition = nullptr,
-                  bool alignment_query = false);
+                  bool alignment_query = false, bool identity_query = false);
     bool parameter_pattern(Pattern *pattern, Token *name);
     bool expand_parameters(Pattern *pattern, Parameter **tail, int *arity);
     Type *record(Token name);
@@ -749,8 +749,8 @@ struct Parser {
     Node *member_access(Node *object, Node *offset, bool arrow);
     Node *member_address(Type *owner, Token name);
     Node *null_member(Type *type);
-    Type *array(Type *base, int level = 0);
-    Type *bounded_array(Type *base, int count);
+    Type *array(Type *base, int level = 0, bool identity = false);
+    Type *bounded_array(Type *base, int count, bool identity = false);
     bool starts_type();
     bool type_expression(bool expression_only = false);
     Node *functional(Type *type);
@@ -2494,7 +2494,7 @@ bool Parser::type_key(Type *type, Token *key) {
     if (type->kind == ARRAY) {
         char dimension[9];
         dimension[0] = 'A';
-        int count = type->size / type->base->size;
+        int count = type->extent;
         for (int i = 0; i < 8; ++i)
             dimension[i + 1] = "0123456789abcdef"[(count >> (i * 4)) & 15];
         part.text = dimension;
@@ -4248,7 +4248,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             fail("out of memory");
             return nullptr;
         }
-        *pending = {RECORD, 0, 1, nullptr, &list->key, nullptr, unit->records, false, nullptr, nullptr, nullptr};
+        *pending = {RECORD, 0, 1, nullptr, &list->key, nullptr, unit->records, false, nullptr, nullptr, nullptr, 0};
         unit->records = list->pending_type = pending;
         return pending;
     }
@@ -4392,7 +4392,7 @@ Type *Parser::pointer(Type *base) {
         fail("out of memory");
         return nullptr;
     }
-    *type = {POINTER, 8, 8, base, {}, nullptr, nullptr, false, nullptr, nullptr, nullptr};
+    *type = {POINTER, 8, 8, base, {}, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0};
     if (base->kind == FUNCTION_TYPE) type->signature = base->signature;
     return type;
 }
@@ -4407,7 +4407,7 @@ Type *Parser::member_pointer(Type *owner, Type *field) {
         fail("out of memory");
         return nullptr;
     }
-    *type = {MEMBER_POINTER, 8, 8, field, owner->name, nullptr, nullptr, false, nullptr, owner, nullptr};
+    *type = {MEMBER_POINTER, 8, 8, field, owner->name, nullptr, nullptr, false, nullptr, owner, nullptr, 0};
     return type;
 }
 
@@ -4448,7 +4448,7 @@ Type *Parser::stars(Type *base, Generic *parameter) {
     return base;
 }
 
-Type *Parser::array(Type *base, int level) {
+Type *Parser::array(Type *base, int level, bool identity) {
     if (!base || !take("[")) return base;
     if (level >= 32) {
         fail("too many array dimensions");
@@ -4464,7 +4464,10 @@ Type *Parser::array(Type *base, int level) {
         fail("expected constant array bound");
         return nullptr;
     }
-    base = array(base, level + 1);
+    base = array(base, level + 1, identity);
+    // A typeid query can describe an array without needing its storage
+    // size. Keep [] distinct from an explicitly invalid [0].
+    if (identity && (inferred || count > 0)) return bounded_array(base, count, true);
     if (!base || !base->size) {
         fail("invalid array element type");
         return nullptr;
@@ -4520,8 +4523,10 @@ Type *Parser::array(Type *base, int level) {
     return bounded_array(base, count);
 }
 
-Type *Parser::bounded_array(Type *base, int count) {
-    if (!base || !base->size || count <= 0 || count > 16777216 / base->size) {
+Type *Parser::bounded_array(Type *base, int count, bool identity) {
+    if (!base || (!identity && (!base->size || !count)) || count < 0 ||
+        (!base->size && base->kind != RECORD && base->kind != ARRAY) ||
+        (base->size && count > 16777216 / base->size)) {
         fail("invalid array length");
         return nullptr;
     }
@@ -4530,7 +4535,7 @@ Type *Parser::bounded_array(Type *base, int count) {
         fail("out of memory");
         return nullptr;
     }
-    *type = {ARRAY, count * base->size, base->align, base, {}, nullptr, nullptr, false, nullptr, nullptr, nullptr};
+    *type = {ARRAY, count * base->size, base->align, base, {}, nullptr, nullptr, false, nullptr, nullptr, nullptr, count};
     return type;
 }
 
@@ -4615,12 +4620,13 @@ Type *Parser::function_type(Symbol *signature) {
         fail("out of memory");
         return nullptr;
     }
-    *t = {FUNCTION_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false, signature, nullptr, nullptr};
+    *t = {FUNCTION_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false, signature, nullptr, nullptr, 0};
     return t;
 }
 
 // A type-id has no declarator name. Keep R(Args...) distinct from R(*)(Args...).
-Type *Parser::type_id(bool *reference, bool *rvalue, ExceptionPattern *condition, bool alignment_query) {
+Type *Parser::type_id(bool *reference, bool *rvalue, ExceptionPattern *condition,
+                      bool alignment_query, bool identity_query) {
     Type *result = declaration_type(reference, rvalue);
     if (result && is("[")) {
         if (*reference) {
@@ -4638,7 +4644,7 @@ Type *Parser::type_id(bool *reference, bool *rvalue, ExceptionPattern *condition
                 next();
             }
         }
-        return array(result, 1);
+        return array(result, identity_query ? 0 : 1, identity_query);
     }
     if (!result || !is("(")) return result;
     bool result_ref = *reference, result_rv = rvalue && *rvalue;
@@ -4655,7 +4661,7 @@ Type *Parser::type_id(bool *reference, bool *rvalue, ExceptionPattern *condition
                 fail("array of references");
                 return nullptr;
             }
-            Type *row = array(result, 1);
+            Type *row = array(result, identity_query ? 0 : 1, identity_query);
             return row ? qualified_type(pointer(row), read_only) : nullptr;
         }
         return qualified_type(callback_signature(result, false, false, result_ref, result_rv, condition), read_only);
@@ -4670,7 +4676,7 @@ Type *Parser::type_id(bool *reference, bool *rvalue, ExceptionPattern *condition
                 fail("array of references");
                 return nullptr;
             }
-            return array(result, 1);
+            return array(result, identity_query ? 0 : 1, identity_query);
         }
         return callback_signature(result, true, false, result_ref, result_rv, condition);
     }
@@ -5621,7 +5627,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             return nullptr;
         }
         *name = tok;
-        *t = {RECORD, 0, 1, nullptr, name, nullptr, unit->records, false, nullptr, nullptr, nullptr};
+        *t = {RECORD, 0, 1, nullptr, name, nullptr, unit->records, false, nullptr, nullptr, nullptr, 0};
         if (unnamed) {
             // Unnamed classes have identity but introduce no tag for lookup.
             char digits[16];
@@ -7892,7 +7898,7 @@ Node *Parser::lambda() {
         serial /= 10;
     } while (serial);
     c->name = {TK_WORD, tok.at, id, (size_t)length};
-    *type = {RECORD, 0, 1, nullptr, &c->name, nullptr, nullptr, false, nullptr, nullptr, nullptr};
+    *type = {RECORD, 0, 1, nullptr, &c->name, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0};
     c->type = type;
     c->aliases = aliases;
     c->context = active_lambda ? active_lambda->context : fn.symbol ? fn.symbol->owner : nullptr;
@@ -8361,7 +8367,7 @@ Node *Parser::type_information() {
     Type *type = nullptr;
     if (starts_type() && !type_expression()) {
         bool ref = false, rv = false;
-        type = type_id(&ref, &rv);
+        type = type_id(&ref, &rv, nullptr, false, true);
         if (!type || !close()) return nullptr;
     } else {
         int frame = fn.frame;
@@ -10109,7 +10115,7 @@ Node *Parser::store_list(Node *literal, Symbol *storage, int offset) {
         Symbol *array = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
         Type *type = (Type *)unit->persistent.alloc(sizeof(Type));
         if (!array || !type) return bad("out of memory");
-        *type = {ARRAY, count * element->size, element->align, element, nullptr, nullptr, nullptr, true, nullptr, nullptr, nullptr};
+        *type = {ARRAY, count * element->size, element->align, element, nullptr, nullptr, nullptr, true, nullptr, nullptr, nullptr, count};
         array->name = {TK_WORD, tok.at, "$list", 5};
         array->link_name = ".Llist";
         array->type = type;
@@ -11439,7 +11445,7 @@ bool Parser::scoped_enum() {
     Type *base = take(":") ? base_type() : &int_type;
     if (!base || base->kind >= FLOAT_TYPE || base->kind == BOOL_TYPE)
         return fail("expected integer enum base");
-    *type = {SCOPED_ENUM, base->size, base->align, base, name, nullptr, nullptr, false, nullptr, nullptr, nullptr};
+    *type = {SCOPED_ENUM, base->size, base->align, base, name, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0};
     if (!type_alias(*name, type)) return false;
     Token saved = area;
     area = *name;
@@ -13499,7 +13505,7 @@ Node *Parser::quoted() {
     if (!s || !type || !unit->rodata.resize(offset + bytes.size))
         return bad("cannot store string literal");
     memcpy(unit->rodata.data + offset, bytes.data, bytes.size);
-    *type = {ARRAY, (int)bytes.size, 1, &const_char_type, {}, nullptr, nullptr, true, nullptr, nullptr, nullptr};
+    *type = {ARRAY, (int)bytes.size, 1, &const_char_type, {}, nullptr, nullptr, true, nullptr, nullptr, nullptr, (int)bytes.size};
     s->name = first;
     s->link_name = ".Lstring";
     s->arity = -1;
@@ -13562,7 +13568,7 @@ Type *Parser::unqualified_identity(Type *type) {
     Type *element = unqualified_identity(type->base);
     if (!element) return nullptr;
     if (element == type->base && !type->read_only) return type;
-    return bounded_array(element, type->size / type->base->size);
+    return bounded_array(element, type->extent, true);
 }
 
 // Weak definitions give a class the same identity in separate objects,
