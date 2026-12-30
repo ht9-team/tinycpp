@@ -15,6 +15,9 @@ namespace units {
     constexpr int operator"" _days(unsigned long long n) { return n * 24; }
     static_assert(2_days == 48);
 }
+namespace ticks {
+    constexpr int operator"" _ticks(unsigned long long n) { return n + 2; }
+}
 using namespace units;
 static_assert(3_days == 72);
 
@@ -22,6 +25,8 @@ static_assert(3_days == 72);
 #define JOIN(a, b) a ## b
 static_assert("abc"_length == 3 && JOIN(42, _keep) == 42);
 int main() {
+    using ticks::operator"" _ticks;
+    if (40_ticks != 42) return 5;
     auto twice = &operator"" _twice;
     if (twice(21) != 42 || 21_twice != 42) return 1;
     if ('x'_kind != 'x' + 1 || L'x'_kind != 'x' + 2) return 2;

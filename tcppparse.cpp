@@ -405,6 +405,7 @@ struct ScopeName {
 struct Import {
     ScopeName *target;
     Import *next;
+    bool directive;
 };
 
 // Nonconstant defaults must be evaluated at each use, with names from
@@ -755,6 +756,29 @@ struct Parser {
         return nullptr;
     }
 
+    // Keep a using-directive tied to its namespace so a later reopening
+    // can add visible members. Explicit imports already name one entity.
+    ScopeName *imported_name(Token name) {
+        ScopeName *found = nullptr;
+        for (Import *u = imports; u; u = u->next) {
+            if (!u->directive) {
+                if (same(u->target->spelling, name)) return u->target;
+                continue;
+            }
+            for (ScopeName *s = names; s; s = s->next) {
+                if (!same(s->area, u->target->qualified) || !same(s->spelling, name)) continue;
+                ScopeName *target = s->imported ? s->imported : s;
+                if (found && found != target) {
+                    fail("ambiguous namespace import");
+                    return nullptr;
+                }
+                found = target;
+                break;
+            }
+        }
+        return found;
+    }
+
     void next() {
         if (state->error.message || !next_token(&lexer, &tok, &state->error)) {
             tok.kind = TK_END;
@@ -827,11 +851,8 @@ struct Parser {
             }
             if (!part || !part->is_namespace) break;
         }
-        for (Import *u = imports; u; u = u->next) {
-            if (!same(u->target->spelling, tok)) continue;
-            tok = u->target->qualified;
-            break;
-        }
+        ScopeName *imported = imports ? imported_name(tok) : nullptr;
+        if (imported) tok = imported->qualified;
         if (instantiating && same(tok, instantiating->name) &&
             (!instantiating->function || lexer.offset == instantiating->name_end)) {
             if (lexer.offset != instantiating->name_end) {
@@ -1341,7 +1362,7 @@ bool Parser::expose_unnamed(Token child) {
             if (seen) continue;
             Import *entry = (Import *)unit->persistent.alloc(sizeof(Import));
             if (!entry) return fail("out of memory");
-            *entry = {target, imports};
+            *entry = {target, imports, false};
             imports = entry;
         } else {
             ScopeName *seen = names;
@@ -1452,6 +1473,24 @@ bool Parser::namespace_body() {
 // Enter with 'using' or a comma current. Check each raw qualifier before
 // next() resolves a previously imported spelling to its canonical name.
 bool Parser::using_list() {
+    Lexer start = lexer;
+    Token keyword;
+    if (!next_token(&start, &keyword, &state->error)) return false;
+    if (matches(keyword, "namespace")) {
+        lexer = start;
+        next();
+        take("::");
+        ScopeName *target = names;
+        while (target && !same(target->qualified, tok)) target = target->next;
+        if (!target || !target->is_namespace) return fail("expected namespace in using directive");
+        if (target->imported) target = target->imported;
+        Import *entry = (Import *)unit->persistent.alloc(sizeof(Import));
+        if (!entry) return fail("out of memory");
+        *entry = {target, imports, true};
+        imports = entry;
+        next();
+        return semi();
+    }
     do {
         Lexer look = lexer;
         Token name, sep;
@@ -1461,6 +1500,18 @@ bool Parser::using_list() {
         next();
         ScopeName *target = names;
         while (target && !same(target->qualified, tok)) target = target->next;
+        bool literal = target && target->is_namespace;
+        if (literal) {
+            Token prefix = target->imported ? target->imported->qualified : target->qualified;
+            next();
+            if (!take("::") || !is("operator")) return fail("expected namespace member");
+            Token op = tok;
+            next();
+            if (!operator_name(&op, true)) return false;
+            target = names;
+            while (target && (!same(target->area, prefix) || !same(target->spelling, op)))
+                target = target->next;
+        }
         if (!target || target->is_namespace) return fail("expected namespace member");
         if (target->imported) target = target->imported;
         Enumerator *item = enumerator(target->qualified);
@@ -1492,10 +1543,10 @@ bool Parser::using_list() {
                     return fail("conflicting using declarations");
             Import *entry = (Import *)unit->persistent.alloc(sizeof(Import));
             if (!entry) return fail("out of memory");
-            *entry = {target, imports};
+            *entry = {target, imports, false};
             imports = entry;
         }
-        next();
+        if (!literal) next();
     } while (is(","));
     return semi();
 }
@@ -6122,8 +6173,8 @@ Symbol *Parser::literal_lookup(Token name) {
         if (!memcmp(area.text, s->area.text, len)) nearest = s;
     }
     if (nearest) return lookup(nearest->imported ? nearest->imported->qualified : nearest->qualified);
-    for (Import *u = imports; u; u = u->next)
-        if (same(u->target->spelling, name)) return lookup(u->target->qualified);
+    ScopeName *imported = imported_name(name);
+    if (imported) return lookup(imported->qualified);
     return lookup(name);
 }
 

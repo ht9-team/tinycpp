@@ -2,7 +2,7 @@
 
 TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重建自身，内置 x86-64 代码生成器、ELF 静态链接器和最小 Linux 运行时。所有宿主目前都生成 **Linux x86-64 ELF**。仅 Linux CLI 支持链接和直接运行。
 
-[自定义字面量示例](tests/cxx17/literals-main.cpp) 可用 `tcpp -std=c++17 tests/cxx17/literals-lib.cpp -run tests/cxx17/literals-main.cpp` 运行。支持下划线开头的用户后缀、unsigned long long 整数、四种字符、字符串与长度、接收 const char * 的数字原始拼写。长度按码元计算，保留内嵌零。暂不支持 long double 形参和字面量运算符模板。GCC udlit 的五份原例和驱动分别验证常量数组长度、字符串长度、符号、重载和函数地址，结果见 user-literals.json。
+[自定义字面量示例](tests/cxx17/literals-main.cpp) 可用 `tcpp -std=c++17 tests/cxx17/literals-lib.cpp -run tests/cxx17/literals-main.cpp` 运行。支持下划线开头的用户后缀、unsigned long long 整数、四种字符、字符串与长度、接收 const char * 的数字原始拼写。长度按码元计算，保留内嵌零。可用 `using namespace units;` 或 `using ticks::operator"" _ticks;` 引入后缀。暂不支持 long double 形参和字面量运算符模板。GCC udlit 的五份原例和驱动分别验证常量数组长度、字符串长度、符号、重载和函数地址，结果见 user-literals.json。
 
 [宽字符跨文件示例](tests/cxx17/unicode-main.cpp) 可用 `tcpp -std=c++17 -I libcxx/include tests/cxx17/unicode-lib.cpp -run tests/cxx17/unicode-main.cpp` 运行。目标为 Linux x86-64，`wchar_t` 是 32 位有符号独立类型，`char16_t` 和 `char32_t` 分别使用 UTF-16 和 UTF-32 码元。支持 L、u、U 前缀的字符、字符串和原始字符串。一个补充平面的字符在 UTF-16 字符串中占两个码元，不能写成单个 char16_t 字符。相邻的无前缀片段采用整组字符串的编码，不同的显式编码不能混用。
 
