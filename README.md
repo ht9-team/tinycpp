@@ -32,6 +32,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [构造函数模板示例](tests/cxx17/constructor-templates.cpp) 支持类内定义、普通构造函数与模板的重载选择、显式构造、参数包和引用折叠。可从 `template<class U> Entry(T, U)` 推导类的 T 和构造函数的 U，也支持 `Outer<int>::Inner row(20, 5.5, 22L);`。隐式推导指引当前支持一个外层类型参数和一个构造函数类型参数或尾部类型包。普通类支持构造函数模板的类外定义，类模板的双层模板头和完整偏序仍待实现。
 
+[按类型偏特化](tests/cxx17/indexed-specialization.cpp) 支持 `template<int I> struct Index<I, Sample>`，包括固定的 const、左值引用和右值引用类型。固定下标与固定类型同时命中时需要更具体的显式特化。精简库允许为自定义类型特化 `std::tuple_size` 和 `std::tuple_element`。
+
 [精简 tuple 示例](tests/cxx17/tuple.cpp) 使用 `std::tuple row{19, 20L, 3.0};`、`auto &[x,y,z] = row;` 和 `std::get<1>(row)`。提供 tuple_size、tuple_element、make_tuple 与按下标访问可写左值。自研库使用递归存储，暂不支持与其他标准库的 tuple 二进制混用、任意用户定义类的 tuple 协议或全部 get 重载。
 
 [类模板实参推导](tests/cxx17/class-deduction.cpp) 支持从普通构造函数、复制候选和用户声明的推导指引选择类模板实例，例如 `Box b(42);` 和 `std::pair p{20, 22L};`。支持局部与全局对象和临时表达式。无实参时可以使用模板默认类型。对同类型元素的花括号列表，优先考虑形如 `Series(std::initializer_list<T>)` 的构造函数。C++17 聚合类不能直接从字段推导。暂不支持多个可行列表构造函数之间的排序、一般非类型推导指引及别名模板推导。

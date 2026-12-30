@@ -393,7 +393,9 @@ struct Generic {
     Generic *overload, *enclosing, *imported_type;
     PackItem *enclosing_items;
     int enclosing_count;
-    Generic *value_cases, *next_case;
+    Generic *value_cases, *type_cases, *next_case;
+    Type *case_type;
+    bool case_reference, case_rvalue;
     Generic *deduced_cases, *single_value, *address_cases;
     Generic *nested_cases, *left_pack, *right_pack, *signature_cases, *applied_case;
     int auto_pointers;
@@ -1820,6 +1822,24 @@ bool Parser::generic_definition(Type *owner, int access) {
                     return fail("duplicate exception specification specialization");
             g->next_case = prior->deduced_cases;
             prior->deduced_cases = g;
+        } else if (prior && prior->value_parameter && prior->second.length && g->value_parameter) {
+            // Select by a fixed second argument while deducing the index.
+            // Keep references separate from the underlying type, as in
+            // the primary's specialization key.
+            if (prior->automatic_value || !prior->value_type || prior->value_type->kind >= FLOAT_TYPE ||
+                g->second.length || g->pack.length || !same(tok, param) ||
+                !g->value_type || !same_type(g->value_type, prior->value_type))
+                return fail("expected matching integral template parameter");
+            next();
+            if (!expect(",", "expected fixed type argument")) return false;
+            g->case_type = type_id(&g->case_reference, &g->case_rvalue);
+            if (!g->case_type) return false;
+            for (Generic *c = prior->type_cases; c; c = c->next_case)
+                if (c->case_reference == g->case_reference && c->case_rvalue == g->case_rvalue &&
+                    same_type(c->case_type, g->case_type))
+                    return fail("duplicate type partial specialization");
+            g->next_case = prior->type_cases;
+            prior->type_cases = g;
         } else if (prior && prior->value_parameter && prior->second.length) {
             // A fixed integral value followed by the specialization's type
             // parameter, e.g. Gate<true, T>. Normalize to the primary type.
@@ -1874,6 +1894,7 @@ bool Parser::generic_definition(Type *owner, int access) {
             g->guides = prior->guides;
             g->equal_types = prior->equal_types;
             g->value_cases = prior->value_cases;
+            g->type_cases = prior->type_cases;
             g->deduced_cases = prior->deduced_cases;
             g->nested_cases = prior->nested_cases;
             g->signature_cases = prior->signature_cases;
@@ -4021,8 +4042,12 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
     }
     bool omitted = is(">") || is(">>");
     if (g->value_parameter && g->second.length) {
-        if (omitted) value_type = default_argument(g->first_default, nullptr, false, false,
-                                                   nullptr, nullptr, &bound, &address);
+        if (binding) {
+            value_type = binding->value_type;
+            bound = binding->value;
+            address = binding->address;
+        } else if (omitted) value_type = default_argument(g->first_default, nullptr, false, false,
+                                                         nullptr, nullptr, &bound, &address);
         else value_type = template_value(g, nullptr, false, &bound, &address);
         if (!value_type || !type_key(value_type, &unique) || !value_key(&unique, bound, address))
             return nullptr;
@@ -4257,7 +4282,17 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
     } else if (g->value_parameter && second) {
         Generic *choice = g->value_cases;
         while (choice && choice->case_value != bound) choice = choice->next_case;
-        if (choice) {
+        Generic *fixed = g->type_cases;
+        while (fixed && (fixed->case_reference != second_ref || fixed->case_rvalue != second_rv ||
+                         !same_type(fixed->case_type, second))) fixed = fixed->next_case;
+        if (fixed && choice) {
+            fail("ambiguous value and type partial specializations");
+            return nullptr;
+        }
+        if (fixed) {
+            g = fixed;
+            second = nullptr;
+        } else if (choice) {
             g = choice;
             arg = second;
             ref = second_ref;

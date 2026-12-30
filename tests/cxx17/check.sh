@@ -75,6 +75,7 @@ cmake --build ninja --verbose
 ctest --test-dir ninja --output-on-failure
 ./ninja/demo >reference
 cmp actual reference
+cp "$root/tests/cxx17/indexed-specialization.cpp" .
 cp "$root/tests/cxx17/global-bindings.cpp" "$root/tests/cxx17/using-list.cpp" .
 cp "$root/tests/cxx17/constructor-templates.cpp" "$root/tests/cxx17/default-expressions.cpp" .
 cp "$root/tests/cxx17/local-classes.cpp" "$root/tests/cxx17/class-deduction.cpp" "$root/tests/cxx17/tuple.cpp" .
@@ -85,6 +86,8 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./class-deduction
     "$compiler" -std=c++17 "$@" tuple.cpp -o tuple
     timeout 5 ./tuple
+    "$compiler" -std=c++17 "$@" indexed-specialization.cpp -o indexed
+    timeout 5 ./indexed
     "$compiler" -std=c++17 "$@" local-classes.cpp -o local-classes
     timeout 5 ./local-classes
     if ! "$compiler" -std=c++17 "$@" constructor-templates.cpp -o constructor-templates; then
@@ -100,6 +103,8 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./using-list
 done
 for code in \
+    'template<int,class> struct X; template<int I> struct X<I,int>{}; template<int J> struct X<J,int>{};' \
+    'template<int,class> struct X; template<int I> struct X<I,int>{}; template<class T> struct X<1,T>{}; X<1,int> x;' \
     'namespace a = missing;' \
     'namespace a = a;' \
     'namespace a {int i;} namespace b = a::i;' \

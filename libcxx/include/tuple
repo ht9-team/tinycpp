@@ -22,24 +22,28 @@ template<class Head, class... Rest> struct tuple<Head, Rest...> {
 
 template<class... T> tuple(T...) -> tuple<T...>;
 
-template<class T> struct tuple_size {
-    static constexpr unsigned long value = T::__tc_size;
+template<class T> struct tuple_size;
+template<class... Types> struct tuple_size<tuple<Types...>> {
+    static constexpr unsigned long value = sizeof...(Types);
 };
 template<class T> inline constexpr unsigned long tuple_size_v = tuple_size<T>::value;
 
-template<unsigned long I, class T> struct tuple_element {
+template<unsigned long I, class T> struct __tc_tuple_index {
     using tail = typename T::__tc_tail_type;
-    using next = tuple_element<I - 1, tail>;
+    using next = __tc_tuple_index<I - 1, tail>;
     using type = typename next::type;
     static type &read(T &value) { return next::read(value.__tc_tail); }
 };
-template<class T> struct tuple_element<0, T> {
+template<class T> struct __tc_tuple_index<0, T> {
     using type = typename T::__tc_type;
     static type &read(T &value) { return value.__tc_head; }
 };
+template<unsigned long I, class T> struct tuple_element {
+    using type = typename __tc_tuple_index<I, T>::type;
+};
 template<unsigned long I, class T> using tuple_element_t = typename tuple_element<I, T>::type;
 template<unsigned long I, class T> decltype(auto) get(T &value) {
-    return tuple_element<I, T>::read(value);
+    return __tc_tuple_index<I, T>::read(value);
 }
 template<class... T> auto make_tuple(T... values) {
     return tuple<T...>{values...};

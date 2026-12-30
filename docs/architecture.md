@@ -2,6 +2,10 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## 以类型选择下标模板偏特化
+
+对于 `template<int I, class T> struct Index`，解析器分别保存固定下标和固定类型两组偏特化。查找先复用显式特化，再按转换后的整数、第二实参类型和引用类别匹配。两组同时命中时诊断二义性。匹配固定类型后将整数绑定到偏特化的参数名。精简 tuple 库将内部递归取元素操作放入独立模板，防止索引零的内部实现与用户的 tuple_element 偏特化发生冲突。见 tests/cxx17/indexed-specialization.cpp。
+
 ## 静态引用成员
 
 类内定义的 `inline static` 与 `static constexpr` 左值引用共用命名空间引用的绑定逻辑。`global_reference` 检查类型和访问权限，将目标符号、字节偏移、联合体字段和 mutable 属性保留在符号表内。引用自身的数据槽含指向目标的 ELF 重定位。`static_object` 在读取时恢复目标左值，允许通过引用写回，也让 decltype 保留声明中的引用类型。只有目标自身支持常量求值时才能在静态断言中读取它。对象表达式的副作用由 sequence_receiver 执行一次。
