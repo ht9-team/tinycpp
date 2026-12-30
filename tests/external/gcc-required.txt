@@ -351,6 +351,7 @@ init/new2.C
 init/new3.C
 init/new4.C
 init/new8.C
+init/new9.C
 rtti/dyncast1.C
 rtti/dyncast5.C
 rtti/no-rtti-voidptr.C

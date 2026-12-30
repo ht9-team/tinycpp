@@ -3056,7 +3056,9 @@ bool Parser::function_template(Generic *g) {
         function_name = tok;
     }
     Symbol *ordinary = lookup(function_name, g->owner);
-    if (ordinary && !g->constructor && (g->owner || ordinary->arity < 0)) return fail("invalid function template name");
+    if (ordinary && !g->constructor && (ordinary->arity < 0 ||
+        (g->owner && !g->outside && ordinary->is_static != g->is_static)))
+        return fail("invalid function template name");
     if (g->owner) {
         if (member_alias(g->owner, tok) || member_type_template(g->owner, tok)) return fail("template conflicts with member type");
         for (Field *f = g->owner->fields; f; f = f->next)
@@ -4409,9 +4411,9 @@ static bool covers(Pattern *broad, Pattern *narrow, Node *raw) {
     return !(narrow && narrow->expansion && !broad);
 }
 
-static bool preferred(CallCandidate *a, CallCandidate *b, Node *raw) {
+static bool preferred(CallCandidate *a, CallCandidate *b, Node *raw, Node *object = nullptr) {
     bool tied = true;
-    if (better(a->signature, b->signature, nullptr, raw, &tied)) return true;
+    if (better(a->signature, b->signature, object, raw, &tied)) return true;
     if (!tied || !b->source) return false;
     if (!a->source) return true;
     Pattern *left = a->source->parameters, *right = b->source->parameters;
@@ -4701,7 +4703,8 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, in
     if (template_depth >= 16) return bad("template nesting limit exceeded");
     if (!g->owner && index < 0 && !g->literal_template) next();
     bool written = index >= 0 || spelling || is("<");
-    Symbol *ordinary = g->owner || written || request || g->variable ? nullptr : lookup(g->name);
+    Node *receiver_arg = g->owner && !g->is_static ? object : nullptr;
+    Symbol *ordinary = written || request || g->variable ? nullptr : lookup(g->name, g->owner);
     if (ordinary && (ordinary->block_only || ordinary->arity < 0)) ordinary = nullptr;
     Lexer before = lexer, after = lexer;
     Token first_token = tok, following = tok;
@@ -4793,13 +4796,25 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, in
                     b = b->next;
                 }
                 if (a || b) continue;
-            } else if (!viable(entry->signature, nullptr, raw)) continue;
+            } else {
+                if (receiver_arg) {
+                    // Match the shape of an ordinary member for ranking only.
+                    // Instantiation supplies the actual receiver and ABI slots.
+                    Parameter *self = (Parameter *)temporary.alloc(sizeof(Parameter));
+                    if (!self) return bad("out of memory");
+                    self->next = entry->signature->params;
+                    entry->signature->params = self;
+                    entry->signature->is_const = entry->source->is_const;
+                    entry->signature->ref_qualifier = entry->source->ref_qualifier;
+                }
+                if (!viable(entry->signature, receiver_arg, raw)) continue;
+            }
         }
         entry->next = candidates;
         candidates = entry;
     }
     for (Symbol *s = ordinary; s; s = s->overload) {
-        if (!viable(s, nullptr, raw)) continue;
+        if (!viable(s, receiver_arg, raw)) continue;
         CallCandidate *entry = (CallCandidate *)temporary.alloc(sizeof(CallCandidate));
         if (!entry) return bad("out of memory");
         entry->signature = s;
@@ -4810,10 +4825,13 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, in
     if (taking_address && candidates->next) return bad("ambiguous function template address");
     CallCandidate *winner = candidates;
     for (CallCandidate *c = candidates->next; c; c = c->next)
-        if (preferred(c, winner, raw)) winner = c;
+        if (preferred(c, winner, raw, receiver_arg)) winner = c;
     for (CallCandidate *c = candidates; c; c = c->next)
-        if (c != winner && !preferred(winner, c, raw)) return bad("ambiguous function template overload");
-    if (!winner->source) return finish_call(winner->signature, nullptr, raw);
+        if (c != winner && !preferred(winner, c, raw, receiver_arg)) return bad("ambiguous function template overload");
+    if (!winner->source) {
+        Node *result = finish_call(winner->signature, receiver_arg, raw, false, false, true);
+        return g->is_static ? sequence_receiver(object, result) : result;
+    }
     g = winner->source;
     FunctionBinding args = winner->binding;
     Token unique = args.unique;
@@ -7180,7 +7198,10 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     fail("member conflicts with using declaration");
                     return nullptr;
                 }
-                if (member_enumerator(t, name) || member_alias(t, name) || member_template(t, name) || member_type_template(t, name) || (prior && (prior->arity < 0 || !is("(") || prior->is_static != is_static))) {
+                Generic *methods = member_template(t, name);
+                if (member_enumerator(t, name) || member_alias(t, name) || member_type_template(t, name) ||
+                    (methods && (!is("(") || methods->is_static != is_static)) ||
+                    (prior && (prior->arity < 0 || !is("(") || prior->is_static != is_static))) {
                     fail("conflicting member declaration");
                     return nullptr;
                 }
@@ -7968,7 +7989,11 @@ Node *Parser::member_template_call(Generic *g, Node *object, int index) {
         if (!best || (best->is_const && !m->is_const) ||
             (best->is_const == m->is_const && m->ref_qualifier == 'O')) best = m;
     }
-    if (!best) return bad("no viable member template for object");
+    if (!best) {
+        Symbol *ordinary = index < 0 && is("(") ? lookup(g->name, g->owner) : nullptr;
+        if (ordinary) return call(ordinary, object);
+        return bad("no viable member template for object");
+    }
     return template_call(best, nullptr, object, index);
 }
 
@@ -8149,9 +8174,11 @@ static bool better(Symbol *a, Symbol *b, Node *object, Node *raw, bool *equivale
     bool wins = false;
     if (object) {
         if (a->ref_qualifier && b->ref_qualifier && a->ref_qualifier != b->ref_qualifier) {
+            if (equivalent) *equivalent = false;
             if (a->ref_qualifier != 'O') return false;
             wins = true;
         } else if (a->is_const != b->is_const) {
+            if (equivalent) *equivalent = false;
             if (a->is_const) return false;
             wins = true;
         }

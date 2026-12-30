@@ -1742,10 +1742,18 @@ echo 'Mutable variable template storage, cross-object identity and fixed value p
 
 cp "$root/tests/cxx17/member-templates.cpp" .
 for compiler in "$tcpp" g++ clang++; do
-    "$compiler" -std=c++17 member-templates.cpp -o member-templates
+    if ! "$compiler" -std=c++17 member-templates.cpp -o member-templates; then
+        nl -ba member-templates.cpp
+        exit 1
+    fi
     timeout 5 ./member-templates
 done
 for code in \
+    'struct A{int f(int)=delete; template<class T> int f(T){return 0;}}; int i=A{}.f(1);' \
+    'struct A{template<class T> int f(T); int f;};' \
+    'class A{int f(int); public: template<class T> int f(T);}; int i=A{}.f(1);' \
+    'struct A{int f(int); template<class T> int f(T*) ;}; int i=A{}.f<>(1);' \
+    'struct A{int f(int); template<class T> int f(T) const;}; int i=A{}.f(1L);' \
     'struct {int x;} a; struct {int x;} b; void f(){a=b;}' \
     'struct A{}; template<class T> int f(T *p){if constexpr(true) return *p; else return 1;} int g(){A a;return f(&a);}' \
     'template<class T> void f(T x){if constexpr(true) x[0];} void g(){f(1);}' \

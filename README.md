@@ -344,7 +344,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 [可写变量模板](tests/cxx17/state.h) 支持零初始化、静态初始化和跨文件共享状态。例如 `template<class T> T cell;` 为每个 T 保留独立对象。固定非类型形参后可接另一种类型的值包，如 `template<int Start, unsigned char... Tail>`。
 
-[成员函数模板](tests/cxx17/member-templates.cpp) 支持普通类和类模板内的定义、静态调用、参数推导与显式实参，也可写 `obj.template add<int>(2)` 和 `T::template width<long>()`。支持按对象的 const、& 和 && 限定区分相同参数模式的成员。普通类可以先声明成员函数模板再在类外定义，也可以从 `Cell<T>&` 推导类型，包含由 using 引入的嵌套类模板。尚不支持一般成员模板重载和双层模板头。
+[成员函数模板](tests/cxx17/member-templates.cpp) 支持普通类和类模板内的定义、静态调用、参数推导与显式实参，也可写 `obj.template add<int>(2)` 和 `T::template width<long>()`。支持按对象的 const、& 和 && 限定区分相同参数模式的成员。普通类可以先声明成员函数模板再在类外定义，也可以从 `Cell<T>&` 推导类型，包含由 using 引入的嵌套类模板。非模板成员和同名成员模板可以一起参加重载决议，例如 `dispatcher.choose(0)` 选择同样匹配的普通成员，`dispatcher.choose<int>(0)` 仅考虑模板。也支持静态重载和调用运算符。当前要求同一组候选的静态属性一致，尚不支持任意多个不同形参模式的成员模板和双层模板头。
 
 [函数模板前置声明](tests/cxx17/template-forward.cpp) 支持先调用后定义。调用方也可以只包含[声明头文件](tests/cxx17/explicit.h)，把定义和显式实例化集中在独立的源文件里。暂不支持只有占位返回类型的前置声明。
 
@@ -372,7 +372,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 258 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 362 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 363 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 

@@ -231,7 +231,7 @@ for row in alignment_rows:
 allocation_cases = [f"new{i}" for i in range(1, 17)] + [f"delete{i}" for i in range(1, 6)]
 allocation_rows = survey("init", allocation_cases, "allocation.json")
 for row in allocation_rows:
-    if row["name"] in {"new1.C", "new2.C", "new3.C", "new4.C", "new8.C", "new10.C", "new12.C", "new14.C", "new15.C", "new16.C"} and row["status"] != "accepted":
+    if row["name"] in {"new1.C", "new2.C", "new3.C", "new4.C", "new8.C", "new9.C", "new10.C", "new12.C", "new14.C", "new15.C", "new16.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost new-expression coverage: {row}")
     if row["name"] in {"new7.C", "delete3.C", "delete5.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid allocation declaration not rejected: {row}")
@@ -1264,7 +1264,7 @@ if len(syntax) != 651 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 362 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 363 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)

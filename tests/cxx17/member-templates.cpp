@@ -99,7 +99,39 @@ struct Reader : private Parent {
 };
 template<class U> U &Reader::get(Value<U> &v) { return v.n; }
 
+struct Target { int value; };
+template<class T> struct Adapter : Target {
+    Adapter(T &item) { value = item.value; }
+};
+struct Dispatcher {
+    int choose(int) { return 1; }
+    template<class T> int choose(T) { return 2; }
+    template<class T> int operator()(T) const { return 3; }
+    int operator()(int) const { return 4; }
+    int read(Target *p) { return p->value; }
+    template<class T> int read(T &v) {
+        Adapter<T> *p = new Adapter<T>(v);
+        int answer = read(static_cast<Adapter<T> *>(p));
+        delete p;
+        return answer;
+    }
+    int route(int) const { return 5; }
+    template<class T> int route(T) { return 6; }
+    static int twice(int v) { return v + v; }
+    template<class T> static int twice(T v) { return v + 1; }
+};
+Dispatcher dispatcher;
+int dispatch_count;
+Dispatcher &access_dispatcher() { ++dispatch_count; return dispatcher; }
+
 int main() {
+    const Dispatcher &frozen = dispatcher;
+    if (dispatcher.choose(0) != 1 || dispatcher.choose(0L) != 2 || dispatcher.choose<int>(0) != 2) return 21;
+    if (dispatcher(0) != 4 || dispatcher(1L) != 3 || dispatcher.operator()<int>(1) != 3) return 22;
+    if (dispatcher.route(0) != 6 || frozen.route(0) != 5) return 23;
+    if (access_dispatcher().twice(21) != 42 || dispatch_count != 1 || Dispatcher::twice(41L) != 42) return 24;
+    Box<int> data{42};
+    if (dispatcher.read(data) != 42) return 25;
     Indexed indexed{{19, 42}};
     if (read_at<true>(indexed) != 42 || read_at<false>(Callable{}) != 42) return 18;
     if (call_or_default<true>(Callable{}) != 42 || call_or_default<false>(indexed) != 42) return 19;
