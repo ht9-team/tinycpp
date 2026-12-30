@@ -272,9 +272,10 @@ struct Anchor {
     int value = 42;
     Anchor *self = this;
 };
-struct Anchors { int prefix; Anchor entries[2][3]; };
+struct Anchors { int prefix = 7; Anchor entries[2][3]; };
 struct Registry : Anchors { constexpr Registry() : Anchors() {} };
 constexpr Registry registry;
+static_assert(registry.prefix == 7);
 static_assert(registry.entries[1][2].self == &registry.entries[1][2]);
 static_assert(registry.entries[1][2].self - registry.entries[1] == 2);
 static_assert(sizeof(registry.entries[1] - registry.entries[1][2].self) == sizeof(long));
