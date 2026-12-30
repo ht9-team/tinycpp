@@ -214,8 +214,10 @@ with tempfile.TemporaryDirectory() as directory:
                          f"static constexpr bool safe = B; static constexpr int tag = {tag}; }};")
         for k, (result, args) in enumerate((("int", ""), ("long", "int, const long &"), ("int &", "int &&"))):
             parameters = args + ((", " if args else "") + "..." if variadic else "")
-            signature = f"{result}({parameters}){cv}{ref}" + (" noexcept" if safe else "")
-            lines += [f"using Fn{k} = {signature};", f"using Method{k} = Fn{k} Owner::*;"]
+            # GCC 13 drops the ref qualifier when forming Fn Owner::* from
+            # a function alias. Spell the target member pointer directly.
+            signature = f"{result} (Owner::*)({parameters}){cv}{ref}" + (" noexcept" if safe else "")
+            lines.append(f"using Method{k} = {signature};")
             for tag, top in enumerate(("", " const")):
                 member = f"Method{k}{top}"
                 view = f"Inspect<{member}>"
