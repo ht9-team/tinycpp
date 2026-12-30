@@ -21,7 +21,30 @@ template<class T> int per_type(T n) {
     static int first = n;
     return ++first;
 }
+struct Padding { unsigned char : 4; };
+struct Header : Padding {
+    int code : 6;
+    unsigned enabled : 1;
+    constexpr Header(int value) : code(value), enabled(1) {}
+};
+struct Packet : Header {
+    unsigned char : 5;
+    constexpr Packet() : Header(-17) {}
+};
+struct Dimensions { int x, y; };
+const Packet *packet() {
+    static constexpr Packet data;
+    const auto &[code, enabled] = data;
+    static_assert(code == -17 && enabled == 1);
+    return code == -17 && enabled ? &data : nullptr;
+}
 int main() {
+    static constexpr Dimensions size{6, 7};
+    const auto &[width, height] = size;
+    static_assert(width * height == 42);
+    const Packet *p1 = packet();
+    if (!p1 || p1 != packet() || p1->code != -17 || !p1->enabled) return 8;
+    if (width != 6 || height != 7 || &width != &size.x) return 9;
     static constexpr int answer = 6 * 7;
     static_assert(answer == 42);
     if (calls || next() != 1 || next() != 2) return 1;

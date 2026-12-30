@@ -868,6 +868,7 @@ struct Parser {
     int base_bytes(Type *type);
     bool nontrivial(Type *type, int level, bool trait = false);
     bool literal_record(Type *type);
+    bool constant_definition(Symbol *storage, Node *value, ClassInit *parsed);
     bool trivial_assignment(Type *type, int level);
     Node *copy_part(Node *dest, Node *source, bool assign, bool base, int level, bool converting = false);
     Node *return_object(Node *value);
@@ -9138,7 +9139,7 @@ Node *Parser::unary() {
             n->symbol = sym;
             if (local && !local->type) return bad("variable used before deduction");
             n->type = local ? local->type : sym->type;
-            n->constant_value = local ? local->constant_value : sym->constant_value;
+            n->constant_value = local ? (local->structured ? nullptr : local->constant_value) : sym->constant_value;
             n->constant_function = local ? local->constant_function : sym->constant_function;
             n->constant_object = local ? local->constant_object :
                                  sym == initializing_record ? nullptr : sym->constant_object;
@@ -9150,6 +9151,7 @@ Node *Parser::unary() {
                 n = node(DEREF, n);
                 if (!n) return nullptr;
                 n->type = local->type->base;
+                if (local->structured) n->constant_value = local->constant_value;
             }
             n->declared_type = n->type;
             n->declared_rvalue = local && local->rvalue;
@@ -10262,6 +10264,13 @@ bool Parser::global_reference(Type *target, Token name, Node *value, bool intern
     return semi();
 }
 
+// Unnamed padding can occupy storage without contributing binding names.
+static bool binding_fields(Type *type) {
+    for (Field *f = type->fields; f; f = f->next)
+        if (f->name.length || binding_fields(f->type)) return true;
+    return false;
+}
+
 Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forwarding, Node **iteration_stop, int alignment) {
     bool global = !fn.symbol;
     Local *names_list = nullptr;
@@ -10365,7 +10374,7 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
     while (field && !field->name.length) {
         Field *data = nullptr;
         while (field && !field->name.length) {
-            if (!empty_class(field->type)) {
+            if (binding_fields(field->type)) {
                 if (data) return bad("structured binding has multiple data-bearing bases");
                 data = field;
             }
@@ -10425,6 +10434,18 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
             if (!*tail) return nullptr;
             locals->structured = true;
             locals->bits = field && field->bit_width ? field : nullptr;
+            // The hidden reference is constant only when it denotes a
+            // fixed subobject of a constexpr object with static storage.
+            if (reference && field && !field->mutable_field && !ref_member &&
+                part->type->kind < VOID_TYPE && source->kind == VAR &&
+                source->symbol && source->symbol->is_constexpr && source->constant_object) {
+                Node query = *part;
+                query.left = source;
+                query.bits = locals->bits;
+                int64_t *known = (int64_t *)temporary.alloc(sizeof(int64_t));
+                if (!known) return bad("out of memory");
+                if (evaluate(&query, known)) locals->constant_value = known;
+            }
             locals->structured_reference = ref_member;
             locals->rvalue = ref_member && field->rvalue;
             tail = &(*tail)->next;
@@ -10490,10 +10511,36 @@ Symbol *Parser::static_storage(Type *type, bool guard, int alignment) {
     return s;
 }
 
+// Build the same actions as for an automatic object, then serialize
+// its fields. No automatic slot, guard, or startup function is emitted.
+bool Parser::constant_definition(Symbol *storage, Node *value, ClassInit *parsed) {
+    Type *type = storage->type;
+    int saved_frame = fn.frame;
+    Node *stop = cleanups;
+    Node *dest = hidden(type);
+    if (!dest) return false;
+    Symbol *ctor = special(type, true);
+    Node *init = nullptr;
+    if (parsed) init = init_class(dest, parsed);
+    else if (value) init = init_value(type, dest->value, nullptr, 0, value);
+    else if (ctor || constructor_template(type)) init = construct(ctor, dest, take("="));
+    else if (take("=") || is("{")) init = initializer(type, dest->value, nullptr, 0, 0);
+    else if (needs_constructor(type, 0) || has_defaults(type))
+        init = fill_defaults(type, nullptr, node(BLOCK), dest->value);
+    cleanups = stop;
+    fn.frame = saved_frame;
+    storage->constant_object = constant_record(&unit->persistent, init, dest->value);
+    if (!storage->constant_object ||
+        !storage->constant_object->write_data(unit->data.data + storage->offset, type, 0))
+        return fail("expected constant construction");
+    return true;
+}
+
 Node *Parser::static_local(Token name, Type *type, Node *value, bool required, int alignment) {
-    if (!type || !type->size || (type->kind == RECORD && !initializer_list_type(type)) ||
+    bool record = required && literal_record(type) && !initializer_list_type(type);
+    if (!type || !type->size || (type->kind == RECORD && !initializer_list_type(type) && !record) ||
         type->kind == ARRAY || type->kind == FUNCTION_TYPE)
-        return bad("expected a static scalar, pointer or initializer list");
+        return bad("expected static scalar, pointer, initializer list or constexpr record");
     for (Local *l = locals; l && l->scope == scope; l = l->next)
         if (same(l->name, name)) return bad("duplicate local declaration");
     ++static_index;
@@ -10503,6 +10550,11 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required, i
     storage->is_constexpr = required;
     *entry = {name, type, 0, scope, locals, false, false, false, false, false, false, storage, nullptr, nullptr, nullptr, nullptr};
     locals = entry;
+    if (record) {
+        if (!constant_definition(storage, value, nullptr)) return nullptr;
+        entry->constant_object = storage->constant_object;
+        return node(BLOCK);
+    }
     if (initializer_list_type(type)) {
         if (required) {
             storage->constant_object = (ConstantObject *)unit->persistent.alloc(sizeof(ConstantObject));
@@ -12304,26 +12356,12 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         }
         Symbol *ctor = lifetime ? special(type, true) : nullptr;
         if (constant_class && (parsed || lifetime || deduced_init || is("="))) {
-            // Build the same initializer as an automatic object, then
-            // serialize its fields without emitting a startup function.
-            Node *dest = hidden(type);
-            if (!dest) return false;
             global_expression = true;
             initializing_record = sym;
-            Node *init = nullptr;
-            if (parsed) init = init_class(dest, parsed);
-            else if (deduced_init) init = init_value(type, dest->value, nullptr, 0, deduced_init);
-            else if (ctor || constructor_template(type)) init = construct(ctor, dest, take("="));
-            else if (take("=") || is("{")) init = initializer(type, dest->value, nullptr, 0, 0);
-            else if (needs_constructor(type, 0) || has_defaults(type))
-                init = fill_defaults(type, nullptr, node(BLOCK), dest->value);
+            bool ok = constant_definition(sym, deduced_init, parsed);
             global_expression = false;
             initializing_record = nullptr;
-            sym->constant_object = constant_record(&unit->persistent, init, dest->value);
-            if (!sym->constant_object ||
-                !sym->constant_object->write_data(unit->data.data + sym->offset, type, 0))
-                return fail("expected constant construction");
-            return true;
+            return ok;
         }
         if (parsed || ctor || constructor_template(type)) {
             global_expression = true;
@@ -13200,6 +13238,10 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
         return false;
     }
     if (n->kind == DEREF && n->type->kind < VOID_TYPE) {
+        if (n->constant_value) {
+            *result = *n->constant_value;
+            return true;
+        }
         // Keep initializer_list iterators symbolic. Offsets are in elements,
         // so neither relocations nor compiler addresses become integers.
         Node *base = n->left;

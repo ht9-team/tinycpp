@@ -900,6 +900,10 @@ done
 for code in 'void f(){static const int n;}' \
     'void f(){static int n; int n;}' \
     'void f(int n){static constexpr int x=n;}' \
+    'struct A { int x; }; void f(int n){static constexpr A a{n};}' \
+    'struct A { int x; }; void f(){static constexpr A a;}' \
+    'struct A { mutable int x; }; void f(){static constexpr A a{1}; const auto &[x]=a; static_assert(x==1);}' \
+    'struct A { int x; }; void f(){static A a{1}; const auto &[x]=a; static_assert(x==1);}' \
     'void f(){static unsigned char n{300};}' \
     'constexpr int f(){static int n=1;return n;}' \
     'int f(){ {static int n=1;} return n;}'; do
