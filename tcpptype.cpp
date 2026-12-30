@@ -1,32 +1,32 @@
 #include "tcppunit.h"
 
-Type int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
-Type uint_type = {UINT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
-Type schar_type = {SCHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
-Type short_type = {SHORT_TYPE, 2, 2, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
-Type uchar_type = {UCHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
-Type ushort_type = {USHORT_TYPE, 2, 2, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
-Type bool_type = {BOOL_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
-Type long_type = {LONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
-Type ulong_type = {ULONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
-Type llong_type = {LLONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
-Type ullong_type = {ULLONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
-Type float_type = {FLOAT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
-Type double_type = {DOUBLE_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type uint_type = {UINT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type schar_type = {SCHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type short_type = {SHORT_TYPE, 2, 2, nullptr, nullptr, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type uchar_type = {UCHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type ushort_type = {USHORT_TYPE, 2, 2, nullptr, nullptr, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type bool_type = {BOOL_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type long_type = {LONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type ulong_type = {ULONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type llong_type = {LLONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type ullong_type = {ULLONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type float_type = {FLOAT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type double_type = {DOUBLE_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
 
 bool floating(Type *type) {
     return type->kind == FLOAT_TYPE || type->kind == DOUBLE_TYPE;
 }
 
-Type nullptr_type = {NULLPTR_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
-Type void_type = {VOID_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
-Type wchar_type = {WCHAR_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
-Type char16_type = {CHAR16_TYPE, 2, 2, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
-Type char32_type = {CHAR32_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
-Type char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type nullptr_type = {NULLPTR_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type void_type = {VOID_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type wchar_type = {WCHAR_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type char16_type = {CHAR16_TYPE, 2, 2, nullptr, nullptr, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type char32_type = {CHAR32_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
 
-Type const_int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, true, nullptr, nullptr, nullptr, 0, nullptr};
-Type const_char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, true, nullptr, nullptr, nullptr, 0, nullptr};
+Type const_int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, true, false, nullptr, nullptr, nullptr, 0, nullptr};
+Type const_char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, true, false, nullptr, nullptr, nullptr, 0, nullptr};
 
 bool enum_type(Type *type) {
     return type->kind == SCOPED_ENUM || type->kind == UNSCOPED_ENUM;
@@ -50,9 +50,17 @@ bool signed_bits(Type *type) {
     return !unsigned_integer(t) && t->kind != UCHAR_TYPE && t->kind != USHORT_TYPE && t->kind != BOOL_TYPE;
 }
 
+bool same_cv(Type *a, Type *b) {
+    return a->read_only == b->read_only && a->is_volatile == b->is_volatile;
+}
+
+bool retains_cv(Type *dst, Type *src) {
+    return (!src->read_only || dst->read_only) && (!src->is_volatile || dst->is_volatile);
+}
+
 bool same_type(Type *a, Type *b) {
     while (a != b) {
-        if (a->kind != b->kind || a->size != b->size || a->read_only != b->read_only)
+        if (a->kind != b->kind || a->size != b->size || !same_cv(a, b))
             return false;
         if (a->kind == ARRAY && a->extent != b->extent) return false;
         if (a->kind == MEMBER_POINTER && a->name != b->name) return false;
@@ -60,16 +68,17 @@ bool same_type(Type *a, Type *b) {
             Symbol *x = a->signature, *y = b->signature;
             if (!x || !y || x->arity != y->arity || x->variadic != y->variadic ||
                 x->returns_reference != y->returns_reference || x->returns_rvalue != y->returns_rvalue ||
-                x->is_const != y->is_const || x->ref_qualifier != y->ref_qualifier ||
+                x->is_const != y->is_const || x->is_volatile != y->is_volatile || x->ref_qualifier != y->ref_qualifier ||
                 x->nonthrowing != y->nonthrowing ||
                 !same_type(x->type, y->type))
                 return false;
             Parameter *q = y->params;
             for (Parameter *p = x->params; p; p = p->next) {
                 if (!q || p->reference != q->reference || p->rvalue != q->rvalue) return false;
-                if (!p->reference && p->type->read_only != q->type->read_only) {
+                if (!p->reference && !same_cv(p->type, q->type)) {
                     Type adjusted = *p->type;
                     adjusted.read_only = q->type->read_only;
+                    adjusted.is_volatile = q->type->is_volatile;
                     if (!same_type(&adjusted, q->type)) return false;
                 } else if (!same_type(p->type, q->type)) return false;
                 q = q->next;
@@ -218,6 +227,7 @@ bool compatible(Type *dst, Type *src) {
         // dropping noexcept but never adding it.
         Type view = *src;
         view.read_only = dst->read_only;
+        view.is_volatile = dst->is_volatile;
         if (dst->signature && src->signature && !dst->signature->nonthrowing &&
             src->signature->nonthrowing) {
             Symbol relaxed = *src->signature;
@@ -230,19 +240,28 @@ bool compatible(Type *dst, Type *src) {
     if (dst->kind == POINTER) {
         if (!pointer_like(src))
             return false;
-        if (dst->base->kind == VOID_TYPE)
-            return dst->base->read_only || !src->base->read_only;
         Type *a = dst->base, *b = src->base;
+        if (a->kind == VOID_TYPE) return retains_cv(a, b);
         if (a->kind == RECORD && b->kind == RECORD)
-            return (a->read_only || !b->read_only) && base_offset(b, a) >= 0;
-        while (a->kind == ARRAY && b->kind == ARRAY) {
-            if (a->size != b->size || (b->read_only && !a->read_only)) return false;
+            return retains_cv(a, b) && base_offset(b, a) >= 0;
+        // [conv.qual] Adding cv at a deeper level requires every intervening
+        // pointer in the destination to be const, even when adding volatile.
+        bool frozen = true;
+        while (a->kind == b->kind) {
+            if (!same_cv(a, b) && (!frozen || !retains_cv(a, b))) return false;
+            if (a->kind == POINTER) frozen = frozen && a->read_only;
+            else if (a->kind == ARRAY) {
+                if (a->extent != b->extent) return false;
+            } else {
+                Type view = *b;
+                view.read_only = a->read_only;
+                view.is_volatile = a->is_volatile;
+                return same_type(a, &view);
+            }
             a = a->base;
             b = b->base;
         }
-        return same_type(a, b) ||
-            (a->read_only && (!a->base || enum_type(a)) &&
-             a->kind == b->kind && a->name == b->name);
+        return false;
     }
     return !pointer_like(src);
 }

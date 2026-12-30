@@ -40,7 +40,7 @@ struct Type {
     Token *name;
     Field *fields;
     Type *next;
-    bool read_only;
+    bool read_only, is_volatile;
     Symbol *signature;
     Type *member_of;
     ClassInfo *info;
@@ -75,6 +75,8 @@ Type *representation(Type *t);
 bool unsigned_integer(Type *t);
 bool signed_bits(Type *type);
 bool same_type(Type *a, Type *b);
+bool same_cv(Type *a, Type *b);
+bool retains_cv(Type *dst, Type *src);
 bool method_pointer(Type *type);
 bool aggregate_abi(Type *type);
 bool indirect_result(Type *type);

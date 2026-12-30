@@ -407,10 +407,12 @@ inherit/covariant18.C
 inherit/covariant19.C
 inherit/covariant2.C
 inherit/covariant20.C
+inherit/covariant21.C
 inherit/covariant3.C
 inherit/covariant4.C
 inherit/covariant5.C
 inherit/covariant6.C
+inherit/covariant7.C
 inherit/covariant8.C
 inherit/override1.C
 inherit/thunk1.C

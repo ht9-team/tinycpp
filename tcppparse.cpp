@@ -384,7 +384,7 @@ static const Keyword reserved[] = {
     {"typeid"}, {"dynamic_cast"}, {"reinterpret_cast"}, {"const_cast"}, {"mutable"}, {"try"}, {"catch"}, {"throw"}, {"alignas"}, {"alignof"},
     {"int"}, {"return"}, {"if"}, {"else"}, {"while"}, {"for"}, {"break"}, {"continue"},
     {"extern"}, {"void"}, {"true"}, {"false"}, {"class"}, {"struct"}, {"union"}, {"switch"}, {"do"},
-    {"goto"}, {"case"}, {"default"}, {"char"}, {"long"}, {"short"}, {"signed"}, {"unsigned"}, {"const"},
+    {"goto"}, {"case"}, {"default"}, {"char"}, {"long"}, {"short"}, {"signed"}, {"unsigned"}, {"const"}, {"volatile"},
     {"virtual"}, {"decltype"}, {"noexcept"}, {"inline"}, {"auto"}, {"constexpr"}, {"static_cast"}, {"bool"}, {"static_assert"}, {"static"}, {"double"}, {"float"}, {"enum"}, {"sizeof"}, {"nullptr"}
 };
 
@@ -458,7 +458,7 @@ struct Pattern {
     bool dependent, reference, pointer, read_only, second, forwarding, expansion, has_default;
     bool nested_pack, deduce_head, skip_head, array_bound, exception_bound;
     bool callback_pack, callback_noexcept, type_pair;
-    bool callback_const, callback_variadic;
+    bool callback_const, callback_volatile, callback_variadic, is_volatile;
     char callback_ref;
     ResultPattern *condition;
     Type *fixed;
@@ -557,7 +557,11 @@ struct Generic {
     TypeParameter *extra_types;
     Generic *class_methods;
     Generic *equal_types, *nonempty, *value_tail;
-    Generic *pointer_case, *const_pointer_case, *const_case, *lvalue_case, *rvalue_case;
+    // Qualifier masks are const=1, volatile=2. A pointer pattern fixes
+    // all outer cv bits, while a cv pattern leaves any other bits in T.
+    Generic *pointer_cases[4];
+    Generic *cv_cases[4];
+    Generic *lvalue_case, *rvalue_case;
     Lexer after_pattern, member_body;
     size_t name_end;
     Pattern *parameters;
@@ -567,7 +571,7 @@ struct Generic {
     bool constructor, direct_only, constructor_guide, ellipsis;
     Type *owner;
     int access;
-    bool is_static, is_const;
+    bool is_static, is_const, is_volatile;
     char ref_qualifier;
     FunctionBinding *pending_calls;
     Alias *captured;
@@ -1059,7 +1063,7 @@ struct Parser {
     Type *base_type(bool *reference = nullptr, bool *rvalue = nullptr);
     bool inject_members(Type *owner, Type *group);
     bool union_bindings(Type *type, bool persistent, int alignment);
-    Type *unqualified_name(bool *reference, bool *rvalue, Type *parent = nullptr, int type_access = 0);
+    Type *unqualified_name(bool *reference, bool *rvalue, Type *parent = nullptr, int type_access = 0, bool *read_only = nullptr, bool *vol = nullptr);
     bool friend_function();
     MemberAlias *member_alias(Type *owner, Token name);
     bool declare_member_alias(Type *owner, int access);
@@ -1073,6 +1077,8 @@ struct Parser {
     Type *declaration_type(bool *reference, bool *rvalue = nullptr);
     bool exact_placeholder();
     bool parameter_decltype(Token name);
+    bool qualifiers(bool *read_only, bool *vol);
+    Type *cv_type(Type *type, bool read_only, bool vol);
     Type *qualified_type(Type *type, bool read_only);
     Type *callback(Type *result, Token *name, bool global = false, bool result_ref = false, bool result_rv = false);
     Type *typedef_declarator(Type *type, Token *name, bool *reference, bool *rvalue, bool global);
@@ -1183,8 +1189,8 @@ struct Parser {
     Node *prototype(Type *type, Token name);
     Node *block();
     Node *scoped_statement(bool for_body = false, bool fixed = false);
-    bool placeholder(bool *read_only);
-    Type *deduce(Node *value, bool read_only, bool reference, bool star);
+    bool placeholder(bool *read_only, bool *vol = nullptr);
+    Type *deduce(Node *value, bool read_only, bool reference, bool star, bool vol = false);
     Node *reference_address(Type *target, Node *value, bool rvalue = false);
     Node *binding(Type *type, Token name, Node *value, bool reference, bool rvalue = false,
                   int alignment = 0, bool direct = false);
@@ -1958,19 +1964,19 @@ bool Parser::signature_pattern(Generic *g, bool named) {
         pattern->class_parameter = pattern->second ? 1 : 2;
         next();
         if (!expect("::", "expected member qualifier") || !expect("*", "expected member pointer")) return false;
-        pattern->read_only = take("const");
+        if (!qualifiers(&pattern->read_only, &pattern->is_volatile)) return false;
         if (!close() || !expect("(", "expected member function parameters")) return false;
     } else if (is("*") || is("&") || is("&&")) {
         pattern->pointer = is("*");
         pattern->reference = !pattern->pointer;
         pattern->forwarding = is("&&");
         next();
-        if (pattern->pointer) pattern->read_only = take("const");
+        if (pattern->pointer && !qualifiers(&pattern->read_only, &pattern->is_volatile)) return false;
         if (named) {
             if (!pattern->pointer || !identifier() || same(tok, g->parameter) || same(tok, g->pack))
                 return fail("expected distinct function pointer parameter");
             g->callback_parameter = tok;
-            pattern->read_only = false;
+            pattern->read_only = pattern->is_volatile = false;
             next();
         }
         if (!close() || !expect("(", "expected function parameters")) return false;
@@ -1984,7 +1990,7 @@ bool Parser::signature_pattern(Generic *g, bool named) {
     } else g->ellipsis = take("...");
     if (!close()) return false;
     if (!pattern->pointer && !pattern->reference) {
-        g->is_const = take("const");
+        if (!qualifiers(&g->is_const, &g->is_volatile)) return false;
         if (is("&") || is("&&")) {
             g->ref_qualifier = is("&") ? 'R' : 'O';
             next();
@@ -2006,8 +2012,9 @@ bool Parser::signature_specialization(Generic *prior, Generic *g) {
     for (Generic *c = prior->signature_cases; c; c = c->next_case) {
         if ((c->result.class_parameter != 0) == (pattern->class_parameter != 0) &&
             c->result.pointer == pattern->pointer && c->result.read_only == pattern->read_only &&
+            c->result.is_volatile == pattern->is_volatile &&
             c->result.reference == pattern->reference && c->result.forwarding == pattern->forwarding &&
-            c->is_const == g->is_const && c->ref_qualifier == g->ref_qualifier &&
+            c->is_const == g->is_const && c->is_volatile == g->is_volatile && c->ref_qualifier == g->ref_qualifier &&
             c->ellipsis == g->ellipsis && c->result.exception_bound == pattern->exception_bound &&
             c->result.callback_noexcept == pattern->callback_noexcept)
             return fail("duplicate function type specialization");
@@ -2673,18 +2680,22 @@ bool Parser::generic_definition(Type *owner, int access) {
             g->next_case = prior->value_cases;
             prior->value_cases = g;
         } else {
-            bool read_only = take("const");
+            bool read_only = false, vol = false;
+            if (!qualifiers(&read_only, &vol)) return false;
             if (!prior || prior->alias_template || g->value_parameter || g->second.length || g->first_pack || !same(tok, param))
                 return fail("unsupported class template specialization");
             next();
-            if (read_only || !take(",")) {
+            if (read_only || vol || !take(",")) {
                 if (prior->value_parameter || prior->second.length ||
                     (prior->pack.length && !prior->first_pack) || g->pack.length)
                     return fail("expected unary type template");
                 Generic **slot = nullptr;
-                if (read_only || take("const")) slot = &prior->const_case;
-                else if (take("*")) slot = take("const") ? &prior->const_pointer_case : &prior->pointer_case;
-                else if (take("&&")) slot = &prior->rvalue_case;
+                if (!qualifiers(&read_only, &vol)) return false;
+                if (read_only || vol) slot = &prior->cv_cases[read_only + 2 * vol];
+                else if (take("*")) {
+                    if (!qualifiers(&read_only, &vol)) return false;
+                    slot = &prior->pointer_cases[read_only + 2 * vol];
+                } else if (take("&&")) slot = &prior->rvalue_case;
                 else if (take("&")) slot = &prior->lvalue_case;
                 if (!slot || !is(">")) return fail("unsupported unary partial specialization");
                 // A declaration reserves this pattern without completing it.
@@ -2733,9 +2744,10 @@ bool Parser::generic_definition(Type *owner, int access) {
             g->address_cases = prior->address_cases;
             g->single_value = prior->single_value;
             g->nonempty = prior->nonempty;
-            g->pointer_case = prior->pointer_case;
-            g->const_pointer_case = prior->const_pointer_case;
-            g->const_case = prior->const_case;
+            for (int i = 0; i < 4; ++i) {
+                g->pointer_cases[i] = prior->pointer_cases[i];
+                g->cv_cases[i] = prior->cv_cases[i];
+            }
             g->lvalue_case = prior->lvalue_case;
             g->rvalue_case = prior->rvalue_case;
         }
@@ -3049,10 +3061,12 @@ static bool matching_pattern(Pattern *a, Pattern *b) {
             a->member_class != b->member_class || a->class_parameter != b->class_parameter ||
             a->type_pair != b->type_pair || a->wrapper != b->wrapper || a->dependent != b->dependent || a->second != b->second ||
             a->reference != b->reference || a->forwarding != b->forwarding ||
-            a->pointer != b->pointer || ((a->pointer || a->reference || a->member_class || a->class_parameter) && a->read_only != b->read_only) ||
+            a->pointer != b->pointer || ((a->pointer || a->reference || a->member_class || a->class_parameter) &&
+                (a->read_only != b->read_only || a->is_volatile != b->is_volatile)) ||
             a->expansion != b->expansion || a->nested_pack != b->nested_pack || a->array_bound != b->array_bound ||
             a->exception_bound != b->exception_bound || a->callback_pack != b->callback_pack ||
             a->callback_noexcept != b->callback_noexcept || a->callback_const != b->callback_const ||
+            a->callback_volatile != b->callback_volatile ||
             a->callback_ref != b->callback_ref || a->callback_variadic != b->callback_variadic ||
             (!a->fixed != !b->fixed) || (a->fixed && !same_type(a->fixed, b->fixed))) return false;
         a = a->next;
@@ -3065,6 +3079,7 @@ static bool matching_pattern(Pattern *a, Pattern *b) {
 // by-value parameter, a return type keeps its top-level cv-qualification.
 static bool matching_result(Generic *a, Generic *b) {
     return a->placeholder_result == b->placeholder_result && a->result.read_only == b->result.read_only &&
+           a->result.is_volatile == b->result.is_volatile &&
            matching_pattern(&a->result, &b->result);
 }
 
@@ -3086,8 +3101,9 @@ bool Parser::fixed_callback(Generic *g, Pattern *p) {
     if ((g->value_parameter || g->extent) && !g->pack.length &&
         (g->value_type == &bool_type || (g->automatic_value && !g->auto_pointers)))
         condition.parameter = g->extent ? g->second : g->parameter;
-    Type *result = p->read_only ? qualified_type(p->fixed, true) : p->fixed;
-    p->read_only = false;
+    Type *result = cv_type(p->fixed, p->read_only || p->fixed->read_only, p->is_volatile || p->fixed->is_volatile);
+    if (!result) return true;
+    p->read_only = p->is_volatile = false;
     p->fixed = callback_signature(result, p->reference, false, false, false, &condition);
     p->exception_bound = condition.matched;
     p->condition = condition.deferred;
@@ -3131,7 +3147,7 @@ bool Parser::template_callback(Generic *g, Pattern *p) {
     tok = part;
     p->name = name;
     p->reference = matches(op, "&");
-    if (g->pack.length && !g->value_parameter && !g->extent && !p->read_only) {
+    if (g->pack.length && !g->value_parameter && !g->extent && !p->read_only && !p->is_volatile) {
         Token item;
         if (next_token(&look, &item, &state->error) && same(item, g->pack)) {
             lexer = look;
@@ -3146,7 +3162,7 @@ bool Parser::template_callback(Generic *g, Pattern *p) {
             if (owner || fixed_owner) {
                 p->class_parameter = owner;
                 p->member_class = fixed_owner;
-                p->callback_const = take("const");
+                if (!qualifiers(&p->callback_const, &p->callback_volatile)) return true;
                 if (is("&") || is("&&")) {
                     p->callback_ref = is("&") ? 'R' : 'O';
                     next();
@@ -3178,7 +3194,7 @@ bool Parser::template_parameters(Generic *g) {
             }
             Pattern *p = (Pattern *)unit->persistent.alloc(sizeof(Pattern));
             if (!p) return fail("out of memory");
-            p->read_only = take("const");
+            if (!qualifiers(&p->read_only, &p->is_volatile)) return false;
             p->expansion = g->pack.length && !g->value_parameter && !g->extent && same(tok, g->pack);
             p->second = g->has_other_type() && same(tok, g->other_type());
             p->dependent = p->expansion || p->second || (!g->value_parameter && same(tok, g->parameter));
@@ -3187,7 +3203,7 @@ bool Parser::template_parameters(Generic *g) {
                 p->fixed = base_type();
                 if (!p->fixed) return false;
             }
-            if (!p->read_only) p->read_only = take("const");
+            if (!qualifiers(&p->read_only, &p->is_volatile)) return false;
             Lexer probe = lexer;
             if (identifier() && member_star(&probe, &state->error)) {
                 if (!g->value_parameter && same(tok, g->parameter)) p->class_parameter = 1;
@@ -3429,7 +3445,8 @@ bool Parser::class_method(Generic *head, Generic *primary) {
         if (is(")")) --nesting;
         next();
     }
-    take("const");
+    bool read_only = false, vol = false;
+    if (!qualifiers(&read_only, &vol)) return false;
     if (!take("&")) take("&&");
     if (!skip_exception_spec()) return false;
     bool handlers = take("try");
@@ -3523,7 +3540,7 @@ bool Parser::function_template(Generic *g) {
         g->cursor = lexer;
         g->first = tok;
         next();
-        result->read_only = take("const");
+        if (!qualifiers(&result->read_only, &result->is_volatile)) return false;
         result->second = g->has_other_type() && same(tok, g->other_type());
         result->dependent = result->second || (!g->value_parameter && same(tok, g->parameter));
         if (result->dependent) next();
@@ -3532,7 +3549,7 @@ bool Parser::function_template(Generic *g) {
             result->fixed = base_type();
             if (!result->fixed) return false;
         }
-        if (!result->read_only) result->read_only = take("const");
+        if (!qualifiers(&result->read_only, &result->is_volatile)) return false;
         result->pointer = take("*");
         result->forwarding = take("&&");
         result->reference = result->forwarding || take("&");
@@ -3545,7 +3562,7 @@ bool Parser::function_template(Generic *g) {
         g->cursor = lexer;
     } else {
         if (g->direct_only) return fail("explicit requires a constructor");
-        result->read_only = take("const");
+        if (!qualifiers(&result->read_only, &result->is_volatile)) return false;
         result->second = g->has_other_type() && same(tok, g->other_type());
         result->dependent = result->second || (!g->value_parameter && same(tok, g->parameter));
         for (TypeParameter *p = g->extra_types; p; p = p->next)
@@ -3562,6 +3579,7 @@ bool Parser::function_template(Generic *g) {
                 if (!result->fixed) return false;
             }
         }
+        if (!qualifiers(&result->read_only, &result->is_volatile)) return false;
         result->pointer = take("*");
         result->forwarding = take("&&");
         result->reference = result->forwarding || take("&");
@@ -3675,7 +3693,7 @@ bool Parser::function_template(Generic *g) {
         if (!p) return fail("undeducible boolean after template pack");
     }
     if (g->owner && !g->is_static && !g->constructor) {
-        g->is_const = take("const");
+        if (!qualifiers(&g->is_const, &g->is_volatile)) return false;
         if (is("&") || is("&&")) {
             g->ref_qualifier = is("&") ? 'R' : 'O';
             next();
@@ -3690,7 +3708,7 @@ bool Parser::function_template(Generic *g) {
     if (g->outside) {
         class_scope = nullptr;
         for (Generic *m = *members; m; m = m->next) {
-            if (m->owner == g->owner && same(m->name, g->name) && m->is_const == g->is_const &&
+            if (m->owner == g->owner && same(m->name, g->name) && m->is_const == g->is_const && m->is_volatile == g->is_volatile &&
                 m->ref_qualifier == g->ref_qualifier && same_template_head(g, m) &&
                 matching_result(g, m) && matching_pattern(g->parameters, m->parameters)) {
                 prior = m;
@@ -3757,7 +3775,7 @@ bool Parser::function_template(Generic *g) {
             if (same_template_head(g, other) && matching_result(g, other) &&
                 matching_pattern(g->parameters, other->parameters) &&
                 ((!other->ref_qualifier != !g->ref_qualifier) ||
-                 (other->ref_qualifier == g->ref_qualifier && other->is_const == g->is_const)))
+                 (other->ref_qualifier == g->ref_qualifier && other->is_const == g->is_const && other->is_volatile == g->is_volatile)))
                 return fail("conflicting member function templates");
             if (!g->overload) g->overload = other;
         }
@@ -3782,6 +3800,11 @@ bool Parser::function_template(Generic *g) {
 bool Parser::type_key(Type *type, Token *key) {
     if (!type) return fail("unsupported template type");
     Token part = {TK_WORD, tok.at, "P", 1};
+    if (type->is_volatile) {
+        part.text = "v";
+        if (!combine(key, *key, part)) return false;
+        part.text = "P";
+    }
     if (type->read_only) {
         part.text = "K";
         if (!combine(key, *key, part)) return false;
@@ -3791,6 +3814,10 @@ bool Parser::type_key(Type *type, Token *key) {
         Symbol *sig = type->signature;
         part.text = sig->nonthrowing ? "Q" : "H";
         if (!combine(key, *key, part)) return false;
+        if (sig->is_volatile) {
+            part.text = "v";
+            if (!combine(key, *key, part)) return false;
+        }
         if (sig->is_const) {
             part.text = "K";
             if (!combine(key, *key, part)) return false;
@@ -3980,7 +4007,7 @@ Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *v
         if (g->automatic_value)
             type = qualified_type(arg->type, g->auto_const || arg->type->read_only);
         if (!type || !same_unqualified_type(type, arg->type) ||
-            (!type->read_only && arg->type->read_only) || pointer_depth(type) < g->auto_pointers) {
+            !retains_cv(type, arg->type) || pointer_depth(type) < g->auto_pointers) {
             fail("incompatible reference template argument");
             return nullptr;
         }
@@ -4454,7 +4481,7 @@ Type *Parser::instance_signature(Instantiation *request, bool method) {
 // Compare the written parameters without the ABI's implicit receiver.
 // A temporary view keeps symbol tables and generated parameter slots intact.
 static bool matches_instance(Type *signature, Symbol *sym, bool relax = false) {
-    if (sym->arity < 0 || sym->is_const != signature->signature->is_const ||
+    if (sym->arity < 0 || sym->is_const != signature->signature->is_const || sym->is_volatile != signature->signature->is_volatile ||
         sym->ref_qualifier != signature->signature->ref_qualifier) return false;
     Symbol visible = *sym;
     if (sym->owner && !sym->is_static) {
@@ -4624,7 +4651,7 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
         Pattern *result = &g->result;
         head[0] = 'R';
         head[1] = g->placeholder_result ? 'A' : result->fixed ? 'F' : result->second ? 'U' : 'T';
-        head[2] = result->read_only ? 'K' : '_';
+        head[2] = result->is_volatile ? (result->read_only ? 'B' : 'V') : result->read_only ? 'K' : '_';
         head[3] = result->pointer ? 'P' : '_';
         head[4] = result->forwarding ? 'O' : result->reference ? 'R' : '_';
         if (!combine(key, *key, part) || (result->fixed && !type_key(result->fixed, key))) return false;
@@ -4634,7 +4661,9 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
                   p->second ? 'U' : 'T';
         head[1] = p->exception_bound ? 'E' : p->array_bound ? 'A' : p->pointer ? 'P' : '_';
         head[2] = p->forwarding ? 'O' : p->reference ? 'R' : '_';
-        head[3] = p->read_only && (p->pointer || p->reference || p->member_class || p->class_parameter) ? 'K' : '_';
+        head[3] = '_';
+        if (p->pointer || p->reference || p->member_class || p->class_parameter)
+            head[3] = p->is_volatile ? (p->read_only ? 'B' : 'V') : p->read_only ? 'K' : '_';
         head[4] = p->callback_pack ? (p->callback_noexcept ? 'Q' : 'H') : p->expansion ? 'Z' : '_';
         if (!combine(key, *key, part) || (p->fixed && !type_key(p->fixed, key))) return false;
         if (p->member_class || p->class_parameter) {
@@ -4644,7 +4673,7 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
         }
         if (p->condition && !combine(key, *key, p->condition->key)) return false;
         if (p->callback_pack && (p->member_class || p->class_parameter || p->callback_variadic)) {
-            head[0] = p->callback_const ? 'K' : '_';
+            head[0] = p->callback_volatile ? (p->callback_const ? 'B' : 'V') : p->callback_const ? 'K' : '_';
             head[1] = p->callback_ref ? p->callback_ref : '_';
             head[2] = p->callback_variadic ? 'Z' : '_';
             Token qualifiers = {TK_WORD, tok.at, head, 3};
@@ -4744,6 +4773,7 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
         if (p->callback_pack) {
             Symbol *sig = argument->signature;
             if (!sig || sig->variadic != p->callback_variadic || sig->is_const != p->callback_const ||
+                sig->is_volatile != p->callback_volatile ||
                 sig->ref_qualifier != p->callback_ref || (p->callback_noexcept && !sig->nonthrowing) ||
                 ((p->member_class || p->class_parameter) && argument->kind != FUNCTION_TYPE))
                 return fail("expected compatible function for callback pack");
@@ -4911,11 +4941,13 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
                 if (part->kind != POINTER) return fail("expected pointer argument");
                 part = part->base;
             }
-            if (p->read_only || (!p->reference && !p->pointer && !p->member_class && !p->class_parameter))
+            if (!p->reference && !p->pointer && !p->member_class && !p->class_parameter)
                 part = qualified_type(part, false);
+            else if (p->read_only || p->is_volatile)
+                part = cv_type(part, !p->read_only && part->read_only, !p->is_volatile && part->is_volatile);
             if (!part) return false;
             bool function_parameter = g->function || (g->constructor_guide && (p->second || p->expansion));
-            bool folded = function_parameter && p->forwarding && !p->read_only && !p->pointer && lval;
+            bool folded = function_parameter && p->forwarding && !p->read_only && !p->is_volatile && !p->pointer && lval;
             if (p->expansion && pack_bound) {
                 if (!specified || specified->reference != folded || specified->rvalue ||
                     !same_type(specified->type, part)) return fail("conflicting deduction from callback and arguments");
@@ -4962,7 +4994,8 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
                 if (part->kind != POINTER) return fail("expected pointer result");
                 part = part->base;
             }
-            if (result->read_only) part = qualified_type(part, false);
+            if (result->read_only || result->is_volatile)
+                part = cv_type(part, !result->read_only && part->read_only, !result->is_volatile && part->is_volatile);
             if (!part) return false;
             *slot = part;
             if (address_type->returns_reference && !result->reference && !result->pointer) {
@@ -5008,6 +5041,10 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
     Token unique = g->name;
     Token tag = {TK_WORD, tok.at, "fn", 2};
     if (g->owner) {
+        if (g->is_volatile) {
+            Token vol = {TK_WORD, tok.at, "v", 1};
+            if (!combine(&unique, unique, vol)) return false;
+        }
         tag.text = g->is_const ? (g->ref_qualifier == 'O' ? "KO" : g->ref_qualifier ? "KR" : "KM") :
                    g->ref_qualifier == 'O' ? "MO" : g->ref_qualifier ? "MR" : "MM";
     }
@@ -5040,6 +5077,7 @@ Type *Parser::packed_signature(Pattern *pattern, FunctionBinding *args) {
     }
     sig->nonthrowing = pattern->exception_bound ? args->value != 0 : pattern->callback_noexcept;
     sig->is_const = pattern->callback_const;
+    sig->is_volatile = pattern->callback_volatile;
     sig->ref_qualifier = pattern->callback_ref;
     sig->variadic = pattern->callback_variadic;
     Type *result = pattern->second ? args->second : args->type;
@@ -5124,7 +5162,8 @@ bool Parser::candidate_signature(CallCandidate *choice) {
             if (!p->reference) type = pointer(type);
             if (!type) return false;
         }
-        if (p->read_only && !ref) type = qualified_type(type, true);
+        if ((p->read_only || p->is_volatile) && !ref)
+            type = cv_type(type, p->read_only || type->read_only, p->is_volatile || type->is_volatile);
         if (p->member_class || p->class_parameter) {
             Type *owner = p->member_class ? p->member_class :
                           p->class_parameter == 1 ? args->type : args->second;
@@ -5161,7 +5200,7 @@ static bool covers(Pattern *broad, Pattern *narrow, Node *raw) {
         if (narrow->expansion && !broad->expansion) return false;
         if (broad->array_bound && !narrow->array_bound) return false;
         if (broad->callback_pack && (!narrow->callback_pack ||
-            broad->callback_const != narrow->callback_const || broad->callback_ref != narrow->callback_ref ||
+            broad->callback_const != narrow->callback_const || broad->callback_volatile != narrow->callback_volatile || broad->callback_ref != narrow->callback_ref ||
             broad->callback_variadic != narrow->callback_variadic)) return false;
         if (broad->callback_noexcept && !narrow->callback_noexcept) return false;
         if (broad->wrapper && (broad->wrapper != narrow->wrapper || broad->type_pair != narrow->type_pair)) return false;
@@ -5169,9 +5208,9 @@ static bool covers(Pattern *broad, Pattern *narrow, Node *raw) {
         if (broad->class_parameter && !narrow->member_class && !narrow->class_parameter) return false;
         if (broad->pointer && !narrow->pointer) return false;
         if ((broad->pointer || broad->member_class || broad->class_parameter) &&
-            broad->read_only && !narrow->read_only) return false;
+            ((broad->read_only && !narrow->read_only) || (broad->is_volatile && !narrow->is_volatile))) return false;
         if (broad->reference && narrow->reference) {
-            if (broad->read_only && !narrow->read_only) return false;
+            if ((broad->read_only && !narrow->read_only) || (broad->is_volatile && !narrow->is_volatile)) return false;
             if (!broad->forwarding && narrow->forwarding && lvalue(raw)) return false;
         }
         if (broad->fixed) {
@@ -5508,7 +5547,7 @@ static Symbol *select_address(Symbol *list, Type *expected, bool *ambiguous) {
 bool Parser::address_match(CallCandidate *entry, Type *signature) {
     Generic *g = entry->source;
     Symbol *target = signature ? signature->signature : nullptr;
-    if (target && (target->is_const != g->is_const || target->ref_qualifier != g->ref_qualifier ||
+    if (target && (target->is_const != g->is_const || target->is_volatile != g->is_volatile || target->ref_qualifier != g->ref_qualifier ||
                    target->variadic != g->ellipsis)) return false;
     if (!deduce_call(g, &entry->binding, nullptr, target ? target->params : nullptr, true, target))
         return false;
@@ -5516,6 +5555,7 @@ bool Parser::address_match(CallCandidate *entry, Type *signature) {
     if (!candidate_signature(entry)) return false;
     Symbol *view = entry->signature;
     view->is_const = g->is_const;
+    view->is_volatile = g->is_volatile;
     view->ref_qualifier = g->ref_qualifier;
     view->nonthrowing = target->nonthrowing;
     if (g->placeholder_result) {
@@ -5669,7 +5709,7 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, in
         CallCandidate *entry = pending_choices;
         pending_choices = entry->next;
         Generic *method = entry->source;
-        if (request && method->owner && (method->is_const != signature->signature->is_const ||
+        if (request && method->owner && (method->is_const != signature->signature->is_const || method->is_volatile != signature->signature->is_volatile ||
             method->ref_qualifier != signature->signature->ref_qualifier)) continue;
         if (!deduce_call(entry->source, &entry->binding, raw, declared, false)) {
             if (!competing || (state->error.message && !strcmp(state->error.message, "out of memory")))
@@ -5699,6 +5739,7 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, in
                     self->next = entry->signature->params;
                     entry->signature->params = self;
                     entry->signature->is_const = entry->source->is_const;
+                    entry->signature->is_volatile = entry->source->is_volatile;
                     entry->signature->ref_qualifier = entry->source->ref_qualifier;
                 }
                 if (!viable(entry->signature, receiver_arg, raw)) continue;
@@ -5943,20 +5984,35 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         unit->class_arguments = list;
     }
     // Keep the full argument in the key, but bind T to the type left
-    // after matching a single pointer, reference or top-level const.
+    // after matching a pointer, reference or top-level cv pattern.
     FunctionBinding applied = {};
     bool use_applied = !known && !definition && g->applied_case && applied_pack(items, &applied);
     if (state->error.message) return nullptr;
     Generic *unary_case = nullptr;
+    bool strip_pointer = false;
+    int strip_cv = 0;
     Type *subject = g->first_pack && count == 1 ? items->type : arg;
     if (subject) {
         bool by_ref = g->first_pack ? items->reference : ref;
         bool rvalue = g->first_pack ? items->rvalue : rv;
         if (by_ref) unary_case = rvalue ? g->rvalue_case : g->lvalue_case;
-        else if (subject->read_only && subject->kind == POINTER && g->const_pointer_case)
-            unary_case = g->const_pointer_case;
-        else if (subject->read_only) unary_case = g->const_case;
-        else if (subject->kind == POINTER) unary_case = g->pointer_case;
+        else {
+            int cv = subject->read_only + 2 * subject->is_volatile;
+            if (subject->kind == POINTER && g->pointer_cases[cv]) {
+                strip_pointer = true;
+                unary_case = g->pointer_cases[cv];
+            } else if (cv) {
+                if (g->cv_cases[cv]) strip_cv = cv;
+                else if (cv == 3) {
+                    if (g->cv_cases[1] && g->cv_cases[2] && !known && !definition) {
+                        fail("ambiguous cv partial specialization");
+                        return nullptr;
+                    }
+                    strip_cv = g->cv_cases[1] ? 1 : 2;
+                }
+                unary_case = g->cv_cases[strip_cv];
+            }
+        }
     }
     Generic *signature_case = nullptr;
     // A value specialization decomposes the declared pointer type, not
@@ -5971,8 +6027,9 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             Pattern *pattern = &c->result;
             if ((pattern->class_parameter != 0) != member_signature ||
                 pattern->pointer != (signature_type->kind == POINTER) || pattern->read_only != signature_type->read_only ||
+                pattern->is_volatile != signature_type->is_volatile ||
                 pattern->reference != ref || (ref && pattern->forwarding != rv) ||
-                c->is_const != sig->is_const || c->ref_qualifier != sig->ref_qualifier ||
+                c->is_const != sig->is_const || c->is_volatile != sig->is_volatile || c->ref_qualifier != sig->ref_qualifier ||
                 c->ellipsis != sig->variadic ||
                 (!pattern->exception_bound && pattern->callback_noexcept != sig->nonthrowing)) continue;
             signature_case = c;
@@ -6202,8 +6259,9 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         }
     } else if (unary_case) {
         arg = subject;
-        if (unary_case == g->pointer_case || unary_case == g->const_pointer_case) arg = subject->base;
-        if (unary_case == g->const_case) arg = qualified_type(subject, false);
+        if (strip_pointer) arg = subject->base;
+        if (strip_cv) arg = cv_type(subject, subject->read_only && !(strip_cv & 1),
+                                    subject->is_volatile && !(strip_cv & 2));
         if (!arg) return nullptr;
         ref = rv = false;
         g = unary_case;
@@ -6236,7 +6294,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             fail("out of memory");
             return nullptr;
         }
-        *pending = {RECORD, 0, 1, nullptr, &list->key, nullptr, unit->records, false, nullptr, nullptr, nullptr, 0, nullptr};
+        *pending = {RECORD, 0, 1, nullptr, &list->key, nullptr, unit->records, false, false, nullptr, nullptr, nullptr, 0, nullptr};
         if (matches(g->first, "union")) {
             pending->info = (ClassInfo *)unit->persistent.alloc(sizeof(ClassInfo));
             if (!pending->info) {
@@ -6342,7 +6400,7 @@ bool Parser::starts_type() {
             if (same(l->name, tok)) return false;
         return true;
     }
-    return is("enum") || is("__builtin_va_list") || is("__underlying_type") || is("__remove_extent") || is("__remove_all_extents") || is("typename") || is("decltype") || is("auto") || is("constexpr") || is("float") || is("double") || is("long") || is("short") || is("signed") || is("unsigned") || is("void") || is("const") || is("int") || is("bool") || is("char") || is("wchar_t") || is("char16_t") || is("char32_t") || is("struct") || is("class") || is("union") || alias(tok) || generic(tok);
+    return is("enum") || is("__builtin_va_list") || is("__underlying_type") || is("__remove_extent") || is("__remove_all_extents") || is("typename") || is("decltype") || is("auto") || is("constexpr") || is("float") || is("double") || is("long") || is("short") || is("signed") || is("unsigned") || is("void") || is("const") || is("volatile") || is("int") || is("bool") || is("char") || is("wchar_t") || is("char16_t") || is("char32_t") || is("struct") || is("class") || is("union") || alias(tok) || generic(tok);
 }
 
 // Only a known nested type can turn a qualified name into a declaration.
@@ -6392,7 +6450,7 @@ static bool member_star(Lexer *look, Diagnostic *error) {
 // Disambiguate a simple type followed by a functional cast from a
 // declaration. Leave grouped pointer and reference declarators intact.
 bool Parser::type_expression(bool expression_only) {
-    if (is("decltype") || is("auto") || is("const") || is("constexpr") || is("enum") || is("struct") || is("class") || is("union")) return false;
+    if (is("decltype") || is("auto") || is("const") || is("volatile") || is("constexpr") || is("enum") || is("struct") || is("class") || is("union")) return false;
     Lexer look = lexer;
     Token marker;
     if (!next_token(&look, &marker, &state->error)) return false;
@@ -6418,7 +6476,8 @@ bool Parser::type_expression(bool expression_only) {
         Token after;
         if (member_star(&look, &state->error)) {
             if (!expression_only || !next_token(&look, &after, &state->error)) return false;
-            if (matches(after, "const") && !next_token(&look, &after, &state->error)) return false;
+            while (matches(after, "const") || matches(after, "volatile"))
+                if (!next_token(&look, &after, &state->error)) return false;
             return !matches(after, ")");
         }
     }
@@ -6426,7 +6485,8 @@ bool Parser::type_expression(bool expression_only) {
     if (expression_only && matches(marker, "*")) {
         Token after;
         if (!next_token(&look, &after, &state->error)) return false;
-        if (matches(after, "const") && !next_token(&look, &after, &state->error)) return false;
+        while (matches(after, "const") || matches(after, "volatile"))
+            if (!next_token(&look, &after, &state->error)) return false;
         if (matches(after, ")") && next_token(&look, &after, &state->error) && matches(after, "("))
             return false;
     }
@@ -6436,7 +6496,7 @@ bool Parser::type_expression(bool expression_only) {
 
 static bool qualified_function(Type *type) {
     return type && type->kind == FUNCTION_TYPE &&
-           (type->signature->is_const || type->signature->ref_qualifier);
+           (type->signature->is_const || type->signature->is_volatile || type->signature->ref_qualifier);
 }
 
 Type *Parser::pointer(Type *base) {
@@ -6450,7 +6510,7 @@ Type *Parser::pointer(Type *base) {
         fail("out of memory");
         return nullptr;
     }
-    *type = {POINTER, 8, 8, base, {}, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
+    *type = {POINTER, 8, 8, base, {}, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
     if (base->kind == FUNCTION_TYPE) type->signature = base->signature;
     return type;
 }
@@ -6487,7 +6547,7 @@ Type *Parser::member_pointer(Type *owner, Type *field) {
         fail("out of memory");
         return nullptr;
     }
-    *type = {MEMBER_POINTER, field->kind == FUNCTION_TYPE ? 16 : 8, 8, field, owner->name, nullptr, nullptr, false, nullptr, owner, nullptr, 0, nullptr};
+    *type = {MEMBER_POINTER, field->kind == FUNCTION_TYPE ? 16 : 8, 8, field, owner->name, nullptr, nullptr, false, false, nullptr, owner, nullptr, 0, nullptr};
     return type;
 }
 
@@ -6518,7 +6578,9 @@ Type *Parser::stars(Type *base, Generic *parameter) {
             return nullptr;
         }
         base = owner ? member_pointer(owner, base) : pointer(base);
-        if (take("const")) base = qualified_type(base, true);
+        bool read_only = false, vol = false;
+        if (!qualifiers(&read_only, &vol)) return nullptr;
+        if (read_only || vol) base = cv_type(base, read_only, vol);
     }
     return base;
 }
@@ -6689,8 +6751,8 @@ Type *Parser::bounded_array(Type *base, int count, bool identity) {
         fail("out of memory");
         return nullptr;
     }
-    // A declared const T[N] and a const-qualified T[N] have the same cv.
-    *type = {ARRAY, count * base->size, base->align, base, {}, nullptr, nullptr, base->read_only, nullptr, nullptr, nullptr, count, nullptr};
+    // An array has the cv-qualification of its element type.
+    *type = {ARRAY, count * base->size, base->align, base, {}, nullptr, nullptr, base->read_only, base->is_volatile, nullptr, nullptr, nullptr, count, nullptr};
     return type;
 }
 
@@ -6699,7 +6761,8 @@ Type *Parser::bounded_array(Type *base, int count, bool identity) {
 Type *Parser::callback(Type *result, Token *name, bool global, bool result_ref, bool result_rv) {
     Type *owner = method_owner();
     if (!owner && !expect("*", "expected function pointer")) return nullptr;
-    bool read_only = take("const");
+    bool read_only = false, vol = false;
+    if (!qualifiers(&read_only, &vol)) return nullptr;
     if (!identifier() || (global && !qualify())) {
         fail("expected function pointer name");
         return nullptr;
@@ -6716,6 +6779,7 @@ Type *Parser::callback(Type *result, Token *name, bool global, bool result_ref, 
     if (!fn) return nullptr;
     *element = *fn;
     element->read_only = read_only;
+    element->is_volatile = vol;
     return type;
 }
 
@@ -6725,10 +6789,10 @@ bool Parser::parameter_pattern(Pattern *pattern, Token *name) {
         (!instantiating->value_parameter && !instantiating->extent && !instantiating->model_pack))) {
         Lexer saved = lexer;
         Token first = tok;
-        pattern->read_only = take("const");
+        if (!qualifiers(&pattern->read_only, &pattern->is_volatile)) return false;
         if (same(tok, pack_type)) {
             next();
-            if (!pattern->read_only) pattern->read_only = take("const");
+            if (!qualifiers(&pattern->read_only, &pattern->is_volatile)) return false;
             pattern->pointer = take("*");
             pattern->forwarding = take("&&");
             pattern->reference = pattern->forwarding || take("&");
@@ -6751,7 +6815,8 @@ bool Parser::expand_parameters(Pattern *pattern, Parameter **tail, int *arity) {
     for (PackItem *item = pack; item; item = item->next) {
         Type *pt = item->type;
         if (!pt) return fail("expected type pack in function parameters");
-        if (pattern->read_only && !item->reference) pt = qualified_type(pt, true);
+        if ((pattern->read_only || pattern->is_volatile) && !item->reference)
+            pt = cv_type(pt, pt->read_only || pattern->read_only, pt->is_volatile || pattern->is_volatile);
         if (pattern->pointer) {
             if (item->reference) return fail("cannot form pointer to reference");
             pt = pointer(pt);
@@ -6779,7 +6844,7 @@ Type *Parser::function_type(Symbol *signature) {
         fail("out of memory");
         return nullptr;
     }
-    *t = {FUNCTION_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false, signature, nullptr, nullptr, 0, nullptr};
+    *t = {FUNCTION_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false, false, signature, nullptr, nullptr, 0, nullptr};
     return t;
 }
 
@@ -6814,13 +6879,15 @@ Type *Parser::type_id(bool *reference, bool *rvalue, ExceptionPattern *condition
     next();
     Type *owner = method_owner();
     if (owner) {
-        bool read_only = take("const");
+        bool read_only = false, vol = false;
+        if (!qualifiers(&read_only, &vol)) return nullptr;
         if (!close()) return nullptr;
         Type *sig = callback_signature(result, true, true, result_ref, result_rv, condition);
-        return qualified_type(member_pointer(owner, sig), read_only);
+        return cv_type(member_pointer(owner, sig), read_only, vol);
     }
     if (take("*")) {
-        bool read_only = take("const");
+        bool read_only = false, vol = false;
+        if (!qualifiers(&read_only, &vol)) return nullptr;
         if (!close()) return nullptr;
         if (is("[")) {
             if (result_ref) {
@@ -6828,9 +6895,9 @@ Type *Parser::type_id(bool *reference, bool *rvalue, ExceptionPattern *condition
                 return nullptr;
             }
             Type *row = array(result, identity_query ? 0 : 1, identity_query);
-            return row ? qualified_type(pointer(row), read_only) : nullptr;
+            return row ? cv_type(pointer(row), read_only, vol) : nullptr;
         }
-        return qualified_type(callback_signature(result, false, false, result_ref, result_rv, condition), read_only);
+        return cv_type(callback_signature(result, false, false, result_ref, result_rv, condition), read_only, vol);
     }
     if (is("&") || is("&&")) {
         *reference = true;
@@ -6960,7 +7027,7 @@ Type *Parser::callback_signature(Type *result, bool bare, bool method, bool resu
         if (!close()) return nullptr;
     }
     if (method) {
-        sym->is_const = take("const");
+        if (!qualifiers(&sym->is_const, &sym->is_volatile)) return nullptr;
         if (is("&") || is("&&")) {
             sym->ref_qualifier = is("&") ? 'R' : 'O';
             next();
@@ -6977,10 +7044,26 @@ Type *Parser::callback_signature(Type *result, bool bare, bool method, bool resu
     return bare ? type : pointer(type);
 }
 
+bool Parser::qualifiers(bool *read_only, bool *vol) {
+    while (is("const") || is("volatile")) {
+        bool *flag = is("const") ? read_only : vol;
+        if (*flag) return fail("duplicate type qualifier");
+        *flag = true;
+        next();
+    }
+    return true;
+}
+
+// Adding const preserves volatile. Value deduction strips both top-level
+// qualifiers. Use cv_type explicitly to remove only one of the two.
 Type *Parser::qualified_type(Type *type, bool read_only) {
-    if (!type || type->read_only == read_only || type->kind == FUNCTION_TYPE) return type;
-    if (type->kind == INT_TYPE) return read_only ? &const_int_type : &int_type;
-    if (type->kind == CHAR_TYPE) return read_only ? &const_char_type : &char_type;
+    return cv_type(type, read_only, type && read_only && type->is_volatile);
+}
+
+Type *Parser::cv_type(Type *type, bool read_only, bool vol) {
+    if (!type || (type->read_only == read_only && type->is_volatile == vol) || type->kind == FUNCTION_TYPE) return type;
+    if (!vol && type->kind == INT_TYPE) return read_only ? &const_int_type : &int_type;
+    if (!vol && type->kind == CHAR_TYPE) return read_only ? &const_char_type : &char_type;
     Type *qualified = (Type *)unit->persistent.alloc(sizeof(Type));
     if (!qualified) {
         fail("out of memory");
@@ -6988,8 +7071,9 @@ Type *Parser::qualified_type(Type *type, bool read_only) {
     }
     *qualified = *type;
     qualified->read_only = read_only;
-    if (type->kind == ARRAY && read_only) {
-        qualified->base = qualified_type(type->base, true);
+    qualified->is_volatile = vol;
+    if (type->kind == ARRAY) {
+        qualified->base = cv_type(type->base, read_only, vol);
         if (!qualified->base) return nullptr;
     }
     if (type->kind == RECORD && !type->size) {
@@ -7292,13 +7376,10 @@ bool Parser::declare_member_alias(Type *owner, int access) {
 }
 
 Type *Parser::base_type(bool *reference, bool *rvalue) {
-    bool prefix_const = take("const");
-    if (prefix_const && is("const")) {
-        fail("duplicate type qualifier");
-        return nullptr;
-    }
+    bool read_only = false, vol = false;
+    if (!qualifiers(&read_only, &vol)) return nullptr;
     bool dependent = take("typename");
-    Type *type = unqualified_name(reference, rvalue);
+    Type *type = unqualified_name(reference, rvalue, nullptr, 0, &read_only, &vol);
     bool nested = false;
     while (type && type->kind == RECORD && is("::")) {
         Lexer saved = lexer;
@@ -7352,13 +7433,9 @@ Type *Parser::base_type(bool *reference, bool *rvalue) {
         fail("expected qualified type after typename");
         return nullptr;
     }
-    bool suffix_const = type && take("const");
-    if (suffix_const && (prefix_const || is("const"))) {
-        fail("duplicate type qualifier");
-        return nullptr;
-    }
-    if ((prefix_const || suffix_const) && !(reference && *reference))
-        return qualified_type(type, true);
+    if (!type || !qualifiers(&read_only, &vol)) return nullptr;
+    if ((read_only || vol) && !(reference && *reference))
+        return cv_type(type, read_only || type->read_only, vol || type->is_volatile);
     return type;
 }
 
@@ -7978,7 +8055,7 @@ bool Parser::inject_members(Type *owner, Type *group) {
     return true;
 }
 
-Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int type_access) {
+Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int type_access, bool *read_only, bool *vol) {
     if (take("__builtin_va_list")) {
         if (unit->va_list_type) return unit->va_list_type;
         // SysV passes the one-element array as a pointer. Keep the tag
@@ -7992,7 +8069,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             return nullptr;
         }
         *tag = {TK_WORD, tok.at, "__va_list_tag", 13};
-        *entry = {RECORD, 24, 8, nullptr, tag, fields, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
+        *entry = {RECORD, 24, 8, nullptr, tag, fields, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
         const char *names[4] = {"gp_offset", "fp_offset", "overflow_arg_area", "reg_save_area"};
         for (int i = 0; i < 4; ++i) {
             fields[i].name = {TK_WORD, tok.at, names[i], strlen(names[i])};
@@ -8063,6 +8140,9 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         else if (!has_char && !width && take("short")) width = -1;
         else if (!has_int && !has_char && take("int")) has_int = true;
         else if (!width && !has_int && !has_char && take("char")) has_char = true;
+        else if (read_only && (sign || width || has_int || has_char) && (is("const") || is("volatile"))) {
+            if (!qualifiers(read_only, vol)) return nullptr;
+        }
         else break;
     }
     if (has_char) return sign > 0 ? &uchar_type : sign < 0 ? &schar_type : &char_type;
@@ -8153,7 +8233,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             return nullptr;
         }
         *name = tok;
-        *t = {RECORD, 0, 1, nullptr, name, nullptr, unit->records, false, nullptr, nullptr, nullptr, 0, nullptr};
+        *t = {RECORD, 0, 1, nullptr, name, nullptr, unit->records, false, false, nullptr, nullptr, nullptr, 0, nullptr};
         if (overlap) {
             t->info = (ClassInfo *)unit->persistent.alloc(sizeof(ClassInfo));
             if (!t->info) {
@@ -8648,12 +8728,14 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         }
         t->fields = first;
         if (!finish_layout(t, size)) return nullptr;
-        // const references in an earlier method declaration were formed
+        // Qualified references in an earlier method declaration were formed
         // before the class had its final size and declaration-order fields.
         for (QualifiedRecord *q = unit->incomplete; q; q = q->next) {
             if (q->view->name == t->name) {
+                bool read_only = q->view->read_only, vol = q->view->is_volatile;
                 *q->view = *t;
-                q->view->read_only = true;
+                q->view->read_only = read_only;
+                q->view->is_volatile = vol;
             }
         }
         if (polymorphic(t) && !implicit_overrides(t)) return nullptr;
@@ -8879,7 +8961,8 @@ Node *Parser::base_object(Node *object, Type *base, bool granted) {
     if (!granted && !check_base(object->type, base)) return nullptr;
     Node *part = node(MEMBER, object);
     if (!part) return nullptr;
-    part->type = object->type->read_only ? qualified_type(base, true) : base;
+    part->type = cv_type(base, base->read_only || object->type->read_only,
+                         base->is_volatile || object->type->is_volatile);
     if (!part->type) return nullptr;
     Field *shared = shared_origin(object->type, base);
     if (shared) part->base_slot = shared->sharing;
@@ -9205,9 +9288,9 @@ Node *Parser::receiver() {
         object->construction = stored_part(&ulong_type, fn.symbol->context_slot, nullptr, 0);
         if (!object->construction) return nullptr;
     }
-    if (fn.symbol->is_const) {
+    if (fn.symbol->is_const || fn.symbol->is_volatile) {
         // A captured receiver type may outlive this method's AST.
-        object->type = qualified_type(object->type, true);
+        object->type = cv_type(object->type, fn.symbol->is_const, fn.symbol->is_volatile);
         if (!object->type) return nullptr;
     }
     return object;
@@ -9412,7 +9495,8 @@ Node *Parser::member(Node *object, Token name, bool invoke) {
     n->bits = f->bit_width ? f : nullptr;
     if (selected || union_type(owner)) n->variant = f;
     n->mutable_member = f->mutable_field;
-    n->type = object->type->read_only && !f->mutable_field ? qualified_type(f->type, true) : f->type;
+    n->type = cv_type(f->type, f->type->read_only || (object->type->read_only && !f->mutable_field),
+                      f->type->is_volatile || object->type->is_volatile);
     if (!n->type) return nullptr;
     n->value = offset;
     n->declared_type = f->type;
@@ -9433,7 +9517,12 @@ Node *Parser::member(Node *object, Token name, bool invoke) {
 
 static bool same_unqualified_type(Type *a, Type *b) {
     if (a->kind != b->kind || a->size != b->size || a->name != b->name) return false;
-    if (a->signature || b->signature) return same_type(a, b);
+    if (a->signature || b->signature) {
+        Type view = *b;
+        view.read_only = a->read_only;
+        view.is_volatile = a->is_volatile;
+        return same_type(a, &view);
+    }
     return !a->base || same_type(a->base, b->base);
 }
 
@@ -9451,9 +9540,11 @@ static int standard_rank(Parameter *param, Node *arg) {
     }
     if (param->reference && dst->kind == FUNCTION_TYPE)
         return arg->function_designator && same_type(dst, src->base) ? 0 : -1;
+    if (param->reference && !param->rvalue && dst->is_volatile && (!lvalue(arg) || arg->bits)) return -1;
+    if (param->reference && !retains_cv(dst, src) &&
+        (same_unqualified_type(dst, src) || base_offset(src, dst) >= 0)) return -1;
     if (param->rvalue) {
-        if (lvalue(arg) || (src->read_only && !dst->read_only && same_unqualified_type(dst, src)))
-            return -1;
+        if (lvalue(arg)) return -1;
     } else if (param->reference && !dst->read_only &&
                (!lvalue(arg) || src->read_only ||
                 (!same_unqualified_type(dst, src) && base_offset(src, dst) < 0))) return -1;
@@ -9477,11 +9568,12 @@ static int standard_rank(Parameter *param, Node *arg) {
 }
 
 static bool accepts_object(Symbol *s, Node *object) {
-    if (object->type->read_only && !s->is_const && !s->constructor && !s->destructor)
+    if (!s->constructor && !s->destructor &&
+        ((object->type->read_only && !s->is_const) || (object->type->is_volatile && !s->is_volatile)))
         return false;
     if (s->ref_qualifier == 'O') return !lvalue(object);
     // A const & implicit object parameter can bind a temporary.
-    return s->ref_qualifier != 'R' || s->is_const || lvalue(object);
+    return s->ref_qualifier != 'R' || (s->is_const && !s->is_volatile) || lvalue(object);
 }
 
 // Substitute only the target type. In particular, a body with invalid
@@ -9526,6 +9618,7 @@ bool Parser::conversion_method(Node *input, Type *target, bool direct, Conversio
             s->owner = g->owner;
             s->name = g->name;
             s->is_const = g->is_const;
+            s->is_volatile = g->is_volatile;
             s->ref_qualifier = g->ref_qualifier;
             s->direct_only = g->direct_only;
             if (!address && !accepts_object(s, input)) continue;
@@ -9539,7 +9632,7 @@ bool Parser::conversion_method(Node *input, Type *target, bool direct, Conversio
         }
         if (address && method_pointer(expected)) {
             Symbol *signature = expected->base->signature;
-            if (s->is_const != signature->is_const || s->ref_qualifier != signature->ref_qualifier) continue;
+            if (s->is_const != signature->is_const || s->is_volatile != signature->is_volatile || s->ref_qualifier != signature->ref_qualifier) continue;
         }
         Type *result = s->returns_reference ? s->type->base : s->type;
         if (named && (reference != s->returns_reference || rvalue != s->returns_rvalue ||
@@ -9547,7 +9640,7 @@ bool Parser::conversion_method(Node *input, Type *target, bool direct, Conversio
         if (s->direct_only && (!direct || !target || !same_unqualified_type(target, result))) continue;
         if (!target && result->kind != POINTER) continue;
         if (reference) {
-            if (!s->returns_reference || (result->read_only && !target->read_only)) continue;
+            if (!s->returns_reference || !retains_cv(target, result)) continue;
             if (rvalue ? !s->returns_rvalue : s->returns_rvalue && !target->read_only) continue;
             if (!same_unqualified_type(target, result) && base_offset(result, target) < 0) continue;
         }
@@ -9577,7 +9670,8 @@ bool Parser::conversion_method(Node *input, Type *target, bool direct, Conversio
         // [over.ics.user] requires an exact match after a conversion
         // template specialization. This includes qualification conversions.
         if (rank < 0 || (g && rank > 1)) continue;
-        int object = s->is_const && !input->type->read_only ? 1 : 0;
+        int object = (s->is_const && !input->type->read_only) +
+                         (s->is_volatile && !input->type->is_volatile);
         if (!lvalue(input) && s->ref_qualifier == 'R') object += 2;
         if (address) object = 0;
         if (choice->method) {
@@ -9736,9 +9830,9 @@ bool Parser::better(Symbol *a, Symbol *b, Node *object, Node *raw, bool *equival
             if (equivalent) *equivalent = false;
             if (a->ref_qualifier != 'O') return false;
             wins = true;
-        } else if (a->is_const != b->is_const) {
+        } else if (a->is_const != b->is_const || a->is_volatile != b->is_volatile) {
             if (equivalent) *equivalent = false;
-            if (a->is_const) return false;
+            if ((a->is_const && !b->is_const) || (a->is_volatile && !b->is_volatile)) return false;
             wins = true;
         }
     }
@@ -9780,8 +9874,8 @@ bool Parser::better(Symbol *a, Symbol *b, Node *object, Node *raw, bool *equival
                 x = !p->rvalue;
                 y = !q->rvalue;
             } else {
-                x = p->type->base->read_only;
-                y = q->type->base->read_only;
+                x = !retains_cv(q->type->base, p->type->base);
+                y = !retains_cv(p->type->base, q->type->base);
             }
         }
         if (x != y && equivalent) *equivalent = false;
@@ -9806,6 +9900,7 @@ static Symbol *operator_view(OperatorView *view, Symbol *s, Node *lhs) {
     view->signature = *s;
     view->record = *s->owner;
     view->record.read_only = s->is_const;
+    view->record.is_volatile = s->is_volatile;
     view->pointer = *s->params->type;
     view->pointer.base = &view->record;
     view->self = *s->params;
@@ -9821,6 +9916,7 @@ static Pattern *operator_pattern_view(Pattern *self, Generic *g) {
     self->fixed = g->owner;
     self->reference = true;
     self->read_only = g->is_const;
+    self->is_volatile = g->is_volatile;
     self->forwarding = g->ref_qualifier == 'O';
     self->next = g->parameters;
     return self;
@@ -9928,6 +10024,7 @@ Node *Parser::operator_call(const char *code, Node *lhs, Node *rhs, bool assign)
                 view->params = self;
                 view->owner = g->owner;
                 view->is_const = g->is_const;
+                view->is_volatile = g->is_volatile;
                 view->ref_qualifier = g->ref_qualifier;
                 ++view->arity;
             }
@@ -10269,7 +10366,7 @@ static bool same_parameters(Parameter *a, Parameter *b) {
 static bool hidden_overload(Symbol *local, Symbol *base) {
     for (Symbol *s = local; s; s = s->overload) {
         if (s->is_static != base->is_static || s->arity != base->arity || s->variadic != base->variadic ||
-            s->is_const != base->is_const || s->ref_qualifier != base->ref_qualifier) continue;
+            s->is_const != base->is_const || s->is_volatile != base->is_volatile || s->ref_qualifier != base->ref_qualifier) continue;
         Parameter *a = s->params, *b = base->params;
         if (!s->is_static) {
             a = a->next;
@@ -11504,7 +11601,7 @@ Node *Parser::lambda() {
         serial /= 10;
     } while (serial);
     c->name = {TK_WORD, tok.at, id, (size_t)length};
-    *type = {RECORD, 0, 1, nullptr, &c->name, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
+    *type = {RECORD, 0, 1, nullptr, &c->name, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
     c->type = type;
     c->aliases = aliases;
     c->context = member_receiver ? member_receiver->type :
@@ -12046,10 +12143,10 @@ Node *Parser::functional(Type *type) {
 static bool cast_pointee(Type *to, Type *from, bool change_const) {
     while (to && from) {
         if (to->signature || from->signature) return false;
-        if (!change_const && from->read_only && !to->read_only) return false;
+        if (!change_const && !retains_cv(to, from)) return false;
         if (to->kind != POINTER || from->kind != POINTER)
             return !change_const || same_unqualified_type(to, from);
-        if (!change_const && !to->read_only && to->base->read_only != from->base->read_only)
+        if (!change_const && !to->read_only && !same_cv(to->base, from->base))
             return false;
         to = to->base;
         from = from->base;
@@ -12117,7 +12214,7 @@ Node *Parser::dynamic_pointer() {
     Type *from = value->type->base, *target = to->base;
     if (from->kind != RECORD || !from->size ||
         (target->kind != VOID_TYPE && (target->kind != RECORD || !target->size)) ||
-        (from->read_only && !target->read_only)) return bad("invalid dynamic_cast object types");
+        !retains_cv(target, from)) return bad("invalid dynamic_cast object types");
     to = qualified_type(to, false);
     if (!to) return nullptr;
     int up = base_offset(from, target);
@@ -12319,7 +12416,8 @@ Node *Parser::member_access(Node *object, Node *offset, bool arrow) {
         if (target) target->type = field;
         return target;
     }
-    if (object->type->read_only) field = qualified_type(field, true);
+    field = cv_type(field, field->read_only || object->type->read_only,
+                    field->is_volatile || object->type->is_volatile);
     if (!field) return nullptr;
     // Form a byte address after adjusting the receiver to its base.
     Node *address = node(ADDR, object);
@@ -12741,7 +12839,7 @@ Node *Parser::unary(Type *expected) {
             if (down >= 0 && shared_origin(target, value->type)) return bad("static downcast through virtual base");
             if (down >= 0 && !check_base(target, value->type)) return nullptr;
             if (!value->bits && (lvalue(value) || (rv && value->xvalue)) &&
-                (compatible(ptr, source) || (down >= 0 && (!value->type->read_only || target->read_only)))) {
+                (compatible(ptr, source) || (down >= 0 && retains_cv(target, value->type)))) {
                 address = node(ADDR, value);
                 if (!address) return nullptr;
                 address->type = source;
@@ -12778,7 +12876,7 @@ Node *Parser::unary(Type *expected) {
         }
         if (target->kind == POINTER && pointer_like(operand->type) &&
             target->base->kind == RECORD && operand->type->base->kind == RECORD &&
-            (target->base->read_only || !operand->type->base->read_only)) {
+            retains_cv(target->base, operand->type->base)) {
             int up = base_offset(operand->type->base, target->base);
             int down = base_offset(target->base, operand->type->base);
             if (up >= 0 && !check_base(operand->type->base, target->base)) return nullptr;
@@ -12795,7 +12893,7 @@ Node *Parser::unary(Type *expected) {
              !(target->kind == BOOL_TYPE && pointer_like(operand->type)) &&
              !(target->kind == POINTER && operand->type->kind == POINTER &&
                operand->type->base->kind == VOID_TYPE &&
-               (!operand->type->base->read_only || target->base->read_only))))
+               retains_cv(target->base, operand->type->base))))
             return bad("invalid static_cast");
         if (method_pointer(target)) operand = convert(target, operand);
         if (!operand) return nullptr;
@@ -14284,20 +14382,24 @@ Node *Parser::prototype(Type *type, Token name) {
     return node(BLOCK);
 }
 
-bool Parser::placeholder(bool *read_only) {
+bool Parser::placeholder(bool *read_only, bool *vol) {
     Lexer save = lexer;
     Token first = tok;
-    bool prefix = take("const");
+    bool c = false, v = false;
+    if (!qualifiers(&c, &v)) return false;
     if (!take("auto")) {
         lexer = save;
         tok = first;
         return false;
     }
-    *read_only = prefix || take("const");
+    if (!qualifiers(&c, &v)) return false;
+    if (v && !vol) return fail("volatile auto unsupported in this context");
+    *read_only = c;
+    if (vol) *vol = v;
     return true;
 }
 
-Type *Parser::deduce(Node *value, bool read_only, bool reference, bool star) {
+Type *Parser::deduce(Node *value, bool read_only, bool reference, bool star, bool vol) {
     if (!value) return nullptr;
     Type *type = value->type;
     if (reference && value->function_designator) return type->base;
@@ -14306,11 +14408,11 @@ Type *Parser::deduce(Node *value, bool read_only, bool reference, bool star) {
         fail("cannot deduce auto type");
         return nullptr;
     }
-    if (star && read_only) {
-        Type *base = qualified_type(type->base, true);
+    if (star && (read_only || vol)) {
+        Type *base = cv_type(type->base, read_only || type->base->read_only, vol || type->base->is_volatile);
         return base ? pointer(base) : nullptr;
     }
-    return qualified_type(type, read_only || (reference && type->read_only));
+    return cv_type(type, read_only || (reference && type->read_only), vol || (reference && type->is_volatile));
 }
 
 // Resolve a reference conversion before deciding who owns a temporary.
@@ -14337,8 +14439,11 @@ Node *Parser::reference_address(Type *target, Node *value, bool rvalue) {
         return value;
     }
     if (rvalue && lvalue(value)) return bad("rvalue reference cannot bind to an lvalue");
-    if (rvalue && !type->read_only && value->type->read_only && same_unqualified_type(type, value->type))
-        return bad("reference discards const");
+    if (!rvalue && type->is_volatile && (!lvalue(value) || value->bits))
+        return bad("volatile lvalue reference requires an addressable lvalue");
+    if (!retains_cv(type, value->type) &&
+        (same_unqualified_type(type, value->type) || base_offset(value->type, type) >= 0))
+        return bad("reference discards qualifiers");
     Type *source = pointer(value->type);
     if (!source) return nullptr;
     Node *address = nullptr;
@@ -14515,7 +14620,7 @@ Node *Parser::store_list(Node *literal, Symbol *storage, int offset) {
         Symbol *array = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
         Type *type = (Type *)unit->persistent.alloc(sizeof(Type));
         if (!array || !type) return bad("out of memory");
-        *type = {ARRAY, count * element->size, element->align, element, nullptr, nullptr, nullptr, true, nullptr, nullptr, nullptr, count, nullptr};
+        *type = {ARRAY, count * element->size, element->align, element, nullptr, nullptr, nullptr, true, false, nullptr, nullptr, nullptr, count, nullptr};
         array->name = {TK_WORD, tok.at, "$list", 5};
         array->link_name = ".Llist";
         array->type = type;
@@ -15526,13 +15631,13 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop, in
     if (!object_alignment(&alignment)) return nullptr;
     Local *before = locals;
     bool persistent = take("static");
-    bool required = take("constexpr"), read_only = false;
+    bool required = take("constexpr"), read_only = false, vol = false;
     if (!persistent && required) persistent = take("static");
     if (!persistent && alignment > fn.stack_alignment) fn.stack_alignment = alignment;
     if (persistent && fn.symbol->is_constexpr) return bad("static local in constexpr function");
     if (persistent) implicit_constexpr = false;
     bool exact = exact_placeholder(), base_reference = false;
-    bool inferred = exact || placeholder(&read_only);
+    bool inferred = exact || placeholder(&read_only, &vol);
     Generic *primary = inferred ? nullptr : class_placeholder(&read_only);
     if (primary) {
         if (persistent) return bad("unsupported static local class declaration");
@@ -15574,13 +15679,14 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop, in
         Type *type = inferred ? nullptr : stars(base);
         bool two = take("&&");
         bool one = !two && take("&");
-        bool forwarding = inferred && !exact && !star && !read_only && two;
+        bool forwarding = inferred && !exact && !star && !read_only && !vol && two;
         bool reference = two || one || base_reference;
         bool rvalue = !one && (base_reference ? base_rvalue : two);
         bool result_ref = reference, result_rv = rvalue;
         bool grouped = !inferred && take("(");
         Type *method_class = grouped ? method_owner() : nullptr;
-        bool const_method_pointer = method_class && take("const");
+        bool const_method_pointer = false, volatile_method_pointer = false;
+        if (method_class && !qualifiers(&const_method_pointer, &volatile_method_pointer)) return nullptr;
         if (grouped) {
             rvalue = false;
             reference = !method_class && take("&");
@@ -15589,6 +15695,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop, in
         if (exact && (reference || is("["))) return bad("invalid decltype(auto) declarator");
         if (persistent && (rvalue || is("["))) return bad("unsupported static local declarator");
         if (specified && reference) return bad("unsupported alignment on reference declaration");
+        if (inferred && vol && is("[")) return bad("volatile structured bindings unsupported");
         if (inferred && !star && !required && !group->left && take("["))
             return decompose(loop, reference, read_only, two, iteration_stop, alignment);
         if ((!inferred && !type) || !identifier())
@@ -15599,7 +15706,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop, in
             if (!close()) return nullptr;
             if (method_class) {
                 Type *sig = callback_signature(type, true, true, result_ref, result_rv);
-                type = qualified_type(member_pointer(method_class, sig), const_method_pointer);
+                type = cv_type(member_pointer(method_class, sig), const_method_pointer, volatile_method_pointer);
             } else if (is("(")) {
                 type = callback_signature(type, reference, false, result_ref, result_rv);
             } else {
@@ -15613,7 +15720,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop, in
             Node *item = range_element(loop, is("{") ? list_literal() : expr(), group);
             if (!item) return nullptr;
             *iteration_stop = cleanups;
-            if (inferred) type = deduce(item, read_only, reference, star);
+            if (inferred) type = deduce(item, read_only, reference, star, vol);
             loop->fourth = binding(type, name, item, reference, rvalue && (!forwarding || !lvalue(item)), alignment);
             return loop->fourth ? group : nullptr;
         }
@@ -15631,7 +15738,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop, in
             if (inferred) {
                 if (forwarding && lvalue(value)) rvalue = false;
                 if (exact && braces) return bad("decltype(auto) requires an expression");
-                type = exact ? expression_type(value, &reference, &rvalue) : deduce(value, read_only, reference, star);
+                type = exact ? expression_type(value, &reference, &rvalue) : deduce(value, read_only, reference, star, vol);
                 if (!type || type->kind == VOID_TYPE || (!reference && type->kind == ARRAY))
                     return bad("invalid deduced variable type");
                 Type *part = star ? type->base : type;
@@ -16125,7 +16232,8 @@ Type *Parser::catch_declaration(bool *reference, Token *name) {
     if (take("(")) {
         Type *owner = method_owner();
         if (!owner && !expect("*", "expected pointer in exception declaration")) return nullptr;
-        bool cv = take("const");
+        bool cv = false, vol = false;
+        if (!qualifiers(&cv, &vol)) return nullptr;
         *reference = take("&");
         if (identifier()) {
             *name = tok;
@@ -16134,7 +16242,7 @@ Type *Parser::catch_declaration(bool *reference, Token *name) {
         if (!close()) return nullptr;
         Type *sig = callback_signature(type, owner != nullptr, owner != nullptr);
         if (!sig) return nullptr;
-        type = qualified_type(owner ? member_pointer(owner, sig) : sig, cv);
+        type = cv_type(owner ? member_pointer(owner, sig) : sig, cv, vol);
     } else if (identifier()) {
         *name = tok;
         next();
@@ -16705,7 +16813,7 @@ bool Parser::enum_specifier(bool scoped, bool local, Type *owner, int access) {
     bool inferred = !scoped && !explicit_base;
     Type *base = explicit_base ? base_type() : &int_type;
     if (!base || base->kind >= UNSCOPED_ENUM) return fail("expected integer enum base");
-    if (base->read_only) base = qualified_type(base, false);
+    if (base->read_only || base->is_volatile) base = qualified_type(base, false);
     if (!base) return false;
     TypeKind kind = scoped ? SCOPED_ENUM : UNSCOPED_ENUM;
     EnumTag **head = owner ? &unit->member_enums : &enum_tags;
@@ -16716,7 +16824,7 @@ bool Parser::enum_specifier(bool scoped, bool local, Type *owner, int access) {
         if (!tag) return fail("out of memory");
         tag->name = name;
         tag->type = {kind, base->size, base->align, base, &tag->name,
-                     nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
+                     nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
         tag->defined = false;
         tag->next = *head;
         *head = tag;
@@ -16989,12 +17097,13 @@ bool Parser::top_level() {
         } else if (!shared && take("inline")) shared = true;
         else return fail("duplicate or conflicting declaration specifier");
     }
-    bool read_only = false, exact = exact_placeholder();
-    if (exact || placeholder(&read_only)) {
+    bool read_only = false, vol = false, exact = exact_placeholder();
+    if (exact || placeholder(&read_only, &vol)) {
         bool two = !exact && take("&&");
         bool one = !exact && !two && take("&");
         if (specified && (one || two)) return fail("unsupported alignment on reference declaration");
         if (!exact && take("[")) {
+            if (vol) return fail("volatile structured bindings unsupported");
             if (internal || required || external || shared)
                 return fail("invalid C++17 structured binding specifier");
             global_expression = true;
@@ -17017,6 +17126,7 @@ bool Parser::top_level() {
             }
             if (function) {
                 if (matches(var, "operator") && !free_operator_name(&var)) return false;
+                if (vol) return fail("volatile auto reference return unsupported");
                 Type *base = qualified_type(&void_type, read_only);
                 Type *result = base ? pointer(base) : nullptr;
                 return result && declarator(result, var, nullptr, false, 0, internal, external, c_linkage,
@@ -17027,13 +17137,13 @@ bool Parser::top_level() {
         if (one) {
             if (external) return fail("expected global reference initializer");
             Node *source = reference_initializer();
-            Type *target = deduce(source, read_only, true, false);
+            Type *target = deduce(source, read_only, true, false, vol);
             return target && (target = pointer(target)) &&
                    global_reference(target, var, source, internal, nullptr, 0, shared, required);
         }
         if (matches(var, "operator") && !free_operator_name(&var)) return false;
         if (is("(")) {
-            if (specified || read_only) return fail("invalid deduced return type");
+            if (specified || read_only || vol) return fail("invalid deduced return type");
             return declarator(&void_type, var, nullptr, false, false, internal, external,
                               c_linkage, false, required, shared || required, true, false, exact);
         }
@@ -17046,7 +17156,7 @@ bool Parser::top_level() {
         global_expression = true;
         Node *value = list ? list_literal(nullptr, true) : expr();
         global_expression = false;
-        Type *type = exact ? expression_type(value, &ref) : deduce(value, read_only || required, false, false);
+        Type *type = exact ? expression_type(value, &ref) : deduce(value, read_only || required, false, false, vol);
         if (ref) return fail("global references are unsupported");
         if (required) type = qualified_type(type, true);
         if (!type || (!list && type->kind >= VOID_TYPE && type->kind != NULLPTR_TYPE && type->kind != MEMBER_POINTER &&
@@ -17057,7 +17167,7 @@ bool Parser::top_level() {
             lexer = saved;
             tok = mark;
         }
-        return declarator(type, var, nullptr, false, false, internal || (type->read_only && !shared),
+        return declarator(type, var, nullptr, false, false, internal || (type->read_only && !type->is_volatile && !shared),
                           external, c_linkage, false, required, shared, false, false, false,
                           false, false, false, list ? nullptr : value, nullptr, alignment) && semi();
     }
@@ -17087,7 +17197,7 @@ bool Parser::top_level() {
         global_expression = false;
         if (!type) return false;
         type = qualified_type(type, read_only || required);
-        return type && declarator(type, var, nullptr, false, false, internal || (type->read_only && !shared),
+        return type && declarator(type, var, nullptr, false, false, internal || (type->read_only && !type->is_volatile && !shared),
                                   false, false, false, required, shared, false, false, false, false,
                                   false, false, nullptr, &init, alignment) && semi();
     }
@@ -17268,7 +17378,7 @@ bool Parser::top_level() {
             type = qualified_type(type, true);
             if (!type) return false;
         }
-        bool local_linkage = internal || (type->read_only && !shared && !external && !lookup(name));
+        bool local_linkage = internal || (type->read_only && !type->is_volatile && !shared && !external && !lookup(name));
         if (!declarator(type, name, nullptr, false, false, local_linkage, external, c_linkage,
                         false, required, shared, false, false, false, false, false, false, nullptr, nullptr, alignment))
             return false;
@@ -17355,7 +17465,7 @@ bool Parser::implicit_overrides(Type *type) {
         if (base->owner == type) continue;
         Parameter *arg = base->params->next;
         if (!base->destructor) {
-            if (!matches(base->name, "@aS") || base->is_const || base->ref_qualifier ||
+            if (!matches(base->name, "@aS") || base->is_const || base->is_volatile || base->ref_qualifier ||
                 !arg || arg->next || !arg->reference || arg->rvalue || !arg->type->base->read_only ||
                 arg->type->base->name != type->name || lookup(base->name, type)) continue;
             if (!base->returns_reference || base->returns_rvalue || base->type->base->name != type->name ||
@@ -17405,10 +17515,10 @@ bool Parser::virtual_result(Symbol *prior, Symbol *method, int *delta) {
         prior->returns_rvalue != method->returns_rvalue) return false;
     Type *a = prior->type, *b = method->type;
     if (same_type(a, b)) return true;
-    if (a->kind != POINTER || b->kind != POINTER || a->read_only != b->read_only) return false;
+    if (a->kind != POINTER || b->kind != POINTER || !same_cv(a, b)) return false;
     a = a->base;
     b = b->base;
-    if (a->kind != RECORD || b->kind != RECORD || (b->read_only && !a->read_only)) return false;
+    if (a->kind != RECORD || b->kind != RECORD || !retains_cv(a, b)) return false;
     if (a->name == b->name) return true;
     if (!b->size) {
         if (b->name != method->owner->name) return false;
@@ -17443,7 +17553,7 @@ bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool override
             }
             if (a || b) continue;
             if (method->is_static) return fail("static member conflicts with virtual function");
-            if (method->is_const != prior->is_const || method->ref_qualifier != prior->ref_qualifier) continue;
+            if (method->is_const != prior->is_const || method->is_volatile != prior->is_volatile || method->ref_qualifier != prior->ref_qualifier) continue;
             if (prior->sealed) return fail("cannot override a final function");
             Lexer look = lexer;
             Token marker;
@@ -17516,7 +17626,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     Local *outer_params = locals;
     Symbol *prototype_type = type->kind == FUNCTION_TYPE ? type->signature : nullptr;
     if (prototype_type) {
-        if (owner || !is(";") || prototype_type->is_const || prototype_type->ref_qualifier)
+        if (owner || !is(";") || prototype_type->is_const || prototype_type->is_volatile || prototype_type->ref_qualifier)
             return fail("invalid declaration using a function type");
         type = prototype_type->type;
         arity = prototype_type->arity;
@@ -17571,7 +17681,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         pt = callback_signature(pt, false, false, reference, rvalue);
                         grouped = reference = rvalue = false;
                     }
-                    bool const_method_pointer = method_class && take("const");
+                    bool const_method_pointer = false, volatile_method_pointer = false;
+                    if (method_class && !qualifiers(&const_method_pointer, &volatile_method_pointer)) return false;
                     if (grouped) {
                         rvalue = false;
                         reference = !method_class && take("&");
@@ -17594,7 +17705,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         if (!close()) return false;
                         if (method_class) {
                             Type *sig = callback_signature(pt, true, true, result_ref, result_rv);
-                            pt = qualified_type(member_pointer(method_class, sig), const_method_pointer);
+                            pt = cv_type(member_pointer(method_class, sig), const_method_pointer, volatile_method_pointer);
                         } else if (is("(")) pt = callback_signature(pt, false, false, result_ref, result_rv);
                         else if (!result_ref && is("[")) pt = pointer(array(pt, 1));
                         else return fail("expected array or function parameter");
@@ -17665,7 +17776,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             break;
         }
     }
-    bool is_const = owner && !is_static && take("const");
+    bool is_const = false, is_volatile = false;
+    if (owner && !is_static && !qualifiers(&is_const, &is_volatile)) return false;
     char ref_qualifier = 0;
     if (arity >= 0 && (is("&") || is("&&"))) {
         if (!owner || is_static || constructor || destructor)
@@ -17678,7 +17790,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     if (arity >= 0 && (is("noexcept") || is("throw") || is("->"))) {
         Type *prior_object = signature_object, *prior_scope = class_scope;
         if (owner) class_scope = owner;
-        signature_object = owner && !is_static ? qualified_type(owner, is_const) : nullptr;
+        signature_object = owner && !is_static ? cv_type(owner, is_const, is_volatile) : nullptr;
         if (owner && !is_static && !signature_object) return false;
         Token saved_pack = pack_argument;
         if (in_class) pack_argument = method_pack;
@@ -17727,8 +17839,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             return false;
     }
     if (owner && !is_static) {
-        if ((constructor || destructor) && is_const)
-            return fail("invalid const qualifier");
+        if ((constructor || destructor) && (is_const || is_volatile))
+            return fail("invalid member cv qualifier");
         if (destructor && arity)
             return fail("destructor cannot take parameters");
         Parameter *self = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
@@ -17768,7 +17880,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             if (!same_parameters(sym->params, params)) continue;
             if ((!sym->ref_qualifier) != (!ref_qualifier))
                 return fail("cannot mix qualified and unqualified member overloads");
-            if (sym->is_const == is_const && sym->ref_qualifier == ref_qualifier) break;
+            if (sym->is_const == is_const && sym->is_volatile == is_volatile && sym->ref_qualifier == ref_qualifier) break;
         }
         if (!sym && (local_decl || head->block_only || c_linkage ||
                      (!owner && (matches(name, "main") || strlen(head->link_name) == name.length))))
@@ -17785,7 +17897,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             sym->returns_rvalue != returns_rvalue ||
             sym->infer_return != infer ||
             sym->is_constexpr != compile_time || sym->variadic != variadic ||
-            is_const != sym->is_const || sym->arity != arity || !same_type(sym->type, type))
+            is_const != sym->is_const || is_volatile != sym->is_volatile || sym->arity != arity || !same_type(sym->type, type))
             return fail("conflicting declaration");
         Parameter *old = sym->params;
         for (Parameter *param = params; param; param = param->next) {
@@ -17823,6 +17935,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->owner = owner;
         sym->is_static = is_static;
         sym->is_const = is_const;
+        sym->is_volatile = is_volatile;
         sym->ref_qualifier = ref_qualifier;
         sym->conversion = conversion;
         if (conversion) {
@@ -17922,7 +18035,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         bool self_ref = arity == 2 && arg->reference &&
                         same_unqualified_type(owner, arg->type->base) &&
                         !(arg->rvalue && arg->type->base->read_only);
-        bool assignment = matches(name, "@aS") && !is_const && returns_reference &&
+        bool assignment = matches(name, "@aS") && !is_const && !is_volatile && returns_reference &&
                           !returns_rvalue && same_type(type->base, owner) && self_ref;
         if (!(destructor || (constructor && (arity == 1 || self_ref)) || assignment))
             return fail("invalid defaulted special member signature");
@@ -19675,6 +19788,8 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
 bool ConstantEvaluation::expression(Node *n, int64_t *result) {
     if (!n || --budget < 0) return false;
     if (n->kind == REINTERPRET || n->kind == METHOD_TARGET) return false;
+    if (n->type && n->type->is_volatile && (n->kind == VAR || n->kind == DEREF || n->kind == MEMBER))
+        return false;
     if (method_pointer(n->type)) return n->kind == ASSIGN && update(n, result);
     if ((n->kind == EQ || n->kind == NE) && method_pointer(n->left->type)) {
         Symbol *a = nullptr, *b = nullptr;
@@ -20202,7 +20317,7 @@ Node *Parser::store_string(Token first, ObjectImage *data, Type *element) {
     if (!s || !type || !base || !unit->rodata.resize(offset + data->size))
         return bad("cannot store string literal");
     memcpy(unit->rodata.data + offset, data->data, data->size);
-    *type = {ARRAY, (int)data->size, element->align, base, {}, nullptr, nullptr, true, nullptr, nullptr, nullptr,
+    *type = {ARRAY, (int)data->size, element->align, base, {}, nullptr, nullptr, true, false, nullptr, nullptr, nullptr,
              (int)data->size / element->size, nullptr};
     s->name = first;
     s->link_name = ".Lstring";
@@ -20273,7 +20388,7 @@ Type *Parser::unqualified_identity(Type *type) {
     if (type->kind != ARRAY) return qualified_type(type, false);
     Type *element = unqualified_identity(type->base);
     if (!element) return nullptr;
-    if (element == type->base && !type->read_only) return type;
+    if (element == type->base && !type->read_only && !type->is_volatile) return type;
     return bounded_array(element, type->extent, true);
 }
 

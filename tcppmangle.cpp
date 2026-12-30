@@ -151,31 +151,33 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
         return p;
     }
     for (Substitution *s = *list; s; s = s->next) {
-        if (!s->type || s->qualified != qualified || s->reference != reference ||
+        if (!s->type || s->qualified != qualified || (qualified && !same_cv(s->type, t)) || s->reference != reference ||
             s->rvalue != rvalue || !same_unqualified(s->type, t))
             continue;
         return write_substitution(p, s->index);
     }
     if (qualified) {
-        *p++ = 'K';
+        if (t->is_volatile) *p++ = 'V';
+        if (t->read_only) *p++ = 'K';
         p = write_type(a, p, t, list, false, false);
     } else if (t->kind == MEMBER_POINTER) {
         *p++ = 'M';
         p = write_type(a, p, t->member_of, list, false, false);
         if (!p) return nullptr;
-        p = write_type(a, p, t->base, list, t->base->read_only, false);
+        p = write_type(a, p, t->base, list, t->base->read_only || t->base->is_volatile, false);
     } else if (t->kind == POINTER) {
         *p++ = rvalue ? 'O' : reference ? 'R' : 'P';
-        p = write_type(a, p, t->base, list, t->base->read_only, false);
+        p = write_type(a, p, t->base, list, t->base->read_only || t->base->is_volatile, false);
     } else if (t->kind == FUNCTION_TYPE) {
         Symbol *sig = t->signature;
+        if (sig->is_volatile) *p++ = 'V';
         if (sig->is_const) *p++ = 'K';
         if (sig->nonthrowing) {
             *p++ = 'D';
             *p++ = 'o';
         }
         *p++ = 'F';
-        p = write_type(a, p, sig->type, list, sig->type->read_only,
+        p = write_type(a, p, sig->type, list, sig->type->read_only || sig->type->is_volatile,
                        sig->returns_reference, sig->returns_rvalue);
         if (!p) return nullptr;
         if (!sig->params && !sig->variadic) *p++ = 'v';
@@ -191,7 +193,7 @@ static char *write_type(Arena *a, char *p, Type *t, Substitution **list, bool qu
         *p++ = 'A';
         p = write_decimal(p, t->size / t->base->size);
         *p++ = '_';
-        p = write_type(a, p, t->base, list, t->base->read_only, false);
+        p = write_type(a, p, t->base, list, t->base->read_only || t->base->is_volatile, false);
     } else {
         if (!t->name) return nullptr;
         p = enum_type(t) ? write_enum(a, p, *t->name, list) : write_name(p, t->name);
@@ -313,6 +315,7 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle, bool subobject) {
     Substitution *list = nullptr;
     if (symbol->owner) {
         *p++ = 'N';
+        if (symbol->is_volatile) *p++ = 'V';
         if (symbol->is_const)
             *p++ = 'K';
         if (symbol->ref_qualifier)

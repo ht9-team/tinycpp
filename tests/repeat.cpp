@@ -281,6 +281,13 @@ static const char method_pack_error[] = METHOD_PACK_CASE
     "struct C{int f(int)const &&;};int test(){return arity(&C::f);}";
 #undef METHOD_PACK_CASE
 
+#define CV_CASE "struct V{int n;int get()const volatile{return n;}};"
+static const char cv_ok[] = CV_CASE
+    "int test(volatile V &v){volatile int &n=v.n; n=42;return v.get();}";
+static const char cv_error[] = CV_CASE
+    "int test(volatile V &v){const int &n=v.n;return n;}";
+#undef CV_CASE
+
 #define OP_CASE "struct A{int n;};template<class T> int operator+(A a,T x){return a.n+x.value;}"
 static const char op_ok[] = OP_CASE
     "struct B{int value;};int test(){A a{20};B b{22};return a+b;}";
@@ -475,5 +482,9 @@ int main() {
                       {method_pack_error, sizeof(method_pack_error)-1}, 123);
     if (status) return status;
     puts("1000 member pointer pack failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {cv_ok, sizeof(cv_ok)-1},
+                      {cv_error, sizeof(cv_error)-1}, 126);
+    if (status) return status;
+    puts("1000 volatile qualifier failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

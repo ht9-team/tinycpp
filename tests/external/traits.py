@@ -201,12 +201,31 @@ with tempfile.TemporaryDirectory() as directory:
             print(f"Checking {field} Owner::* on {name}", flush=True)
             subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
+    # Qualifiers on the pointer and the pointed-to object are independent.
+    cv_names = ("", " const", " volatile", " const volatile")
+    lines = ["#include <type_traits>"]
+    for inner, outer, ref in product(cv_names, cv_names, ("", " &", " &&")):
+        pointee = f"int{inner}"
+        pointer = f"{pointee} *"
+        full = pointer + outer + ref
+        expected = dict(is_const=not ref and "const" in outer, is_volatile=not ref and "volatile" in outer,
+                        is_pointer=not ref, remove_pointer=full if ref else pointee,
+                        remove_const=full if ref else pointer + outer.replace(" const", ""),
+                        remove_volatile=full if ref else pointer + outer.replace(" volatile", ""),
+                        remove_cv=full if ref else pointer)
+        records.append(dict(type=full, expected=expected))
+        lines.extend(assertions(full, expected))
+    src.write_text("\n".join(lines) + "\n")
+    for name, cmd in compilers.items():
+        print(f"Checking pointer cv transformations on {name}", flush=True)
+        subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
+
     # Vary the method qualifiers independently of the member pointer's
     # own const qualification. Distinguish an empty pack from a C ellipsis.
-    for cv, ref, safe, variadic in product(("", " const"), ("", " &", " &&"), (False, True), (False, True)):
+    for cv, ref, safe, variadic in product(cv_names, ("", " &", " &&"), (False, True), (False, True)):
         lines = ["#include <type_traits>", "struct Owner {};", "template<class...> struct Parts {};",
                  "template<class> struct Inspect;"]
-        for tag, top in enumerate(("", " const")):
+        for tag, top in enumerate(cv_names):
             pack = "A..., ..." if variadic else "A..."
             lines.append(f"template<class C, class R, class... A, bool B> "
                          f"struct Inspect<R(C::*{top})({pack}){cv}{ref} noexcept(B)> {{ "
@@ -218,7 +237,7 @@ with tempfile.TemporaryDirectory() as directory:
             # a function alias. Spell the target member pointer directly.
             signature = f"{result} (Owner::*)({parameters}){cv}{ref}" + (" noexcept" if safe else "")
             lines.append(f"using Method{k} = {signature};")
-            for tag, top in enumerate(("", " const")):
+            for tag, top in enumerate(cv_names):
                 member = f"Method{k}{top}"
                 view = f"Inspect<{member}>"
                 expected = dict(owner="Owner", result=result, params=f"Parts<{args}>", safe=safe, tag=tag)
@@ -271,9 +290,9 @@ count = sum(len(record["expected"]) for record in records)
 class_rows = records[first_class:]
 if len(class_rows) != 156 or any(len(row["expected"]) != 15 for row in class_rows):
     raise RuntimeError(f"incomplete class matrix: {len(class_rows)} rows, expected 156 x 15")
-if len(records) != 1672 or count != 29048:
+if len(records) != 2152 or count != 31544:
     raise RuntimeError(f"incomplete trait matrix: got {len(records)} types and {count} assertions, "
-                       "expected 1672 types and 29048 assertions")
+                       "expected 2152 types and 31544 assertions")
 out = root / "build/comparison/traits.json"
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps(dict(compilers=list(compilers), assertions=count, cases=records), indent=2) + "\n")

@@ -895,7 +895,7 @@ void Generator::expr(Node *n) {
         address(n->left);
         return;
     case VAR: case DEREF: case MEMBER:
-        if (n->kind == VAR && n->symbol && n->symbol->is_static && n->constant_value) {
+        if (n->kind == VAR && n->symbol && n->symbol->is_static && n->constant_value && !n->type->is_volatile) {
             immediate(n->type, *n->constant_value);
             return;
         }

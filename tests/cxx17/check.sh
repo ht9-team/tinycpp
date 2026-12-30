@@ -2957,7 +2957,7 @@ echo 'Data member pointers, null values, projection folds and nine ABI combinati
 # Collect independent compile, link and execution failures in one CI run.
 cp "$root"/tests/cxx17/methods* .
 methods_failed=0
-for file in methods-main methods-lib methods-template methods-constant methods-address; do
+for file in methods-main methods-lib methods-template methods-constant methods-address methods-cv-lib methods-cv-main; do
     "$tcpp" -I "$root/libcxx/include" -std=c++17 -c "$file.cpp" -o "$file.o" || methods_failed=1
     g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "gcc-$file.o" || methods_failed=1
     clang++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "clang-$file.o" || methods_failed=1
@@ -2977,6 +2977,39 @@ for app in methods-main.o gcc-methods-main.o clang-methods-main.o; do
     done
 done
 methods_run "$tcpp" methods-main.o methods-lib.o
+for app in methods-cv-main.o gcc-methods-cv-main.o clang-methods-cv-main.o; do
+    for lib in methods-cv-lib.o gcc-methods-cv-lib.o clang-methods-cv-lib.o; do
+        methods_run g++ "$app" "$lib"
+    done
+done
+methods_run "$tcpp" methods-cv-main.o methods-cv-lib.o
+for code in \
+    'volatile int volatile n;' \
+    'int *volatile volatile p;' \
+    'volatile int n; int *p=&n;' \
+    'volatile int n; const int *p=&n;' \
+    'volatile int n; const void *p=&n;' \
+    'void f(volatile int **p) {int **q=p;}' \
+    'void f(int **p) {volatile int **q=p;}' \
+    'void f(volatile int &v){const int &r=v;}' \
+    'void f(){const volatile int &r=1;}' \
+    'void f(volatile int *p){int *q=static_cast<int *>(p);}' \
+    'void f(volatile int *p){char *q=reinterpret_cast<char *>(p);}' \
+    'const volatile int n=1; static_assert(n==1);' \
+    'struct R{int n;}; void f(volatile R &r){int &n=r.n;}' \
+    'struct R{int f() const;}; int g(volatile R &r){return r.f();}' \
+    'struct R{int f() volatile;}; int g(const R &r){return r.f();}' \
+    'struct R{void f() volatile volatile;};' \
+    'struct R{virtual void f() volatile;}; struct D:R{void f() override;};' \
+    'struct R{void f();}; void g(volatile R &r){(r.*&R::f)();}' \
+    'void f(int){} void f(volatile int){}' \
+    'void f(const int &); void f(volatile int &); void g(int &n){f(n);}' \
+    'template<class>struct X; template<class T>struct X<const T>{}; template<class T>struct X<volatile T>{}; X<const volatile int> x;'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Volatile qualification, casts, reference binding and method qualifiers checked'
 methods_run "$tcpp" methods-template.o
 methods_run g++ gcc-methods-template.o
 methods_run clang++ clang-methods-template.o

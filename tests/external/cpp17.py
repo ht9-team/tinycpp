@@ -989,8 +989,8 @@ for row in covariant_rows:
     if name in {"covariant12.C", "covariant14.C", "covariant23.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid covariant declaration: {row}")
     if name not in {"covariant2.C", "covariant3.C", "covariant4.C", "covariant5.C", "covariant6.C",
-                    "covariant8.C", "covariant10.C", "covariant11.C",
-                    "covariant13.C", "covariant17.C", "covariant18.C", "thunk7.C"}:
+                    "covariant7.C", "covariant8.C", "covariant10.C", "covariant11.C",
+                    "covariant13.C", "covariant17.C", "covariant18.C", "covariant21.C", "thunk7.C"}:
         continue
     if row["status"] != "accepted":
         raise SystemExit(f"lost covariant return coverage: {row}")
@@ -1002,6 +1002,19 @@ for row in covariant_rows:
         base = "" if name == "covariant11.C" else "c0 &c1::f2(){return *this;}"
         source.write_text(f'#include "{name}"\n{base}\nint main(){{{driver}'
                           'catch(int n){return n;} return 1;}\n')
+    if name == "covariant7.C":
+        source = checkout / "execute-covariant7.cpp"
+        source.write_text('#include "covariant7.C"\n'
+                          'c0 &c1::f2() volatile {throw 1;} c1 &c3::f2() volatile {throw 0;} '
+                          'c1 &c6::f2() volatile {throw 2;} '
+                          'int invoke(volatile c1 &obj){try{obj.f2();}catch(int n){return n;} return 3;} '
+                          'int main(){c3 obj; return invoke(obj);}\n')
+    if name == "covariant21.C":
+        source = checkout / "execute-covariant21.cpp"
+        source.write_text('#include "covariant21.C"\n'
+                          'A::~A(){} B::~B(){} B *X::foo(int){throw 1;} '
+                          'B *call(X &x){return x.foo(42);} '
+                          'int main(){Y y; return call(y)!=nullptr || y.foo(1)!=nullptr;}\n')
     if name == "covariant10.C":
         source = checkout / "execute-covariant10.cpp"
         source.write_text('#include "covariant10.C"\n'
@@ -1568,7 +1581,7 @@ if len(syntax) != 767 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 478 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 480 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1623,7 +1636,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 325 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 327 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

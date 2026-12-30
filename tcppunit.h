@@ -68,7 +68,7 @@ struct Symbol {
     bool defined, literal, internal, variadic, block_only;
     Type *owner;
     int access;
-    bool is_const, is_static, constructor, template_constructor, destructor, returns_reference;
+    bool is_const, is_volatile, is_static, constructor, template_constructor, destructor, returns_reference;
     bool conversion, direct_only, returns_rvalue;
     bool indirect_return; // caller supplies storage before this and explicit arguments
     bool deleted, defaulted, defaulted_late;
