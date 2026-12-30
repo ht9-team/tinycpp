@@ -14,6 +14,24 @@ constexpr int sum(const int *p, const int *end) {
     return total;
 }
 static_assert(sum(weights, weights + 5) == 42);
+constexpr const int *offset(const int *p, int delta) { return p + delta; }
+constexpr const int *select_item(bool last) {
+    return last ? offset(weights, 5) : offset(weights, 1);
+}
+static_assert(select_item(true) - weights == 5 && *select_item(false) == 11);
+static_assert(sum(offset(weights, 0), select_item(true)) == 42);
+
+constexpr int search(int key) {
+    constexpr int data[] = {7, 12, 23, 42};
+    const int *p = offset(data, 0);
+    while (p != offset(data, 4)) {
+        if (*p == key) return p - data;
+        p = offset(p, 1);
+    }
+    return -1;
+}
+static_assert(search(42) == 3 && search(5) == -1);
+
 constexpr int pick(const int (&items)[5], int i) { return items[i]; }
 static_assert(pick(weights, 1) == 11);
 
@@ -67,6 +85,7 @@ template<class T> constexpr int captured() {
 static_assert(captured<int>() == 24 && captured<short>() == 24);
 
 int main() {
+    if (search(42) != 3 || search(5) != -1 || select_item(true) != weights + 5) return 4;
     if (cursor() != 25 || nested() != 42) return 3;
     constexpr unsigned long wide[] = {4294967296UL, 3};
     static_assert(wide[0] + wide[1] == 4294967299UL);

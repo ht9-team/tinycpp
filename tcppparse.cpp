@@ -13049,7 +13049,7 @@ bool Parser::top_level() {
         return ok && semi();
     }
     if (required && ((!reference && type->kind > VOID_TYPE && type->kind != MEMBER_POINTER &&
-                     !type->signature && !scalar_array(type) && !literal_record(type)) || matches(name, "main")))
+                     type->kind != POINTER && !scalar_array(type) && !literal_record(type)) || matches(name, "main")))
         return fail("expected constexpr integer declaration");
     if (owner || type->kind == FUNCTION_TYPE || (is("(") && !direct_global(type)))
         return specified ? fail("alignment on function declaration") : declarator(type, name, owner, false, false, internal, external,
@@ -14045,9 +14045,9 @@ bool Parser::definition(Symbol *sym) {
     if (sym->infer_return) sym->return_known = true;
     if (implicit_constexpr && active_lambda &&
         (sym->returns_reference || sym->type->kind <= VOID_TYPE || sym->type->kind == MEMBER_POINTER ||
-         literal_record(sym->type))) sym->is_constexpr = true;
+         sym->type->kind == POINTER || literal_record(sym->type))) sym->is_constexpr = true;
     if (sym->is_constexpr && !sym->returns_reference && sym->type->kind > VOID_TYPE && sym->type->kind != MEMBER_POINTER &&
-        !literal_record(sym->type))
+        sym->type->kind != POINTER && !literal_record(sym->type))
         return fail("expected constexpr scalar or literal record result");
     if (!fn.body || state->error.message || !resolve_branches())
         return false;
@@ -14123,6 +14123,7 @@ struct ConstantFrame {
     Arena *construction;
     ConstantObject *output;
     Arena *output_storage;
+    ConstantObject **array_output;
     ConstantVariable *records;
 
     ConstantObject *record(int slot) {
@@ -14162,7 +14163,8 @@ struct ConstantEvaluation {
     bool bind_address(Node *n, ConstantCell *cell, Arena *storage);
     ConstantObject *array_position(Node *n, int64_t *index);
     ConstantCell *dereference(Node *n);
-    bool invoke(Node *n, int64_t *result, ConstantObject *target = nullptr, Arena *storage = nullptr);
+    bool invoke(Node *n, int64_t *result, ConstantObject *target = nullptr, Arena *storage = nullptr,
+                ConstantObject **array_output = nullptr);
     bool initialize(ConstantObject *object, Arena *storage, Node *init, int slot);
     ConstantObject *object(Node *n, Arena *storage);
     bool update(Node *n, int64_t *result);
@@ -14333,6 +14335,14 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index) {
         ConstantObject *array = frame && !n->symbol ? frame->record(n->value) : nullptr;
         return array ? array : n->constant_object;
     }
+    if (n->kind == CALL && n->type->kind == POINTER && !n->type->signature) {
+        ConstantObject *array = nullptr;
+        return invoke(n, index, nullptr, nullptr, &array) ? array : nullptr;
+    }
+    if (n->kind == CHOOSE && pointer_like(n->type)) {
+        int64_t test;
+        return expression(n->left, &test) ? array_position(test ? n->right : n->third, index) : nullptr;
+    }
     if (n->kind == DEREF && scalar_array(n->type)) return array_position(n->left, index);
     if (n->kind == ADDR && n->left->kind == DEREF) return array_position(n->left->left, index);
     if (n->kind == ADDR && scalar_array(n->left->type)) return array_position(n->left, index);
@@ -14431,14 +14441,17 @@ bool ConstantEvaluation::bind_address(Node *n, ConstantCell *cell, Arena *storag
     return true;
 }
 
-bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target, Arena *storage) {
+bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target, Arena *storage,
+                                ConstantObject **array_output) {
     Symbol *sym = n->symbol;
     // An indirect call carries the pointer's signature for ABI and
     // noexcept, but only the proven target supplies a constexpr body.
     if (n->right && !resolve_address(n->right, &sym)) return false;
     if (!sym || sym->returns_reference || !sym->constant_body || depth >= 64) return false;
     if ((sym->constructor || sym->type->kind == RECORD) != (target != nullptr)) return false;
+    if ((sym->type->kind == POINTER) != (array_output != nullptr)) return false;
     ConstantFrame callee = {};
+    callee.array_output = array_output;
     if (sym->type->kind == RECORD) {
         callee.output = target;
         callee.output_storage = storage;
@@ -14503,6 +14516,9 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
         return true;
     }
     if (flow != EVAL_RETURN) return false;
+    // Scope exit has already invalidated local arrays. Check before
+    // releasing this frame, never exposing a callee's storage to its caller.
+    if (array_output) return *array_output && !(*array_output)->expired;
     if (callee.output) return true;
     *result = narrowed(sym->type, *result);
     return true;
@@ -14629,6 +14645,11 @@ int ConstantEvaluation::step(Node *n, int64_t *result) {
         }
         return EVAL_ERROR;
     case RETURN:
+        if (frame->array_output) {
+            if (n->right) return EVAL_ERROR;
+            *frame->array_output = array_position(n->left, result);
+            return *frame->array_output ? EVAL_RETURN : EVAL_ERROR;
+        }
         if (frame->output) {
             if (n->right) return EVAL_ERROR;
             if (n->third)

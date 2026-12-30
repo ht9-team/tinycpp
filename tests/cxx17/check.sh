@@ -1246,6 +1246,8 @@ for code in \
     'int n; void f(){constexpr int a[]={n};}' \
     'void f(){constexpr int a[]={1,2}; a[0]=3;}' \
     'void mutate(int (&a)[2]); void f(){constexpr int a[]={1,2}; mutate(a);}' \
+    'constexpr const int *f(){constexpr int a[]={42}; return a;} static_assert(*f()==42);' \
+    'constexpr const int *last(const int *p){return p+2;} constexpr int x[]={1,2}; static_assert(*last(x)==0);' \
     'constexpr int f(int i){constexpr int a[]={1,2}; return [&]{return a[i];}();} static_assert(f(2)==0);'
 do
     echo "$code" >bad.cpp

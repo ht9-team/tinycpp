@@ -34,7 +34,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [按类型偏特化](tests/cxx17/indexed-specialization.cpp) 支持 `template<int I> struct Index<I, Sample>`，包括固定的 const、左值引用和右值引用类型。固定下标与固定类型同时命中时需要更具体的显式特化。精简库允许为自定义类型特化 `std::tuple_size` 和 `std::tuple_element`。
 
-[常量数组示例](tests/cxx17/constexpr-array.cpp) 可用 `tcpp -std=c++17 -run tests/cxx17/constexpr-array.cpp` 执行。一维 `constexpr` 数组支持全局和局部定义、下标、指针传参、数组引用和 Lambda 引用捕获。例如 `constexpr int a[3] = {19, 23}; static_assert(a[0] + a[1] + a[2] == 42);`。可使用前后置自增、自减和按引用的范围循环。允许指向末项后一位，读取该位置或已离开作用域的局部数组会使常量求值失败。尚未覆盖多维、类元素、指针元素和可变数组的常量求值。
+[常量数组示例](tests/cxx17/constexpr-array.cpp) 可用 `tcpp -std=c++17 -run tests/cxx17/constexpr-array.cpp` 执行。一维 `constexpr` 数组支持全局和局部定义、下标、指针传参、数组引用和 Lambda 引用捕获。例如 `constexpr int a[3] = {19, 23}; static_assert(a[0] + a[1] + a[2] == 42);`。可使用前后置自增、自减和按引用的范围循环。constexpr 函数可以返回全局或调用方数组中的指针，例如 `constexpr const int *offset(const int *p, int i) { return p + i; }`。允许指向末项后一位，读取该位置或已离开作用域的局部数组会使常量求值失败。尚未覆盖多维、类元素、指针元素和可变数组的常量求值。
 
 [编译期 Lambda 示例](tests/cxx17/constexpr-lambda.cpp) 用 `tcpp -std=c++17 -run tests/cxx17/constexpr-lambda.cpp` 执行。支持显式和隐式 `constexpr`、标量按值捕获、修改局部副本、在同一次常量求值中通过引用写回局部变量，以及通过函数指针调用。还支持 `combine(20, 22)()` 等链式调用、递归泛型闭包和返回对象后访问成员。整数非类型模板实参可通过隐式常量转换得到，见示例中的 `Number<index_value>`。引用捕获不能跨求值帧保存。静态局部变量会阻止编译期调用。
 
