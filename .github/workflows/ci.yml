@@ -28,12 +28,12 @@ jobs:
         run: |
           test -x build/plain/tcpp || exit 0
           set +e
-          for sample in typeid dynamic virtual virtual-base virtual-delete; do
+          for sample in typeid dynamic virtual virtual-base virtual-delete virtual-destroy; do
             files=("tests/cxx17/$sample-lib.cpp" "tests/cxx17/$sample-main.cpp")
-            if test "$sample" = virtual-delete; then files=(tests/cxx17/virtual-delete.cpp); fi
+            if [[ "$sample" = virtual-delete || "$sample" = virtual-destroy ]]; then files=("tests/cxx17/$sample.cpp"); fi
             for compiler in build/plain/tcpp g++ clang++; do
               args=(-std=c++17)
-              if test "$compiler" = build/plain/tcpp; then args+=(-I libcxx/include); fi
+              if test "$compiler" = build/plain/tcpp; then args+=(-I include -I libcxx/include); fi
               timeout 15 "$compiler" "${args[@]}" "${files[@]}" -o build/diagnostic && timeout 5 build/diagnostic
               echo "$sample $compiler status $?"
             done
@@ -41,10 +41,12 @@ jobs:
           # Collect independent pinned probes in the same run even when
           # an earlier local fixture stopped the full comparison job.
           revision=04696df09633baf97cdbbdd6e9929b9d472161d3
-          for sample in cpp0x/nsdmi-virtual{1,1a} inherit/virtual{9,15a} inherit/covariant{3,4,17,18}; do
+          for sample in inherit/virtual{8,9,15a} inherit/thunk7 rtti/dyncast3 inherit/covariant{3,4,17,18}; do
             url="https://raw.githubusercontent.com/gcc-mirror/gcc/$revision/gcc/testsuite/g++.dg/$sample.C"
+            support=()
+            if test "$sample" = inherit/virtual8; then support=(-DTCPP_FREESTANDING libc/linux.cpp); fi
             curl -fsSL --max-time 12 "$url" -o build/diagnostic.cpp &&
-              timeout 15 build/plain/tcpp -std=c++17 -run build/diagnostic.cpp
+              timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include "${support[@]}" -run build/diagnostic.cpp
             echo "$sample status $?"
           done
       - name: Diagnose failed bootstrap probes
@@ -150,6 +152,7 @@ jobs:
           timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/bitfields-chain.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/virtual-lib.cpp -run tests/cxx17/virtual-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -run tests/cxx17/virtual-delete.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/virtual-base-lib.cpp -run tests/cxx17/virtual-base-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/dynamic-lib.cpp -run tests/cxx17/dynamic-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/typeid-lib.cpp -run tests/cxx17/typeid-main.cpp

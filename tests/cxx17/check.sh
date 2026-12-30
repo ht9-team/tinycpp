@@ -471,6 +471,29 @@ struct X { int x : 4; }; void f(X &x) { auto &[a] = x; int *p = &a; }
 struct X { int x : 4; }; void f(X &x) { int &v = reinterpret_cast<int &>(x.x); }
 INVALID
 cp "$root"/tests/cxx17/virtual* .
+for host in "$tcpp" g++ clang++; do
+    set -- -pedantic-errors
+    if test "$host" = "$tcpp"; then set -- -I "$root/include" -I "$root/libcxx/include"; fi
+    echo "Checking explicit destructor calls with $host"
+    "$host" -std=c++17 "$@" virtual-destroy.cpp -o destroy ||
+        { nl -ba virtual-destroy.cpp; exit 1; }
+    timeout 5 ./destroy || { status=$?; echo "destroy returned $status"; exit "$status"; }
+done
+echo 'Explicit destruction, qualified lookup and placement reuse OK'
+while IFS= read -r code; do
+    echo "Checking invalid destructor call $code"
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done <<'INVALID'
+struct A {}; struct B {}; void f(A *a) { a->~B(); }
+struct A {}; void f(A *a) { a->~A(1); }
+struct A {}; void f(A *a) { a->~A; }
+class A { ~A() {} }; void f(A *a) { a->~A(); }
+struct A { ~A() = delete; }; void f(A *a) { a->~A(); }
+using Number = long; void f(int *p) { p->~Number(); }
+struct A {}; struct B : private A {}; void f(B *p) { p->A::~A(); }
+struct A { void f(); }; struct B : private A {}; struct C : B { void g(){ B::A::f(); } };
+INVALID
 for unit in virtual-base-main virtual-base-lib; do
     "$tcpp" -std=c++17 -I "$root/libcxx/include" -c "$unit.cpp" -o "$unit.o" ||
         { nl -ba "$unit.cpp"; nl -ba virtual-base.h; exit 1; }

@@ -29,13 +29,13 @@ def compiler_flags(index, name):
     flags = ["-std=c++17"]
     if index >= 2 and name in {"nullptr13.C", "nullptr23.C"}:
         flags += ["-I", root / "libcxx/include", "-I", root / "include"]
-    if index >= 2 and name in {"eval-order2.C", "udlit-raw-op.C", "nullptr20.C"}:
+    if index >= 2 and name in {"eval-order2.C", "udlit-raw-op.C", "nullptr20.C", "virtual8.C"}:
         flags += ["-I", root / "include", "-I", root / "libcxx/include", "-DTCPP_FREESTANDING"]
     if index >= 2 and (name.startswith(("udlit-", "constexpr-initlist", "typeid", "nsdmi12")) or
-                       name in {"utf8.C", "alignof7.C", "alignof8.C", "virtual8.C", "fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
+                       name in {"utf8.C", "alignof7.C", "alignof8.C", "fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
                                 "class-deduction16.C", "class-deduction17.C", "decomp12.C", "decomp17.C", "decomp23.C", "decomp29.C"}):
         flags += ["-I", root / "libcxx/include"]
-    if index >= 2 and name in {"thunk1.C", "thunk7.C", "udlit-addr.C", "udlit-args2.C", "alignof7.C", "alignof8.C", "virtual8.C", "typeid9.C"}:
+    if index >= 2 and name in {"thunk1.C", "thunk7.C", "udlit-addr.C", "udlit-args2.C", "alignof7.C", "alignof8.C", "typeid9.C"}:
         flags += ["-I", root / "include"]
     return flags
 
@@ -881,6 +881,7 @@ checkout = sources / "inherit"
 virtual_drivers = {
     "virtual5.C": None,
     "virtual6.C": "int seen; void A::B(){++seen;} B::B(){} int main(){C c; A &a=c; a.B(); return seen!=1;}",
+    "virtual8.C": None,
     "virtual9.C": None,
     "virtual15a.C": None,
     "virtual11.C": "int main(){return foo(17,25)!=42;}",
@@ -899,7 +900,8 @@ for row in virtual_rows:
         source = checkout / f"execute-{name}"
         source.write_text(f'#include "{name}"\n{body}\n')
     for i in range(len(compilers)):
-        exercise(i, name, checkout / f"dispatch-{name}-{i}", source)
+        extra = [root / "libc/linux.cpp"] if i >= 2 and name == "virtual8.C" else ()
+        exercise(i, name, checkout / f"dispatch-{name}-{i}", source, extra)
     print("GCC inherit virtual runtime OK", name, flush=True)
 
 # thunk11 is a multi-file fixture outside this single-file set.
@@ -909,11 +911,17 @@ for row in covariant_rows:
     name = row["name"]
     if name in {"covariant12.C", "covariant14.C", "covariant23.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid covariant declaration: {row}")
-    if name not in {"covariant2.C", "covariant3.C", "covariant4.C", "covariant13.C", "covariant17.C", "covariant18.C"}:
+    if name not in {"covariant2.C", "covariant3.C", "covariant4.C", "covariant10.C",
+                    "covariant13.C", "covariant17.C", "covariant18.C", "thunk7.C"}:
         continue
     if row["status"] != "accepted":
         raise SystemExit(f"lost covariant return coverage: {row}")
     source = checkout / name
+    if name == "covariant10.C":
+        source = checkout / "execute-covariant10.cpp"
+        source.write_text('#include "covariant10.C"\n'
+                          'c5 *test(c6 *p){return p->f33();}\n'
+                          'int main(){c17 obj; return test(&obj)!=nullptr || obj.f33()!=nullptr;}\n')
     if name == "covariant13.C":
         source = checkout / "execute-covariant13.cpp"
         source.write_text('#include "covariant13.C"\nvoid B1::foo(){} I::~I(){} D::~D(){} '
@@ -931,7 +939,7 @@ for row in cast_rows:
     name = row["name"]
     if name == "dyncast6.C" and row["status"] != "all-rejected":
         raise SystemExit(f"invalid cast qualifiers: {row}")
-    if name in {"dyncast2.C", "dyncast4.C"}:
+    if name in {"dyncast2.C", "dyncast3.C", "dyncast4.C"}:
         if row["status"] != "accepted":
             raise SystemExit(f"lost reference or cross-cast coverage: {row}")
         for i in range(len(compilers)):
@@ -1393,7 +1401,7 @@ if len(syntax) != 744 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 404 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 427 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1446,7 +1454,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 284 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 288 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

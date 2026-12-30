@@ -326,7 +326,7 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 
 各平台内核包包含 `libtcpp.h` 和 `libtcpp.a`。使用 `tcpp_compile_buffer` 从内存编译，调用方负责输入与输出缓冲区。详见 [C 调用示例](tests/embed.c) 和 [架构与接口](docs/architecture.md)。各平台使用相同的编译目标与配置模型。
 
-详见 [功能进度](features.md) 和 [CI 工作流](.github/workflows/ci.yml)。[0.7.0 验收记录](https://github.com/ht9-team/tinycpp/actions/runs/52480469036) 包括自举、30 万次同进程编译、跨平台静态库、Windows 窗口、Android 模拟器与 HTTPS WebDAV。[内存回归](tests/repeat.cpp) 另对构造模板特化、联合体非活动成员读取、常量对象自引用、动态数组初值、成员函数指针、次表、RTTI 和虚基类构造等 26 类输入各做 1,000 轮失败与恢复，每次核对错误状态、空输出和成功后生成的 ELF 字节。ASan、LeakSanitizer 和 UBSan 只能覆盖实际执行的路径。
+详见 [功能进度](features.md) 和 [CI 工作流](.github/workflows/ci.yml)。[0.7.0 验收记录](https://github.com/ht9-team/tinycpp/actions/runs/52480469036) 包括自举、30 万次同进程编译、跨平台静态库、Windows 窗口、Android 模拟器与 HTTPS WebDAV。[内存回归](tests/repeat.cpp) 另对构造模板特化、联合体非活动成员读取、常量对象自引用、动态数组初值、成员函数指针、次表、RTTI、虚基类构造和显式析构等 27 类输入各做 1,000 轮失败与恢复，每次核对错误状态、空输出和成功后生成的 ELF 字节。ASan、LeakSanitizer 和 UBSan 只能覆盖实际执行的路径。
 
 自举探针还检查生成的 ELF 未定义符号，并用静态宿主单独运行内存模块的分配、扩容与析构用例。
 
@@ -396,6 +396,12 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 [定位 new 示例](tests/libcxx/placement.cpp) 使用 `#include <new>` 和 `new (p) T(args...)` 在调用方提供的内存中构造单个对象。用 `::new (p) T` 可指定全局分配函数。精简 `<new>` 只需 `<stddef.h>`。调用方负责提供足够大小、正确对齐的存储并管理对象生命周期。支持类内带额外实参的定位分配函数，暂不支持定位数组、替换普通分配函数及异常清理。
 
+[显式析构示例](tests/cxx17/virtual-destroy.cpp) 在同一缓冲区内复用存储。p->~Base() 保留虚派发，p->Base::~Base() 只调用指定基类的析构函数，两者都由调用方管理存储。也支持别名形式的标量伪析构和通过中间基类限定函数。运行示例可用以下命令。
+
+~~~sh
+tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cpp
+~~~
+
 ## 精简 C++ 库
 
 [字符串示例](tests/libcxx/string.cpp) 覆盖 `find`、`npos`、`replace`、`+=`、相等比较、深拷贝和移动。可写 `s.replace(0, 6, "").replace(s.find("gamma"), 5, "end");`。第二次查找使用第一次替换后的内容。替换文本可以指向原字符串内部。精简库不抛异常，替换位置越界或分配失败时保留原值。运行 `tcpp -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/string.cpp`。
@@ -416,9 +422,9 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 284 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 288 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 404 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 427 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
@@ -450,11 +456,11 @@ GCC cpp1z 另选 class-deduction1 至 30，结果见 deduction.json。第 5、6 
 
 另有 28 份 GCC cpp0x 对齐原例，见 alignment.json。其中 alignof、alignof4 使用原入口，alignof5、alignas14 和 alignas19 增加驱动。
 
-另有 31 份覆盖说明符和虚函数原例，见 overrides.json 与 virtual.json。cpp0x/constexpr-virtual6.C、inherit/virtual5.C、virtual14.C 和 virtual15.C 直接运行，virtual6.C 和 virtual11.C 由驱动补全定义或入口。
+另有 31 份覆盖说明符和虚函数原例，见 overrides.json 与 virtual.json。cpp0x/constexpr-virtual6.C、inherit/virtual5.C、virtual8.C、virtual14.C 和 virtual15.C 直接运行，virtual6.C 和 virtual11.C 由驱动补全定义或入口。
 
-另有 33 份协变返回和调整入口原例，见 covariant.json。覆盖 inherit/covariant1 至 23 和 thunk1 至 10。covariant2、3、4、17 和 18 直接执行，covariant13.C 通过附加驱动验证跨两层继承的引用返回。另执行 nsdmi-virtual1、nsdmi-virtual1a、virtual9 和 virtual15a，检查默认成员初值、using 声明和菱形继承。
+另有 33 份协变返回和调整入口原例，见 covariant.json。覆盖 inherit/covariant1 至 23 和 thunk1 至 10。covariant2、3、4、17 和 18 直接执行，covariant10.C 和 covariant13.C 通过附加驱动验证空指针与跨两层继承的引用返回。thunk7.C 检查经多级限定名调用虚基类实现。另执行 nsdmi-virtual1、nsdmi-virtual1a、virtual9 和 virtual15a，检查默认成员初值、using 声明和菱形继承。
 
-另有 8 份 RTTI 原例，见 dynamic.json。dyncast1 和 dyncast5 通过驱动检查访问权限和数组退化，dyncast2 和 dyncast4 直接运行引用转换和重复基类横向转换。G++ 在关闭警告后可能接受 constexpr-virtual5.C 的 C++20 扩展，两代 TinyCPP 均须按 C++17 拒绝。
+另有 8 份 RTTI 原例，见 dynamic.json。dyncast1 和 dyncast5 通过驱动检查访问权限和数组退化，dyncast2、dyncast3 和 dyncast4 直接运行引用转换、析构过程中的动态转换和重复基类横向转换。G++ 在关闭警告后可能接受 constexpr-virtual5.C 的 C++20 扩展，两代 TinyCPP 均须按 C++17 拒绝。
 
 另有 12 份类型查询原例，见 typeid.json。typeid5 加入口调用原函数，验证不完整数组的类型查询。typeid2、typeid11 和 typeid12 直接运行，分别检查函数指针类型的名称地址、自增下标的求值次数和位域的声明类型。
 
@@ -480,6 +486,6 @@ GCC cpp0x/nullptr01.C 至 nullptr46.C 全部纳入 `nullptr.json`，不跳过涉
 
 [位域布局对照](tests/external/bitfields.py) 遍历 64 位单元内的全部起始位、可用宽度和两种符号，共 4,160 种布局。G++、Clang++ 和两代 TinyCPP 分别核对自增前后的内存字节、表达式旧值和字段新值。每个编译器检查 16,640 项，清单保存在 `bitfields.json`。
 
-[类型特征对照](tests/external/traits.py) 枚举 798 个对象类型组合、42 个数组及不完整类型等组合、160 个函数相关组合、84 个成员指针相关组合、108 个类和联合体相关组合，216 个固定底层类型的枚举组合和 72 个按值域推导底层类型的枚举组合。函数组合还检查偏特化选择、结果类型和参数包。每个编译器分别核对 27,608 条静态断言，预期值和类型清单写入 `traits.json`。
+[类型特征对照](tests/external/traits.py) 枚举 798 个对象类型组合、42 个数组及不完整类型等组合、160 个函数相关组合、84 个成员指针相关组合、156 个类和联合体相关组合，216 个固定底层类型的枚举组合和 72 个按值域推导底层类型的枚举组合。函数组合还检查偏特化选择、结果类型和参数包。每个编译器分别核对 28,280 条静态断言，预期值和类型清单写入 `traits.json`。
 
 [浮点按位对照](tests/external/floating.py) 使用固定种子。对每种浮点宽度，G++、Clang++、普通 TinyCPP 和独立 TinyCPP 各核对 1,248 个字面量的原始位模式和 512 项运行时算术结果。舍入边界按相邻浮点数的精确十进制中点构造，汇总写入 `floating.json`。

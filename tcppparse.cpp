@@ -1059,6 +1059,7 @@ struct Parser {
     Node *descriptor_address(Type *type);
     bool dependent_receiver(Node *n);
     Node *postfix(Node *n);
+    Node *destroy_named(Node *object, bool qualified);
     Node *storage(bool create, bool global = false);
     Node *runtime_call(const char *name, Node *a, Node *b = nullptr, Node *c = nullptr);
     Node *statement();
@@ -5480,7 +5481,10 @@ bool Parser::starts_type() {
 // Only a known nested type can turn a qualified name into a declaration.
 // Resolve the owner under normal substitution rules and restore the cursor.
 bool Parser::qualified_expression() {
-    if (!unit->member_aliases && !unit->member_type_templates && !generic(tok)) return true;
+    if (!unit->member_aliases && !unit->member_type_templates && !generic(tok)) {
+        Type *owner = record(tok);
+        if (!owner || !owner->fields || owner->fields->name.length) return true;
+    }
     Lexer saved = lexer;
     Token first = tok;
     // The final member may be a deduced class, so do not force '<'
@@ -6387,6 +6391,20 @@ Type *Parser::base_type(bool *reference, bool *rvalue) {
             continue;
         }
         MemberAlias *m = disambiguator ? nullptr : member_alias(declaring, tok);
+        // In D::B::f the intermediate name may be an injected base class
+        // name. A declaration hiding that name still wins ordinary lookup.
+        if (!m && !disambiguator && identifier()) {
+            Type *injected = record(tok);
+            if (injected && type->name != injected->name &&
+                (!declaring || declaring->name == injected->name) &&
+                base_offset(type, injected) != -1) {
+                if (!check_base(type, injected)) return nullptr;
+                type = injected;
+                nested = true;
+                next();
+                continue;
+            }
+        }
         if (!m) {
             lexer = saved;
             tok = sep;
@@ -11629,6 +11647,42 @@ bool Parser::dependent_receiver(Node *n) {
     return false;
 }
 
+// A destructor expression ends the lifetime without freeing storage.
+// Unqualified virtual calls use the complete destructor, never D0.
+Node *Parser::destroy_named(Node *object, bool qualified) {
+    if (!object || !identifier()) return bad("expected destructor type name");
+    Type *type = base_type();
+    if (!type || !type->size || !same_unqualified_type(type, object->type))
+        return bad("destructor name does not match object type");
+    if (!expect("(", "expected destructor call") || !close()) return nullptr;
+    Symbol *method = special(type, false);
+    if (method) {
+        Node *invoke = call(method, object, true);
+        if (invoke && !qualified) invoke->virtual_slot = method->virtual_slot;
+        return invoke;
+    }
+    // Evaluate even a trivial receiver exactly once. Materializing the
+    // address also protects it across calls to several member destructors.
+    Node *address = node(ADDR, object);
+    if (!address || !(address->type = pointer(object->type))) return nullptr;
+    Node *saved = hidden(address->type);
+    Node *store = node(ASSIGN, saved, address);
+    Node *part = node(DEREF, saved);
+    if (!saved || !store || !part) return nullptr;
+    store->type = address->type;
+    part->type = object->type;
+    Node *first = node(EXPR, store);
+    Node *stop = cleanups;
+    if (!first || !schedule(part, 0)) return nullptr;
+    first->next = cleanup(stop);
+    if (cleanups != stop && !first->next) return nullptr;
+    cleanups = stop;
+    Node *result = node(SEQUENCE, node(BLOCK, first), node(NUM));
+    if (!result || !result->left || !result->right) return nullptr;
+    result->type = &void_type;
+    return result;
+}
+
 Node *Parser::postfix(Node *n) {
     if (!n) return nullptr;
     while (is("[") || is(".") || is("->") || is("(")) {
@@ -11707,20 +11761,33 @@ Node *Parser::postfix(Node *n) {
                     return nullptr;
                 n->type = n->left->type->base;
             }
+            bool qualified = false;
+            while (identifier()) {
+                Lexer look = lexer;
+                Token sep;
+                if (!next_token(&look, &sep, &state->error)) return nullptr;
+                if (!matches(sep, "::")) break;
+                Type *base = record(tok);
+                if (!base) base = alias(tok);
+                if (!base || base->kind != RECORD || n->type->kind != RECORD)
+                    return bad("expected qualified base member");
+                n = base_object(n, base);
+                if (!n) return nullptr;
+                qualified = true;
+                next();
+                next();
+            }
+            if (take("~")) {
+                n = destroy_named(n, qualified);
+                if (!n) return nullptr;
+                continue;
+            }
             bool disambiguator = take("template");
             Token name = tok;
             next();
             if (!operator_name(&name)) return nullptr;
             if (disambiguator && (!is("<") || !member_template(member_owner(n->type, name), name)))
                 return bad("expected member template-id");
-            bool qualified = take("::");
-            if (qualified) {
-                Type *base = record(name);
-                if (!base || !identifier()) return bad("expected qualified base member");
-                n = base_object(n, base);
-                name = tok;
-                next();
-            }
             n = member(n, name);
             if (!n) return nullptr;
             if (qualified) call_target(n)->virtual_slot = 0;

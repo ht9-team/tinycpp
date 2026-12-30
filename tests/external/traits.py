@@ -209,8 +209,12 @@ with tempfile.TemporaryDirectory() as directory:
              "struct StillAbstract : Interface {};",
              "struct Reader final : Interface { int read() const override {return 1;} };",
              "struct Managed { virtual ~Managed() = default; };",
+             "struct Shared : virtual Empty {};", "struct Second : virtual Empty {};",
+             "struct Joined : Shared, Second {};", "struct AbstractShared : virtual Interface {};",
+             "struct ManagedShared : virtual Managed {};",
              "struct Owner final : Managed {};", "union Variant { int i; double d; };"]
-    for base in ("Empty", "Sealed", "Dynamic", "Interface", "StillAbstract", "Reader", "Managed", "Owner", "Variant"):
+    for base in ("Empty", "Sealed", "Dynamic", "Interface", "StillAbstract", "Reader", "Managed", "Owner", "Variant",
+                 "Shared", "Joined", "AbstractShared", "ManagedShared"):
         for prefix, suffix in product(("", "const "), ("", " &", " &&", " *", " *const", " **")):
             name = prefix + base + suffix
             plain = not suffix
@@ -219,9 +223,9 @@ with tempfile.TemporaryDirectory() as directory:
                 "is_class": plain and base != "Variant",
                 "is_union": plain and base == "Variant",
                 "is_final": plain and base in ("Sealed", "Reader", "Owner"),
-                "is_abstract": plain and base in ("Interface", "StillAbstract"),
-                "is_polymorphic": plain and base not in ("Empty", "Sealed", "Variant"),
-                "has_virtual_destructor": plain and base in ("Managed", "Owner"),
+                "is_abstract": plain and base in ("Interface", "StillAbstract", "AbstractShared"),
+                "is_polymorphic": plain and base not in ("Empty", "Sealed", "Variant", "Shared", "Joined"),
+                "has_virtual_destructor": plain and base in ("Managed", "Owner", "ManagedShared"),
             }
             records.append(dict(type=name, expected=expected))
             lines.extend(assertions(name, expected))
@@ -231,7 +235,7 @@ with tempfile.TemporaryDirectory() as directory:
         subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
 count = sum(len(record["expected"]) for record in records)
-if len(records) != 1480 or count != 27608:
+if len(records) != 1528 or count != 28280:
     raise RuntimeError("incomplete trait matrix")
 out = root / "build/comparison/traits.json"
 out.parent.mkdir(parents=True, exist_ok=True)

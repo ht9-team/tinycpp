@@ -736,7 +736,7 @@ type_identity 读取别名和模板实参时保留未知的数组外层长度。
 
 nullptr 的类型是 NULLPTR_TYPE，在 LP64 下大小和对齐均为 8，Itanium 名字编码为 Dn。整数零字面量另留来源标记，避免把值相同的 int 变量当作空指针常量。模板键分开记录 0 和 nullptr。转换到数据成员指针时，常量求值器和 x86-64 后端先计算来源，再写入空偏移 -1。tests/cxx17/nullptr-main.cpp 与 nullptr-lib.cpp 检查按值、引用、重载选择和调用次数。GCC 的 46 份 nullptr 原例另存 nullptr.json。保留未支持的扩展和异常用例，独立执行六份上游 main。普通指针和数据成员指针都只接受整数字面量零或 nullptr_t 的空指针转换，字符零和 false 不能替代整数字面量。
 
-tests/external/traits.py 在 CI 按十九种基础类型、零至两层指针、每层独立的 const 和三种引用形式生成 798 个类型。每个类型检查十八项判断和三项移除操作。另有 42 组数组、void、前置声明类及其指针和引用。预期结果由声明的层次直接构造，G++ 和 Clang++ 使用宿主头文件，两代 TinyCPP 使用自研头文件。另为 32 种函数签名各生成五种指针与引用组合。再加入 36 种数据成员指针和 48 种成员函数指针组合和 108 种类、联合体、常量、指针与引用组合。限定和非限定枚举分别按九种底层类型各生成十二种包装，比较枚举身份、整数、算术、类和底层类型。另用六组枚举值范围分别检查十二种包装。四方分别对相同的预期执行 27,608 条静态断言，结果随对照制品发布。
+tests/external/traits.py 在 CI 按十九种基础类型、零至两层指针、每层独立的 const 和三种引用形式生成 798 个类型。每个类型检查十八项判断和三项移除操作。另有 42 组数组、void、前置声明类及其指针和引用。预期结果由声明的层次直接构造，G++ 和 Clang++ 使用宿主头文件，两代 TinyCPP 使用自研头文件。另为 32 种函数签名各生成五种指针与引用组合。再加入 36 种数据成员指针和 48 种成员函数指针组合和 156 种类、联合体、常量、指针与引用组合，覆盖非多态虚继承、菱形共享、纯虚函数和虚析构。限定和非限定枚举分别按九种底层类型各生成十二种包装，比较枚举身份、整数、算术、类和底层类型。另用六组枚举值范围分别检查十二种包装。四方分别对相同的预期执行 28,280 条静态断言，结果随对照制品发布。
 
 ### 非虚基类子对象
 
@@ -769,6 +769,14 @@ tests/cxx17/virtual-main.cpp 和 virtual-lib.cpp 分别经三种编译器生成�
 table_group 根据完整布局为各个构造阶段建立表。VTT 首字标记完整对象，随后保存各基类使用的子表和当前阶段的虚表地址点。C1 和 D1 先用八字节前缀载入自己的 VTT。C2 和 D2 跳过前缀，从 R10 接收调用者的子表，进入函数时保存到局部槽。最派生类独占虚基构造、初始化参数求值和最终清理。中间类使用自己的覆盖函数和类型身份，仍按完整对象中的实际地址寻找虚基。
 
 这套布局没有复用接近空类的虚基作为主基。构造入口及 RTTI 属于 TinyCPP 内部约定。tests/cxx17/virtual-base-main.cpp 和 virtual-base-lib.cpp 分别用三种编译器独立构建运行，TinyCPP 另交换两个目标文件的链接顺序。非虚继承仍保留九组混合链接回归。
+
+### 显式析构和基类限定名
+
+postfix 逐段解析对象上的基类限定名，先检查继承路径并调整接收地址，最后抑制限定调用的虚派发。base_type 识别通过中间类可见的基类名，保留同名成员隐藏和访问限制。GCC inherit/thunk7.C 同时从全局基类指针和最派生类指针进入覆盖函数，再通过两层限定名选择原始实现。
+
+destroy_named 检查析构名与接收类型一致且参数列表为空。未限定的虚析构表达式使用完整析构槽，限定调用直接进入对应实现。两者都不调用释放入口。没有显式析构符号时，先将接收地址保存在临时槽，再复用 schedule 的逆序清理链，恢复外层清理栈。标量别名的伪析构同样保留接收者副作用。
+
+tests/cxx17/virtual-destroy.cpp 检查定位构造、两种派发方式、隐式成员清理、模板参数与标量别名。GCC inherit/virtual8.C 在连续虚继承的对象后保留 16 字节哨兵。TinyCPP 使用包内 libc/linux.cpp 提供 memset。两代运行均须保持哨兵不变。
 
 ### 指针和引用动态转换
 
@@ -1186,7 +1194,7 @@ tests/cxx17/global-bindings.cpp 检查嵌套字段偏移、数组副本、初始
 
 ### GCC 语法调查汇总
 
-tests/external/cpp17.py 按上游目录与文件名去重，将 625 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。members.json 保留 nsdmi1 至 17、nsdmi-defer1 至 6 和五份专项输入。对递归初值要求四方拒绝。nsdmi10.C 要求两代编译器明确诊断外层类尚未完成。只有实际需要缺省字段的构造才触发该检查。base_type 在解析限定类型后合并前后 const，重复限定报错，指针自身的 const 仍由 stars 处理。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
+tests/external/cpp17.py 按上游目录与文件名去重，将 744 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。members.json 保留 nsdmi1 至 17、nsdmi-defer1 至 6 和五份专项输入。对递归初值要求四方拒绝。nsdmi10.C 要求两代编译器明确诊断外层类尚未完成。只有实际需要缺省字段的构造才触发该检查。base_type 在解析限定类型后合并前后 const，重复限定报错，指针自身的 const 仍由 stars 处理。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
 
 ## 未求值操作数与函数原型
 
