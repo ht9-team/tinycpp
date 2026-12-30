@@ -125,6 +125,12 @@ struct ConstantObject {
     bool write_data(unsigned char *bytes, Type *type, int offset) {
         for (Field *f = type->fields; f; f = f->next) {
             int pos = offset + f->offset;
+            if (union_type(type)) {
+                ConstantCell *active = fields;
+                while (active && active->slot != pos) active = active->next;
+                if (!active || !active->key) return false;
+                if (active->key != f) continue;
+            }
             if (f->type->kind == RECORD) {
                 if (!write_data(bytes, f->type, pos)) return false;
                 continue;
@@ -155,9 +161,13 @@ static bool abstract_object(Type *type) {
 
 static bool integer_record(Type *type, int depth = 0) {
     if (!type || type->kind != RECORD || !type->size || polymorphic(type) || depth > 64) return false;
-    for (Field *f = type->fields; f; f = f->next)
-        if (f->type->kind >= VOID_TYPE && (f->type->kind != POINTER || f->reference) &&
-            (union_type(type) || !integer_record(f->type, depth + 1))) return false;
+    for (Field *f = type->fields; f; f = f->next) {
+        // An inactive array has no elements to evaluate or serialize.
+        Type *part = f->type;
+        if (union_type(type)) while (part->kind == ARRAY) part = part->base;
+        if (part->kind >= VOID_TYPE && (part->kind != POINTER || f->reference) &&
+            (union_type(type) || !integer_record(part, depth + 1))) return false;
+    }
     return true;
 }
 
@@ -13967,6 +13977,8 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         Type *element = type;
         Field *bits = field && field->bit_width ? field : nullptr;
         Field *variant = union_type(type) ? field : nullptr;
+        if (variant && variant->type->kind == ARRAY && global && global->constant_object)
+            return bad("constexpr union array initialization is unsupported");
         bool bind_reference = field && field->reference;
         bool rvalue = bind_reference && field->rvalue;
         bool base = field && !field->name.length;

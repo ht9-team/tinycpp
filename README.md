@@ -2,7 +2,7 @@
 
 TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重建自身，内置 x86-64 代码生成器、ELF 静态链接器和最小 Linux 运行时。所有宿主目前都生成 **Linux x86-64 ELF**。仅 Linux CLI 支持链接和直接运行。
 
-[具名联合体示例](tests/cxx17/unions-main.cpp) 覆盖共享存储、初始化、平凡复制、构造函数、位域和跨文件参数返回。运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/unions-lib.cpp -run tests/cxx17/unions-main.cpp`。支持 `std::is_union_v`，常量求值跟踪活动标量成员。暂不支持匿名联合体注入、非平凡成员的生命周期和类类型成员的联合体常量求值。
+[具名联合体示例](tests/cxx17/unions-main.cpp) 覆盖共享存储、初始化、平凡复制、构造函数、位域和跨文件参数返回。运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/unions-lib.cpp -run tests/cxx17/unions-main.cpp`。支持 `std::is_union_v`，常量求值跟踪活动标量成员，允许其他成员是标量数组。暂不支持匿名联合体注入、非平凡成员的生命周期和类类型成员的联合体常量求值。
 
 [局部静态常量示例](tests/cxx17/static-local.cpp) 展示函数内 `static constexpr` 聚合和常量构造，支持用静态常量对象的结构化引用绑定做整数断言。只含匿名位域的基类不占绑定名。GCC 原例 `decomp36.C` 同时覆盖这三项。当前不支持需要动态构造或析构的局部静态类对象。
 
