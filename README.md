@@ -344,7 +344,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 [可写变量模板](tests/cxx17/state.h) 支持零初始化、静态初始化和跨文件共享状态。例如 `template<class T> T cell;` 为每个 T 保留独立对象。固定非类型形参后可接另一种类型的值包，如 `template<int Start, unsigned char... Tail>`。
 
-[成员函数模板](tests/cxx17/member-templates.cpp) 支持普通类和类模板内的定义、静态调用、参数推导与显式实参，也可写 `obj.template add<int>(2)` 和 `T::template width<long>()`。支持按对象的 const、& 和 && 限定区分相同参数模式的成员。普通类可以先声明成员函数模板再在类外定义，也可以从 `Cell<T>&` 推导类型，包含由 using 引入的嵌套类模板。非模板成员和同名成员模板可以一起参加重载决议，例如 `dispatcher.choose(0)` 选择同样匹配的普通成员，`dispatcher.choose<int>(0)` 仅考虑模板。也支持静态重载和调用运算符。当前要求同一组候选的静态属性一致，尚不支持任意多个不同形参模式的成员模板和双层模板头。
+[成员函数模板](tests/cxx17/member-templates.cpp) 支持普通类和类模板内的定义、静态调用、参数推导与显式实参，也可写 `obj.template add<int>(2)` 和 `T::template width<long>()`。支持按对象的 const、& 和 && 限定区分相同参数模式的成员。普通类可以先声明成员函数模板再在类外定义，也可以从 `Cell<T>&` 推导类型，包含由 using 引入的嵌套类模板。非模板成员和同名成员模板可以一起参加重载决议，例如 `dispatcher.choose(0)` 选择同样匹配的普通成员，`dispatcher.choose<int>(0)` 仅考虑模板。也支持静态重载和调用运算符。同名成员模板可以按形参数量、指针模式和对象限定选择，例如 `rank(n)` 与 `rank(&n)`。当前要求同组成员的静态属性一致，模板偏序仍限于已实现的形参模式，暂不支持双层模板头。成员模板实例符号已纳入参数模式，旧版目标文件需要重新编译。
 
 [函数模板前置声明](tests/cxx17/template-forward.cpp) 支持先调用后定义。调用方也可以只包含[声明头文件](tests/cxx17/explicit.h)，把定义和显式实例化集中在独立的源文件里。暂不支持只有占位返回类型的前置声明。
 

@@ -10,11 +10,14 @@ extern template int Select<int>::pick<int>(const int &) &;
 extern template int Select<int>::pick(const int &) const &;
 extern template int Select<int>::pick<int>(const int &) &&;
 extern template int Select<int>::add<21>(int);
+extern template int Select<int>::rank<int>(int) const;
+extern template int Select<int>::rank<int>(int *) const;
 
 int main() {
     Select<int> a{40};
     const Select<int> b{44};
     int delta = 2;
+    if (a.rank(delta) != 42 || b.rank(&delta) != 42) return 6;
     if (a.pick(delta) != 42 || b.pick(delta) != 42 || Select<int>{21}.pick(delta) != 42) return 4;
     if (Select<int>::add<21>(21) != 42 || b.get() != 44 || Select<int>{21}.get() != -21) return 5;
     int n = 20;

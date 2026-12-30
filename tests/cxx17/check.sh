@@ -1749,6 +1749,9 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./member-templates
 done
 for code in \
+    'struct A{template<class T> int f(T*); template<class T> int f(T*&);}; int i(A &a, int *p){return a.f(p);}' \
+    'struct A{template<class T> int f(T,int); template<class U> int f(int,U);}; int i=A{}.f(1,1);' \
+    'struct A{template<class T> int f(T*); template<class U> int f(U*);};' \
     'struct A{int f(int)=delete; template<class T> int f(T){return 0;}}; int i=A{}.f(1);' \
     'struct A{template<class T> int f(T); int f;};' \
     'class A{int f(int); public: template<class T> int f(T);}; int i=A{}.f(1);' \
@@ -1867,7 +1870,7 @@ done
 # Each consumer reference must have a matching weak definition in the provider.
 readelf -sW explicit-main.o | awk '$7=="UND" && /[$](fn|MR|KR|MO|MM)[$]/ {print $8}' | sort >imports
 readelf -sW explicit-lib.o | awk '$5=="WEAK" && $7!="UND" && /[$](fn|MR|KR|MO|MM)[$]/ {print $8}' | sort >exports
-test "$(wc -l <imports)" -eq 10
+test "$(wc -l <imports)" -eq 12
 cmp imports exports
 "$tcpp" explicit-main.o explicit-lib.o -o explicit
 timeout 5 ./explicit

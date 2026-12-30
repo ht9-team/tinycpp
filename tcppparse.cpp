@@ -3174,10 +3174,13 @@ bool Parser::function_template(Generic *g) {
                 if (!g->overload) g->overload = other;
                 continue;
             }
-            if (g->is_static || other->is_static || !matching_pattern(g->parameters, other->parameters) ||
-                (!other->ref_qualifier != !g->ref_qualifier) ||
-                (other->ref_qualifier == g->ref_qualifier && other->is_const == g->is_const))
+            if (g->is_static != other->is_static)
+                return fail("mixed static and non-static member templates are unsupported");
+            if (same_template_head(g, other) && matching_pattern(g->parameters, other->parameters) &&
+                ((!other->ref_qualifier != !g->ref_qualifier) ||
+                 (other->ref_qualifier == g->ref_qualifier && other->is_const == g->is_const)))
                 return fail("conflicting member function templates");
+            if (!g->overload) g->overload = other;
         }
         g->next = unit->member_templates;
         unit->member_templates = g;
@@ -4258,7 +4261,8 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
     Token reference_tag = {TK_WORD, tok.at, rv ? "O" : "R", 1};
     Token second_tag = {TK_WORD, tok.at, second_rv ? "O" : "R", 1};
     if (!combine(&unique, unique, tag) ||
-        ((!g->owner || g->constructor) && !g->variable && !function_pattern_key(g, &unique)) || (ref && !combine(&unique, unique, reference_tag)) ||
+        (!g->variable && !function_pattern_key(g, &unique)) ||
+        (ref && !combine(&unique, unique, reference_tag)) ||
         (type && !type_key(type, &unique)) || (second_ref && !combine(&unique, unique, second_tag)) ||
         (second && !type_key(second, &unique))) return false;
     if (value_type) {
@@ -4758,25 +4762,20 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, in
     if (request) {
         signature = instance_signature(request, g->owner != nullptr);
         if (!signature) return nullptr;
-        if (g->owner) {
-            Generic *first = g;
-            while (g && (g->owner != first->owner || !same(g->name, first->name) ||
-                g->is_const != signature->signature->is_const ||
-                g->ref_qualifier != signature->signature->ref_qualifier)) g = g->next;
-            if (!g) return bad("no member template with matching object qualifiers");
-        }
         declared = signature->signature->params;
     } else if (!spelling && index < 0 && !taking_address && !g->variable && (!expect("(", "expected template call") ||
         !arguments(&raw, ")", nullptr, nullptr, &expanded))) return nullptr;
     // Pack expansion makes the call dependent, even when substitution
     // yields zero arguments. A discarded branch never instantiates it.
     if (discarded && expanded && instantiating) return node(NUM);
-    if (g->owner) pending_choices->source = g;
     bool competing = choices > 1 || ordinary;
     CallCandidate *candidates = nullptr;
     while (pending_choices) {
         CallCandidate *entry = pending_choices;
         pending_choices = entry->next;
+        Generic *method = entry->source;
+        if (request && method->owner && (method->is_const != signature->signature->is_const ||
+            method->ref_qualifier != signature->signature->ref_qualifier)) continue;
         if (!deduce_call(entry->source, &entry->binding, raw, declared, taking_address)) {
             if (!competing || (state->error.message && !strcmp(state->error.message, "out of memory")))
                 return nullptr;
@@ -7976,25 +7975,13 @@ Generic *Parser::member_template(Type *owner, Token name) {
 }
 
 Node *Parser::member_template_call(Generic *g, Node *object, int index) {
-    if (g->is_static) return template_call(g, nullptr, object, index);
-    if (!object) object = receiver();
-    if (!object) return nullptr;
-    Generic *best = nullptr;
-    for (Generic *m = g; m; m = m->next) {
-        if (m->owner != g->owner || !same(m->name, g->name)) continue;
-        if (index >= 0 && !m->value_parameter) continue;
-        if (object->type->read_only && !m->is_const) continue;
-        if (m->ref_qualifier == 'O' && lvalue(object)) continue;
-        if (m->ref_qualifier == 'R' && !m->is_const && !lvalue(object)) continue;
-        if (!best || (best->is_const && !m->is_const) ||
-            (best->is_const == m->is_const && m->ref_qualifier == 'O')) best = m;
+    if (!g->is_static && !object) {
+        object = receiver();
+        if (!object) return nullptr;
     }
-    if (!best) {
-        Symbol *ordinary = index < 0 && is("(") ? lookup(g->name, g->owner) : nullptr;
-        if (ordinary) return call(ordinary, object);
-        return bad("no viable member template for object");
-    }
-    return template_call(best, nullptr, object, index);
+    // Keep every pattern until the call arguments are known. A better
+    // receiver match alone cannot decide between different parameter lists.
+    return template_call(g, nullptr, object, index);
 }
 
 // A declaration in the derived class hides all matching base declarations.

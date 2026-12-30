@@ -103,6 +103,22 @@ struct Target { int value; };
 template<class T> struct Adapter : Target {
     Adapter(T &item) { value = item.value; }
 };
+struct Ranked {
+    template<class T> int operator()(T) const { return 1; }
+    template<class T> int operator()(T *) const { return 2; }
+    template<class T> int operator()(T, T) const { return 3; }
+    template<class T> static int kind(T *) { return 4; }
+    template<class T> static int kind(T) { return 5; }
+    template<class T> int at(T) &;
+    template<class T> int at(T *) &;
+    template<class T> int at(T *) const & { return 8; }
+    template<class T> int at(T *) && { return 9; }
+    template<class T> int dead(T) { return T::missing; }
+    template<class T> int dead(T *) { return 10; }
+};
+int early(Ranked &r, int *n) { return r.at(n); }
+template<class U> int Ranked::at(U *p) & { return 7; }
+template<class U> int Ranked::at(U n) & { return 6; }
 struct Dispatcher {
     int choose(int) { return 1; }
     template<class T> int choose(T) { return 2; }
@@ -125,6 +141,13 @@ int dispatch_count;
 Dispatcher &access_dispatcher() { ++dispatch_count; return dispatcher; }
 
 int main() {
+    Ranked rank;
+    const Ranked &read_only = rank;
+    int sample = 1;
+    if (rank(sample) != 1 || rank(&sample) != 2 || rank(sample, sample) != 3) return 26;
+    if (Ranked::kind(&sample) != 4 || Ranked::kind(sample) != 5) return 27;
+    if (rank.at(sample) != 6 || early(rank, &sample) != 7 || read_only.at(&sample) != 8 || Ranked{}.at(&sample) != 9) return 28;
+    if (rank.dead(&sample) != 10) return 29;
     const Dispatcher &frozen = dispatcher;
     if (dispatcher.choose(0) != 1 || dispatcher.choose(0L) != 2 || dispatcher.choose<int>(0) != 2) return 21;
     if (dispatcher(0) != 4 || dispatcher(1L) != 3 || dispatcher.operator()<int>(1) != 3) return 22;

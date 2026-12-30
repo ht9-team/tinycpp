@@ -19,5 +19,7 @@ template int Select<int>::pick<int>(const int &) &;
 template int Select<int>::pick<int>(const int &) const &;
 template int Select<int>::pick<int>(const int &) &&;
 template int Select<int>::add<21>(int);
+template int Select<int>::rank<int>(int) const;
+template int Select<int>::rank<int>(int *) const;
 template int Select<int>::get() const &;
 template int Select<int>::get() &&;
