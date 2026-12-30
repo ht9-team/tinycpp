@@ -2,6 +2,12 @@
 
 TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重建自身，内置 x86-64 代码生成器、ELF 静态链接器和最小 Linux 运行时。所有宿主目前都生成 **Linux x86-64 ELF**。仅 Linux CLI 支持链接和直接运行。
 
+[下载与选择](#下载与选择) · [Linux CLI](#使用-linux-cli) · [语言范围](#语言范围) · [外部测试](#外部测试) · [进度](features.md) · [架构](docs/architecture.md) · [依赖评审](docs/dependencies.md)
+
+**兼容性**　首个完整目标是 C++17，当前实现仍是子集。异常处理、虚继承、成员函数指针、long double、模板和标准库仍有缺口。0.218.0 更新了成员函数模板实例的符号命名，升级时请重新编译引用或定义这些实例的目标文件与静态库。
+
+## 语言特性示例
+
 [引用非类型模板参数](tests/cxx17/template-references.cpp) 支持 `template<int &N>`、`template<auto &Object>` 和 `template<const auto &Object>`。具名全局对象与局部静态对象按存储身份区分，支持通过非 const 引用写回。函数和静态成员的 `auto &` 返回值保留左值属性，`const auto &` 保留只读限制。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/template-references.cpp`。`template<decltype(auto) V>` 根据每个实参独立推导，`Exact<base>` 保存常量值，`Exact<(base)>` 保留对原对象的引用。[混合参数包](tests/cxx17/decltype-pack.cpp) 在写入前后读取同一个引用，CI 单独记录 Clang++ 对该例的常量表达式诊断。类内定义的静态和普通成员函数也支持 `decltype(auto)` 返回值，返回函数引用后可继续调用或取址。具名函数可绑定到固定签名、函数类型别名和 `auto &` 引用参数或引用包，保留 noexcept 类型信息。暂限可直接解析的静态目标，尚未完整支持重载集和间接引用表达式。成员模板 `operator()` 支持 `reader()`、`reader.operator()<long>()` 和按对象的 const 与引用限定选择方法。GCC nontype-auto22 使用原入口，nontype-auto16 和两份 constexpr-template 原例验证空类静态对象，constexpr-specialization 检查前后不一致的特化声明。
 
 [自由函数模板显式特化](tests/cxx17/literals-main.cpp) 支持完整、部分或省略模板实参的写法。例如 `template<> constexpr int offset<int>(int n) { return n + 2; }` 可被 `offset(40)`、`offset<int>(40)` 和取址表达式选中。也支持字面量运算符对特定字符包的特化。[按签名推导的示例](tests/cxx17/function-specializations.cpp) 覆盖参数类型相同、指针模式、const 引用和 noexcept 的匹配，运行 `tcpp -std=c++17 -run tests/cxx17/function-specializations.cpp` 可验证。暂不支持仅靠返回类型推导模板参数、自动推导主模板返回类型的特化和完整的模板偏序。
@@ -370,13 +376,21 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 ## 外部测试
 
-下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 258 份，部分需要附加驱动。
+从 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml) 下载 `tinycpp-comparison`。GCC 专项调查选择了 651 份源码，涵盖正例、反例和编译器扩展。以下数字不能换算为 C++17 标准覆盖率。
+
+| 报告 | 用途 |
+|---|---|
+| `gcc-summary.json` | 按文件查看语法分类，核查必过清单的变化 |
+| `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
+| `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
+
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 258 份，部分需要附加驱动。
 
 [语法回归清单](tests/external/gcc-required.txt) 列出 363 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
-另有 125 个 GCC cpp1z 原始文件作为 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 26 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C、decomp29.C、decomp31.C 与 decomp34.C 另补入口或缺失函数，decomp57.C 直接链接运行，decomp17.C 仅做语法检查。这 33 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
+651 份源码中的首组 125 个 GCC cpp1z 原始文件用于 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 26 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C、decomp29.C、decomp31.C 与 decomp34.C 另补入口或缺失函数，decomp57.C 直接链接运行，decomp17.C 仅做语法检查。这 33 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
 
 另从 GCC cpp0x 目录选取 23 份成员函数引用限定样例和 3 份右值样例，同样按 C++17 模式检查，结果单列于 `references.json`。ref-qual12.C 直接运行原入口，覆盖类外定义的两种成员模板引用限定。ref-qual13.C 另附入口验证函数类型偏特化与未匹配时的回退。自研 [Cell 示例](tests/cxx17/rvalue.h) 通过 TinyCPP、G++ 和 Clang++ 交叉编译调用端与实现端，验证符号兼容性与重载结果。
 
@@ -388,7 +402,43 @@ GCC cpp0x 目录下的 32 份变参模板原始样例按 C++17 模式单独统�
 
 另有 22 份 GCC cpp1y 的 `lambda-init` 原始样例按 C++17 模式调查，逐例结果保存在 `captures.json`。其中 12 份由四种编译器配置分别运行，包括用 lambda-init8.C 检查两次复制和四次析构，以及用独立驱动核对嵌套 Lambda 对外部函数的两次调用。lambda-init12.C 直接执行，lambda-init13.C 仅声明 get，检查语法。另对 lambda-init20.C 单列参考编译器的 decltype 差异，两代 TinyCPP 都必须编译并运行原例。
 
-另有 24 份 GCC cpp1z 的 `nontype-auto` 用例，结果存放在 `nontype-auto.json`。对其中 12 份无 main 的原例另写驱动，第 18 例在驱动内补齐函数模板定义。第 14 和 22 例直接运行原入口，第 4 例补齐三个模板定义，分别编译、链接和运行。另有 8 份复制消除原例，语法结果见 `elision.json`。其中 `elide2.C` 直接运行，`elide5.C`、`elide6.C` 和 `elide8.C` 用独立驱动检查带基类的聚合初始化、不可复制子对象的常量构造与不可移动对象的返回。另有 21 份 GCC init 目录的动态分配原例，见 allocation.json。new1.C 和 new8.C 补齐类内声明的分配函数并检查调用，new16.C 运行上游入口。new2.C 的分配函数返回固定整数地址，仅检查语法。new9.C 检查分配结果作为纯右值参与普通成员和引用模板的重载决议。new3.C 和 new4.C 使用独立驱动检查进入 main 前的静态成员和全局数组初始化，再释放数组。new10.C 和 new15.C 的分配表达式未保存结果，仅作语法对照，相应的构造、析构和释放由 allocation.cpp 验证。另有 18 份 GCC inherit 原例，见 inheritance.json。access1、4、7、9 各附独立驱动，using1 直接编译链接并运行，using8 由驱动补全类外定义，分别传入基类和派生类限定的嵌套模板实例。GCC cpp1z 另选 class-deduction1 至 30，结果见 deduction.json。第 5、6 例补充复制检查驱动，第 15、16、18、19 例直接运行。第 20 例通过驱动调用两个函数。第 2、13、24、25 例只声明了构造函数，语法检查保留上游原文。第 27、29、30 例补入口验证推导类型。另选 18 份 GCC cpp1z 命名空间及 using 声明原例，见 namespaces.json。using2.C 补上两个基类方法定义后运行，using4.C 补入口验证基类类型包展开后的类型与成员调用，using7.C 通过回调调用验证异常说明，using8.C 从函数类型偏特化重建两种异常说明的别名并执行。另选 26 份 noexcept-type 原例，见 noexcept.json。第 5、16、17、18 例使用上游入口，第 2、12、13、15、22、25 例通过驱动验证函数地址、模板推导和声明合并。第 12 例保留原入口，补齐两个函数的定义，不检查 GCC 的汇编符号命名。另有 28 份 GCC cpp0x 对齐原例，见 alignment.json。其中 alignof、alignof4 使用原入口，alignof5、alignas14 和 alignas19 增加驱动。另有 31 份覆盖说明符和虚函数原例，见 overrides.json 与 virtual.json。inherit/virtual5.C 和 virtual14.C 直接运行，virtual6.C 和 virtual11.C 由驱动补全定义或入口。另有 8 份 RTTI 原例，见 dynamic.json。dyncast1 和 dyncast5 通过驱动检查访问权限和数组退化。G++ 在关闭警告后可能接受 constexpr-virtual5.C 的 C++20 扩展，两代 TinyCPP 均须按 C++17 拒绝。另有 12 份类型查询原例，见 typeid.json。typeid5 加入口调用原函数，验证不完整数组的类型查询。typeid2、typeid11 和 typeid12 直接运行，分别检查函数指针类型的名称地址、自增下标的求值次数和位域的声明类型。另有 28 份默认成员初值原例，见 members.json。nsdmi-defer4 直接运行，nsdmi-defer2 和 nsdmi-const1 通过驱动检查静态函数默认实参和运行时读取。nsdmi2、nsdmi4、nsdmi-array1 和 nsdmi-aggr1 覆盖常量构造、按对象求值、类数组与聚合字段。nsdmi1 和 nsdmi-defer1 检查模板成员与常量求值。nsdmi10 检查外层类定义结束前使用嵌套类默认初值的错误。支持 `int const`、`T const &` 和 `int const *` 等后置 const 写法。nsdmi7 另补静态字段定义，检查两个对象的引用能否写回同一地址。nsdmi5、nsdmi8 保留原入口，nsdmi13、nsdmi-defer3 和 nsdmi-array2 由驱动检查 this、实际使用的模板初值和数组清零。另有 9 份 GCC cpp0x 联合体常量求值原例，见 unions.json。其中 constexpr-union3.C 和 constexpr-union4.C 通过独立入口检查默认构造和匿名联合体的活动字段。constexpr-union6.C 另检查静态引用成员的常量值和地址。constexpr-union7.C 和 constexpr-union7a.C 检查带基类默认初值的类成员构造。constexpr-union5.C 后半段使用非标准匿名结构体，嵌套匿名联合体在 Clang++ 严格模式下也会触发扩展诊断。仅独立兼容用例关闭该项诊断，其余用例继续严格检查。另有 15 份 cpp0x/lambda 下的 lambda-conv 原例，结果见 lambda-conv.json。第 1、2、6 例直接运行，第 4、5、9、14 例另加调用入口，第 8、11、15 例要求四方拒绝。另有 26 份 cpp1z 下的 constexpr-lambda 原例，见 constexpr-lambda.json。第 1、2、3、4、5、9、11、17、21、22、24、26、28 例增加入口，第 15、16、18、19、20、23 例直接运行。constexpr-if20.C 另附入口调用 ao()，在两层泛型 Lambda 中检查模板实参转换。constexpr-if27.C 增加函数组合顺序和空包检查。另选 cpp0x/enum1 至 15、cpp1z/attributes-enum-1 和两份 direct-enum-init 原例，报告见 scoped-enums.json 和 enum-init.json。enum3.C 和 enum10.C 用原入口检查比较和 bool 底层类型。enum12、13 使用默认 C++17 ABI 执行枚举变参调用，不验证旧版 ABI 警告。enum6、9、14 配驱动检查重载运算与全局初始化。另选 11 份 forw_enum 原例，见 enum-forward.json。第 1、2、3、5、11 例补入口，读写全局、命名空间和类内枚举。第 14 例保留原入口，四方必须返回枚举值 12。另有 39 份 GCC 常量数组及指针用例，见 constexpr-arrays.json。constexpr-array-ptr3.C 附驱动验证数组引用和函数指针回调，constexpr-array14.C 验证类模板静态数组及继承查找。另为 constexpr-array-ptr、constexpr-array-ptr4 和 constexpr-array3 补入口验证数组长度推导、谓词调用和类数组构造。另有 3 份 GCC 常量委托构造原例，见 delegating.json。三份均附加运行入口。第二份检查从静态数组引用和类模板参数包构造的两个对象，确认指针指向同一数组且首尾数值正确。constant-addresses.json 收录 8 份空指针、常量对象及地址比较原例。constexpr-nullptr-1.C 附入口运行原例的三个测试函数。全部 GCC 专项调查共 651 份，gcc-summary.json 逐文件列出分类及总数，互有分歧的参考结果单列。
+另有 24 份 GCC cpp1z 的 `nontype-auto` 用例，结果存放在 `nontype-auto.json`。对其中 12 份无 main 的原例另写驱动，第 18 例在驱动内补齐函数模板定义。第 14 和 22 例直接运行原入口，第 4 例补齐三个模板定义，分别编译、链接和运行。
+
+另有 8 份复制消除原例，语法结果见 `elision.json`。其中 `elide2.C` 直接运行，`elide5.C`、`elide6.C` 和 `elide8.C` 用独立驱动检查带基类的聚合初始化、不可复制子对象的常量构造与不可移动对象的返回。
+
+另有 21 份 GCC init 目录的动态分配原例，见 allocation.json。new1.C 和 new8.C 补齐类内声明的分配函数并检查调用，new16.C 运行上游入口。new2.C 的分配函数返回固定整数地址，仅检查语法。new9.C 检查分配结果作为纯右值参与普通成员和引用模板的重载决议。new3.C 和 new4.C 使用独立驱动检查进入 main 前的静态成员和全局数组初始化，再释放数组。new10.C 和 new15.C 的分配表达式未保存结果，仅作语法对照，相应的构造、析构和释放由 allocation.cpp 验证。
+
+另有 18 份 GCC inherit 原例，见 inheritance.json。access1、4、7、9 各附独立驱动，using1 直接编译链接并运行，using8 由驱动补全类外定义，分别传入基类和派生类限定的嵌套模板实例。
+
+GCC cpp1z 另选 class-deduction1 至 30，结果见 deduction.json。第 5、6 例补充复制检查驱动，第 15、16、18、19 例直接运行。第 20 例通过驱动调用两个函数。第 2、13、24、25 例只声明了构造函数，语法检查保留上游原文。第 27、29、30 例补入口验证推导类型。
+
+另选 18 份 GCC cpp1z 命名空间及 using 声明原例，见 namespaces.json。using2.C 补上两个基类方法定义后运行，using4.C 补入口验证基类类型包展开后的类型与成员调用，using7.C 通过回调调用验证异常说明，using8.C 从函数类型偏特化重建两种异常说明的别名并执行。
+
+另选 26 份 noexcept-type 原例，见 noexcept.json。第 5、16、17、18 例使用上游入口，第 2、12、13、15、22、25 例通过驱动验证函数地址、模板推导和声明合并。第 12 例保留原入口，补齐两个函数的定义，不检查 GCC 的汇编符号命名。
+
+另有 28 份 GCC cpp0x 对齐原例，见 alignment.json。其中 alignof、alignof4 使用原入口，alignof5、alignas14 和 alignas19 增加驱动。
+
+另有 31 份覆盖说明符和虚函数原例，见 overrides.json 与 virtual.json。inherit/virtual5.C 和 virtual14.C 直接运行，virtual6.C 和 virtual11.C 由驱动补全定义或入口。
+
+另有 8 份 RTTI 原例，见 dynamic.json。dyncast1 和 dyncast5 通过驱动检查访问权限和数组退化。G++ 在关闭警告后可能接受 constexpr-virtual5.C 的 C++20 扩展，两代 TinyCPP 均须按 C++17 拒绝。
+
+另有 12 份类型查询原例，见 typeid.json。typeid5 加入口调用原函数，验证不完整数组的类型查询。typeid2、typeid11 和 typeid12 直接运行，分别检查函数指针类型的名称地址、自增下标的求值次数和位域的声明类型。
+
+另有 28 份默认成员初值原例，见 members.json。nsdmi-defer4 直接运行，nsdmi-defer2 和 nsdmi-const1 通过驱动检查静态函数默认实参和运行时读取。nsdmi2、nsdmi4、nsdmi-array1 和 nsdmi-aggr1 覆盖常量构造、按对象求值、类数组与聚合字段。nsdmi1 和 nsdmi-defer1 检查模板成员与常量求值。nsdmi10 检查外层类定义结束前使用嵌套类默认初值的错误。支持 `int const`、`T const &` 和 `int const *` 等后置 const 写法。nsdmi7 另补静态字段定义，检查两个对象的引用能否写回同一地址。nsdmi5、nsdmi8 保留原入口，nsdmi13、nsdmi-defer3 和 nsdmi-array2 由驱动检查 this、实际使用的模板初值和数组清零。
+
+另有 9 份 GCC cpp0x 联合体常量求值原例，见 unions.json。其中 constexpr-union3.C 和 constexpr-union4.C 通过独立入口检查默认构造和匿名联合体的活动字段。constexpr-union6.C 另检查静态引用成员的常量值和地址。constexpr-union7.C 和 constexpr-union7a.C 检查带基类默认初值的类成员构造。constexpr-union5.C 后半段使用非标准匿名结构体，嵌套匿名联合体在 Clang++ 严格模式下也会触发扩展诊断。仅独立兼容用例关闭该项诊断，其余用例继续严格检查。
+
+另有 15 份 cpp0x/lambda 下的 lambda-conv 原例，结果见 lambda-conv.json。第 1、2、6 例直接运行，第 4、5、9、14 例另加调用入口，第 8、11、15 例要求四方拒绝。
+
+另有 26 份 cpp1z 下的 constexpr-lambda 原例，见 constexpr-lambda.json。第 1、2、3、4、5、9、11、17、21、22、24、26、28 例增加入口，第 15、16、18、19、20、23 例直接运行。constexpr-if20.C 另附入口调用 ao()，在两层泛型 Lambda 中检查模板实参转换。constexpr-if27.C 增加函数组合顺序和空包检查。
+
+另选 cpp0x/enum1 至 15、cpp1z/attributes-enum-1 和两份 direct-enum-init 原例，报告见 scoped-enums.json 和 enum-init.json。enum3.C 和 enum10.C 用原入口检查比较和 bool 底层类型。enum12、13 使用默认 C++17 ABI 执行枚举变参调用，不验证旧版 ABI 警告。enum6、9、14 配驱动检查重载运算与全局初始化。
+
+另选 11 份 forw_enum 原例，见 enum-forward.json。第 1、2、3、5、11 例补入口，读写全局、命名空间和类内枚举。第 14 例保留原入口，四方必须返回枚举值 12。
+
+另有 39 份 GCC 常量数组及指针用例，见 constexpr-arrays.json。constexpr-array-ptr3.C 附驱动验证数组引用和函数指针回调，constexpr-array14.C 验证类模板静态数组及继承查找。另为 constexpr-array-ptr、constexpr-array-ptr4 和 constexpr-array3 补入口验证数组长度推导、谓词调用和类数组构造。
+
+另有 3 份 GCC 常量委托构造原例，见 delegating.json。三份均附加运行入口。第二份检查从静态数组引用和类模板参数包构造的两个对象，确认指针指向同一数组且首尾数值正确。constant-addresses.json 收录 8 份空指针、常量对象及地址比较原例。constexpr-nullptr-1.C 附入口运行原例的三个测试函数。全部 GCC 专项调查共 651 份，gcc-summary.json 逐文件列出分类及总数，互有分歧的参考结果单列。
 
 [位域布局对照](tests/external/bitfields.py) 遍历 64 位单元内的全部起始位、可用宽度和两种符号，共 4,160 种布局。G++、Clang++ 和两代 TinyCPP 分别核对自增前后的内存字节、表达式旧值和字段新值。每个编译器检查 16,640 项，清单保存在 `bitfields.json`。
 

@@ -42,6 +42,7 @@ def compiler_flags(index, name):
 # results too, so the always-upload step can show a failed build or timeout.
 runtime = {}
 syntax = {}
+syntax_exits = {}
 tiny_accepted = set()
 labels = ["g++", "clang++", "plain", "standalone"]
 runtime_path = root / "build/comparison/gcc-runtime.json"
@@ -56,7 +57,10 @@ def exercise(index, name, program, source, extra=(), skip=False):
     result = row[label] = dict(inputs=[p.name for p in (source, *extra)])
     try:
         if skip:
+            if index >= 2 or syntax_exits[case][index] != 1:
+                raise RuntimeError(f"invalid reference rejection for {case} with {label}")
             result["status"] = "reference-rejected"
+            result["syntax_exit"] = syntax_exits[case][index]
             return
         cmd = [compilers[index], *compiler_flags(index, name), source, *extra, "-o", program]
         result["status"] = "compile-failed"
@@ -89,7 +93,7 @@ def exercise(index, name, program, source, extra=(), skip=False):
 
 def inspect(checkout, name):
     src = checkout / (name + ".C")
-    accepted, details = [], []
+    accepted, details, exits = [], [], []
     try:
         for i in range(4):
             try:
@@ -109,6 +113,7 @@ def inspect(checkout, name):
                 cmd += ["-pedantic-errors", "-w"]
             p = subprocess.run([*cmd, src.name], cwd=checkout, timeout=10, capture_output=True,
                                stdin=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+            exits.append(p.returncode)
             msg = p.stderr.decode(errors="replace")
             details.append(msg.splitlines()[0][:300] if msg else "")
             if p.returncode not in (0, 1) or (p.returncode and index >= 2 and "[ERROR]" not in msg):
@@ -126,7 +131,7 @@ def inspect(checkout, name):
     except (ValueError, OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
         status = "error"
         details.append(str(exc))
-    return dict(name=src.name, status=status, accepted=accepted, diagnostics=details)
+    return dict(name=src.name, status=status, accepted=accepted, diagnostics=details, exits=exits)
 
 
 def survey(suite, cases, report, includes=()):
@@ -142,6 +147,7 @@ def survey(suite, cases, report, includes=()):
         if key in syntax:
             raise RuntimeError(f"duplicate syntax input {key}")
         syntax[key] = row["status"]
+        syntax_exits[key] = row["exits"]
         if row["accepted"][2:] == [True, True]:
             tiny_accepted.add(key)
     counts = Counter(row["status"] for row in rows)
@@ -1285,8 +1291,6 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 258 or any(set(row) != set(labels) for row in runtime.values()):
-    raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())
 message = (f"GCC runtime: {len(runtime)} files, {all_four} passed on all four compilers, "
@@ -1295,3 +1299,32 @@ message = (f"GCC runtime: {len(runtime)} files, {all_four} passed on all four co
 print(message)
 with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     print(f"\n### GCC execution matrix\n\n{message}\n", file=summary)
+    print("| Compiler | Passed | Syntax rejected | Assertion aborted | Missing |", file=summary)
+    print("|---|---:|---:|---:|---:|", file=summary)
+    by_compiler = {}
+    differences = []
+    for label in labels:
+        outcomes = Counter()
+        for case, row in sorted(runtime.items()):
+            result = row.get(label, {})
+            status = result.get("status", "missing")
+            outcomes[status] += 1
+            if status != "passed":
+                differences.append(dict(file=case, compiler=label, status=status,
+                                        syntax_exit=result.get("syntax_exit"), exit=result.get("exit")))
+        by_compiler[label] = dict(outcomes)
+        print(f"| {label} | {outcomes['passed']} | {outcomes['reference-rejected']} | "
+              f"{outcomes['reference-aborted']} | {outcomes['missing']} |", file=summary)
+        print("GCC execution", label, by_compiler[label])
+    for item in differences:
+        code = item["syntax_exit"] if item["syntax_exit"] is not None else item["exit"]
+        print(f"\n- {item['compiler']} `{item['file']}` {item['status']} ({code})", file=summary)
+        print("GCC execution difference", item)
+execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
+                        all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
+runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
+if len(runtime) < 258 or any(set(row) != set(labels) for row in runtime.values()):
+    raise SystemExit("incomplete GCC runtime matrix")
+for label in labels[2:]:
+    if by_compiler[label] != {"passed": len(runtime)}:
+        raise SystemExit(f"{label} failed to execute every GCC runtime case")
