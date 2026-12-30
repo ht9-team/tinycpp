@@ -187,6 +187,7 @@ static bool integer_record(Type *type, int depth = 0) {
 static ConstantObject *constant_record(Arena *storage, Node *init, int slot);
 static bool initializer_list_type(Type *type);
 static bool has_defaults(Type *t, bool storage = true);
+static bool same_unqualified_type(Type *a, Type *b);
 static int64_t narrowed(Type *type, int64_t value);
 static bool evaluate(Node *n, int64_t *result);
 static bool constant(Node *n, int32_t *result);
@@ -821,7 +822,8 @@ struct Parser {
     Node *range_element(Node *loop, Node *range, Node *group);
     Node *decompose(Node *loop, bool reference, bool read_only, bool forwarding, Node **iteration_stop, int alignment = 0);
     Symbol *static_storage(Type *type, bool guard, int alignment = 0);
-    bool global_reference(Type *target, Token name, Node *value, bool internal);
+    bool global_reference(Type *target, Token name, Node *value, bool internal,
+                          Type *owner = nullptr, int access = 0);
     Node *static_local(Token name, Type *type, Node *value, bool required, int alignment);
     Node *declaration(Node *loop = nullptr, Node **decision = nullptr, Node **iteration_stop = nullptr);
     Node *selection_head(Node **init);
@@ -860,6 +862,7 @@ struct Parser {
     bool base_path(Type *derived, Type *base, Type *object);
     bool check_base(Type *derived, Type *base, Type *object = nullptr);
     Node *receiver();
+    Node *static_object(Symbol *sym);
     Node *static_member(Symbol *sym, Node *object = nullptr, MemberUsing *via = nullptr);
     Node *member(Node *object, Token name, bool invoke = true);
     Type *member_owner(Type *type, Token name);
@@ -6020,7 +6023,28 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     if (!overlap || bytes > size) size = bytes;
                     continue;
                 }
-                if (reference && (is_static || is("[") || !field->base || field->base->kind == VOID_TYPE)) {
+                if (reference && is_static) {
+                    if ((!shared && !required) || rvalue || same(name, *t->name) ||
+                        !field->base || field->base->kind == VOID_TYPE) {
+                        fail("expected inline static lvalue reference");
+                        return nullptr;
+                    }
+                    bool equal = take("=");
+                    bool braces = take("{");
+                    if (!equal && !braces) {
+                        fail("static reference requires an initializer");
+                        return nullptr;
+                    }
+                    Node *value = expr();
+                    if (!value) return nullptr;
+                    if (braces) {
+                        take(",");
+                        if (!expect("}", "expected end of reference initializer")) return nullptr;
+                    }
+                    if (!global_reference(field, name, value, false, t, access)) return nullptr;
+                    continue;
+                }
+                if (reference && (is("[") || !field->base || field->base->kind == VOID_TYPE)) {
                     fail("invalid or unsupported reference member");
                     return nullptr;
                 }
@@ -6579,18 +6603,38 @@ Node *Parser::receiver() {
     return object;
 }
 
+// A reference has an address slot in the object file. Its expression
+// designates the referent, including any fixed subobject displacement.
+Node *Parser::static_object(Symbol *sym) {
+    Node *result = nullptr;
+    Symbol *storage = sym->object_reference ? sym->bound_object : sym;
+    Type *type = sym->object_reference ? sym->type->base : sym->type;
+    if (sym->object_reference && (sym->bound_offset || !same_unqualified_type(type, storage->type))) {
+        result = stored_part(type, 0, storage, sym->bound_offset);
+        if (!result) return nullptr;
+        result->left->constant_object = storage->constant_object;
+        result->variant = sym->bound_variant;
+        result->mutable_member = sym->bound_mutable;
+    } else {
+        result = node(VAR);
+        if (!result) return nullptr;
+        result->symbol = storage;
+        result->type = type;
+        result->constant_value = storage->constant_value;
+        result->constant_object = storage->constant_object;
+    }
+    result->declared_type = type;
+    result->declared_reference = sym->object_reference;
+    return result;
+}
+
 Node *Parser::static_member(Symbol *sym, Node *object, MemberUsing *via) {
     if (!sym || !sym->is_static ||
         !accessible(via ? via->owner : sym->owner, via ? via->access : sym->access))
         return bad("expected accessible static member");
     Node *result = nullptr;
     if (sym->arity < 0) {
-        result = node(VAR);
-        if (!result) return nullptr;
-        result->symbol = sym;
-        result->type = sym->type;
-        result->declared_type = sym->type;
-        result->constant_value = sym->constant_value;
+        result = static_object(sym);
     } else if (is("(")) {
         result = call(sym, nullptr);
     } else {
@@ -6614,7 +6658,11 @@ Node *Parser::sequence_receiver(Node *object, Node *result) {
     if (object->kind == VAR || object->captured_name) return result;
     // Evaluate the object expression once, before the explicit arguments.
     Node *sequence = sequence_before(object, result);
-    if (sequence) sequence->declared_type = result->declared_type;
+    if (sequence) {
+        sequence->declared_type = result->declared_type;
+        sequence->declared_reference = result->declared_reference;
+        sequence->declared_rvalue = result->declared_rvalue;
+    }
     return sequence;
 }
 
@@ -9233,12 +9281,13 @@ Node *Parser::unary() {
                 n->function_designator = true;
                 n->declared_type = n->type->base;
             }
+        } else if (!local && sym && sym->object_reference) {
+            n = static_object(sym);
         } else if (!local && sym && sym->bound_object) {
-            Type *type = sym->object_reference ? sym->type->base : sym->type;
+            Type *type = sym->type;
             n = stored_part(type, 0, sym->bound_object, sym->bound_offset);
             if (!n) return nullptr;
             n->declared_type = type;
-            n->declared_reference = sym->object_reference;
             n->bits = sym->bound_bits;
         } else if (implicit) {
             Type *declaring = member_owner(owner, name);
@@ -10372,20 +10421,23 @@ static Symbol *static_subobject(Node *source, int *offset) {
     return source && source->kind == VAR ? source->symbol : nullptr;
 }
 
-bool Parser::global_reference(Type *target, Token name, Node *value, bool internal) {
-    if (!value || !lvalue(value) || lookup(name)) return fail("expected distinct global reference to an lvalue");
+bool Parser::global_reference(Type *target, Token name, Node *value, bool internal, Type *owner, int access) {
+    if (!value || !lvalue(value) || lookup(name, owner)) return fail("expected distinct global reference to an lvalue");
     Node *address = reference_address(target, value);
     int offset = 0;
     Symbol *object = address && address->kind == ADDR ? static_subobject(address->left, &offset) : nullptr;
     if (!object) return fail("expected static object or subobject");
-    if (!declarator(target, name, nullptr, false, 0, internal, false, false, false, false,
-                    false, false, false, false, false, false, false, address)) return false;
-    Symbol *sym = lookup(name);
+    bool member = owner != nullptr;
+    if (!declarator(target, name, owner, member, access, internal, false, false, false, false,
+                    member, false, false, false, member, false, false, address)) return false;
+    Symbol *sym = lookup(name, owner);
     if (!sym) return fail("missing global reference");
     sym->object_reference = true;
     sym->bound_object = object;
     sym->bound_offset = offset;
-    return semi();
+    sym->bound_variant = value->variant;
+    sym->bound_mutable = value->mutable_member;
+    return member || semi();
 }
 
 // Unnamed padding can occupy storage without contributing binding names.

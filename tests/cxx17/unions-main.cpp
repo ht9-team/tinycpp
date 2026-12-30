@@ -34,7 +34,27 @@ template<class T> union Storage { T value; long fallback; };
 template<class T> union Storage<T *> { T *pointer; long alternative; };
 template<> union Storage<char> { int tag; char letter; };
 template union Storage<long>;
+union Source { static constexpr int value = 42; };
+Coordinates coords{7, 19};
+int count;
+union Links {
+    static constexpr const int &answer_ref = Source::value;
+    static constexpr const int &number_ref = answer.integer;
+    inline static long &right{coords.y};
+    inline static int &calls = {count};
+};
+struct Alias { inline static long &again = Links::right; };
+static_assert(Links::answer_ref == 42 && Links::number_ref == 42);
+static_assert(std::is_same_v<decltype(Links::answer_ref), const int &>);
+static_assert(std::is_same_v<decltype(Alias::again), long &>);
+Links link_object;
+Links &receiver() { ++count; return link_object; }
 int main() {
+    if (&Links::answer_ref != &Source::value || &Links::number_ref != &answer.integer) return 15;
+    receiver().right += 23;
+    if (Links::calls != 1 || coords.x != 7 || coords.y != 42) return 16;
+    ++Alias::again;
+    if (&Alias::again != &coords.y || coords.y != 43) return 17;
     Storage<int> cell{42};
     Storage<int *> ptr{&cell.value};
     Storage<char> flag{7};

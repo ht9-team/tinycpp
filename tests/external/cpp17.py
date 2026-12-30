@@ -811,17 +811,22 @@ for row in member_rows:
 union_cases = ["constexpr-union"] + [f"constexpr-union{i}" for i in range(2, 9)] + ["constexpr-union7a"]
 union_rows = survey("cpp0x", union_cases, "unions.json")
 checkout = sources / "cpp0x"
+union_drivers = {
+    "constexpr-union3.C": "static_assert(f.x==0); int main(){return f.x;}",
+    "constexpr-union4.C": "int main(){return n.init_ || n.for_value_init;}",
+    "constexpr-union6.C": ("static_assert(Test2::kConstant==10); "
+                           "int main(){return &Test2::kConstant!=&Test1::kConstant || Test2::kConstant!=10;}"),
+}
 for row in union_rows:
     name = row["name"]
     if name in {"constexpr-union.C", "constexpr-union2.C", "constexpr-union8.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid constexpr union accepted: {row}")
-    if name not in {"constexpr-union3.C", "constexpr-union4.C"}:
+    if name not in union_drivers:
         continue
     if row["status"] != "accepted":
         raise SystemExit(f"lost constexpr union coverage: {row}")
     source = checkout / f"invoke-{name}"
-    body = ("static_assert(f.x==0); int main(){return f.x;}" if name == "constexpr-union3.C" else
-            "int main(){return n.init_ || n.for_value_init;}")
+    body = union_drivers[name]
     source.write_text(f'#include "{name}"\n{body}\n')
     for i in range(len(compilers)):
         exercise(i, name, checkout / f"union-{name}-{i}", source)
@@ -839,7 +844,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 146 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 147 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

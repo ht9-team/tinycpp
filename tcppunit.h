@@ -83,6 +83,8 @@ struct Symbol {
     Node *constant_body;
     DefaultExpression *deferred_constructor; // uninstantiated class-template body
     Field *bound_bits;
+    Field *bound_variant;
+    bool bound_mutable;
     Symbol *bound_object; // fixed-address namespace binding, separate from its declared type
     int bound_offset;
     int object_alignment; // explicit requirement, independent of the type
