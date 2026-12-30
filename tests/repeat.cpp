@@ -104,6 +104,18 @@ static const char aligned_ok[] = ALIGN_CASE
 static const char aligned_error[] = ALIGN_CASE "alignas(3) int invalid; return 0;}";
 #undef ALIGN_CASE
 
+#define PLACEMENT_CASE "struct X{int n; void *operator new(unsigned long,void *p){return p;}" \
+    "X(int x):n(x){} }; int f(void *p){ X *x=new(p) X(42);"
+static const char placed_ok[] = PLACEMENT_CASE "return x->n;}";
+static const char placed_error[] = PLACEMENT_CASE "X *y=new X(1); return y->n;}";
+#undef PLACEMENT_CASE
+
+#define CHAIN_CASE "struct Link {int n; const Link *p;}; constexpr Link a{42,nullptr};" \
+    "constexpr Link b{0,&a}; constexpr const Link *head=&b;"
+static const char chain_ok[] = CHAIN_CASE "static_assert(head->p->n==42); int f(){return head->p->n;}";
+static const char chain_error[] = CHAIN_CASE "static_assert(head->p->p->n==0);";
+#undef CHAIN_CASE
+
 static int recovery(TCPPState &plain, TCPPState &enabled, ObjectImage &a, ObjectImage &b,
                     Source valid, Source invalid, int code) {
     if (!tcpp_compile(&plain, valid, &b) || !b.size || plain.error.message) return code;
@@ -172,5 +184,11 @@ int main() {
     status = recovery(plain, enabled, a, b, {aligned_ok, sizeof(aligned_ok)-1}, {aligned_error, sizeof(aligned_error)-1}, 36);
     if (status) return status;
     puts("1000 frame alignment failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {placed_ok, sizeof(placed_ok)-1}, {placed_error, sizeof(placed_error)-1}, 39);
+    if (status) return status;
+    puts("1000 placement allocation failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {chain_ok, sizeof(chain_ok)-1}, {chain_error, sizeof(chain_error)-1}, 42);
+    if (status) return status;
+    puts("1000 record pointer failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

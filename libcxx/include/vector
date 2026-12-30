@@ -1,6 +1,7 @@
 #ifndef TCPP_VECTOR
 #define TCPP_VECTOR
 #include <new>
+#include <stdint.h>
 namespace std {
 // Keep the two element protocols in separate bodies so the discarded
 // calls never instantiate operations that do not exist for the other type.

@@ -1,6 +1,8 @@
 #ifndef TCPP_STRING
 #define TCPP_STRING
 #include <new>
+#include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 namespace std {
 class string {

@@ -13563,6 +13563,10 @@ bool Parser::top_level() {
         type = pointer(type);
         if (!type) return false;
     }
+    // This backend emits out-of-line calls unconditionally.
+    bool no_inline = take("__attribute__");
+    if (no_inline && (!take("(") || !take("(") || (!take("noinline") && !take("__noinline__")) ||
+                      !close() || !close())) return fail("expected noinline function attribute");
     Type *owner = nullptr;
     if (identifier() && !is("operator") && !qualify()) return false;
     Token name = tok;
@@ -13596,6 +13600,7 @@ bool Parser::top_level() {
             if (!operator_name(&name)) return false;
         }
     }
+    if (no_inline && !is("(")) return fail("noinline requires a function");
     type = array(type);
     if (!type) return false;
     if (specified && (reference || owner)) return fail("unsupported alignment on reference or member");
@@ -14329,8 +14334,10 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             return fail("object requires an initializer");
         }
         // Static storage has an address even when its contents cannot be read.
-        if (!compile_time && (scalar_array(type) || (type->kind == RECORD && !initializer_list_type(type))) &&
-            !sym->constant_object) {
+        // Copying an empty closure never reads mutable storage. Preserve
+        // its empty constant value when passed to a generic lambda.
+        if (!compile_time && (scalar_array(type) || (type->kind == RECORD && !initializer_list_type(type) &&
+            (type->fields || !lambda_type(type)))) && !sym->constant_object) {
             ConstantObject *range = (ConstantObject *)unit->persistent.alloc(sizeof(ConstantObject));
             if (!range) return fail("out of memory");
             range->address_only = true;

@@ -1,7 +1,6 @@
 #ifndef TCPP_NEW
 #define TCPP_NEW
-#include <stdint.h>
-#include <stdlib.h>
+#include <stddef.h>
 
 // Ordinary new and delete are language operators. Their implementation
 // is supplied on demand, including in translation units without this header.

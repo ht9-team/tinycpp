@@ -5,6 +5,9 @@ static_assert([](int n) constexpr noexcept { return n + 2; }(40) == 42);
 static_assert([](int n) { return [&n] { return ++n; }(); }(41) == 42);
 auto apply = [](int (*fp)(int), auto value) { return fp(value); };
 static_assert(apply(square, 5) == 25);
+auto plus_one = [](auto n) { return n + 1; };
+auto twice = [](auto f, int n) { return f(f(n)); };
+static_assert(twice(plus_one, 40) == 42);
 
 constexpr int compute(int n) {
     auto next = [n]() mutable constexpr { return ++n; };
@@ -84,6 +87,7 @@ constexpr auto first_or_default = [](auto... args) {
 static_assert(first_or_default() == 42 && first_or_default(17, 21) == 17);
 
 int main() {
+    if (twice(plus_one, 40) != 42) return 30;
     if (first_or_default() != 42 || first_or_default(42) != 42) return 8;
     (void)Operator<int>::plus_two;
     Init a{8};

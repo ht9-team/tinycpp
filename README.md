@@ -340,7 +340,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 [类型模板示例](tests/cpp/generic.cpp) 展示命名空间、类模板和按需实例化。[命名空间示例](tests/cxx17/namespaces.cpp) 包含重复打开命名空间、函数重载、全局对象、类型别名和 [using 声明列表](tests/cxx17/using-list.cpp)。可用 `using lib::value, lib::sum;` 一次引入多个名字。具名命名空间可再导出这些声明。支持在命名空间作用域声明 `namespace api = lib::detail;`，可通过别名访问之后新增的成员。暂不合并来自不同命名空间的同名重载集。支持 C++17 的 `namespace calc::detail { ... }` 和逐层嵌套写法，普通函数与变量可跨 TinyCPP 和 G++ 目标文件链接。支持匿名命名空间的重开和内部链接。暂不支持内联命名空间、using namespace 和完整的名字隐藏规则。支持一个类型参数，另可带第二个类型、整型或 auto 参数及其尾部参数包，也支持单个整型或 auto 非类型形参。支持整型 constexpr 变量模板以及 template<class T, T N> 依赖整数形参。[类模板匹配示例](tests/cxx17/class-patterns.cpp) 覆盖匿名参数、前置声明和 X<T,T>、X<T *>、X<T *const>、X<const T>、X<T &>、X<T &&> 形式的偏特化。[递归类型列表](tests/cxx17/class-packs.cpp) 通过 `X<Head, Tail...>` 分离首项，以 `template<> struct X<>` 终止递归。类内可以为静态 const 整数指定常量初值，取地址仍须提供类外定义。支持命名空间级别名模板、类内 using 和 typedef、`typename T::value_type` 及依赖包长度的整型默认实参。尚不支持一般偏序或完整的依赖名查找。
 
-[定位 new 示例](tests/libcxx/placement.cpp) 使用 `#include <new>` 和 `new (p) T(args...)` 在调用方提供的内存中构造单个对象。用 `::new (p) T` 可指定全局分配函数。调用方负责提供足够大小、正确对齐的存储并管理对象生命周期。支持类内带额外实参的定位分配函数，暂不支持定位数组、替换普通分配函数及异常清理。
+[定位 new 示例](tests/libcxx/placement.cpp) 使用 `#include <new>` 和 `new (p) T(args...)` 在调用方提供的内存中构造单个对象。用 `::new (p) T` 可指定全局分配函数。精简 `<new>` 只需 `<stddef.h>`。调用方负责提供足够大小、正确对齐的存储并管理对象生命周期。支持类内带额外实参的定位分配函数，暂不支持定位数组、替换普通分配函数及异常清理。
 
 ## 精简 C++ 库
 
