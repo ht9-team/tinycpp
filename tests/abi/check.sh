@@ -119,7 +119,7 @@ c++ types.o -o test-types
 ./test-types
 c++ types.cpp -o host-types
 ./host-types
-for input in 'enum A { X, X };' 'enum A { X = 2147483647, Y };' \
+for input in 'enum A { X, X };' 'enum A { X = 18446744073709551615ULL, Y };' \
     'using Bad = missing;' 'int main(){bool b = true; b++;}'; do
     echo "$input" >invalid.cpp
     if "$tcpp" -c invalid.cpp -o invalid.o 2>log; then exit 1; fi

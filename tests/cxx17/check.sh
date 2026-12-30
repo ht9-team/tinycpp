@@ -1061,7 +1061,9 @@ for lib in enum.o host-enum.o; do
 done
 "$tcpp" enum.o enum-main.o -o scoped
 ./scoped
-for code in 'int x=Code::next;' 'Code x=250;' 'Code x=Status::ok;' \
+for code in 'Legacy x=250;' 'Legacy x{250};' 'Legacy x=transfer::ready;' \
+    'Counter x{42};' 'Counter x=past_edge; ++x;' 'transfer::State x=0;' \
+    'int x=Code::next;' 'Code x=250;' 'Code x=Status::ok;' \
     'Mode m=41;' 'Mode m={41};' 'Mode m{256};' 'Mode m=high_bit;' \
     'Mode m{1}; m++;' 'Mode m{1}; ++m;' 'Mode m{1}; m+=1;' \
     'Mode m{1}; m=1;' 'Mode m{Status::ok};' \

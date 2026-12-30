@@ -107,13 +107,13 @@ chmod +x tcpp-standalone
 
 [C 风格变参](tests/abi/va-arg-main.cpp) 可用 `tcpp -std=c++17 -I include -I libcxx/include tests/abi/va-arg.cpp -run tests/abi/va-arg-main.cpp` 运行。提供 `<stdarg.h>`、`<cstdarg>`、`va_start`、`va_arg`、`va_copy` 和 `va_end`。Linux x86-64 SysV 下可将 va_list 转发给其他编译器生成的函数。按默认提升后的类型读取，float 用 double，窄整数用 int。限定枚举保留类型。暂不支持读取聚合、引用、long double 或未提升的普通枚举。
 
-[普通枚举的类型推导](tests/cxx17/enum-inferred.cpp) 适用于类和代码块中的具名或匿名定义。按枚举值范围选择 32 位或 64 位存储，另行决定运算时的整数提升。例子中 `Limits::Count` 的底层类型为 unsigned，重载选择会优先匹配 int。没有固定底层类型时不能用整数直接列表初始化。运行 `tcpp -std=c++17 -run tests/cxx17/enum-inferred.cpp`。命名空间和全局的无固定底层类型枚举暂按 int 简化。
+[普通枚举的类型推导](tests/cxx17/enum-inferred.cpp) 适用于全局、命名空间、类和代码块中的具名或匿名定义。按枚举值范围选择 32 位或 64 位存储，另行决定运算时的整数提升。例子中 `Limits::Count` 的底层类型为 unsigned，重载选择会优先匹配 int。没有固定底层类型时不能用整数直接列表初始化。运行 `tcpp -std=c++17 -run tests/cxx17/enum-inferred.cpp`。跨文件示例还会把普通枚举传给 G++ 生成的重载函数。
 
 [类内枚举](tests/cxx17/enum-member.cpp) 支持限定枚举、指定底层整数类型的普通枚举、前置声明及嵌套类的类外定义。类模板可以用 `enum class Key : T` 或 `enum E : typename T::type`。实例化时检查重复声明的底层类型。普通枚举项可通过类名、对象和枚举名访问。运行 `tcpp -std=c++17 -run tests/cxx17/enum-member.cpp`。暂未覆盖类模板枚举的类外定义。
 
 [局部枚举](tests/cxx17/enum-local.cpp) 支持函数和嵌套代码块内的 `enum class`、`enum struct` 和指定底层类型的普通枚举。可以先声明再定义，并使用模板类型参数指定底层整数类型。内层同名枚举与外层类型不同，退出代码块后恢复原名。运行 `tcpp -std=c++17 -run tests/cxx17/enum-local.cpp`。GCC enum8.C 原例分配后未释放，只做语法检查，项目示例配对执行 new 和 delete。
 
-[限定枚举](tests/cxx17/enum-main.cpp) 支持全局与命名空间内的前置声明、重复声明、bool 底层类型及枚举项属性。声明 `enum class Code : unsigned char;` 后即可使用 `constexpr Code ok{250};`。复制列表 `Code c = {250};`、超范围的 `Code{256}` 和其他限定枚举作为整数输入都会报错。限定枚举可用作有类型或 auto 非类型模板实参。自研 `<type_traits>` 提供 `std::is_enum_v` 和 `std::underlying_type_t`。指定底层类型的普通枚举也支持上述特性。例如 `enum Mode : unsigned char { read = 1 };` 既能写 `Mode::read`，也能直接用 `read`。重载保留 Mode 身份，整数运算按底层类型提升。未指定底层类型的普通枚举仍按 int 简化。
+[限定枚举](tests/cxx17/enum-main.cpp) 支持全局与命名空间内的前置声明、重复声明、bool 底层类型及枚举项属性。声明 `enum class Code : unsigned char;` 后即可使用 `constexpr Code ok{250};`。复制列表 `Code c = {250};`、超范围的 `Code{256}` 和其他限定枚举作为整数输入都会报错。限定枚举可用作有类型或 auto 非类型模板实参。自研 `<type_traits>` 提供 `std::is_enum_v` 和 `std::underlying_type_t`。指定底层类型的普通枚举也支持上述特性。例如 `enum Mode : unsigned char { read = 1 };` 既能写 `Mode::read`，也能直接用 `read`。重载保留 Mode 身份，整数运算按底层类型提升。未指定底层类型的普通枚举也保留独立类型。
 
 当前内核从 C++17 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 float、double、int、unsigned int、short、unsigned short、long、unsigned long、long long、unsigned long long、char、signed char、unsigned char、bool、非限定枚举、[enum class 与 enum struct](tests/cxx17/enum.h)、typedef 和 using 别名、指针、[多维定长数组和行引用](tests/cxx17/matrix.cpp)、命名结构体、sizeof、alignof、多函数、递归、函数声明、逗号分隔的全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、逗号表达式、复合移位、块内函数原型、函数内 goto、分支、32/64 位整数 switch、while、do…while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。int 为 32 位，long 为 64 位，支持十进制、十六进制、八进制和二进制整数字面量、数字分隔符、U/L/LL 后缀，以及最多 64 位的整数常量计算。内置 Linux x86-64 静态链接器，可直接输出可执行文件。已通过独立自举，语言范围仍是受限 C++ 子集。
 
@@ -341,6 +341,6 @@ GCC cpp0x 目录下的 30 份变参模板原始样例按 C++17 模式单独统�
 
 [位域布局对照](tests/external/bitfields.py) 遍历 64 位单元内的全部起始位、可用宽度和两种符号，共 4,160 种布局。G++、Clang++ 和两代 TinyCPP 分别核对自增前后的内存字节、表达式旧值和字段新值。每个编译器检查 16,640 项，清单保存在 `bitfields.json`。
 
-[类型特征对照](tests/external/traits.py) 枚举 336 个对象类型组合、160 个函数相关组合、36 个成员指针相关组合、108 个类和联合体相关组合，以及 144 个固定底层类型的枚举组合。函数组合还检查偏特化选择、结果类型和参数包。每个编译器分别核对 7,400 条静态断言，预期值和类型清单写入 `traits.json`。
+[类型特征对照](tests/external/traits.py) 枚举 336 个对象类型组合、160 个函数相关组合、36 个成员指针相关组合、108 个类和联合体相关组合，144 个固定底层类型的枚举组合和 72 个按值域推导底层类型的枚举组合。函数组合还检查偏特化选择、结果类型和参数包。每个编译器分别核对 7,700 条静态断言，预期值和类型清单写入 `traits.json`。
 
 [浮点按位对照](tests/external/floating.py) 使用固定种子。对每种浮点宽度，G++、Clang++、普通 TinyCPP 和独立 TinyCPP 各核对 1,248 个字面量的原始位模式和 512 项运行时算术结果。舍入边界按相邻浮点数的精确十进制中点构造，汇总写入 `floating.json`。

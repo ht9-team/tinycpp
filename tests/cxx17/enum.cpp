@@ -39,3 +39,10 @@ int promoted(int n) { return n + 2; }
 wire::rx::Temp read_temp(wire::rx::Temp t) {
     return t == wire::rx::mild ? wire::rx::cold : t;
 }
+
+int classify(Legacy value) { return value + 2; }
+int classify(Counter value) { return value == past_edge ? 21 : 22; }
+Threshold opposite(Threshold n) { return n == upper ? below_zero : upper; }
+namespace transfer {
+    State next(State n) { return n == waiting ? ready : waiting; }
+}

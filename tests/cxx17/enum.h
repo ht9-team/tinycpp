@@ -48,3 +48,14 @@ enum Size : unsigned int { high_bit = 0x80000000u };
 namespace wire::rx { enum Temp : short; }
 enum wire::rx::Temp : short { cold = -3, mild = 12 };
 wire::rx::Temp read_temp(wire::rx::Temp);
+
+enum Threshold { below_zero = -1, upper = 4294967296UL };
+enum Counter { edge = 2147483647, past_edge };
+int classify(Legacy);
+int classify(Counter);
+Threshold opposite(Threshold);
+namespace transfer {
+    enum State { waiting, ready = 42 };
+    enum { first = ready, second = first + 1 };
+    State next(State);
+}

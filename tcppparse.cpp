@@ -12586,6 +12586,7 @@ bool Parser::enum_specifier(bool scoped, bool local, Type *owner, int access) {
         Token serial = {TK_WORD, tok.at, digits, 16};
         Token prefix = {TK_WORD, tok.at, "$enum", 5};
         if (!combine(&name, prefix, serial)) return false;
+        if (area.length && !combine(&name, area, name)) return false;
     } else {
         if (!identifier()) return fail("expected enum name");
         if (owner) {
@@ -12783,45 +12784,7 @@ bool Parser::enumeration() {
             memcmp(parent.text, area.text, area.length))) return fail("invalid qualified enum declaration");
         return enum_specifier(scoped, false, m->owner, m->access);
     }
-    if (scoped) return enum_specifier(true);
-    if (identifier()) {
-        Lexer look = lexer;
-        Token marker;
-        if (!next_token(&look, &marker, &state->error)) return false;
-        if (matches(marker, ":")) return enum_specifier(false);
-        if (!qualify() || !type_alias(tok, &int_type))
-            return false;
-        next();
-    }
-    if (!expect("{", "expected enum definition"))
-        return false;
-    int64_t next_value = 0;
-    while (!take("}")) {
-        if (!identifier() || !qualify() || enumerator(tok) || lookup(tok))
-            return fail("invalid or duplicate enumerator");
-        Token name = tok;
-        next();
-        if (!attributes()) return false;
-        if (take("=")) {
-            int32_t value;
-            if (!constant(expr(), &value))
-                return fail("expected integer constant");
-            next_value = value;
-        }
-        if (next_value > INT32_MAX)
-            return fail("enumerator out of range");
-        Enumerator *e = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
-        if (!e)
-            return fail("out of memory");
-        *e = {name, (int32_t)next_value++, enumerators, &int_type, nullptr};
-        enumerators = e;
-        if (!take(",")) {
-            if (!expect("}", "expected '}' after enumerators"))
-                return false;
-            break;
-        }
-    }
-    return semi();
+    return enum_specifier(scoped);
 }
 
 // A parenthesized expression after a global class object can call its

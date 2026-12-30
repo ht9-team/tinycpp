@@ -35,7 +35,14 @@ static_assert(Mode::off_mode == 0 && (safe_mode ? safe_mode : 1) == 41);
 static_assert(high_bit > 0 && (high_bit >> 31) == 1);
 static_assert(EnumValue<safe_mode>::value == preferred);
 static_assert(wire::rx::cold == -3 && wire::rx::Temp::mild == 12);
+static_assert(__is_enum(Legacy) && __is_enum(decltype(transfer::first)));
+static_assert(transfer::second == 43 && Legacy::old_code == 250);
+static_assert(Counter::past_edge == 2147483648U && sizeof(Threshold) == 8);
 int main() {
+    if (classify(old_code) != 252 || classify(+old_code) != 251) return 20;
+    if (classify(past_edge) != 21 || classify(Counter::edge) != 22) return 21;
+    if (opposite(upper) != -1 || opposite(below_zero) != 4294967296UL) return 22;
+    if (transfer::next(transfer::waiting) != transfer::State::ready) return 23;
     if (as_switch(256) != Switch::on || as_switch(-2) != Switch::on || as_switch(0) != Switch::off) return 19;
     Mode mode{42};
     if (classify(mode) != 42 || classify(+mode) != 43) return 14;

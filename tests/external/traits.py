@@ -68,20 +68,29 @@ with tempfile.TemporaryDirectory() as directory:
 
     # Both scoped and unscoped enums remain distinct from their underlying
     # types, even before the definition introduces the enumerators.
-    for key, base in product(("enum class", "enum"), (
-            "bool", "signed char", "unsigned short", "int", "long", "unsigned long long")):
-        lines = ["#include <type_traits>", f"{key} Code : {base};"]
+    enum_cases = [(f"{key} Code : {base};", base) for key, base in product(("enum class", "enum"), (
+        "bool", "signed char", "unsigned short", "int", "long", "unsigned long long"))]
+    enum_cases += [
+        ("enum Code { a, b };", "unsigned int"),
+        ("enum Code { a = -1, b = 42 };", "int"),
+        ("enum Code { a = 2147483647, b };", "unsigned int"),
+        ("enum Code { a = 4294967296UL };", "unsigned long"),
+        ("enum Code { a = -1, b = 4294967296UL };", "long"),
+        ("enum Code { a = 1ULL << 63 };", "unsigned long"),
+    ]
+    for declaration, base in enum_cases:
+        lines = ["#include <type_traits>", declaration]
         for prefix, suffix in product(("", "const "), ("", " &", " &&", " *", " *const", " **")):
             t = prefix + "Code" + suffix
             expected = {"is_enum": not suffix, "is_integral": False, "is_arithmetic": False,
                         "is_class": False}
             if not suffix:
                 expected["underlying_type"] = base
-            records.append(dict(type=t, declaration=key, base=base, expected=expected))
+            records.append(dict(type=t, declaration=declaration, base=base, expected=expected))
             lines.extend(assertions(t, expected))
         src.write_text("\n".join(lines) + "\n")
         for name, cmd in compilers.items():
-            print(f"Checking {key} : {base} on {name}", flush=True)
+            print(f"Checking {declaration} on {name}", flush=True)
             subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
     # A fixed alias allows us to compare function types with their own
@@ -166,7 +175,7 @@ with tempfile.TemporaryDirectory() as directory:
         subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
 count = sum(len(record["expected"]) for record in records)
-if len(records) != 784 or count != 7400:
+if len(records) != 856 or count != 7700:
     raise RuntimeError("incomplete trait matrix")
 out = root / "build/comparison/traits.json"
 out.parent.mkdir(parents=True, exist_ok=True)
