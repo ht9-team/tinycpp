@@ -13,6 +13,11 @@ int null_ref(const Null &);
 Null next_null(int &);
 
 constexpr auto empty = nullptr;
+constexpr Null declared = nullptr;
+constexpr Null make_null() { return declared; }
+template<void *Address> struct Destination {};
+static_assert(std::is_same_v<Destination<declared>, Destination<nullptr>>);
+static_assert(make_null() == nullptr);
 constexpr int *absent = empty;
 constexpr Slot no_field = empty;
 static_assert(sizeof(Null) == sizeof(void *) && alignof(Null) == alignof(void *));

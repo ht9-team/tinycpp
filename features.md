@@ -92,7 +92,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **范围**　引入 Writing a C Compiler 前九章与 GCC 14.2 的六个 C++ 回归用例。记录正例、反例、参考编译器差异和不支持的输入。
 - **验收**　tests/external/run.py 对照 GCC、Clang，比较普通版与独立版对象，运行并核对结果。上游源码仅供 CI 测试。[第一轮修复后的 Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/52485617863/job/162370727894) 对照通过 270 个正例与 186 个反例。后续增加 6 个 C++ 专属反例、64 个模板组合及布局版复验。
-- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 697 份源码，其中 265 份运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
+- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 697 份源码，其中 266 份运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
 
 ### F13 自研 C++17 语法与构建 · in progress
 
@@ -169,6 +169,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　显式 constexpr nullptr_t（in progress）。修复 GCC nullptr38.C 中全局空值经 void* 模板参数传递的声明检查，补充同类型函数返回和 GCC nullptr32.C 的构造函数运行验证。
 - 2026-12-30　全局 using 声明和内存格式化（in progress）。支持从全局域导入并重新导出重载与类型，复用独立 printf 实现 sprintf、snprintf 与 va_list 版本。增加逐容量截断对照和 GCC nullptr20.C 的原入口。
 - 2026-12-30　GCC 空指针专项（in progress）。加入全部 46 份编号样例和四份原入口执行，区分整数零字面量、字符零与 bool，增加失败后重新编译的内存检测。
 - 2026-12-30　独立 nullptr_t 类型（implemented，CI 52744538135）。覆盖类型推导、重载、常量与非类型实参、转换副作用和 Itanium Dn 编码。新增九组跨编译器链接及四方类型断言。

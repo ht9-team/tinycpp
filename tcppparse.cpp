@@ -14522,10 +14522,10 @@ bool Parser::top_level() {
         class_scope = nullptr;
         return ok && semi();
     }
-    if (required && ((!reference && type->kind > VOID_TYPE && type->kind != MEMBER_POINTER &&
+    if (required && ((!reference && type->kind > NULLPTR_TYPE && type->kind != MEMBER_POINTER &&
                      type->kind != POINTER && !scalar_array(type) && !pointer_table(type) && !literal_record(type) &&
                      !literal_record(record_element(type))) || matches(name, "main")))
-        return fail("expected constexpr integer declaration");
+        return fail("expected constexpr scalar, array or literal class declaration");
     if (owner || type->kind == FUNCTION_TYPE || (is("(") && !direct_global(type)))
         return specified ? fail("alignment on function declaration") : declarator(type, name, owner, false, false, internal, external,
                           c_linkage, false, required, shared || required, false, reference, false, false, false, rvalue);
