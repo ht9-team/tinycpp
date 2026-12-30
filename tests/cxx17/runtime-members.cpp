@@ -20,6 +20,26 @@ struct Meter : Reading {
     Meter() : Reading(), selected(42) {}
     Meter(int n) : Reading{}, derived(n) {}
 };
+int choose() { return -1; }
+struct Deferred {
+    int n = 20;
+    int a = choose(), b{this->choose()};
+    int low = n < 42, high = n > 42;
+    int &alias = last;
+    int *address = &last;
+    int size = sizeof(Deferred);
+    int last = 42;
+    int choose() { return n++; }
+};
+Deferred later;
+template<class A, class B> struct PairSize {
+    static constexpr int bytes = sizeof(A) + sizeof(B);
+};
+struct Commas {
+    int pair = PairSize<int, int>::bytes, next = pair + 1;
+    int combined = add(next, pair);
+    static int add(int a, int b) { return a + b; }
+};
 int main() {
     if (serial != 1 || global.first != 1 || global.twice != 2 || global.address != &global.first) return 1;
     Row rows[2];
@@ -35,5 +55,12 @@ int main() {
     Row *dynamic = new Row[2];
     if (serial != 6 || dynamic[1].twice != 12 || dynamic[1].address != &dynamic[1].first) return 7;
     delete[] dynamic;
+    if (later.a != 20 || later.b != 21 || later.n != 22 || later.size != sizeof(Deferred)) return 8;
+    if (later.low != 1 || later.high || &later.alias != &later.last || later.address != &later.last) return 9;
+    Deferred local{};
+    local.alias = 7;
+    if (local.last != 7 || *local.address != 7 || later.last != 42) return 10;
+    Commas values;
+    if (values.pair != 8 || values.next != 9 || values.combined != 17) return 11;
     return 0;
 }

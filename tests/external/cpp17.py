@@ -26,7 +26,7 @@ compilers = ["g++", "clang++", root / "build/plain/tcpp", root / "build/standalo
 
 def compiler_flags(index, name):
     flags = ["-std=c++17"]
-    if index >= 2 and (name.startswith(("constexpr-initlist", "typeid")) or
+    if index >= 2 and (name.startswith(("constexpr-initlist", "typeid", "nsdmi12")) or
                        name in {"alignof7.C", "alignof8.C", "virtual8.C", "fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
                                 "class-deduction16.C", "class-deduction17.C", "decomp12.C", "decomp17.C", "decomp23.C", "decomp29.C"}):
         flags += ["-I", root / "libcxx/include"]
@@ -138,7 +138,7 @@ def survey(suite, cases, report, includes=()):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = {"typeid.json": "rtti typeid", "dynamic.json": "rtti dynamic_cast",
+    label = {"members.json": "cpp0x default member initializers", "typeid.json": "rtti typeid", "dynamic.json": "rtti dynamic_cast",
              "overrides.json": "cpp0x override and virtual", "virtual.json": "inherit virtual",
              "alignment.json": "cpp0x alignment", "noexcept.json": "cpp1z exception specifications", "namespaces.json": "cpp1z namespaces and using", "deduction.json": "cpp1z class deduction", "initlists.json": "cpp0x constexpr initializer lists", "folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture",
              "nontype-auto.json": "cpp1z nontype-auto", "elision.json": "cpp1z copy elision"}.get(report, suite)
@@ -760,7 +760,30 @@ for row in typeid_rows:
         exercise(i, name, checkout / f"identity-{name}-{i}", checkout / name)
     print("GCC typeid runtime OK", name, flush=True)
 
-if len(syntax) != 466 or not runtime.keys() <= syntax.keys():
+member_cases = [f"nsdmi{i}" for i in range(1, 18)] + [
+    f"nsdmi-defer{i}" for i in range(1, 7)
+] + ["nsdmi-sizeof", "nsdmi-const1", "nsdmi-array1", "nsdmi-array2", "nsdmi-aggr1"]
+member_rows = survey("cpp0x", member_cases, "members.json")
+checkout = sources / "cpp0x"
+for row in member_rows:
+    name = row["name"]
+    if name in {"nsdmi-defer6.C", "nsdmi17.C"} and row["status"] != "all-rejected":
+        raise SystemExit(f"recursive member initializer accepted: {row}")
+    if name not in {"nsdmi-defer2.C", "nsdmi-defer4.C", "nsdmi-const1.C"}:
+        continue
+    if row["status"] != "accepted":
+        raise SystemExit(f"lost default member initializer coverage: {row}")
+    source = checkout / name
+    if name != "nsdmi-defer4.C":
+        check = "a.i != 42" if name == "nsdmi-defer2.C" else "s.v != 0 || S{}.v != 42"
+        setup = "" if name == "nsdmi-defer2.C" else "g = 42;"
+        source = checkout / f"execute-{name}"
+        source.write_text(f'#include "{name}"\nint main(){{ {setup} return {check}; }}\n')
+    for i in range(len(compilers)):
+        exercise(i, name, checkout / f"members-{name}-{i}", source)
+    print("GCC member runtime OK", name, flush=True)
+
+if len(syntax) != 494 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 counts = dict(sorted(Counter(syntax.values()).items()))
 print("GCC syntax total", len(syntax), counts)
@@ -772,7 +795,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 126 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 129 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

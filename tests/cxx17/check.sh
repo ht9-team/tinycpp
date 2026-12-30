@@ -180,8 +180,18 @@ echo 'Cross-unit pointer dynamic_cast and private and ambiguous paths OK'
 cp "$root"/tests/cxx17/runtime-members.cpp .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 runtime-members.cpp -o runtime-members
-    timeout 5 ./runtime-members
+    timeout 5 ./runtime-members || { status=$?; echo "$compiler runtime-members returned $status"; exit "$status"; }
 done
+while IFS= read -r code; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done <<'INVALID'
+struct A { int a = missing(); int f(); };
+struct A { int x = f(); void f(); };
+struct A { int &r = n; const int n = 1; };
+struct A { int x = (A(), 42); };
+struct A { int x = 2, y = x < 3, 42; };
+INVALID
 echo 'Runtime default members, receiver binding, abstract bases and override order OK'
 
 cp "$root"/tests/cxx17/virtual* .

@@ -174,6 +174,14 @@ static const Keyword reserved[] = {
     {"virtual"}, {"decltype"}, {"noexcept"}, {"inline"}, {"auto"}, {"constexpr"}, {"static_cast"}, {"bool"}, {"static_assert"}, {"static"}, {"double"}, {"float"}, {"enum"}, {"sizeof"}, {"nullptr"}
 };
 
+struct PendingDefault {
+    Lexer cursor;
+    Token first;
+    size_t end;
+    Field *field;
+    PendingDefault *next;
+};
+
 struct PendingBody {
     Lexer lexer;
     Token first;
@@ -396,7 +404,7 @@ struct Parser {
     Enumerator *enumerators;
     int scope, loops, depth, static_index, local_index;
     PendingBody *pending;
-    Type *class_scope, *signature_object;
+    Type *class_scope, *signature_object, *checking_defaults;
     bool unevaluated;
     Closure *active_lambda;
     Symbol *initializing_record;
@@ -813,6 +821,7 @@ struct Parser {
     Node *leave_scope(Node *body, Node *stop);
     bool schedule(Node *object, int level, bool base = false);
     Node *base_action(Node *call_node);
+    bool defer_member(PendingDefault *entry, Field *field);
     bool member_default(Field *field);
     Node *fill_defaults(Type *type, Node *object, Node *group, int slot = 0, Symbol *global = nullptr,
                    int offset = 0, int skip = 0, int level = 0, bool list = false);
@@ -5598,6 +5607,8 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         if (!expect("{", "expected class definition") || !prepare_dispatch(t, sealed, &size, &extent)) return nullptr;
         Type *enclosing = class_scope;
         PendingBody *outer_bodies = pending;
+        PendingDefault *defaults = nullptr;
+        PendingDefault **last_default = &defaults;
         class_scope = t;
         while (!take("}")) {
             if (!attributes()) return nullptr;
@@ -5856,7 +5867,16 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     return nullptr;
                 }
                 *f = {name, field, size, t->fields, access, reference, rvalue, mutable_field, false, 0, nullptr, nullptr};
-                if ((is("=") || is("{")) && !member_default(f)) return nullptr;
+                if (is("=") || is("{")) {
+                    PendingDefault *entry = (PendingDefault *)temporary.alloc(sizeof(PendingDefault));
+                    if (!entry) {
+                        fail("out of memory");
+                        return nullptr;
+                    }
+                    if (!defer_member(entry, f)) return nullptr;
+                    *last_default = entry;
+                    last_default = &entry->next;
+                }
                 t->fields = f;
                 size += field->size;
                 if (boundary > t->align) t->align = boundary;
@@ -5905,6 +5925,27 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 }
             }
             if (!parameter_slots(s)) return nullptr;
+        }
+        // A default member initializer is a complete-class context. Do
+        // lookup only after layout, member signatures and overrides settle.
+        if (defaults) {
+            Lexer resume = lexer;
+            Token following = tok;
+            Type *outer_check = checking_defaults;
+            checking_defaults = class_scope = t;
+            for (PendingDefault *d = defaults; d; d = d->next) {
+                lexer = d->cursor;
+                tok = d->first;
+                if (!member_default(d->field)) return nullptr;
+                if (lexer.offset != d->end) {
+                    fail("invalid default member initializer");
+                    return nullptr;
+                }
+            }
+            checking_defaults = outer_check;
+            class_scope = enclosing;
+            lexer = resume;
+            tok = following;
         }
         if (local_tag && !local_methods(outer_bodies)) return nullptr;
     }
@@ -7980,6 +8021,34 @@ static bool list_integer(Type *target, Node *value) {
     return evaluate(value, &n) && !(n < 0 && u != v) && narrowed(dst, n) == n;
 }
 
+// Find the next declarator without binding names. A less-than comparison
+// must not consume its following comma as a template argument separator.
+bool Parser::defer_member(PendingDefault *entry, Field *field) {
+    *entry = {lexer, tok, 0, field, nullptr};
+    field->has_default = true;
+    take("=");
+    bool list = is("{");
+    int nesting = 0, angles = 0;
+    bool model = false;
+    do {
+        if (tok.kind == TK_END || (!nesting && (is(";") || (!angles && is(",")) || is("}"))))
+            return fail("missing or unterminated default member initializer");
+        if (is("(") || is("[") || is("{")) ++nesting;
+        else if (is(")") || is("]") || is("}")) {
+            if (--nesting < 0) return fail("unbalanced default member initializer");
+        } else if (!nesting) {
+            if (is("<") && model) ++angles;
+            else if (angles && (is(">") || is(">>"))) angles -= is(">>") && angles > 1 ? 2 : 1;
+        }
+        model = !nesting && tok.kind == TK_WORD &&
+                (generic(tok) || generic(tok, true) || member_template(class_scope, tok));
+        next();
+        if (list && !nesting) break;
+    } while (nesting || angles || (!is(",") && !is(";")));
+    entry->end = lexer.offset;
+    return true;
+}
+
 // Keep constants as target bits and references as fields. Other scalar
 // expressions are replayed with the actual receiver at initialization.
 bool Parser::member_default(Field *field) {
@@ -7988,12 +8057,12 @@ bool Parser::member_default(Field *field) {
     Type *type = field->type;
     if (type->kind == ARRAY || type->kind == RECORD) return fail("expected scalar default member");
     if (field->reference) {
-        if (field->rvalue) return fail("rvalue reference cannot bind to an earlier member");
-        Field *source = field->next;
+        if (field->rvalue) return fail("rvalue reference cannot bind to a member");
+        Field *source = class_scope->fields;
         while (source && !same(source->name, tok)) source = source->next;
         if (!source || source->reference || (!same_type(source->type, type->base) &&
             (!type->base->read_only || !same_type(source->type, qualified_type(type->base, false)))))
-            return fail("expected a compatible earlier member");
+            return fail("expected a compatible member");
         field->referent = source;
         next();
     } else if (!braces || !is("}")) {
@@ -9444,6 +9513,8 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
         bool base = f && !f->name.length;
         Symbol *ctor = special(part, true);
         bool preset = f && f->has_default;
+        if (preset && checking_defaults && same_type(checking_defaults, type))
+            return bad("recursive default member initializer");
         if (!preset && !has_defaults(part) && !needs_constructor(part, level + 1)) {
             if ((f && f->reference) || reference_fields(part)) return bad("missing reference member initializer");
             continue;
