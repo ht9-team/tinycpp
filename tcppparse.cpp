@@ -282,6 +282,8 @@ struct ScopeName {
     ScopeName *next;
     bool is_namespace;
     ScopeName *imported; // canonical target of a using-declarator or namespace alias
+    Symbol *function; // block-scope enum declarations shadow outer names
+    int scope;
 };
 
 struct Import {
@@ -515,7 +517,7 @@ struct Parser {
     bool discarded, declaration_only, preprocessor, global_expression, unnamed_scope;
 
     bool combine(Token *out, Token prefix, Token suffix);
-    bool qualify();
+    bool qualify(bool enum_member = false);
     bool namespace_body();
     bool expose_unnamed(Token child);
     bool using_list();
@@ -632,6 +634,17 @@ struct Parser {
             if (same(tok, pack_argument)) {
                 tok = expanding->argument;
                 return;
+            }
+        }
+        if (fn.symbol) {
+            for (ScopeName *s = names; s; s = s->next) {
+                if (!same(s->spelling, tok)) continue;
+                if (!s->function) {
+                    if (area.length && same(s->area, area)) break;
+                    continue;
+                }
+                tok = s->qualified;
+                break;
             }
         }
         if (area.length) {
@@ -832,7 +845,9 @@ struct Parser {
     Node *declared_value(Type *type, int slot, Symbol *global);
     bool type_alias(Token name, Type *type, bool reference = false, bool rvalue = false, bool repeat = false);
     bool enumeration();
-    bool fixed_enum(bool scoped);
+    bool fixed_enum(bool scoped, bool local = false);
+    bool block_enum_name(bool redeclare);
+    bool block_enum_start();
     Type *alias(Token name);
     Enumerator *enumerator(Token name);
     Node *scalar(Node *input, Type *target, bool direct = false);
@@ -1126,8 +1141,8 @@ bool Parser::combine(Token *out, Token prefix, Token suffix) {
     return true;
 }
 
-bool Parser::qualify() {
-    if (instantiating) return true;
+bool Parser::qualify(bool enum_member) {
+    if (instantiating && !enum_member) return true;
     if (!area.length) {
         for (ScopeName *s = names; s; s = s->next)
             if (s->is_namespace && !s->area.length && same(s->qualified, tok))
@@ -11932,6 +11947,9 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
 Node *Parser::block() {
     Alias *outer_aliases = aliases;
     Import *outer_imports = imports;
+    ScopeName *outer_names = names;
+    EnumTag *outer_tags = enum_tags;
+    Enumerator *outer_values = enumerators;
     Node *stop = cleanups;
     Node *list = node(BLOCK);
     if (!list)
@@ -11949,6 +11967,9 @@ Node *Parser::block() {
     cleanups = stop;
     aliases = outer_aliases;
     imports = outer_imports;
+    names = outer_names;
+    enum_tags = outer_tags;
+    enumerators = outer_values;
     next();
     return list;
 }
@@ -11971,9 +11992,15 @@ Node *Parser::scoped_statement(bool for_body, bool fixed) {
     if (!for_body) ++scope;
     Alias *outer_aliases = aliases;
     Import *outer_imports = imports;
+    ScopeName *outer_names = names;
+    EnumTag *outer_tags = enum_tags;
+    Enumerator *outer_values = enumerators;
     Node *n = for_body && take("{") ? block() : statement();
     aliases = outer_aliases;
     imports = outer_imports;
+    names = outer_names;
+    enum_tags = outer_tags;
+    enumerators = outer_values;
     if (!for_body) --scope;
     locals = saved;
     return leave_scope(n, stop);
@@ -12152,6 +12179,11 @@ Node *Parser::statement() {
     }
     if (take("static_assert")) {
         if (!assertion()) return nullptr;
+        n = node(BLOCK);
+    } else if (is("enum") && block_enum_start()) {
+        next();
+        bool scoped = take("class") || take("struct");
+        if (!attributes() || !fixed_enum(scoped, true)) return nullptr;
         n = node(BLOCK);
     } else if (is("typedef") || is("using")) {
         if (!top_level()) return nullptr;
@@ -12421,8 +12453,51 @@ bool Parser::type_alias(Token name, Type *type, bool reference, bool rvalue, boo
     return true;
 }
 
-bool Parser::fixed_enum(bool scoped) {
-    if (!identifier() || !qualify()) return fail("expected enum name");
+// Leave "enum E variable" to the ordinary declaration parser.
+bool Parser::block_enum_start() {
+    Lexer look = lexer;
+    Token name, marker;
+    if (!next_token(&look, &name, &state->error)) return false;
+    if (matches(name, "class") || matches(name, "struct")) return true;
+    return name.kind == TK_WORD && next_token(&look, &marker, &state->error) && matches(marker, ":");
+}
+
+bool Parser::block_enum_name(bool redeclare) {
+    Token spelling = tok;
+    for (ScopeName *s = names; s; s = s->next) {
+        if (!same(s->qualified, tok) && !(s->function && same(s->spelling, tok))) continue;
+        if (s->function == fn.symbol && s->scope == scope) {
+            if (!redeclare || !alias(s->qualified)) return fail("duplicate block enum name");
+            tok = s->qualified;
+            return true;
+        }
+        spelling = s->spelling;
+        break;
+    }
+    for (Alias *a = aliases; a; a = a->next)
+        if (a->function == fn.symbol && a->scope == scope && same(a->name, spelling))
+            return fail("conflicting local type name");
+    for (Local *l = locals; l && l->scope == scope; l = l->next)
+        if (same(l->name, spelling)) return fail("conflicting local enum name");
+    ScopeName *entry = (ScopeName *)unit->persistent.alloc(sizeof(ScopeName));
+    if (!entry) return fail("out of memory");
+    char digits[16];
+    integer_key(++local_index, digits);
+    Token serial = {TK_WORD, tok.at, digits, 16};
+    const char *container = fn.symbol->link_name;
+    Token owner = {TK_WORD, tok.at, container, strlen(container)};
+    if (!combine(&tok, owner, spelling) || !combine(&tok, tok, serial)) return false;
+    entry->function = fn.symbol;
+    entry->scope = scope;
+    entry->spelling = spelling;
+    entry->qualified = tok;
+    entry->next = names;
+    names = entry;
+    return true;
+}
+
+bool Parser::fixed_enum(bool scoped, bool local) {
+    if (!identifier() || !(local ? block_enum_name(true) : qualify())) return fail("expected enum name");
     Token name = tok;
     next();
     Type *base = take(":") ? base_type() : &int_type;
@@ -12450,7 +12525,7 @@ bool Parser::fixed_enum(bool scoped) {
     Token enclosing = area;
     // A definition outside its namespace must be in an enclosing
     // namespace. Opaque redeclarations require a simple identifier.
-    for (ScopeName *entry = names; entry; entry = entry->next) {
+    for (ScopeName *entry = local ? nullptr : names; entry; entry = entry->next) {
         if (!same(entry->qualified, name)) continue;
         if (!same(entry->area, area) && (is(";") || (area.length &&
             (entry->area.length <= area.length || entry->area.text[area.length] != '$' ||
@@ -12470,7 +12545,15 @@ bool Parser::fixed_enum(bool scoped) {
     bool overflow = false;
     Enumerator *before = enumerators;
     while (!is("}")) {
-        if (!identifier() || !qualify() || enumerator(tok)) return fail("invalid enumerator");
+        if (local) {
+            // A member spelling may also denote an outer variable or enum.
+            for (ScopeName *s = names; s; s = s->next) {
+                if (!same(s->qualified, tok) || same(s->area, name)) continue;
+                tok = s->spelling;
+                break;
+            }
+        }
+        if (!identifier() || !qualify(true) || enumerator(tok)) return fail("invalid enumerator");
         Token key = tok;
         next();
         if (!attributes()) return false;
@@ -12502,7 +12585,7 @@ bool Parser::fixed_enum(bool scoped) {
         size_t prefix = name.length + 1;
         if (e->name.length <= prefix) return fail("invalid enum scope");
         tok = {TK_WORD, e->name.at, e->name.text + prefix, e->name.length - prefix};
-        if (!qualify() || enumerator(tok) || lookup(tok) || alias(tok))
+        if (!(local ? block_enum_name(false) : qualify()) || enumerator(tok) || lookup(tok) || alias(tok))
             return fail("conflicting unscoped enumerator");
         Enumerator *entry = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
         if (!entry) return fail("out of memory");

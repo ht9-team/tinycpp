@@ -51,6 +51,14 @@ static const char enum_error[] = ENUM_CASE
     "enum class Code:short { answer=42 }; int main(){return 0;}";
 #undef ENUM_CASE
 
+#define BLOCK_CASE "int f(int x, ...){__builtin_va_list ap; __builtin_va_start(ap,x);" \
+    "enum class E:short{value=42}; E item=__builtin_va_arg(ap,E); __builtin_va_end(ap);"
+static const char block_ok[] = BLOCK_CASE
+    "{enum class E{value};} return item!=E::value;}";
+static const char block_error[] = BLOCK_CASE
+    "{enum class E{value}; item=E::value;} return 0;}";
+#undef BLOCK_CASE
+
 static int recovery(TCPPState &plain, TCPPState &enabled, ObjectImage &a, ObjectImage &b,
                     Source valid, Source invalid, int code) {
     if (!tcpp_compile(&plain, valid, &b) || !b.size || plain.error.message) return code;
@@ -98,5 +106,8 @@ int main() {
     status = recovery(plain, enabled, a, b, {enum_ok, sizeof(enum_ok)-1}, {enum_error, sizeof(enum_error)-1}, 15);
     if (status) return status;
     puts("1000 opaque enum failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {block_ok, sizeof(block_ok)-1}, {block_error, sizeof(block_error)-1}, 18);
+    if (status) return status;
+    puts("1000 local enum and va_list failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

@@ -107,6 +107,8 @@ chmod +x tcpp-standalone
 
 [C 风格变参](tests/abi/va-arg-main.cpp) 可用 `tcpp -std=c++17 -I include -I libcxx/include tests/abi/va-arg.cpp -run tests/abi/va-arg-main.cpp` 运行。提供 `<stdarg.h>`、`<cstdarg>`、`va_start`、`va_arg`、`va_copy` 和 `va_end`。Linux x86-64 SysV 下可将 va_list 转发给其他编译器生成的函数。按默认提升后的类型读取，float 用 double，窄整数用 int。限定枚举保留类型。暂不支持读取聚合、引用、long double 或未提升的普通枚举。
 
+[局部枚举](tests/cxx17/enum-local.cpp) 支持函数和嵌套代码块内的 `enum class`、`enum struct` 和指定底层类型的普通枚举。可以先声明再定义，并使用模板类型参数指定底层整数类型。内层同名枚举与外层类型不同，退出代码块后恢复原名。运行 `tcpp -std=c++17 -run tests/cxx17/enum-local.cpp`。GCC enum8.C 原例分配后未释放，只做语法检查，项目示例配对执行 new 和 delete。
+
 [限定枚举](tests/cxx17/enum-main.cpp) 支持全局与命名空间内的前置声明、重复声明、bool 底层类型及枚举项属性。声明 `enum class Code : unsigned char;` 后即可使用 `constexpr Code ok{250};`。复制列表 `Code c = {250};`、超范围的 `Code{256}` 和其他限定枚举作为整数输入都会报错。限定枚举可用作有类型或 auto 非类型模板实参。自研 `<type_traits>` 提供 `std::is_enum_v` 和 `std::underlying_type_t`。指定底层类型的普通枚举也支持上述特性。例如 `enum Mode : unsigned char { read = 1 };` 既能写 `Mode::read`，也能直接用 `read`。重载保留 Mode 身份，整数运算按底层类型提升。未指定底层类型的普通枚举仍按 int 简化。
 
 当前内核从 C++17 子集生成 Linux x86-64 ELF64 可重定位目标文件。支持 float、double、int、unsigned int、short、unsigned short、long、unsigned long、long long、unsigned long long、char、signed char、unsigned char、bool、非限定枚举、[enum class 与 enum struct](tests/cxx17/enum.h)、typedef 和 using 别名、指针、[多维定长数组和行引用](tests/cxx17/matrix.cpp)、命名结构体、sizeof、alignof、多函数、递归、函数声明、逗号分隔的全局和局部变量、算术与位运算、比较、短路逻辑、条件表达式、赋值、自增自减、逗号表达式、复合移位、块内函数原型、函数内 goto、分支、32/64 位整数 switch、while、do…while 和 for 循环。支持显式 C 函数链接与基础 C++ 标量和指针参数名修饰。int 为 32 位，long 为 64 位，支持十进制、十六进制、八进制和二进制整数字面量、数字分隔符、U/L/LL 后缀，以及最多 64 位的整数常量计算。内置 Linux x86-64 静态链接器，可直接输出可执行文件。已通过独立自举，语言范围仍是受限 C++ 子集。
@@ -315,7 +317,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 192 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 289 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 290 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 

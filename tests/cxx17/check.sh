@@ -980,6 +980,24 @@ done
 echo 'Inline function and variable linkage, attributes and mixed ELF objects OK'
 
 cp "$root"/tests/cxx17/enum* .
+for compiler in "$tcpp" g++ clang++; do
+    set -- -pedantic-errors
+    if test "$compiler" = "$tcpp"; then set --; fi
+    "$compiler" -std=c++17 "$@" enum-local.cpp -o local-enum
+    timeout 5 ./local-enum
+done
+for code in 'int f(){enum class E{a}; enum class E{b}; return 0;}' \
+    'void f(){enum class E:short; enum class E:int{a};}' \
+    'void f(){enum class E; enum E:int{a};}' \
+    'void f(){enum A:int{x}; enum B:int{x};}' \
+    'void f(){{enum class E{a};} E x;}' \
+    'int f(){{enum Code:short{ok};} return ok;}' \
+    'void f(){enum class E{a}; E x=E::a; {enum class E{a}; x=E::a;}}' \
+    'void f(){enum class E{a};} void g(){E x;}'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Block enum shadowing, dependent bases, allocation and scope exit OK'
 # Some reference versions truncate before converting to bool. Report the
 # exact mismatch without allowing either TinyCPP generation to do so.
 for compiler in "$tcpp" g++ clang++; do
