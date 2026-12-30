@@ -447,7 +447,7 @@ struct Closure {
     Alias *aliases;
     Local *statics;
     LambdaParameter *params;
-    bool mutable_body, generic;
+    bool mutable_body, generic, captureless;
     Symbol *method;
     Closure *next, *parent;
 };
@@ -563,6 +563,8 @@ struct Parser {
     Node *lambda();
     Symbol *lambda_method(Closure *closure, Node *raw);
     Node *lambda_call(Closure *closure, Node *object);
+    Closure *lambda_type(Type *type);
+    Node *lambda_pointer(Node *input, Closure *closure, Type *target);
     Node *finish_call(Symbol *sym, Node *object, Node *raw, bool braces = false, bool converting = false, bool selected = false, MemberUsing *via = nullptr, Node *callee = nullptr);
     Node *indirect_call(Node *callee);
     Node *construct(Symbol *ctor, Node *object, bool copy, bool base = false, Node *input = nullptr);
@@ -6439,6 +6441,10 @@ static Type *wide_common(Type *a, Type *b) {
 // Select one user conversion followed by a standard integer conversion.
 // Explicit bool is considered in conditions, but not for copy initialization.
 Node *Parser::scalar(Node *input, Type *target, bool direct) {
+    if (input && target->kind == POINTER && target->signature && input->type->kind == RECORD) {
+        Closure *c = lambda_type(input->type);
+        if (c) return lambda_pointer(input, c, target);
+    }
     if (input && target->kind == MEMBER_POINTER && member_null_constant(input))
         return null_member(target);
     if (input && input->type->kind == MEMBER_POINTER && target->kind == BOOL_TYPE)
@@ -8138,6 +8144,15 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
         }
         last->abi_slot = method->arity++;
     }
+    // An empty capture list permits the C++17 function pointer conversion.
+    // Use one receiver-free entry for both call forms so function-local
+    // statics and the specialization identity remain shared.
+    if (closure->captureless) {
+        method->params = self->next;
+        --method->arity;
+        method->is_static = true;
+        method->is_const = false;
+    }
     method->link_name = linkage_name(arena, method, true);
     if (!method->link_name) {
         fail("cannot name lambda");
@@ -8206,7 +8221,54 @@ Node *Parser::lambda_call(Closure *closure, Node *object) {
     Node *raw = nullptr;
     if (!arguments(&raw, ")")) return nullptr;
     Symbol *method = lambda_method(closure, raw);
-    return method ? finish_call(method, object, raw) : nullptr;
+    if (!method) return nullptr;
+    if (closure->captureless) return sequence_receiver(object, finish_call(method, nullptr, raw));
+    return finish_call(method, object, raw);
+}
+
+Closure *Parser::lambda_type(Type *type) {
+    if (!type || type->kind != RECORD) return nullptr;
+    for (Closure *c = unit->closures; c; c = c->next)
+        if (c->type->name == type->name) return c;
+    return nullptr;
+}
+
+Node *Parser::lambda_pointer(Node *input, Closure *closure, Type *target) {
+    if (!closure->captureless) return bad("function pointer requires an empty lambda capture list");
+    Node *args = nullptr;
+    Node **tail = &args;
+    if (closure->generic) {
+        if (!target || !target->signature || target->signature->variadic)
+            return bad("generic lambda requires a target function signature");
+        // Supply only parameter types and value categories for deduction.
+        // There is no call and no evaluation of these placeholders.
+        for (Parameter *p = target->signature->params; p; p = p->next) {
+            Node *arg = node(VAR);
+            if (!arg) return nullptr;
+            arg->type = p->reference ? p->type->base : p->type;
+            arg->xvalue = !p->reference || p->rvalue;
+            *tail = arg;
+            tail = &arg->next;
+        }
+    }
+    Symbol *entry = lambda_method(closure, args);
+    if (!entry) return nullptr;
+    Type *type = pointer(function_type(entry));
+    if (!type) return nullptr;
+    if (target && !compatible(target, type)) return bad("incompatible lambda function pointer");
+    Node *function = node(VAR);
+    if (!function) return nullptr;
+    function->type = type->base;
+    function->symbol = entry;
+    Node *address = node(ADDR, function);
+    if (!address) return nullptr;
+    address->type = type;
+    // A bare lambda literal has only an empty, zero-filled object. Preserve
+    // any other operand, including a function returning the closure.
+    if (input->kind == SEQUENCE && input->left && input->left->kind == BLOCK &&
+        input->left->left && input->left->left->kind == ZERO_FILL &&
+        !input->left->left->next && input->left->left->left == input->right) return address;
+    return sequence_receiver(input, address);
 }
 
 Node *Parser::lambda() {
@@ -8240,6 +8302,7 @@ Node *Parser::lambda() {
     c->next = unit->closures;
     unit->closures = c;
     CaptureInit *initializers = nullptr;
+    c->captureless = is("]");
     bool defaults = take("="), by_ref = false;
     if (!defaults && is("&")) {
         Lexer look = lexer;
@@ -9230,6 +9293,8 @@ Node *Parser::unary() {
         if (positive && operator_type(positive->type)) {
             Node *overloaded = operator_call("@pl", positive);
             if (overloaded || state->error.message) return overloaded;
+            Closure *c = lambda_type(positive->type);
+            if (c) return lambda_pointer(positive, c, nullptr);
             positive = scalar(positive, &int_type);
         }
         if (!positive || positive->type->kind == MEMBER_POINTER || positive->type->kind == SCOPED_ENUM ||
@@ -9549,8 +9614,8 @@ Node *Parser::postfix(Node *n) {
             if (!n) return nullptr;
         } else if (is("(")) {
             if (n->type->kind == RECORD) {
-                for (Closure *c = unit->closures; c; c = c->next)
-                    if (c->type->name == n->type->name) return lambda_call(c, n);
+                Closure *closure = lambda_type(n->type);
+                if (closure) return lambda_call(closure, n);
                 Token key = {TK_WORD, tok.at, "@cl", 3};
                 n = member(n, key);
                 if (!n) return nullptr;
@@ -9706,6 +9771,16 @@ Node *Parser::expr(int minimum) {
             Node *no = expr();
             if (!no)
                 return nullptr;
+            Closure *left = lambda_type(yes->type);
+            Closure *right = lambda_type(no->type);
+            if (left != right && (left || right)) {
+                if (left && !left->generic) yes = lambda_pointer(yes, left, nullptr);
+                if (right && !right->generic) no = lambda_pointer(no, right, nullptr);
+                if (!yes || !no) return nullptr;
+                if (left && left->generic) yes = lambda_pointer(yes, left, no->type);
+                if (right && right->generic && yes) no = lambda_pointer(no, right, yes->type);
+                if (!yes || !no) return nullptr;
+            }
             lhs = node(CHOOSE, lhs, yes);
             if (lhs) {
                 Type *a = yes->type, *b = no->type;

@@ -203,6 +203,7 @@ cpp1z/noexcept-type18.C
 cpp1z/noexcept-type2.C
 cpp1z/noexcept-type22.C
 cpp1z/noexcept-type25.C
+cpp1z/noexcept-type27.C
 cpp1z/noexcept-type5.C
 cpp1z/nontype-auto1.C
 cpp1z/nontype-auto10.C

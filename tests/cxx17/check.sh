@@ -1135,6 +1135,38 @@ for code in 'int &f(); int *f();' 'int &f(){return 42;}' \
 done
 echo 'Reference returns, expression sequencing, indirect calls and unnamed parameters OK'
 
+cp "$root/tests/cxx17/lambda-pointer.cpp" "$root/tests/cxx17/lambda-pointer-lib.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    set -- -pedantic-errors
+    if test "$compiler" = "$tcpp"; then set -- -I "$root/libcxx/include"; fi
+    if ! "$compiler" -std=c++17 "$@" -c lambda-pointer.cpp -o lambda-user.o; then
+        if test "$compiler" = "$tcpp"; then "$compiler" "$@" -E lambda-pointer.cpp | nl -ba | tail -55; fi
+        exit 1
+    fi
+    for provider in "$tcpp" g++ clang++; do
+        "$provider" -std=c++17 -c lambda-pointer-lib.cpp -o lambda-provider.o
+        g++ -no-pie lambda-user.o lambda-provider.o -o via-pointer
+        timeout 5 ./via-pointer
+        if test "$compiler" = "$tcpp" && test "$provider" = "$tcpp"; then
+            "$tcpp" lambda-user.o lambda-provider.o -o native-pointer
+            timeout 5 ./native-pointer
+        fi
+    done
+done
+for code in \
+    'int n=1; int (*p)()=[n]{return n;};' \
+    'int (*p)()=[=]{return 1;};' \
+    'int (*p)()=[&]{return 1;};' \
+    'int (*p)(int) noexcept=[](auto x){return x;};' \
+    'long (*p)(int)=[](int x){return x;};' \
+    'int (*p)(long)=[](int x){return x;};' \
+    'auto p=+[](auto x){return x;};'
+do
+    echo "void test(){ $code }" >bad.cpp
+    reject_source "$code"
+done
+echo 'Captureless lambda callback conversion and nine cross-compiler combinations OK'
+
 cp "$root/tests/cxx17/noexcept.cpp" "$root/tests/cxx17/type-queries.cpp" "$root/tests/cxx17/lambda-signatures.cpp" "$root/tests/cxx17/exception-deduction.cpp" "$root/tests/cxx17/callback-packs.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 noexcept.cpp -o exception-spec

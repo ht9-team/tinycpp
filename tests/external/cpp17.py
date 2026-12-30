@@ -300,7 +300,7 @@ exception_rows = survey("cpp1z", exception_cases, "noexcept.json")
 for row in exception_rows:
     if row["name"] in {"noexcept-type2.C", "noexcept-type5.C", "noexcept-type11.C", "noexcept-type11a.C",
                        "noexcept-type12.C", "noexcept-type13.C", "noexcept-type15.C", "noexcept-type16.C", "noexcept-type18.C",
-                       "noexcept-type17.C", "noexcept-type22.C", "noexcept-type25.C"} and row["status"] != "accepted":
+                       "noexcept-type17.C", "noexcept-type22.C", "noexcept-type25.C", "noexcept-type27.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost exception specification: {row}")
     if row["name"] in {"noexcept-type1.C", "noexcept-type3.C", "noexcept-type4.C", "noexcept-type6.C",
                        "noexcept-type7.C"} and row["status"] != "all-rejected":
@@ -314,7 +314,7 @@ exception_drivers = {
     22: 'int calls; void t() noexcept { ++calls; } '
         'int main(){static_assert(noexcept(t())); t(); return calls!=1;}',
 }
-for number in (2, 5, 12, 13, 15, 16, 17, 18, 22, 25):
+for number in (2, 5, 12, 13, 15, 16, 17, 18, 22, 25, 27):
     name = f"noexcept-type{number}.C"
     source = checkout / name
     if number in exception_drivers:
@@ -865,7 +865,7 @@ if len(syntax) != 503 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 251 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 252 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -886,7 +886,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 156 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 157 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

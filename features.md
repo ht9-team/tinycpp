@@ -168,6 +168,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　空捕获 Lambda 到函数指针的转换（in progress）。支持按目标签名推导、普通一元加号、条件表达式、引用返回和 noexcept 校验。验收见 tests/cxx17/lambda-pointer.cpp、lambda-pointer-lib.cpp 的九种交叉链接及 GCC noexcept-type27.C。
 - 2026-12-30　嵌套泛型 Lambda 的类型参数包展开（in progress）。支持不同作用域参数包的分段展开、未捕获参数的类型查询和向省略号传递平凡空类。验收见 tests/cxx17/packs.cpp 及 GCC constexpr-if24.C、constexpr-if35.C。
 - 2026-12-30　字符串替换与所有权（implemented，CI 52671460236）。精简 string 增加 find、replace、比较、追加、深拷贝及移动。tests/libcxx/string.cpp 验证自引用、内嵌零和链式调用，内存任务直接检测该头文件。GCC eval-order2.C 加入双代编译器运行集。
 - 2026-12-30　局部静态类的线程安全初始化（implemented，CI 52670990706）。直接构造、平凡聚合和默认虚表共用首次进入守卫。tests/cxx17/static-local.cpp、static-thread.cpp 和 GCC eval-order9.C 验证对象地址、16 线程发布和赋值顺序。
