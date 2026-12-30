@@ -849,7 +849,7 @@ struct Parser {
     Node *declared_value(Type *type, int slot, Symbol *global);
     bool type_alias(Token name, Type *type, bool reference = false, bool rvalue = false, bool repeat = false);
     bool enumeration();
-    bool fixed_enum(bool scoped, bool local = false, Type *owner = nullptr, int access = 0);
+    bool enum_specifier(bool scoped, bool local = false, Type *owner = nullptr, int access = 0);
     Enumerator *member_enumerator(Type *owner, Token name, int *access = nullptr);
     Node *enum_value(Enumerator *entry);
     bool block_enum_name(bool redeclare);
@@ -4495,7 +4495,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             fail("out of memory");
             return nullptr;
         }
-        *pending = {RECORD, 0, 1, nullptr, &list->key, nullptr, unit->records, false, nullptr, nullptr, nullptr, 0};
+        *pending = {RECORD, 0, 1, nullptr, &list->key, nullptr, unit->records, false, nullptr, nullptr, nullptr, 0, nullptr};
         if (matches(g->first, "union")) {
             pending->info = (ClassInfo *)unit->persistent.alloc(sizeof(ClassInfo));
             if (!pending->info) {
@@ -4655,7 +4655,7 @@ Type *Parser::pointer(Type *base) {
         fail("out of memory");
         return nullptr;
     }
-    *type = {POINTER, 8, 8, base, {}, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0};
+    *type = {POINTER, 8, 8, base, {}, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
     if (base->kind == FUNCTION_TYPE) type->signature = base->signature;
     return type;
 }
@@ -4670,7 +4670,7 @@ Type *Parser::member_pointer(Type *owner, Type *field) {
         fail("out of memory");
         return nullptr;
     }
-    *type = {MEMBER_POINTER, 8, 8, field, owner->name, nullptr, nullptr, false, nullptr, owner, nullptr, 0};
+    *type = {MEMBER_POINTER, 8, 8, field, owner->name, nullptr, nullptr, false, nullptr, owner, nullptr, 0, nullptr};
     return type;
 }
 
@@ -4798,7 +4798,7 @@ Type *Parser::bounded_array(Type *base, int count, bool identity) {
         fail("out of memory");
         return nullptr;
     }
-    *type = {ARRAY, count * base->size, base->align, base, {}, nullptr, nullptr, false, nullptr, nullptr, nullptr, count};
+    *type = {ARRAY, count * base->size, base->align, base, {}, nullptr, nullptr, false, nullptr, nullptr, nullptr, count, nullptr};
     return type;
 }
 
@@ -4883,7 +4883,7 @@ Type *Parser::function_type(Symbol *signature) {
         fail("out of memory");
         return nullptr;
     }
-    *t = {FUNCTION_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false, signature, nullptr, nullptr, 0};
+    *t = {FUNCTION_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false, signature, nullptr, nullptr, 0, nullptr};
     return t;
 }
 
@@ -5812,7 +5812,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             return nullptr;
         }
         *tag = {TK_WORD, tok.at, "__va_list_tag", 13};
-        *entry = {RECORD, 24, 8, nullptr, tag, fields, nullptr, false, nullptr, nullptr, nullptr, 0};
+        *entry = {RECORD, 24, 8, nullptr, tag, fields, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
         const char *names[4] = {"gp_offset", "fp_offset", "overflow_arg_area", "reg_save_area"};
         for (int i = 0; i < 4; ++i) {
             fields[i].name = {TK_WORD, tok.at, names[i], strlen(names[i])};
@@ -5966,7 +5966,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             return nullptr;
         }
         *name = tok;
-        *t = {RECORD, 0, 1, nullptr, name, nullptr, unit->records, false, nullptr, nullptr, nullptr, 0};
+        *t = {RECORD, 0, 1, nullptr, name, nullptr, unit->records, false, nullptr, nullptr, nullptr, 0, nullptr};
         if (overlap) {
             t->info = (ClassInfo *)unit->persistent.alloc(sizeof(ClassInfo));
             if (!t->info) {
@@ -6076,7 +6076,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             if (is("enum") && enum_declaration_start()) {
                 next();
                 bool scoped = take("class") || take("struct");
-                if (!attributes() || !fixed_enum(scoped, false, t, access)) return nullptr;
+                if (!attributes() || !enum_specifier(scoped, false, t, access)) return nullptr;
                 continue;
             }
             if (!local_tag && take("friend")) {
@@ -6673,7 +6673,8 @@ static bool promote_bits(Node *value) {
 // with a fixed underlying type promotes exactly as that type would.
 Node *Parser::promote_enum(Node *value) {
     if (!value || value->type->kind != UNSCOPED_ENUM) return value;
-    Type *base = value->type->base;
+    Type *base = value->type->enum_promotion;
+    if (!base) base = value->type->base;
     return convert(base->size < 4 || promote_bits(value) ? &int_type : base, value);
 }
 
@@ -7165,7 +7166,10 @@ static int conversion_rank(Parameter *param, Node *arg) {
             dst->base->name != src->base->name) return 2;
         if (dst->base->kind != VOID_TYPE) return 1;
     }
-    if (src->kind == UNSCOPED_ENUM && dst->kind == src->base->kind) return 1;
+    if (src->kind == UNSCOPED_ENUM) {
+        if (src->enum_promotion) return dst->kind == src->enum_promotion->kind ? 2 : 3;
+        if (dst->kind == src->base->kind) return 1;
+    }
     if (src->kind == FLOAT_TYPE && dst->kind == DOUBLE_TYPE) return 2;
     if (src->size < 4 && src->kind < VOID_TYPE && dst->kind == INT_TYPE) return 2;
     return 3;
@@ -8472,7 +8476,7 @@ Node *Parser::lambda() {
         serial /= 10;
     } while (serial);
     c->name = {TK_WORD, tok.at, id, (size_t)length};
-    *type = {RECORD, 0, 1, nullptr, &c->name, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0};
+    *type = {RECORD, 0, 1, nullptr, &c->name, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
     c->type = type;
     c->aliases = aliases;
     c->context = member_receiver ? member_receiver->type :
@@ -8810,7 +8814,8 @@ static bool list_integer(Type *target, Node *value) {
 // implicit conversion to the underlying integer (CWG 2374).
 Node *Parser::enum_input(Type *type, Node *value) {
     if (!value) return nullptr;
-    if (!accepts(type, value) && (value->type->kind >= FLOAT_TYPE || !list_integer(type->base, value)))
+    if (!accepts(type, value) &&
+        (type->enum_promotion || value->type->kind >= FLOAT_TYPE || !list_integer(type->base, value)))
         return bad("invalid or narrowing direct enum initializer");
     Node *cast = node(CONVERT, value);
     if (cast) cast->type = type;
@@ -9748,6 +9753,19 @@ Node *Parser::unary() {
         bool implicit = false, enclosing = false;
         if (!local && owner) {
             implicit = member_owner(owner, name) != nullptr;
+            // An enclosing class can supply an unqualified enumerator to
+            // a nested class, including its out-of-class enum definitions.
+            for (Type *outer = owner; !implicit && unit->member_enums; ) {
+                MemberAlias *parent = unit->member_aliases;
+                while (parent && (!parent->nested_class || parent->info.type->name != outer->name))
+                    parent = parent->next;
+                if (!parent) break;
+                outer = parent->owner;
+                if (member_enumerator(outer, name)) {
+                    owner = outer;
+                    implicit = true;
+                } else if (member_owner(outer, name)) break;
+            }
             if (!implicit && active_lambda && member_owner(active_lambda->context, name)) {
                 owner = active_lambda->context;
                 implicit = enclosing = true;
@@ -10876,7 +10894,7 @@ Node *Parser::store_list(Node *literal, Symbol *storage, int offset) {
         Symbol *array = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
         Type *type = (Type *)unit->persistent.alloc(sizeof(Type));
         if (!array || !type) return bad("out of memory");
-        *type = {ARRAY, count * element->size, element->align, element, nullptr, nullptr, nullptr, true, nullptr, nullptr, nullptr, count};
+        *type = {ARRAY, count * element->size, element->align, element, nullptr, nullptr, nullptr, true, nullptr, nullptr, nullptr, count, nullptr};
         array->name = {TK_WORD, tok.at, "$list", 5};
         array->link_name = ".Llist";
         array->type = type;
@@ -12216,7 +12234,7 @@ Node *Parser::statement() {
     } else if (is("enum") && enum_declaration_start()) {
         next();
         bool scoped = take("class") || take("struct");
-        if (!attributes() || !fixed_enum(scoped, true)) return nullptr;
+        if (!attributes() || !enum_specifier(scoped, true)) return nullptr;
         n = node(BLOCK);
     } else if (is("typedef") || is("using")) {
         if (!top_level()) return nullptr;
@@ -12519,8 +12537,10 @@ bool Parser::enum_declaration_start() {
     Lexer look = lexer;
     Token name, marker;
     if (!next_token(&look, &name, &state->error)) return false;
-    if (matches(name, "class") || matches(name, "struct")) return true;
-    return name.kind == TK_WORD && next_token(&look, &marker, &state->error) && matches(marker, ":");
+    if (matches(name, "class") || matches(name, "struct") || matches(name, "{") || matches(name, ":"))
+        return true;
+    return name.kind == TK_WORD && next_token(&look, &marker, &state->error) &&
+           (matches(marker, ":") || matches(marker, "{"));
 }
 
 bool Parser::block_enum_name(bool redeclare) {
@@ -12557,15 +12577,26 @@ bool Parser::block_enum_name(bool redeclare) {
     return true;
 }
 
-bool Parser::fixed_enum(bool scoped, bool local, Type *owner, int access) {
-    if (!identifier()) return fail("expected enum name");
-    Token member = tok;
-    if (owner) {
-        if (!combine(&tok, *owner->name, member)) return false;
-    } else if (!(local ? block_enum_name(true) : qualify())) return false;
-    Token name = tok;
-    next();
-    Type *base = take(":") ? base_type() : &int_type;
+bool Parser::enum_specifier(bool scoped, bool local, Type *owner, int access) {
+    bool anonymous = !scoped && (is("{") || is(":"));
+    Token member = tok, name = tok;
+    if (anonymous) {
+        char digits[16];
+        integer_key(++unit->unnamed_count, digits);
+        Token serial = {TK_WORD, tok.at, digits, 16};
+        Token prefix = {TK_WORD, tok.at, "$enum", 5};
+        if (!combine(&name, prefix, serial)) return false;
+    } else {
+        if (!identifier()) return fail("expected enum name");
+        if (owner) {
+            if (!combine(&tok, *owner->name, member)) return false;
+        } else if (!(local ? block_enum_name(true) : qualify())) return false;
+        name = tok;
+        next();
+    }
+    bool explicit_base = take(":");
+    bool inferred = !scoped && !explicit_base;
+    Type *base = explicit_base ? base_type() : &int_type;
     if (!base || base->kind >= UNSCOPED_ENUM) return fail("expected integer enum base");
     if (base->read_only) base = qualified_type(base, false);
     if (!base) return false;
@@ -12578,13 +12609,13 @@ bool Parser::fixed_enum(bool scoped, bool local, Type *owner, int access) {
         if (!tag) return fail("out of memory");
         tag->name = name;
         tag->type = {kind, base->size, base->align, base, &tag->name,
-                     nullptr, nullptr, false, nullptr, nullptr, nullptr, 0};
+                     nullptr, nullptr, false, nullptr, nullptr, nullptr, 0, nullptr};
         tag->defined = false;
         tag->next = *head;
         *head = tag;
         tag->owner = owner;
         tag->access = access;
-        if (owner) {
+        if (owner && !anonymous) {
             if (!valid_member_type(owner, member) || member_type_template(owner, member))
                 return fail("conflicting member enum name");
             MemberAlias *m = (MemberAlias *)unit->persistent.alloc(sizeof(MemberAlias));
@@ -12595,7 +12626,9 @@ bool Parser::fixed_enum(bool scoped, bool local, Type *owner, int access) {
             m->access = access;
             m->next = unit->member_aliases;
             unit->member_aliases = m;
-        } else if (!type_alias(name, &tag->type)) return false;
+        } else if (!anonymous && !type_alias(name, &tag->type)) return false;
+    } else if (inferred || tag->type.enum_promotion) {
+        return fail("enum redeclaration changes fixed underlying type");
     } else if (owner && tag->access != access) {
         return fail("member enum redeclared with different access");
     } else if (tag->type.kind != kind) {
@@ -12615,7 +12648,7 @@ bool Parser::fixed_enum(bool scoped, bool local, Type *owner, int access) {
         enclosing = entry->area;
         break;
     }
-    if (take(";")) return true;
+    if (take(";")) return (!anonymous && !inferred) || fail("expected enum definition");
     if (tag->defined) return fail("redefinition of enum");
     tag->defined = true;
     Type *type = &tag->type;
@@ -12625,7 +12658,10 @@ bool Parser::fixed_enum(bool scoped, bool local, Type *owner, int access) {
     area = name;
     if (!expect("{", "expected enum definition")) return false;
     int64_t value = 0;
-    bool overflow = false;
+    bool overflow = false, large = false;
+    int64_t minimum = 0;
+    uint64_t maximum = 0;
+    Type *item_type = base;
     Enumerator *before = enumerators;
     while (!is("}")) {
         if (local || owner) {
@@ -12644,20 +12680,41 @@ bool Parser::fixed_enum(bool scoped, bool local, Type *owner, int access) {
             Node *init = expr();
             if (!init || init->type->kind >= FLOAT_TYPE || !evaluate(init, &value))
                 return fail("expected integer enum constant");
-            bool large = unsigned_integer(init->type) && value < 0;
-            overflow = unsigned_integer(base) ? value < 0 && !large : large;
+            large = unsigned_integer(init->type) && value < 0;
+            overflow = !inferred && (unsigned_integer(base) ? value < 0 && !large : large);
+            if (inferred) item_type = init->type;
         }
-        if (overflow || narrowed(base, value) != value) return fail("enumerator out of range");
+        if (overflow || (!inferred && narrowed(base, value) != value)) return fail("enumerator out of range");
+        if (inferred) {
+            if (!large && value < minimum) minimum = value;
+            if ((large || value >= 0) && (uint64_t)value > maximum) maximum = (uint64_t)value;
+        }
         Enumerator *e = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
         if (!e) return fail("out of memory");
-        *e = {key, value, enumerators, base, nullptr};
+        *e = {key, value, enumerators, item_type, nullptr};
         enumerators = e;
-        overflow = base->size == 8 && (unsigned_integer(base) ? value == -1 : value == INT64_MAX);
+        overflow = inferred ? large && value == -1 :
+                   base->size == 8 && (unsigned_integer(base) ? value == -1 : value == INT64_MAX);
+        if (inferred && value == INT64_MAX) large = true;
         value = (int64_t)((uint64_t)value + 1);
+        if (inferred && (large || narrowed(item_type, value) != value))
+            item_type = large ? &ulong_type : &long_type;
         if (!take(",")) break;
     }
-    // Inside the definition, earlier enumerators have the fixed underlying
-    // type. After the closing brace they have their own distinct enum type.
+    if (inferred) {
+        // SysV uses an unsigned representation for a wholly nonnegative
+        // range. The first integral promotion can still be to signed int.
+        if (minimum < 0 && maximum > (uint64_t)INT64_MAX) return fail("enum range exceeds target integers");
+        bool fits_int = minimum >= INT32_MIN && maximum <= INT32_MAX;
+        if (minimum < 0) base = fits_int ? &int_type : &long_type;
+        else base = maximum <= UINT32_MAX ? &uint_type : &ulong_type;
+        type->base = base;
+        type->size = base->size;
+        type->align = base->align;
+        type->enum_promotion = fits_int ? &int_type : maximum <= UINT32_MAX && minimum >= 0 ?
+                               &uint_type : maximum <= (uint64_t)INT64_MAX ? &long_type : &ulong_type;
+    }
+    // Only after the closing brace do all items have the enum's type.
     Token closing = tok;
     area = enclosing;
     for (Enumerator *e = enumerators; e != before; e = e->next) {
@@ -12692,7 +12749,7 @@ bool Parser::fixed_enum(bool scoped, bool local, Type *owner, int access) {
 }
 
 // Walk a class path without allowing an alias to introduce a new tag.
-// Leave the last identifier for fixed_enum or an elaborated-type use.
+// Leave the last identifier for enum_specifier or an elaborated-type use.
 MemberAlias *Parser::qualified_enum() {
     Type *owner = record(tok);
     while (owner) {
@@ -12721,14 +12778,14 @@ bool Parser::enumeration() {
         Token parent = *m->owner->name;
         if (area.length && (parent.length <= area.length || parent.text[area.length] != '$' ||
             memcmp(parent.text, area.text, area.length))) return fail("invalid qualified enum declaration");
-        return fixed_enum(scoped, false, m->owner, m->access);
+        return enum_specifier(scoped, false, m->owner, m->access);
     }
-    if (scoped) return fixed_enum(true);
+    if (scoped) return enum_specifier(true);
     if (identifier()) {
         Lexer look = lexer;
         Token marker;
         if (!next_token(&look, &marker, &state->error)) return false;
-        if (matches(marker, ":")) return fixed_enum(false);
+        if (matches(marker, ":")) return enum_specifier(false);
         if (!qualify() || !type_alias(tok, &int_type))
             return false;
         next();
@@ -14916,7 +14973,7 @@ Node *Parser::quoted() {
     if (!s || !type || !unit->rodata.resize(offset + bytes.size))
         return bad("cannot store string literal");
     memcpy(unit->rodata.data + offset, bytes.data, bytes.size);
-    *type = {ARRAY, (int)bytes.size, 1, &const_char_type, {}, nullptr, nullptr, true, nullptr, nullptr, nullptr, (int)bytes.size};
+    *type = {ARRAY, (int)bytes.size, 1, &const_char_type, {}, nullptr, nullptr, true, nullptr, nullptr, nullptr, (int)bytes.size, nullptr};
     s->name = first;
     s->link_name = ".Lstring";
     s->arity = -1;

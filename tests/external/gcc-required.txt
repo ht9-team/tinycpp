@@ -32,6 +32,7 @@ cpp0x/forw_enum11.C
 cpp0x/forw_enum14.C
 cpp0x/forw_enum2.C
 cpp0x/forw_enum3.C
+cpp0x/forw_enum5.C
 cpp0x/lambda/lambda-conv.C
 cpp0x/lambda/lambda-conv14.C
 cpp0x/lambda/lambda-conv2.C
@@ -162,6 +163,7 @@ cpp1z/constexpr-lambda18.C
 cpp1z/constexpr-lambda19.C
 cpp1z/constexpr-lambda2.C
 cpp1z/constexpr-lambda20.C
+cpp1z/constexpr-lambda21.C
 cpp1z/constexpr-lambda23.C
 cpp1z/constexpr-lambda26.C
 cpp1z/constexpr-lambda3.C

@@ -983,7 +983,7 @@ cp "$root"/tests/cxx17/enum* .
 for compiler in "$tcpp" g++ clang++; do
     set -- -pedantic-errors
     if test "$compiler" = "$tcpp"; then set --; fi
-    for src in enum-local enum-member; do
+    for src in enum-local enum-member enum-inferred; do
         "$compiler" -std=c++17 "$@" "$src.cpp" -o "$src"
         timeout 5 "./$src"
         echo "Checked $src with $compiler"
@@ -1007,7 +1007,12 @@ for code in 'int f(){enum class E{a}; enum class E{b}; return 0;}' \
     reject_source "$code"
 done
 echo 'Block enum shadowing, dependent bases, allocation and scope exit OK'
-for code in 'struct X{enum class A:int; enum class A:short;};' \
+for code in 'struct X{enum E{a};}; X::E v{0};' \
+    'struct X{enum E{a};}; X::E v=0;' \
+    'struct X{enum E{a}; enum F{b};}; X::E v=X::b;' \
+    'struct X{enum {a}; enum {a};};' 'struct X{enum E:int; enum E{a};};' \
+    'void f(){enum E{a}; E x{1};}' 'void f(){{enum {a};} int n=a;}' \
+    'struct X{enum class A:int; enum class A:short;};' \
     'struct X{enum A:int; enum class A:int;};' \
     'struct X{enum A:int{x}; enum B:int{x};};' \
     'struct X{enum A:short{x}; int x;};' 'struct X{int x; enum A:short{x};};' \

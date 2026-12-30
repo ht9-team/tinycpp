@@ -168,6 +168,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　类内与局部普通枚举推导（in progress）。保留具名及匿名枚举类型身份，按值域分别推导存储与提升类型。新增 tests/cxx17/enum-inferred.cpp，GCC forw_enum5 和 constexpr-lambda21 加入执行矩阵。
 - 2026-12-30　类和类模板的固定底层枚举（in progress）。tests/cxx17/enum-member.cpp 覆盖嵌套类外定义、继承、访问控制与对象副作用。GCC enum5、forw_enum2、11、14 加入运行矩阵，forw_enum8、10 要求诊断底层类型冲突。CI 52684324173 发现 Clang++ 严格模式在类内重复声明上的分歧，将该变体保留为 TinyCPP 和 G++ 的独立执行测试。
 - 2026-12-30　块作用域枚举（implemented，CI 52683443955）。支持局部限定枚举和有固定底层类型的普通枚举，见 tests/cxx17/enum-local.cpp。GCC enum8.C 加入语法必过清单，补充独立包分配与释放检查，以及 1,000 轮变参和局部枚举错误恢复。
 - 2026-12-30　SysV 变参读取与复制（implemented，CI 52682635360）。在 stdarg.h 和 cstdarg 中提供两种 va_list 拼写。运行库改用 va_arg，tests/abi/va-arg*.cpp 交叉链接三种编译器的调用方和接收方。加入 GCC enum12、13 原入口，语法必过清单增至 289 份，运行门槛增至 192 份。

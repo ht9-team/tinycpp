@@ -641,6 +641,7 @@ constant_drivers = {
     "constexpr-lambda18.C": None,
     "constexpr-lambda19.C": None,
     "constexpr-lambda20.C": None,
+    "constexpr-lambda21.C": "return A<0>::e != 0 || A<1>::E::e != 0;",
     "constexpr-lambda23.C": None,
     "constexpr-lambda26.C": "baz(A{});",
 }
@@ -994,10 +995,15 @@ for row in forward_rows:
     if name in {"forw_enum8.C", "forw_enum10.C"} and not all(
             "inconsistent enum underlying type" in error for error in row["diagnostics"][2:]):
         raise SystemExit(f"missing instantiated enum conflict diagnostic: {row}")
-    if name in {"forw_enum11.C", "forw_enum14.C"}:
+    if name in {"forw_enum5.C", "forw_enum11.C", "forw_enum14.C"}:
         if row["status"] != "accepted":
             raise SystemExit(f"lost class enum definition: {row}")
         source = checkout / name
+        if name == "forw_enum5.C":
+            source = checkout / f"invoke-{name}"
+            source.write_text(f'#include "{name}"\nint main(){{'
+                              'return one::S::T::C1!=103 || two::S::T::C1!=103 || '
+                              'int(one::S::T::E1::B1)!=102 || int(two::S::T::E1::A1)!=1;}\n')
         if name == "forw_enum11.C":
             source = checkout / f"invoke-{name}"
             source.write_text(f'#include "{name}"\nint main(){{T t{{}}; t.f(); '
@@ -1027,7 +1033,7 @@ if len(syntax) != 573 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 294 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 296 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1048,7 +1054,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 196 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 198 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

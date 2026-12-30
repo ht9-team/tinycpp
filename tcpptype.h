@@ -32,6 +32,7 @@ struct Type {
     Type *member_of;
     ClassInfo *info;
     int extent; // array bound, zero for an unknown outer bound
+    Type *enum_promotion; // non-null only for an enum without a fixed underlying type
 };
 
 extern Type int_type;
