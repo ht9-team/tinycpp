@@ -10210,7 +10210,20 @@ bool Parser::dependent_receiver(Node *n) {
 Node *Parser::postfix(Node *n) {
     if (!n) return nullptr;
     while (is("[") || is(".") || is("->") || is("(")) {
-        if (is("(") && n->type->signature) {
+        if ((is("[") || is("(")) && dependent_receiver(n)) {
+            // Parse dependent postfix syntax without looking for operator[]
+            // or operator() on the substituted type in a discarded arm.
+            if (take("[")) {
+                if (!expr(0) || !expect("]", "expected ']'")) return nullptr;
+            } else {
+                next();
+                Node *args = nullptr;
+                if (!arguments(&args, ")")) return nullptr;
+            }
+            n = node(NUM);
+            if (!n) return nullptr;
+            n->deferred_member = true;
+        } else if (is("(") && n->type->signature) {
             n = indirect_call(n);
             if (!n) return nullptr;
         } else if (is("(")) {
@@ -11423,9 +11436,17 @@ Node *Parser::tuple_get(Node *object, int index) {
         Node *base = base_object(object, owner);
         return base ? member_template_call(m, base, index) : nullptr;
     }
+    // A specialization's internal key has no namespace entry of its
+    // own. Its primary template supplies the associated namespace.
+    Token associated = *type->name;
+    for (ClassArguments *a = unit->class_arguments; a; a = a->next) {
+        if (!same(a->key, associated)) continue;
+        associated = a->primary;
+        break;
+    }
     // Free get is found via ADL only, independently of the caller's scope.
     for (ScopeName *s = names; s; s = s->next) {
-        if (!same(s->qualified, *type->name)) continue;
+        if (!same(s->qualified, associated)) continue;
         ScopeName *f = names;
         while (f && (!same(f->area, s->area) || !same(f->spelling, get))) f = f->next;
         if (!f) return bad("missing get in associated namespace");

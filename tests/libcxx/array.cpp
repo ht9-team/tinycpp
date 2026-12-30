@@ -15,6 +15,7 @@ static_assert(std::is_same_v<std::tuple_element_t<0, Items>, int>);
 static_assert(std::is_same_v<std::tuple_element_t<1, const Items>, const int>);
 static_assert(std::get<1>(fixed) == 23);
 int bindings() {
+    static_assert(std::is_same_v<decltype(std::get<0>(Items{})), int &&>);
     Items a = {{19, 23}};
     auto [first, second] = a;
     ++first;

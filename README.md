@@ -32,7 +32,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [构造函数模板示例](tests/cxx17/constructor-templates.cpp) 支持类内定义、普通构造函数与模板的重载选择、显式构造、参数包和引用折叠。可从 `template<class U> Entry(T, U)` 推导类的 T 和构造函数的 U，也支持 `Outer<int>::Inner row(20, 5.5, 22L);`。隐式推导指引当前支持一个外层类型参数和一个构造函数类型参数或尾部类型包。普通类支持构造函数模板的类外定义，类模板的双层模板头和完整偏序仍待实现。
 
-[嵌套类模板偏特化](tests/cxx17/indexed-specialization.cpp) 支持从 `Box<T, N>` 或 `const Box<T, N>` 同时推导类型和定长整数参数，也可保留外层索引 `I`。精简 `<array>` 提供 `tuple_size`、`tuple_element`、左值 `std::get<I>(a)` 和结构化绑定。示例为 `std::array<int, 2> a = {{19, 23}}; auto &[x,y] = a; ++x;`。暂未提供右值 get 重载或任意模板偏序。
+[嵌套类模板偏特化](tests/cxx17/indexed-specialization.cpp) 支持从 `Box<T, N>` 或 `const Box<T, N>` 同时推导类型和定长整数参数，也可保留外层索引 `I`。精简 `<array>` 提供 `tuple_size`、`tuple_element`、按值类别转发的 `std::get<I>(a)` 和结构化绑定。示例为 `std::array<int, 2> a = {{19, 23}}; auto &[x,y] = a; ++x;`。暂不支持任意模板偏序。
 
 [按类型偏特化](tests/cxx17/indexed-specialization.cpp) 支持 `template<int I> struct Index<I, Sample>`，包括固定的 const、左值引用和右值引用类型。固定下标与固定类型同时命中时需要更具体的显式特化。精简库允许为自定义类型特化 `std::tuple_size` 和 `std::tuple_element`。
 
@@ -80,7 +80,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [嵌套模板示例](tests/cxx17/nested-templates.cpp) 支持类内类模板与别名模板、外层实参捕获、默认类型、继承查找和 `typename O::template Rebind<long>`。不同外层实例各自拥有独立的成员类型。支持 `template<auto *P>` 和多级指针值偏特化，匹配时优先选择指针层数更多的可用定义。支持普通类的成员函数模板在类外定义，暂不支持类模板中成员模板的双层模板头。
 
-[无名类与成员模板](tests/cxx17/member-templates.cpp) 支持 `struct { int n; } a, b;` 和 `typedef struct { int n; } Number;`。在函数模板的 `if constexpr` 舍弃分支中，可跳过依赖形参类型的字段查找和成员调用，例如 `if constexpr (sizeof(T) == 8) return p; else return p.clone();`。该能力限于依赖形参及其解引用上的普通成员访问和直接返回。
+[无名类与成员模板](tests/cxx17/member-templates.cpp) 支持 `struct { int n; } a, b;` 和 `typedef struct { int n; } Number;`。在函数模板的 `if constexpr` 舍弃分支中，可跳过依赖形参类型的字段查找和成员调用，例如 `if constexpr (sizeof(T) == 8) return p; else return p.clone();`。对依赖形参及其解引用结果也可跳过未选分支中的下标和调用运算符查找，仍会检查下标和实参中的非依赖名称。
 
 [局部静态变量](tests/cxx17/static-local.cpp) 支持标量、指针、左值引用和部分可平凡析构的类，例如 `static Tracker value(n);`。动态初值只在控制流首次到达时执行，其他线程等待初始化完成。Lambda 可直接访问这些变量。支持直接构造、平凡聚合的列表初始化和默认构造时设置虚表。暂不支持非平凡析构、局部静态数组和异常重试。
 

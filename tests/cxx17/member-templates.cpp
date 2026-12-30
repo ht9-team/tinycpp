@@ -51,6 +51,25 @@ template<class T> auto read_value(T x) {
     if constexpr (sizeof(T) == 8) return x;
     else return x.value;
 }
+struct Indexed {
+    int items[2];
+    int operator[](int i) const { return items[i]; }
+};
+struct Callable {
+    int operator()(int left, int right) const { return left + right; }
+};
+template<bool Use, class T> auto read_at(const T &value) {
+    if constexpr (Use) return value[1];
+    else return 42;
+}
+template<bool Use, class T> auto call_or_default(T value) {
+    if constexpr (Use) return value(19, 23);
+    else return 42;
+}
+template<class T> int nested_access(T value) {
+    if constexpr (false) return value[0](1)[2].field;
+    return 42;
+}
 Box<int> global{40};
 int visits;
 Box<int> &access_box() { ++visits; return global; }
@@ -81,6 +100,10 @@ struct Reader : private Parent {
 template<class U> U &Reader::get(Value<U> &v) { return v.n; }
 
 int main() {
+    Indexed indexed{{19, 42}};
+    if (read_at<true>(indexed) != 42 || read_at<false>(Callable{}) != 42) return 18;
+    if (call_or_default<true>(Callable{}) != 42 || call_or_default<false>(indexed) != 42) return 19;
+    if (nested_access(1) != 42 || read_at<false>(1) != 42) return 20;
     Channel ch{40};
     const Channel &ro = ch;
     if (before(ch) != 42 || ch.pick(2L) != 42 || ro.pick(1) != 42) return 15;

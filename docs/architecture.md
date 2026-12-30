@@ -42,7 +42,7 @@ Node::lexical_scope 区分源码作用域与初始化用的节点组。ConstantE
 
 偏特化支持 F<Box<T, N>> 与 G<I, Box<T, N>> 两种形状。bounded_specialization 校验内层主模板、长度类型和形参位置，记录 const 限定。实例化时由 ClassArguments 取回实际元素类型和长度，外层索引与内层长度分别绑定。完整特化优先，固定第二实参与嵌套模式同时匹配时选固定类型，固定索引和嵌套模式冲突时报歧义。tests/cxx17/indexed-specialization.cpp 覆盖前置声明、不同模板、const 和引用的独立匹配。
 
-精简 array 在头文件中偏特化 tuple_size 和 tuple_element，结构化绑定走已有成员 get 查找。左值 std::get 通过 tuple_element 的内部读函数选择数组下标或递归元组访问，实例化时只解析适用的访问函数。tests/libcxx/array.cpp 检查复制和引用绑定、只读访问、循环写回和常量下标，check.sh 检查越界、重定义、歧义和绑定数量。
+精简 array 在头文件中偏特化 tuple_size 和 tuple_element，结构化绑定按类模板主声明查找所属命名空间的自由 get，测试中的 company::Sample 刻意按相反顺序读取元素。std::get 按传入对象的值类别转发引用，通过 tuple_element 的内部读函数选择数组下标或递归元组访问，实例化时只解析适用的访问函数。tests/libcxx/array.cpp 检查复制和引用绑定、只读访问、循环写回和常量下标，check.sh 检查越界、重定义、歧义和绑定数量。
 
 ## 常量 Lambda
 
@@ -786,7 +786,7 @@ tests/cxx17/data-members-main.cpp 和 data-members-lib.cpp 由三个编译器各
 
 无名 struct 和 class 使用翻译单元内的独立类型编号，不向标签表添加可见名字。同一声明中的多个对象共用类型，独立声明即使字段相同也不能互相赋值。无名类型的跨翻译单元名字编码尚未实现。
 
-函数模板实例化中，dependent_receiver 按原始形参模式与当前函数的栈槽识别直接依赖的接收者，跳过隐式 this，并防止局部同名变量被当作形参。仅在 if constexpr 的舍弃分支中延迟普通成员查找及依赖返回值的转换。直接返回形参或其解引用结果时也遵循此规则。实参仍经 arguments 解析，未声明的普通名字仍报错。已选择分支执行完整查找和返回类型检查。暂未覆盖一般嵌套依赖表达式与 template 消歧形式。
+函数模板实例化中，dependent_receiver 按原始形参模式与当前函数的栈槽识别直接依赖的接收者，跳过隐式 this，并防止局部同名变量被当作形参。仅在 if constexpr 的舍弃分支中延迟普通成员查找、依赖下标和调用运算符的选择及依赖返回值的转换。连续的下标、调用和成员访问会继承依赖标记，括号与方括号中的表达式仍须解析。直接返回形参或其解引用结果时也遵循此规则。实参仍经 arguments 解析，未声明的普通名字仍报错。已选择分支执行完整查找和返回类型检查。暂未覆盖一般嵌套依赖表达式与 template 消歧形式。
 
 tests/cxx17/member-templates.cpp 验证按值、引用、指针接收者和同名遮蔽。GCC constexpr-if22.C 使用原有 main，constexpr-if33.C 另由驱动包含原文并实例化 d<int>()，四种编译器配置均须运行成功。
 

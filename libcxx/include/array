@@ -20,14 +20,6 @@ template<class T, int N> struct array {
     constexpr const T *end() const noexcept { return elements + N; }
     constexpr const T &operator[](size_t i) const { return elements[i]; }
     constexpr T &operator[](size_t i) { return elements[i]; }
-    template<unsigned long I> constexpr T &get() {
-        static_assert(I < N);
-        return elements[I];
-    }
-    template<unsigned long I> constexpr const T &get() const {
-        static_assert(I < N);
-        return elements[I];
-    }
 };
 
 template<class T, int N> struct tuple_size<array<T, N>> {

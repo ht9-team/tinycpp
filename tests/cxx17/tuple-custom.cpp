@@ -30,12 +30,25 @@ template<unsigned long I> int get(Row &&row) { return row.item + I; }
 template<> struct std::tuple_size<data::Row> { static constexpr unsigned long value = 2; };
 template<unsigned long I> struct std::tuple_element<I, data::Row> { using type = int; };
 
+namespace company {
+template<class T, int N> struct Sample { T data[N]; };
+template<unsigned long I, class T> int &get(T &s) { return s.data[1 - I]; }
+}
+template<class T, int N> struct std::tuple_size<company::Sample<T, N>> {
+    static constexpr int value = N;
+};
+template<unsigned long I, class T, int N> struct std::tuple_element<I, company::Sample<T, N>> {
+    using type = T;
+};
 struct Plain { int x; };
 #ifdef TEST_EMPTY_SIZE
 template<> struct std::tuple_size<Plain> {};
 #endif
 
 int main() {
+    company::Sample<int, 2> input{{19, 23}};
+    auto &[last, head] = input;
+    if (&head != &input.data[0] || &last != &input.data[1]) return 7;
     Pair pair{20, 22};
     auto &[a, b] = pair;
     static_assert(std::is_same_v<decltype(a), int>);

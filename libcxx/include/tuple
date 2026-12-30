@@ -43,8 +43,12 @@ template<unsigned long I, class T> struct tuple_element {
     static type &__tc_read(T &value) { return __tc_tuple_index<I, T>::read(value); }
 };
 template<unsigned long I, class T> using tuple_element_t = typename tuple_element<I, T>::type;
-template<unsigned long I, class T> constexpr decltype(auto) get(T &value) {
-    return tuple_element<I, T>::__tc_read(value);
+template<unsigned long I, class T> constexpr decltype(auto) get(T &&value) {
+    using object_type = remove_reference_t<T>;
+    using entry = tuple_element<I, object_type>;
+    using element_type = typename entry::type;
+    if constexpr (is_lvalue_reference<T>::value) return entry::__tc_read(value);
+    else return static_cast<element_type &&>(entry::__tc_read(value));
 }
 template<class... T> auto make_tuple(T... values) {
     return tuple<T...>{values...};
