@@ -1733,7 +1733,19 @@ bool Parser::value_parameter_type(Generic *g, Token *name) {
         g->value_type = type;
         return true;
     }
-    if (take("(")) type = callback(type, name);
+    if (take("(")) {
+        if (take("&")) {
+            if (identifier()) {
+                *name = tok;
+                next();
+            }
+            if (!close()) return false;
+            g->value_reference = true;
+            g->value_type = callback_signature(type, true);
+            return g->value_type != nullptr;
+        }
+        type = callback(type, name);
+    }
     if (!type || (type->kind >= FLOAT_TYPE && type->kind != SCOPED_ENUM && type->kind != POINTER && type->kind != MEMBER_POINTER))
         return fail("expected integral or pointer template parameter");
     g->value_type = qualified_type(type, false);
@@ -3256,6 +3268,16 @@ Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *v
     Type *type = g->dependent_value ? first :
                  g->automatic_value ? qualified_type(arg->type, false) : g->value_type;
     if (g->value_reference) {
+        if (arg->function_designator) {
+            Type *function = arg->type->base;
+            if (g->auto_pointers || (!g->automatic_value && !same_type(type, function)) ||
+                !address || !static_address(arg, address) || !*address || (*address)->arity < 0) {
+                fail("expected a function with matching reference type");
+                return nullptr;
+            }
+            *value = 0;
+            return function;
+        }
         // The argument denotes storage. Its current value need not be
         // constant and two equal-valued objects remain distinct keys.
         if (!address || arg->kind != VAR || !arg->symbol || !arg->symbol->link_name ||
@@ -10697,6 +10719,11 @@ Node *Parser::unary() {
             next();
             Node *value = nullptr;
             if (e->address) {
+                if (e->reference && e->type->kind == FUNCTION_TYPE) {
+                    Node *function = function_use(e->address);
+                    if (function && function->function_designator) function->declared_reference = true;
+                    return function ? postfix(function) : nullptr;
+                }
                 Node *target = node(VAR);
                 if (!target) return nullptr;
                 target->symbol = e->address;

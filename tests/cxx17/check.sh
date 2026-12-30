@@ -524,7 +524,10 @@ for compiler in "$tcpp" g++ clang++; do
     fi
     timeout 5 ./reference-args
 done
-for code in 'struct A { template<class T> static int operator()(T); };' \
+for code in 'int f(int); template<int (&F)(int) noexcept> struct X{}; X<f> x;' \
+            'int f(int); template<int (&F)(long)> struct X{}; X<f> x;' \
+            'int f(int); template<auto &F> struct X{}; X<&f> x;' \
+            'struct A { template<class T> static int operator()(T); };' \
             'struct A { template<class T> int operator()(T) &; }; int n=A{}(1);' \
             'struct A { template<class T> int operator()(T); }; void f(const A &a){a(0);}' \
             'auto &f(){return 42;}' 'auto &f(){return;}' 'auto &f(){}' \

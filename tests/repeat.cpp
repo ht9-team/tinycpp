@@ -143,6 +143,15 @@ static const char suffix_ok[] =
 static const char suffix_error[] =
     "int operator\"\" _n(const char16_t *, unsigned long); int read(){return u\"a\"_n \"b\"_m;}";
 
+static const char reference_ok[] =
+    "constexpr int one(int n) noexcept{return n+1;}"
+    "template<int (&F)(int) noexcept> constexpr int apply(int n){return F(n);}"
+    "static_assert(apply<one>(41)==42); int f(){return apply<one>(2);}";
+static const char reference_error[] =
+    "int one(int n){return n+1;}"
+    "template<int (&F)(int) noexcept> int apply(int n){return F(n);}"
+    "int f(){return apply<one>(2);}";
+
 static const char specialized_ok[] =
     "template<char... C> constexpr int operator\"\" _n(){return sizeof...(C);}"
     "template<> constexpr int operator\"\" _n<'1'>(){return 42;}"
@@ -240,5 +249,8 @@ int main() {
     status = recovery(plain, enabled, a, b, {specialized_ok, sizeof(specialized_ok)-1}, {specialized_error, sizeof(specialized_error)-1}, 57);
     if (status) return status;
     puts("1000 function specialization failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {reference_ok, sizeof(reference_ok)-1}, {reference_error, sizeof(reference_error)-1}, 60);
+    if (status) return status;
+    puts("1000 function reference failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

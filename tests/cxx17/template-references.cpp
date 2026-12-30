@@ -43,7 +43,19 @@ constexpr OddAddress token{42};
 template<auto const &Item> struct Reader {
     template<typename Result = int> Result operator()() const { return Item.value; }
 };
+constexpr int add_two(int x) noexcept { return x + 2; }
+int subtract_one(int x) { return x - 1; }
+using Unary = int(int);
+template<int (&F)(int) noexcept> constexpr int invoke(int n) { return F(n); }
+template<Unary &F> int via_alias(int n) { return F(n); }
+template<auto &F> constexpr bool preserves_type() {
+    return std::is_same_v<decltype(F), int (&)(int) noexcept>;
+}
+template<auto &... F> int calls(int n) { return (0 + ... + F(n)); }
+static_assert(invoke<add_two>(40) == 42);
+static_assert(preserves_type<add_two>() && !preserves_type<subtract_one>());
 int main() {
+    if (via_alias<subtract_one>(43) != 42 || calls<add_two, subtract_one>(20) != 41) return 8;
     Scale scale{2};
     const Scale frozen{2};
     if (scale(21) != 42 || frozen(21) != 43 || scale.operator()<long>(21) != 42) return 6;
