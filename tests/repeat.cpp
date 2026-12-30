@@ -67,6 +67,14 @@ static const char past_end[] = ARRAY_CASE
     "static_assert(pick(2)==0); int main(){return 0;}";
 #undef ARRAY_CASE
 
+#define WRITE_CASE "struct Cells{int values[2];}; constexpr int place(int i){" \
+    "Cells cells{}; auto put=[&]{cells.values[i]+=42;}; put(); return cells.values[1];}"
+static const char write_ok[] = WRITE_CASE
+    "static_assert(place(1)==42); int main(){return place(1)!=42;}";
+static const char write_error[] = WRITE_CASE
+    "static_assert(place(2)==0); int main(){return 0;}";
+#undef WRITE_CASE
+
 #define ROW_CASE "constexpr int a[2][2]={{5,7},{19,23}};" \
     "constexpr const int *row(int i){return a[i];}" \
     "constexpr const int *last=row(1)+1;"
@@ -190,5 +198,8 @@ int main() {
     status = recovery(plain, enabled, a, b, {chain_ok, sizeof(chain_ok)-1}, {chain_error, sizeof(chain_error)-1}, 42);
     if (status) return status;
     puts("1000 record pointer failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {write_ok, sizeof(write_ok)-1}, {write_error, sizeof(write_error)-1}, 45);
+    if (status) return status;
+    puts("1000 borrowed array write failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

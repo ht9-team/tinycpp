@@ -30,6 +30,7 @@ struct Node {
     ConstantAddress *constant_address;
     ConstantObject *constant_object;
     bool null_literal, declared_reference, declared_rvalue, xvalue, mutable_member, function_designator, captured_name;
+    bool local_aggregate; // braced automatic object with its own evaluation lifetime
     bool lexical_scope; // ends automatic object lifetimes, unlike an initializer group
     bool deferred_member; // dependent member in a discarded template arm
     bool value_initialized; // a defaulted constructor invoked after zero-initialization

@@ -154,6 +154,7 @@ struct ConstantObject {
     ConstantObject *elements;
     int count;
     bool constructing, live_closure, expired;
+    bool writable; // private aggregate storage created by this evaluation
     bool address_only; // static storage need not have a constant value
     ConstantObject *next_temporary; // frame-local list of temporary backing arrays
     ConstantObject *array_root; // a subarray shares the complete object's lifetime
@@ -584,7 +585,7 @@ struct Closure {
     Type *type, *context;
     Field *object;
     Alias *aliases;
-    Local *statics;
+    Local *statics, *constants;
     LambdaParameter *params;
     bool mutable_body, generic, captureless, variadic, explicit_constexpr;
     Symbol *method;
@@ -8690,6 +8691,21 @@ bool Parser::capture(Closure *closure, Token name, bool reference, bool automati
             return capture_object(closure, false);
     }
     if (!type) return automatic || fail("expected local variable in capture");
+    // A template argument inside a lambda may use the original constexpr
+    // object. A delayed specialization must not retain the parent arena.
+    if (!init && reference && l && !l->reference && type->kind == RECORD &&
+        type->read_only && l->constant_object && !l->constant_object->address_only) {
+        Arena *arena = &unit->persistent;
+        Local *entry = (Local *)arena->alloc(sizeof(Local));
+        ConstantObject *snapshot = (ConstantObject *)arena->alloc(sizeof(ConstantObject));
+        if (!entry || !snapshot) return fail("out of memory");
+        if (snapshot->append(arena, 0, l->constant_object)) {
+            entry->name = name;
+            entry->constant_object = snapshot;
+            entry->next = closure->constants;
+            closure->constants = entry;
+        }
+    }
     if (reference) type = pointer(type);
     if (!type) return false;
     int offset = align_to(owner->size, type->align);
@@ -10357,8 +10373,12 @@ Node *Parser::unary() {
             else if (g) n = member_template_call(g, enclosing && !g->is_static ? lexical_object() : nullptr);
             else if (found && found->is_static) n = static_member(found);
             else n = enclosing ? member(lexical_object(), name) : implicit_member(owner, name);
-            if (n && fn.symbol && matches(fn.symbol->name, "$invoke") && (n->kind == MEMBER || n->kind == DEREF))
+            if (n && fn.symbol && matches(fn.symbol->name, "$invoke") && (n->kind == MEMBER || n->kind == DEREF)) {
                 n->captured_name = true;
+                if (active_lambda && !enclosing)
+                    for (Local *entry = active_lambda->constants; entry; entry = entry->next)
+                        if (same(entry->name, name)) n->constant_object = entry->constant_object;
+            }
         } else {
             n = node(VAR);
             if (!n)
@@ -12601,6 +12621,11 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop, in
         } else implicit_constexpr = false;
         if (!required && (floating(type) || type->kind == MEMBER_POINTER)) locals->constant_value = nullptr;
         if (!required) locals->constant_address = nullptr;
+        if (!required && *initial && (*initial)->kind == BLOCK && (*initial)->left &&
+            (*initial)->left->kind == ZERO_FILL && (*initial)->left->left->kind == VAR &&
+            (*initial)->left->left->value == locals->slot && (*initial)->left->left->type == type &&
+            (scalar_array(type) || (integer_record(type) && !union_type(type))))
+            (*initial)->local_aggregate = true;
         if (required && (type->kind == RECORD || scalar_array(type) || record_element(type))) {
             locals->constant_object = constant_record(&temporary, *initial, locals->slot);
             if (!locals->constant_object) return bad("expected constant aggregate initializer");
@@ -14992,6 +15017,9 @@ bool ConstantEvaluation::initialize(ConstantObject *object, Arena *storage, Node
                object->append(storage, offset, &part);
     }
     if (init->kind == BLOCK) {
+        if (init->closure_slot && init->closure_slot != slot && init->next &&
+            init->next->kind == EXPR && init->next->left->kind == CALL && frame)
+            return bind_closure(init);
         if (init->variant && !object->store(storage, init->result_slot, 0, init->variant)) return false;
         for (Node *p = init->left; p && p != init->right; p = p->next)
             if (!initialize(object, storage, p, slot)) return false;
@@ -15040,6 +15068,7 @@ static ConstantObject *constant_record(Arena *storage, Node *init, int slot) {
 
 ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage, bool extended, bool address) {
     if (!n || --budget < 0) return nullptr;
+    if (!frame && n->captured_name && n->constant_object) return n->constant_object;
     if (n->kind == VAR) {
         if (n->symbol && n->type->kind == RECORD && n->symbol->constant_object &&
             n->symbol->constant_object->address_only) return address ? n->symbol->constant_object : nullptr;
@@ -15051,6 +15080,9 @@ ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage, bool extende
         int64_t cond;
         return expression(n->left, &cond) ? object(cond ? n->right : n->third, storage) : nullptr;
     }
+    if (frame && n->kind == SEQUENCE && n->left->closure_slot && !n->result_slot &&
+        !n->third && n->right->kind == CALL && n->type->kind == RECORD)
+        return bind_closure(n->left) ? object(n->right, storage) : nullptr;
     if (n->kind == CALL && n->type->kind == RECORD) {
         ConstantObject *out = (ConstantObject *)storage->alloc(sizeof(ConstantObject));
         int64_t ignored;
@@ -15222,8 +15254,9 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
     if (n->kind == ADDR && n->left->type->kind == RECORD && temporaries &&
         !union_type(n->left->type) && n->type->kind == POINTER && same_unqualified_type(n->left->type, n->type->base)) {
         ConstantObject *source = object(n->left, temporaries, false, true);
-        if (!source || !source->root_array()->array_symbol || source->constructing || source->expired)
-            return nullptr;
+        if (!source || source->constructing || source->root_array()->expired) return nullptr;
+        ConstantObject *root = source->root_array();
+        if (!root->array_symbol && !(frame && root->array_owner)) return nullptr;
         return row(source, n->left->type, 0);
     }
     if (n->kind == ADDR && n->left->type->kind < VOID_TYPE) {
@@ -15539,6 +15572,16 @@ int ConstantEvaluation::step(Node *n, int64_t *result) {
             return frame->bind(n->left->left->value, copy, true) ? EVAL_NEXT : EVAL_ERROR;
         }
         if (n->closure_slot) return bind_closure(n) ? EVAL_NEXT : EVAL_ERROR;
+        if (n->local_aggregate) {
+            Node *dest = n->left->left;
+            ConstantObject *o = (ConstantObject *)frame->storage.alloc(sizeof(ConstantObject));
+            if (!o || !initialize(o, &frame->storage, n, dest->value)) return EVAL_ERROR;
+            o->array_type = dest->type;
+            o->count = dest->type->kind == ARRAY ? dest->type->extent : 1;
+            o->array_owner = &frame->storage;
+            o->writable = !dest->type->read_only;
+            return frame->bind(dest->value, o, true) ? EVAL_NEXT : EVAL_ERROR;
+        }
         if (n->variant && (!frame->construction ||
             !frame->receiver->store(frame->construction, n->result_slot, 0, n->variant))) return EVAL_ERROR;
         for (Node *s = n->left; s && s != n->right; s = s->next) {
@@ -15569,10 +15612,16 @@ int ConstantEvaluation::step(Node *n, int64_t *result) {
             if (initializer_list_type(dest->type) && n->kind == EXPR && n->left->kind == ASSIGN)
                 return bind_list(dest->value, n->left->right) ? EVAL_NEXT : EVAL_ERROR;
             ConstantObject *o = (ConstantObject *)frame->storage.alloc(sizeof(ConstantObject));
-            return o && initialize(o, &frame->storage, n, dest->value) &&
-                   frame->bind(dest->value, o) ? EVAL_NEXT : EVAL_ERROR;
+            if (!o || !initialize(o, &frame->storage, n, dest->value)) return EVAL_ERROR;
+            o->array_type = dest->type;
+            o->array_owner = &frame->storage;
+            o->count = 1;
+            return frame->bind(dest->value, o, true) ? EVAL_NEXT : EVAL_ERROR;
         }
         if (n->kind == INITIALIZE_INTO) return EVAL_ERROR;
+        // Discarding a class prvalue still executes its call and captures.
+        if (n->left->type->kind == RECORD)
+            return object(n->left, &frame->storage) ? EVAL_NEXT : EVAL_ERROR;
         return expression(n->left, &value) ? EVAL_NEXT : EVAL_ERROR;
     }
     case ZERO_FILL: {
@@ -15699,7 +15748,30 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
             if (!owner->store(storage, dest->value, 0, key)) return false;
             c = owner->fields;
         }
-    } else c = dest->kind == DEREF ? dereference(dest) : frame->cell(dest->value, n->kind == ASSIGN);
+    } else if (dest->kind == DEREF) {
+        c = dereference(dest);
+        if (!c) {
+            // A row or a closure can refer into an outer call. Write through
+            // to its live owner, never to a temporary copy of the subobject.
+            int64_t index;
+            ConstantObject *range = array_position(dest->left, &index);
+            if (!range || !range->array_type || range->array_type->kind != ARRAY ||
+                index < 0 || index >= range->count || dest->type->read_only ||
+                range->array_type->base->read_only ||
+                !same_unqualified_type(range->array_type->base, dest->type)) return false;
+            ConstantObject *root = range->root_array();
+            if (!root->writable || !root->array_owner || root->expired) return false;
+            int offset = range->row_offset + (int)index * dest->type->size;
+            if (offset < 0 || offset > root->array_type->size - dest->type->size) return false;
+            c = root->fields;
+            while (c && c->slot != offset) c = c->next;
+            if (!c) {
+                if (!root->store(root->array_owner, offset, 0)) return false;
+                c = root->fields;
+            }
+            field = true;
+        }
+    } else c = frame->cell(dest->value, n->kind == ASSIGN);
     if (!c || (c->immutable && !field)) return false;
     int64_t old = c->value;
     if (n->kind != ASSIGN) {

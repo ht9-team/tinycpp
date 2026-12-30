@@ -86,7 +86,41 @@ constexpr auto first_or_default = [](auto... args) {
 };
 static_assert(first_or_default() == 42 && first_or_default(17, 21) == 17);
 
+template<int N> struct Span {
+    constexpr int size() const { return N; }
+};
+constexpr int use_bound() {
+    constexpr auto bounds = Span<7>{};
+    int measured = 0;
+    [&] {
+        Span<bounds.size()> local = {};
+        measured = local.size();
+        return local;
+    }();
+    return measured;
+}
+static_assert(use_bound() == 7);
+
+struct Buffer { int prefix; char data[8] = ""; };
+constexpr int edit_buffer(int index) {
+    Buffer buffer{1};
+    auto put = [&](const char *s) { *buffer.data = *s; };
+    put("!");
+    buffer.data[index] += 8;
+    return buffer.prefix + buffer.data[0] + buffer.data[index];
+}
+static_assert(edit_buffer(2) == 42 && edit_buffer(7) == 42);
+constexpr int fill_values(int n) {
+    int rows[2][2] = {{n}, {2, 3}};
+    auto inc = [&] { ++rows[0][1]; rows[1][0] += rows[0][1]; };
+    inc();
+    inc();
+    return rows[0][0] + rows[0][1] + rows[1][0] + rows[1][1];
+}
+static_assert(fill_values(32) == 42 && fill_values(10) == 20);
+
 int main() {
+    if (use_bound() != 7 || edit_buffer(7) != 42 || fill_values(32) != 42) return 31;
     if (twice(plus_one, 40) != 42) return 30;
     if (first_or_default() != 42 || first_or_default(42) != 42) return 8;
     (void)Operator<int>::plus_two;
