@@ -7742,9 +7742,10 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
             n->type = a->type->kind == ARRAY ? pointer(a->type->base) : a->type;
             if (!n->type)
                 return nullptr;
-        } else if (kind == SUB && p && q && same_type(a->type->base, b->type->base) &&
+        } else if (kind == SUB && p && q && same_unqualified_type(a->type->base, b->type->base) &&
                    a->type->base->size) {
-            n->type = &int_type;
+            // LP64 ptrdiff_t is signed long, including negative distances.
+            n->type = &long_type;
         } else if (kind != LAND && kind != LOR &&
                    !(kind >= LT && kind <= NE &&
                      ((p && q && (same_type(a->type->base, b->type->base) ||

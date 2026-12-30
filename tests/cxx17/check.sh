@@ -1418,6 +1418,8 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./constant-array
 done
 for code in \
+    'long f(int *a, const unsigned *b){return a-b;}' \
+    'struct A{}; struct B:A{}; long f(A *a, B *b){return a-b;}' \
     'struct A{A *p=this;}; void f(){constexpr A a{};}' \
     'struct A{A *p=this;}; constexpr A *p=A{}.p;' \
     'struct A{int a[2];}; constexpr int f(int i){A a{}; [&]{a.a[i]=42;}();return a.a[0];} static_assert(f(2)==0);' \

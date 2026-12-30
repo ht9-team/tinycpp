@@ -8,7 +8,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
-[静态对象里的自引用](tests/cxx17/constexpr-array.cpp) 支持在默认成员初值或构造函数中直接保存 `this`。例如 `struct A { A *p = this; }; constexpr A a[2][3] = {};`，每个元素都指向自己。复制对象时，指针仍指向原对象。运行 `tcpp -std=c++17 -run tests/cxx17/constexpr-array.cpp` 可检查静态和自动存储对象。尚未支持所有间接返回或转换后的自引用。
+[静态对象里的自引用](tests/cxx17/constexpr-array.cpp) 支持在默认成员初值或构造函数中直接保存 `this`。例如 `struct A { A *p = this; }; constexpr A a[2][3] = {};`，每个元素都指向自己。复制对象时，指针仍指向原对象。同一行内可对指向可写和只读元素的指针求差，结果类型为 long。运行 `tcpp -std=c++17 -run tests/cxx17/constexpr-array.cpp` 可检查静态和自动存储对象。尚未支持所有间接返回或转换后的自引用。
 
 [引用非类型模板参数](tests/cxx17/template-references.cpp) 支持 `template<int &N>`、`template<auto &Object>` 和 `template<const auto &Object>`。具名全局对象与局部静态对象按存储身份区分，支持通过非 const 引用写回。函数和静态成员的 `auto &` 返回值保留左值属性，`const auto &` 保留只读限制。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/template-references.cpp`。`template<decltype(auto) V>` 根据每个实参独立推导，`Exact<base>` 保存常量值，`Exact<(base)>` 保留对原对象的引用。[混合参数包](tests/cxx17/decltype-pack.cpp) 在写入前后读取同一个引用，CI 单独记录 Clang++ 对该例的常量表达式诊断。类内定义的静态和普通成员函数也支持 `decltype(auto)` 返回值，返回函数引用后可继续调用或取址。具名函数可绑定到固定签名、函数类型别名和 `auto &` 引用参数或引用包，保留 noexcept 类型信息。暂限可直接解析的静态目标，尚未完整支持重载集和间接引用表达式。成员模板 `operator()` 支持 `reader()`、`reader.operator()<long>()` 和按对象的 const 与引用限定选择方法。GCC nontype-auto22 使用原入口，nontype-auto16 和两份 constexpr-template 原例验证空类静态对象，constexpr-specialization 检查前后不一致的特化声明。
 

@@ -277,6 +277,9 @@ struct Registry : Anchors { constexpr Registry() : Anchors() {} };
 constexpr Registry registry;
 static_assert(registry.entries[1][2].self == &registry.entries[1][2]);
 static_assert(registry.entries[1][2].self - registry.entries[1] == 2);
+static_assert(sizeof(registry.entries[1] - registry.entries[1][2].self) == sizeof(long));
+static_assert(registry.entries[1] - registry.entries[1][2].self == -2);
+long distance(const Anchor *a, Anchor *b) { return a - b; }
 static_assert(registry.entries[1][1].self[-1].value == 42);
 struct Owner {
     const Owner *where;
@@ -286,6 +289,7 @@ constexpr Owner original;
 constexpr Owner copied = original;
 static_assert(original.where == &original && copied.where == &original);
 int main() {
+    if (distance(registry.entries[1], registry.entries[1][2].self) != -2) return 35;
     Registry automatic;
     for (int r=0; r<2; ++r) for (int c=0; c<3; ++c) {
         if (automatic.entries[r][c].self != &automatic.entries[r][c]) return 32;
