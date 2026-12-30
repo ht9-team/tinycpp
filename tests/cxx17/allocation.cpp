@@ -19,7 +19,24 @@ struct B { static int *data; };
 int *A::data = new int{17};
 int *B::data = new int{25};
 int *global = new int[2]();
+struct Sink {
+    int take(const int *p) {
+        int n = *p;
+        delete p;
+        return n;
+    }
+    template<class T> int take(T &n) { return take(new int(n)); }
+    int array(const int *p) {
+        int n = p[1];
+        delete[] p;
+        return n;
+    }
+    template<class T> int array(T &) { return -1; }
+};
 int main() {
+    Sink sink;
+    int source = 42;
+    if (sink.take(source) != 42 || sink.array(new int[2]{}) != 0) return 23;
     if (*A::data + *B::data != 42 || global[0] || global[1]) return 6;
     delete A::data;
     delete B::data;

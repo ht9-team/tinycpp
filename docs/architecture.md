@@ -1068,7 +1068,7 @@ tests/libcxx/placement.cpp 验证带哨兵的缓冲区、空指针分支和全�
 
 未声明构造函数的类可用 T(source) 或 new T(source) 直接初始化。表达式位置的 type_expression 允许括号内的首个操作符是解引用或取址，语句起始位置仍优先保留分组声明。record_operand 读取单个类表达式，通过 base_object 检查基类路径和访问权限，再由 copy_part 复制字段。条件表达式仅求值所选分支。动态对象的空括号初始化直接在目标上填写默认成员值，花括号初始化复用 INITIALIZE_INTO 将临时槽重定向到分配结果，防止默认引用指向已经失效的临时字段。复制已有对象时，引用字段仍指向原来的对象。单一花括号实参 T({a,b}) 使用列表初始化路径，C++20 的多实参聚合括号初始化 T(a,b) 不在当前语言范围内。
 
-普通类外静态数据成员定义可以使用动态标量初值。用 same_type 匹配声明与定义的指针类型，初始化函数名包含所属类，以便两个类各自定义同名成员。tests/cxx17/allocation.cpp 检查读写、行跨度、外层长度只求值一次、静态初始化和释放。tests/external/cpp17.py 对照 GCC init 目录下 new1 至 new16 及 delete1 至 delete5 的四方语法结果，并单独运行 new3 和 new4 的驱动。
+普通类外静态数据成员定义可以使用动态标量初值。用 same_type 匹配声明与定义的指针类型，初始化函数名包含所属类，以便两个类各自定义同名成员。storage 通过隐藏指针槽初始化和清理对象，最后把槽中的地址作为纯右值交给表达式。这样标量和数组分配都不能绑定到指针左值引用。GCC new9.C 与自有 Sink 用例检查普通指针重载和引用模板之间的选择，后者还在 AddressSanitizer 下释放两条路径中的对象。tests/cxx17/allocation.cpp 检查读写、行跨度、外层长度只求值一次、静态初始化和释放。tests/external/cpp17.py 对照 GCC init 目录下 new1 至 new16 及 delete1 至 delete5 的四方语法结果，并单独运行 new3 和 new4 的驱动。
 
 ### 非公开非虚继承
 

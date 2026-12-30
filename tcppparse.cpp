@@ -9162,9 +9162,13 @@ Node *Parser::storage(bool create, bool global) {
             }
         }
     }
-    Node *result = create ? ptr : runtime_call("__tcpp_release", ptr);
+    // The hidden slot is an lvalue. Expose only the pointer value, so
+    // a new-expression never binds to a writable pointer reference.
+    Node *result = create ? node(CONVERT, ptr) : runtime_call("__tcpp_release", ptr);
+    if (!result) return nullptr;
+    if (create) result->type = result_type;
     Node *seq = node(SEQUENCE, body, result);
-    if (seq && result) seq->type = create ? result_type : result->type;
+    if (seq) seq->type = result->type;
     return seq;
 }
 

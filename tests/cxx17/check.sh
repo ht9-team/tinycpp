@@ -2753,7 +2753,10 @@ for linker in "$tcpp" cc; do
 done
 cc -fsanitize=address -no-pie allocation.o -o allocation-asan
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 timeout 10 ./allocation-asan
-for code in 'int main(){auto p=new int[-2];}' \
+for code in 'int main(){int *&p=new int;}' \
+    'int main(){int *&p=new int[2];}' \
+    'int main(){(new int)=nullptr;}' \
+    'int main(){auto p=new int[-2];}' \
     'struct T{int *operator new(unsigned long,void*);};' \
     'struct T{void *operator new(int,void*);};' \
     'struct T{void operator delete(int*,void*);};' \
