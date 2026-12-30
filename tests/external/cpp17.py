@@ -563,34 +563,56 @@ for name in capture_runtime + ["lambda-init20.C"]:
         exercise(i, name, program, source, extra)
     print("GCC cpp1y runtime OK", name)
 
+def lambda_suite(suite, cases, report, drivers, invalid):
+    checkout = sources / suite
+    for row in survey(suite, cases, report):
+        name = row["name"]
+        if name in invalid and row["status"] != "all-rejected":
+            raise SystemExit(f"missing C++17 lambda diagnostic: {row}")
+        if name not in drivers:
+            continue
+        if row["status"] != "accepted":
+            raise SystemExit(f"lost lambda coverage: {row}")
+        body = drivers[name]
+        source = checkout / name
+        if body:
+            source = checkout / f"execute-{name}"
+            source.write_text(f'#include "{name}"\nint main() {{ {body} }}\n')
+        for i in range(len(compilers)):
+            exercise(i, name, checkout / f"lambda-{i}", source)
+        print("GCC lambda runtime OK", name, flush=True)
+
+
 # Keep the original nested directory in both reports. lambda-conv.C's
 # C++11-only assembly directive does not apply in the C++17 language mode.
 conversion_cases = ["lambda-conv"] + [f"lambda-conv{i}" for i in range(2, 16)]
-conversion_rows = survey("cpp0x/lambda", conversion_cases, "lambda-conv.json")
 conversion_drivers = {
     "lambda-conv.C": None,
     "lambda-conv2.C": None,
     "lambda-conv4.C": "func();",
+    "lambda-conv5.C": "test();",
     "lambda-conv6.C": None,
+    "lambda-conv9.C": "Object value; value.Method();",
     "lambda-conv14.C": "foo();",
 }
-checkout = sources / "cpp0x/lambda"
-for row in conversion_rows:
-    name = row["name"]
-    if name in {"lambda-conv8.C", "lambda-conv11.C", "lambda-conv15.C"} and row["status"] != "all-rejected":
-        raise SystemExit(f"invalid lambda conversion accepted: {row}")
-    if name not in conversion_drivers:
-        continue
-    if row["status"] != "accepted":
-        raise SystemExit(f"lost lambda conversion coverage: {row}")
-    body = conversion_drivers[name]
-    source = checkout / name
-    if body:
-        source = checkout / f"execute-{name}"
-        source.write_text(f'#include "{name}"\nint main() {{ {body} }}\n')
-    for i in range(len(compilers)):
-        exercise(i, name, checkout / f"conversion-{i}", source)
-    print("GCC lambda conversion runtime OK", name, flush=True)
+lambda_suite("cpp0x/lambda", conversion_cases, "lambda-conv.json", conversion_drivers,
+             {"lambda-conv8.C", "lambda-conv11.C", "lambda-conv15.C"})
+
+# Case 14 explicitly requires C++14. Case 25 is ill-formed with no
+# diagnostic required, so it cannot provide a stable comparison.
+constant_cases = [f"constexpr-lambda{i}" for i in range(1, 29) if i not in (14, 25)]
+constant_drivers = {
+    "constexpr-lambda1.C": "return x != 9 || Add5(37) != 42;",
+    "constexpr-lambda2.C": "return AddEleven(31) != 42;",
+    "constexpr-lambda4.C": "return I != 3 || ID(42) != 42;",
+    "constexpr-lambda5.C": "return addOneFp(41) != 42 || addOne(41) != 42;",
+    "constexpr-lambda9.C": "return [](int x){ [&x]{x+=2;}(); return x; }(40) != 42;",
+    "constexpr-lambda15.C": None,
+    "constexpr-lambda16.C": None,
+    "constexpr-lambda20.C": None,
+}
+lambda_suite("cpp1z", constant_cases, "constexpr-lambda.json", constant_drivers,
+             {"constexpr-lambda8.C", "constexpr-lambda12.C", "constexpr-lambda13.C"})
 
 receiver_cases = [f"lambda-this{i}" for i in range(1, 9)]
 receiver_rows = survey("cpp1z", receiver_cases, "lambda-this.json")
@@ -888,13 +910,13 @@ for row in union_rows:
         exercise(i, name, checkout / f"union-{name}-{i}", source)
     print("GCC constexpr union runtime OK", name, flush=True)
 
-if len(syntax) != 518 or not runtime.keys() <= syntax.keys():
+if len(syntax) != 544 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 257 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 267 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -915,7 +937,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 162 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 172 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

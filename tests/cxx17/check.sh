@@ -1135,6 +1135,29 @@ for code in 'int &f(); int *f();' 'int &f(){return 42;}' \
 done
 echo 'Reference returns, expression sequencing, indirect calls and unnamed parameters OK'
 
+cp "$root/tests/cxx17/constexpr-lambda.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    if ! "$compiler" -std=c++17 constexpr-lambda.cpp -o constant-lambda; then
+        nl -ba constexpr-lambda.cpp
+        exit 1
+    fi
+    timeout 5 ./constant-lambda
+done
+for code in \
+    'auto f=[]() constexpr constexpr {return 1;};' \
+    'auto f=[]() mutable mutable {return 1;};' \
+    'auto f=[]() constexpr {int i; i=1; return i;};' \
+    'auto f=[]() constexpr {static int i; return 1;};' \
+    'auto f=[](int n){static int i; return n;}; static_assert(f(1)==1);' \
+    'int n=42; auto f=[n]{return n;}; static_assert(f()==42);' \
+    'int n=42; static_assert([&n]{return n;}()==42);' \
+    'constexpr int (*f)(int)=[](int x){static int n; return x;}; static_assert(f(1)==1);'
+do
+    echo "void test(){ $code }" >bad.cpp
+    reject_source "$code"
+done
+echo 'C++17 constexpr lambdas, captures and callback evaluation OK'
+
 cp "$root/tests/cxx17/lambda-pointer.cpp" "$root/tests/cxx17/lambda-pointer-lib.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     set -- -pedantic-errors

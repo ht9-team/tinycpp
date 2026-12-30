@@ -75,7 +75,7 @@ jobs:
           cp -R libc libcxx examples cmake dist/
           mkdir -p dist/tests/{abi,libcxx,cxx17}
           cp tests/cxx17/{allocation,protected,special-members,constant-constructors,range-lifetime,iterators,value-abi-main,value-abi-lib}.cpp tests/cxx17/value-abi.h dist/tests/cxx17/
-          cp tests/cxx17/lambda-pointer*.cpp dist/tests/cxx17/
+          cp tests/cxx17/lambda-pointer*.cpp tests/cxx17/constexpr-lambda.cpp dist/tests/cxx17/
           cp tests/cxx17/{tuple,tuple-custom,tuple-global,indexed-specialization}.cpp dist/tests/cxx17/
           cp tests/cxx17/unions* tests/cxx17/bitfields* tests/cxx17/runtime-members.cpp tests/cxx17/typeid* tests/cxx17/dynamic* tests/cxx17/virtual* tests/cxx17/result-abi* tests/cxx17/alignment*.cpp tests/cxx17/alignment.h tests/cxx17/range.cpp dist/tests/cxx17/
           cp tests/abi/{storage,library}.cpp dist/tests/abi/
@@ -83,7 +83,7 @@ jobs:
           cp tests/embed.c dist/tests/
           cp README.md dist/
           cd dist
-          for example in allocation protected special-members constant-constructors range-lifetime iterators range alignment-pack runtime-members; do
+          for example in allocation protected special-members constant-constructors range-lifetime iterators range alignment-pack runtime-members constexpr-lambda; do
             timeout 10 ./tcpp-standalone -std=c++17 -run "tests/cxx17/$example.cpp"
           done
           for example in tuple tuple-custom tuple-global indexed-specialization; do

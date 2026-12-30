@@ -24,6 +24,7 @@ struct Node {
     Node *after_call; // caller-owned parameter or receiver cleanup
     unsigned height;
     int abi_slot, abi_tail, result_slot, virtual_slot;
+    int closure_slot; // destination of a lambda capture initialization block
     Label target;
     int64_t *constant_value;
     FunctionAddress *constant_function;

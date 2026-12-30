@@ -168,7 +168,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
-- 2026-12-30　Lambda 回调的显式转换、解引用与变参（in progress）。tests/cxx17/lambda-pointer.cpp 覆盖显式类型、求值次数、变参直接与间接调用。GCC 增加 cpp0x/lambda 下 15 份原例，按嵌套路径保存语法及运行结果。
+- 2026-12-30　C++17 常量 Lambda（in progress）。按实例保存显式和隐式 constexpr 函数体，支持标量捕获、局部写回及间接调用。验收见 tests/cxx17/constexpr-lambda.cpp、GCC constexpr-lambda 系列及 lambda-conv5、lambda-conv9 的执行驱动。
+- 2026-12-30　Lambda 回调的显式转换、解引用与变参（implemented，CI 52674166641）。tests/cxx17/lambda-pointer.cpp 覆盖显式类型、求值次数、变参直接与间接调用。GCC 增加 cpp0x/lambda 下 15 份原例，按嵌套路径保存语法及运行结果。
 - 2026-12-30　空捕获 Lambda 到函数指针的转换（implemented，CI 52673211591）。支持按目标签名推导、普通一元加号、条件表达式、引用返回和 noexcept 校验。验收见 tests/cxx17/lambda-pointer.cpp、lambda-pointer-lib.cpp 的九种交叉链接及 GCC noexcept-type27.C。
 - 2026-12-30　嵌套泛型 Lambda 的类型参数包展开（implemented，CI 52672477594）。支持不同作用域参数包的分段展开、未捕获参数的类型查询和向省略号传递平凡空类。验收见 tests/cxx17/packs.cpp 及 GCC constexpr-if24.C、constexpr-if35.C。
 - 2026-12-30　字符串替换与所有权（implemented，CI 52671460236）。精简 string 增加 find、replace、比较、追加、深拷贝及移动。tests/libcxx/string.cpp 验证自引用、内嵌零和链式调用，内存任务直接检测该头文件。GCC eval-order2.C 加入双代编译器运行集。

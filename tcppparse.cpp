@@ -119,7 +119,7 @@ struct ConstantObject {
     ConstantCell *fields;
     ConstantObject *elements;
     int count;
-    bool constructing;
+    bool constructing, live_closure;
 
     bool store(Arena *storage, int offset, int64_t value, Field *bits = nullptr) {
         ConstantCell *field = (ConstantCell *)storage->alloc(sizeof(ConstantCell));
@@ -134,7 +134,7 @@ struct ConstantObject {
     bool append(Arena *storage, int offset, ConstantObject *part) {
         if (!part || part->elements || part->constructing) return false;
         for (ConstantCell *c = part->fields; c; c = c->next)
-            if (!store(storage, offset + c->slot, c->value, c->key)) return false;
+            if (c->target || !store(storage, offset + c->slot, c->value, c->key)) return false;
         return true;
     }
 
@@ -447,7 +447,7 @@ struct Closure {
     Alias *aliases;
     Local *statics;
     LambdaParameter *params;
-    bool mutable_body, generic, captureless, variadic;
+    bool mutable_body, generic, captureless, variadic, explicit_constexpr;
     Symbol *method;
     Closure *next, *parent;
 };
@@ -477,6 +477,7 @@ struct Parser {
     Type *class_scope, *signature_object, *checking_defaults;
     bool unevaluated;
     Closure *active_lambda;
+    bool implicit_constexpr;
     Symbol *initializing_record;
     Node *cleanups, *loop_base, *break_base;
     Node *current_switch, *member_receiver;
@@ -1073,7 +1074,10 @@ bool Parser::attributes(bool *fall) {
 
 bool Parser::assertion() {
     if (!expect("(", "expected '(' after static_assert")) return false;
+    bool outer = global_expression;
+    if (!fn.symbol) global_expression = true;
     Node *test = scalar(expr(), &bool_type, true);
+    global_expression = outer;
     int64_t value;
     if (!evaluate(test, &value) || test->type->kind == SCOPED_ENUM)
         return fail("expected a constant assertion");
@@ -8087,6 +8091,7 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
     method->internal = method->defined = true;
     method->is_const = !closure->mutable_body;
     method->variadic = closure->variadic;
+    method->is_constexpr = closure->explicit_constexpr;
     self->type = pointer(closure->type);
     if (!self->type) return nullptr;
     self->name = {TK_WORD, closure->name.at, "this", 4};
@@ -8182,6 +8187,17 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
     child.unit = unit;
     child.aliases = closure->aliases;
     child.active_lambda = closure;
+    // In C++17 an unannotated specialization can be constexpr. Keep
+    // runtime-only bodies legal and determine eligibility while parsing.
+    child.implicit_constexpr = !closure->explicit_constexpr;
+    for (Parameter *p = self->next; p; p = p->next) {
+        if (p->type->kind != RECORD || literal_record(p->type)) continue;
+        if (method->is_constexpr) {
+            fail("non-literal constexpr lambda parameter");
+            return nullptr;
+        }
+        child.implicit_constexpr = false;
+    }
     if (pack_parameter.length) {
         child.pack_argument = pack_parameter;
         child.pack = items;
@@ -8386,16 +8402,22 @@ Node *Parser::lambda() {
                 p->reference = p->rvalue || take("&");
                 p->expansion = !p->type && take("...");
                 if (p->type == &void_type && count == 1 && !p->reference && is(")")) break;
-                if (p->type && p->type->kind == VOID_TYPE) return bad("invalid void lambda parameter");
-                if (identifier()) {
-                    for (Field *f = type->fields; f; f = f->next)
-                        if (same(f->name, tok)) return bad("lambda parameter shadows capture");
+                if (p->type && p->type->kind == VOID_TYPE && !is("(")) return bad("invalid void lambda parameter");
+                if (p->type && take("(")) {
+                    p->type = callback(p->type, &p->name, false, p->reference, p->rvalue);
+                    if (!p->type || p->type->kind != POINTER) return bad("expected lambda callback parameter");
+                    p->reference = p->rvalue = false;
+                } else if (identifier()) {
                     p->name = tok;
-                    for (LambdaParameter *prior = c->params; prior; prior = prior->next)
-                        if (same(prior->name, p->name)) return bad("duplicate lambda parameter");
                     next();
                 } else if (!is(",") && !is(")") && !is("...")) return bad("invalid lambda parameter");
                 else if (p->expansion) p->name = {TK_WORD, tok.at, "$unused", 7};
+                if (p->name.length) {
+                    for (Field *f = type->fields; f; f = f->next)
+                        if (same(f->name, p->name)) return bad("lambda parameter shadows capture");
+                    for (LambdaParameter *prior = c->params; prior; prior = prior->next)
+                        if (same(prior->name, p->name)) return bad("duplicate lambda parameter");
+                }
                 if (p->expansion && !is(")")) return bad("expected trailing lambda parameter pack");
                 *tail = p;
                 tail = &p->next;
@@ -8406,7 +8428,12 @@ Node *Parser::lambda() {
             } while (take(","));
             if (!close()) return nullptr;
         }
-        c->mutable_body = take("mutable");
+        while (is("mutable") || is("constexpr")) {
+            bool *flag = is("mutable") ? &c->mutable_body : &c->explicit_constexpr;
+            if (*flag) return bad("duplicate lambda specifier");
+            *flag = true;
+            next();
+        }
     }
     c->area = area;
     c->imports = imports;
@@ -8471,6 +8498,8 @@ Node *Parser::lambda() {
     Node *object = hidden(type);
     Node *setup = node(BLOCK);
     if (!object || !setup) return nullptr;
+    if (c->captureless && is("(")) return lambda_call(c, object);
+    setup->closure_slot = object->value;
     Node **tail = &setup->left;
     *tail = node(ZERO_FILL, object);
     if (!*tail) return nullptr;
@@ -11449,6 +11478,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
     if (!persistent && required) persistent = take("static");
     if (!persistent && alignment > 16) return bad("unsupported stack alignment");
     if (persistent && fn.symbol->is_constexpr) return bad("static local in constexpr function");
+    if (persistent) implicit_constexpr = false;
     bool exact = exact_placeholder(), base_reference = false;
     bool inferred = exact || placeholder(&read_only);
     Generic *primary = inferred ? nullptr : class_placeholder(&read_only);
@@ -11644,7 +11674,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
             tail = &(*tail)->next;
         } else if (type->read_only || reference_fields(type) || (fn.symbol && fn.symbol->is_constexpr)) {
             return bad("variable requires an initializer");
-        }
+        } else implicit_constexpr = false;
         if (!required && (floating(type) || type->kind == MEMBER_POINTER)) locals->constant_value = nullptr;
         if (!required) locals->constant_function = nullptr;
         if (required && type->kind == RECORD) {
@@ -11907,6 +11937,7 @@ Node *Parser::statement() {
         n = named_jump(true);
     } else if (take("goto")) {
         if (fn.symbol->is_constexpr) return bad("goto in constexpr function");
+        implicit_constexpr = false;
         n = named_jump(false);
     } else if (is("case") || is("default")) {
         n = case_label();
@@ -13460,6 +13491,9 @@ bool Parser::definition(Symbol *sym) {
         if (!fn.body->left) return false;
     }
     if (sym->infer_return) sym->return_known = true;
+    if (implicit_constexpr && active_lambda &&
+        (sym->returns_reference || sym->type->kind <= VOID_TYPE || sym->type->kind == MEMBER_POINTER ||
+         literal_record(sym->type))) sym->is_constexpr = true;
     if (sym->is_constexpr && !sym->returns_reference && sym->type->kind > VOID_TYPE && sym->type->kind != MEMBER_POINTER &&
         !literal_record(sym->type))
         return fail("expected constexpr scalar or literal record result");
@@ -13578,6 +13612,8 @@ struct ConstantEvaluation {
     bool initialize(ConstantObject *object, Arena *storage, Node *init, int slot);
     ConstantObject *object(Node *n, Arena *storage);
     bool update(Node *n, int64_t *result);
+    bool bind_closure(Node *setup);
+    bool immediate_closure(Node *sequence, int64_t *result);
     int execute(Node *n, int64_t *result);
 };
 
@@ -13725,7 +13761,14 @@ ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage) {
 // Pointer parameters refer only to live evaluator cells. Never manufacture
 // target addresses from host pointers or from the bit pattern of an integer.
 ConstantCell *ConstantEvaluation::dereference(Node *n) {
-    if (!frame || n->kind != DEREF || n->left->kind != VAR || n->left->symbol) return nullptr;
+    if (!frame || n->kind != DEREF) return nullptr;
+    if (n->left->kind == MEMBER && frame->receiver && frame->receiver->live_closure &&
+        object(n->left->left, &frame->storage) == frame->receiver) {
+        for (ConstantCell *field = frame->receiver->fields; field; field = field->next)
+            if (field->slot == n->left->value) return field->target;
+        return nullptr;
+    }
+    if (n->left->kind != VAR || n->left->symbol) return nullptr;
     ConstantCell *address = frame->cell(n->left->value, false);
     return address ? address->target : nullptr;
 }
@@ -13847,12 +13890,41 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
     return true;
 }
 
+// A closure local to this evaluation owns its copied values. References
+// may only borrow cells in a live caller, never enter a serialized object.
+bool ConstantEvaluation::bind_closure(Node *setup) {
+    int slot = setup->closure_slot;
+    ConstantObject *o = (ConstantObject *)frame->storage.alloc(sizeof(ConstantObject));
+    if (!o || !setup->left || setup->left->kind != ZERO_FILL) return false;
+    o->live_closure = true;
+    Field *field = setup->left->left->type->fields;
+    for (Node *action = setup->left->next; action; action = action->next) {
+        if (!field) return false;
+        if (field->reference) {
+            if (action->kind != EXPR || action->left->kind != ASSIGN ||
+                !o->store(&frame->storage, field->offset, 0) ||
+                !bind_address(action->left->right, o->fields, &frame->storage)) return false;
+        } else if (!initialize(o, &frame->storage, action, slot)) return false;
+        field = field->next;
+    }
+    return !field && frame->bind(slot, o);
+}
+
+bool ConstantEvaluation::immediate_closure(Node *sequence, int64_t *result) {
+    ConstantFrame local = {};
+    frame = &local;
+    bool ok = bind_closure(sequence->left) && expression(sequence->right, result);
+    frame = nullptr;
+    return ok;
+}
+
 int ConstantEvaluation::execute(Node *n, int64_t *result) {
     if (!n) return EVAL_NEXT;
     if (--budget < 0) return EVAL_ERROR;
     int64_t value = 0;
     switch (n->kind) {
     case BLOCK:
+        if (n->closure_slot) return bind_closure(n) ? EVAL_NEXT : EVAL_ERROR;
         if (n->variant && (!frame->construction ||
             !frame->receiver->store(frame->construction, n->result_slot, 0, n->variant))) return EVAL_ERROR;
         for (Node *s = n->left; s && s != n->right; s = s->next) {
@@ -13940,7 +14012,8 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
         return true;
     }
     if (dest->type->kind >= VOID_TYPE) return false;
-    bool field = dest->kind == MEMBER && frame->construction &&
+    bool field = dest->kind == MEMBER && frame->receiver &&
+                 (frame->construction || frame->receiver->live_closure) &&
                  object(dest->left, &frame->storage) == frame->receiver;
     if (!field && dest->kind != VAR && dest->kind != DEREF) return false;
     int64_t rhs = n->value;
@@ -13953,7 +14026,7 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
             if (dest->variant && c->slot == dest->value) return false;
             c = c->next;
         }
-        if (!c && n->kind == ASSIGN) {
+        if (!c && n->kind == ASSIGN && frame->construction) {
             if (!frame->receiver->store(frame->construction, dest->value, 0, key)) return false;
             c = frame->receiver->fields;
         }
@@ -14083,6 +14156,8 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
     }
     if (n->kind == SEQUENCE) {
         int64_t ignored;
+        if (n->left->closure_slot && n->third) return false;
+        if (!frame && n->left->closure_slot) return immediate_closure(n, result);
         if (n->left->kind == EXPR) {
             if (!expression(n->left->left, &ignored)) return false;
         } else if (!frame || execute(n->left, &ignored) != EVAL_NEXT) return false;
