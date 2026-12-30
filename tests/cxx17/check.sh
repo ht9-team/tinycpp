@@ -524,7 +524,9 @@ for compiler in "$tcpp" g++ clang++; do
     fi
     timeout 5 ./reference-args
 done
-for code in 'int n; template<decltype(auto)> struct A{}; A<n> a;' \
+for code in 'struct A { decltype(auto) &f(); };' \
+            'struct A { decltype(auto) f(int &x) { if (x) return (x); return 1; } };' \
+            'int n; template<decltype(auto)> struct A{}; A<n> a;' \
             'template<decltype(auto)> struct A{}; void f(){int n; A<(n)> a;}' \
             'struct S {int i;}; S s; template<decltype(auto)> struct A{}; A<(s.i)> a;' \
             'int f(int); template<int (&F)(int) noexcept> struct X{}; X<f> x;' \

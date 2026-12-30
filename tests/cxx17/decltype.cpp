@@ -7,7 +7,11 @@ decltype(auto) by_reference(int &x) { return (x); }
 decltype(auto) by_value(int &x) { return +x; }
 template<class T> auto project(T &x) -> decltype((x.field)) { return x.field; }
 template<class T> decltype(auto) copy_field(T &x) { return x.field; }
-struct Item { int field; };
+struct Item {
+    int field;
+    decltype(auto) copy() const { return field; }
+    decltype(auto) ref() { return (field); }
+};
 constexpr decltype(auto) width = 9LL;
 static_assert(sizeof(width) == 8);
 static_assert(noexcept(forward_int(total)));
@@ -28,6 +32,10 @@ auto main() -> int {
     forward_int(n) *= 2;
     if (by_value(n) != 42 || n != 42) return 3;
     Item item = {12};
+    int snapshot = item.copy();
+    item.ref() = 20;
+    if (snapshot != 12 || item.field != 20 || &item.ref() != &item.field) return 5;
+    item.ref() = 12;
     const Item &view = item;
     decltype(view.field) value = 7;
     ++value;

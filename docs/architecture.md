@@ -18,6 +18,8 @@ decltype(auto) 非类型模板参数复用 expression_type。未加括号的变�
 
 成员函数模板声明把 operator() 记录为普通调用运算符的内部名字 @cl。隐式调用和显式 operator()<T> 都经 member_template_call 检查对象的 const 与引用限定，实例化时跳过名字中的空括号，保留实际形参列表。GCC nontype-auto22.C 使用带重载取址运算符的对象作为引用包实参。绑定直接读取静态符号，无需执行取址运算符。
 
+成员函数声明也识别 decltype(auto)，通过 exact_return 对每个返回表达式应用 decltype 规则。函数引用返回值使用现有函数地址，调用方把结果标记为函数指示符，可继续调用或取址。
+
 函数返回类型推导单独保存声明时的引用、转发引用和 const 标志。每条未丢弃的 return 重新按声明模式推导，检查引用折叠和各返回路径的一致性。
 
 无字段空类的静态 constexpr 对象允许默认初始化。GCC cpp1z/constexpr-template1.C 和 constexpr-template2.C 各自使用独立驱动，调用普通函数和函数模板中的局部静态对象。template-references.cpp 另检查两次实例化产生的静态对象相互独立、编译期读取及运行期修改。

@@ -7100,7 +7100,12 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 }
             }
             bool const_auto = false;
-            bool infer = !nested_definition && placeholder(&const_auto);
+            bool exact = !nested_definition && exact_placeholder();
+            bool infer = exact || (!nested_definition && placeholder(&const_auto));
+            if (exact && !identifier()) {
+                fail("decltype(auto) requires an unmodified member declarator");
+                return nullptr;
+            }
             bool alias_ref = false, alias_rv = false;
             bool dependent_type = !nested_definition && instantiating && !instantiating->function && !instantiating->pack.length &&
                                   same(instance_name, *t->name) && same(tok, instantiating->parameter);
@@ -7197,7 +7202,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                         if (!base_result || !(field = pointer(base_result))) return nullptr;
                     }
                     if (!declarator(field, name, t, true, access, local_tag, false, false,
-                                    false, required, shared || required, infer, reference, false, is_static, false, rvalue,
+                                    false, required, shared || required, infer, reference, exact, is_static, false, rvalue,
                                     nullptr, nullptr, 0, declared_virtual))
                         return nullptr;
                     method = true;
@@ -7208,6 +7213,10 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     return nullptr;
                 }
                 Node *member_init = nullptr;
+                if (exact) {
+                    fail("decltype(auto) data members are unsupported");
+                    return nullptr;
+                }
                 if (infer) {
                     if (!is_static || (!required && !shared) || field != &void_type || !is("=")) {
                         fail("auto data member requires inline or constexpr static initializer");
@@ -8860,7 +8869,11 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
                 return object_expression(object, node(EXPR, n), object);
             }
         }
-        if (sym->returns_reference) {
+        if (sym->returns_reference && sym->type->base->kind == FUNCTION_TYPE) {
+            // The call already returns the function address. A second
+            // dereference would read instructions as a pointer.
+            n->function_designator = true;
+        } else if (sym->returns_reference) {
             n = node(DEREF, n);
             if (n) {
                 n->type = sym->type->base;
@@ -13507,7 +13520,10 @@ Node *Parser::statement() {
             --depth;
             return node(RETURN, value, cleanup(nullptr));
         }
-        if (value && fn.symbol->returns_reference) {
+        if (value && fn.symbol->returns_reference && fn.symbol->type->base->kind == FUNCTION_TYPE) {
+            value = reference_address(fn.symbol->type, value, fn.symbol->returns_rvalue);
+            if (!value) return nullptr;
+        } else if (value && fn.symbol->returns_reference) {
             if (value->bits || (fn.symbol->returns_rvalue ? !value->xvalue : !lvalue(value)) ||
                 (value->kind == VAR && !value->symbol))
                 return bad("cannot return a reference to a local or temporary");

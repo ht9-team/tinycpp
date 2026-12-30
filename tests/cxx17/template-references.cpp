@@ -76,6 +76,7 @@ int main() {
     if (swap_in<(left)>(20) != 21 || left != 20) return 10;
     if (&Exact<(right)>::get() != &right || Exact<base>::get() != 21) return 11;
     if (call_exact<(add_two)>(40) != 42) return 12;
+    if (Exact<(add_two)>::get()(40) != 42 || &Exact<(add_two)>::get() != &add_two) return 13;
     if (via_alias<subtract_one>(43) != 42 || calls<add_two, subtract_one>(20) != 41) return 8;
     Scale scale{2};
     const Scale frozen{2};
