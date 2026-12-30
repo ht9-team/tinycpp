@@ -406,6 +406,7 @@ struct ScopeName {
     ScopeName *next;
     bool is_namespace;
     ScopeName *imported; // canonical target of a using-declarator or namespace alias
+    Alias *binding; // namespace type alias, visible in its declaration environment
     Symbol *function; // block-scope enum declarations shadow outer names
     int scope;
 };
@@ -833,7 +834,17 @@ struct Parser {
                 size_t len = s->area.length;
                 if (!len || len > area.length || (nearest && len <= nearest->area.length) ||
                     (len != area.length && area.text[len] != '$') || !same(s->spelling, tok)) continue;
-                if (!memcmp(area.text, s->area.text, len)) nearest = s;
+                if (memcmp(area.text, s->area.text, len)) continue;
+                // A template replays the alias chain captured at definition.
+                // A later alias in a reopened namespace must not hide an
+                // outer type that was visible when the template was parsed.
+                ScopeName *target = s->imported ? s->imported : s;
+                if (target->binding) {
+                    Alias *visible = aliases;
+                    while (visible && visible != target->binding) visible = visible->next;
+                    if (!visible) continue;
+                }
+                nearest = s;
             }
             if (nearest) tok = nearest->imported ? nearest->imported->qualified : nearest->qualified;
         }
@@ -15036,6 +15047,13 @@ bool Parser::type_alias(Token name, Type *type, bool reference, bool rvalue, boo
     if (!a)
         return fail("out of memory");
     *a = {name, type, aliases, reference, rvalue, fn.symbol, scope};
+    if (repeat && !fn.symbol && area.length) {
+        for (ScopeName *s = names; s; s = s->next) {
+            if (!same(s->qualified, name) || !same(s->area, area)) continue;
+            s->binding = a;
+            break;
+        }
+    }
     aliases = a;
     return true;
 }

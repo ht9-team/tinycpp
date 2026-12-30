@@ -180,6 +180,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-31　模板定义时的类型别名可见性（in progress）。[首次分配异常验证](https://github.com/ht9-team/tinycpp/actions/runs/52785622387) 通过新增分配用例，随后在 nested.cpp 中发现较晚声明的 std::size_t 遮蔽了 array 定义时的全局类型。保留原包含顺序，增加不同宽度类型的[独立对照](tests/cxx17/using-list.cpp)。
 - 2026-12-30　动态分配和定位构造异常清理（in progress）。复用回退链和逆序析构循环，加入第 31 类失败恢复。将 typeid10.C 纳入 438 份语法必过清单。
 - 2026-12-30　类型检查失败时抛出标准异常（implemented，[CI 52781889386](https://github.com/ht9-team/tinycpp/actions/runs/52781889386)）。增加第 30 类错误恢复及静态库和制品测试。将已通过的 elide1.C 纳入 437 份必过清单。
 - 2026-12-30　类异常对象与函数 try 块（implemented，[CI 52777734266](https://github.com/ht9-team/tinycpp/actions/runs/52777734266)）。加入第 29 类错误恢复、GCC noexcept-type8 和 elide1 运行用例。[首次对照](https://github.com/ht9-team/tinycpp/actions/runs/52777046151) 中 G++ 接受空 try 块后的已删除复制构造捕获，仅单列这条参考分歧，保留 TinyCPP 和 Clang 的拒绝要求。将上一批新增的七份共同接受项纳入 436 份必过清单。

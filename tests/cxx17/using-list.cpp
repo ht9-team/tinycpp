@@ -1,3 +1,20 @@
+// An alias declared after the template definition must not change the
+// meaning of a nondependent type during instantiation.
+using OuterWord = unsigned long;
+namespace order {
+    template<class T> struct Early {
+        using Word = OuterWord;
+        OuterWord value;
+        OuterWord read() const { return value; }
+    };
+    template<class T> int width(T) { return sizeof(OuterWord); }
+}
+namespace order {
+    using OuterWord = unsigned char;
+    template<class T> struct Late { OuterWord value; };
+}
+static_assert(sizeof(order::Early<int>) == sizeof(unsigned long));
+static_assert(sizeof(order::Late<int>) == 1);
 using GlobalCount = long;
 int global_offset = 20;
 int global_add(int n) { return global_offset + n; }
@@ -35,6 +52,8 @@ namespace lib::detail {
 namespace [[deprecated]] legacy { int unused; }
 using facade::total, facade::second;
 int main() {
+    order::Early<int> early{300};
+    if (early.read() != 300 || order::width(1) != sizeof(unsigned long)) return 10;
     bridge::GlobalCount extra = 21;
     if (bridge::global_add(extra) != 42 || forwarder::global_add(22) != 42) return 7;
     if (&global_offset != &forwarder::global_offset) return 8;

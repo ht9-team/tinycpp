@@ -39,6 +39,10 @@ jobs:
               echo "$sample $compiler status $?"
             done
           done
+          for sample in nested main ranges placement; do
+            timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run "tests/libcxx/$sample.cpp"
+            echo "libcxx/$sample status $?"
+          done
           for sample in allocation-failure allocation; do
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_CHECK_SHORT_BOUND -run "tests/cxx17/$sample.cpp"
             echo "$sample status $?"
