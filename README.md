@@ -64,7 +64,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 | `tinycpp-android` | 双 ABI 测试签名 APK 和模拟器截图，JNI 由系统加载 |
 | `tinycpp-core-windows-x86_64`、`tinycpp-core-android-arm64` | 可嵌入的静态内核和 C 接口头文件 |
 
-Linux 制品附带可直接运行的 C++17 示例。解压后在制品根目录执行以下命令，五个示例成功时都返回 0。GitHub 制品解压后可能需要恢复可执行位。
+Linux 制品附带可直接运行的 C++17 示例。解压后在制品根目录执行以下命令，各示例成功时都返回 0。GitHub 制品解压后可能需要恢复可执行位。
 
 ```sh
 chmod +x tcpp-standalone
@@ -85,7 +85,7 @@ chmod +x tcpp-standalone
 
 [浮点示例](tests/cxx17/float-main.cpp) 展示十进制与十六进制字面量、混合运算、转换、constexpr、负零和无序比较。Linux x86-64 按 SysV ABI 传递和返回 float 与 double 标量。整数复合赋值按运算类型计算后写回，支持不同宽度的操作数。局部函数指针可以直接声明为 `double (*fp)(double) = identity;`。自然对齐的平凡聚合体可混合浮点和整数字段，支持按值传参和返回。需要在 static_assert 中读取浮点变量时应声明为 constexpr。尚不支持 long double 或浮点环境控制。字面量有固定精度工作区，超出范围会诊断。
 
-[局部对齐示例](tests/cxx17/range.cpp) 支持 `alignas(16) char buffer[8];`、`alignas(long) auto x = 42;` 和按值结构化绑定。可指定完整对象类型或整数常量，重复指定取最大值，0 不改变对齐。自动对象最大对齐为 16 字节。[全局变量和局部静态标量](tests/cxx17/alignment-lib.cpp) 可要求最高 4096 字节对齐，如 `alignas(64) int counter;`。显式减弱自然对齐会报错。[类及非静态字段](tests/cxx17/alignment.h) 支持最高 16 字节对齐，例如 `struct alignas(16) Row { int x; };`。字段上的对齐只影响布局，不改变字段类型。按值传递没有数据成员的空类时保留实参求值和形参对象，普通空类不占用参数寄存器或栈参数位置。暂不支持引用和类内静态成员的显式对齐。支持 `alignas(Ts...)` 和 `alignas(alignof(Ts)...)` 的类型包展开，空包不附加要求。[非单调顺序用例](tests/cxx17/alignment-pack.cpp) 单独记录 G++ 对较弱末项的处理差异。`alignof(int[])` 取元素对齐，标准 `alignof` 仅接受括号包围的类型。局部声明前也接受 GNU `__attribute__((unused))`。
+[局部对齐示例](tests/cxx17/range.cpp) 支持 `alignas(16) char buffer[8];`、`alignas(long) auto x = 42;` 和按值结构化绑定。可指定完整对象类型或整数常量，重复指定取最大值，0 不改变对齐。自动对象最大对齐为 16 字节。[全局变量和局部静态标量](tests/cxx17/alignment-lib.cpp) 可要求最高 4096 字节对齐，如 `alignas(64) int counter;`。显式减弱自然对齐会报错。[类及非静态字段](tests/cxx17/alignment.h) 支持最高 16 字节对齐，例如 `struct alignas(16) Row { int x; };`。字段上的对齐只影响布局，不改变字段类型。按值传递没有数据成员的空类时保留实参求值和形参对象，普通空类不占用参数寄存器或栈参数位置。暂不支持引用和类内静态成员的显式对齐。支持 `alignas(Ts...)` 和 `alignas(alignof(Ts)...)` 的类型包展开，空包不附加要求。[非单调顺序用例](tests/cxx17/alignment-pack.cpp) 单独记录 G++ 对较弱末项的处理差异。`alignof(int[])` 取元素对齐，标准 `alignof` 仅接受括号包围的类型。[复合类型查询](tests/cxx17/type-queries.cpp) 支持 `sizeof(int (*)[3])`、`alignof(int (&&)[3])` 和函数指针类型。局部声明前也接受 GNU `__attribute__((unused))`。
 
 [范围循环对象生存期](tests/cxx17/range-lifetime.cpp) 区分临时范围与每轮的值副本。按值结构化绑定会调用对象或数组元素的复制构造，按引用绑定直接访问原对象。Lambda 可按值捕获定长数组，非 mutable 闭包中的元素保持只读。可以运行 `tcpp -run tests/cxx17/range-lifetime.cpp` 验证。
 

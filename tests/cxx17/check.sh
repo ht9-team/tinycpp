@@ -799,6 +799,9 @@ do
 done
 echo 'Variadic callback deduction, return references and conflicting signatures OK'
 for code in \
+    'int n=sizeof(int[]);' 'int n=sizeof(int &[2]);' \
+    'int n=alignof(int &[2]);' 'int n=alignof(int (*)[0]);' \
+    'int n=alignof(int (&)(long));' \
     'struct S{int n;}; int f(){return S::n;}' \
     'struct S{int f();}; static_assert(noexcept(S::f()));' \
     'class S{int n;}; using A = decltype(S::n);' \

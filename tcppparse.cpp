@@ -684,7 +684,8 @@ struct Parser {
                              bool result_ref = false, bool result_rv = false, ExceptionPattern *condition = nullptr);
     Type *instance_signature(Instantiation *request, bool method);
     Type *function_type(Symbol *signature);
-    Type *type_id(bool *reference, bool *rvalue, ExceptionPattern *condition = nullptr);
+    Type *type_id(bool *reference, bool *rvalue, ExceptionPattern *condition = nullptr,
+                  bool alignment_query = false);
     bool parameter_pattern(Pattern *pattern, Token *name);
     bool expand_parameters(Pattern *pattern, Parameter **tail, int *arity);
     Type *record(Token name);
@@ -4291,7 +4292,7 @@ bool Parser::type_expression(bool expression_only) {
     }
     if (!matches(marker, "(") || !next_token(&look, &marker, &state->error)) return false;
     // After an operator, T(*p) and T(&x) cannot declare a pointer or reference.
-    return expression_only || (!matches(marker, "*") && !matches(marker, "&"));
+    return expression_only || (!matches(marker, "*") && !matches(marker, "&") && !matches(marker, "&&"));
 }
 
 static bool qualified_function(Type *type) {
@@ -4538,12 +4539,23 @@ Type *Parser::function_type(Symbol *signature) {
 }
 
 // A type-id has no declarator name. Keep R(Args...) distinct from R(*)(Args...).
-Type *Parser::type_id(bool *reference, bool *rvalue, ExceptionPattern *condition) {
+Type *Parser::type_id(bool *reference, bool *rvalue, ExceptionPattern *condition, bool alignment_query) {
     Type *result = declaration_type(reference, rvalue);
     if (result && is("[")) {
         if (*reference) {
             fail("array of references");
             return nullptr;
+        }
+        // The outer extent is unnecessary for an alignment query. Do
+        // not make an incomplete array usable for sizeof or allocation.
+        if (alignment_query) {
+            Lexer look = lexer;
+            Token bound;
+            if (!next_token(&look, &bound, &state->error)) return nullptr;
+            if (matches(bound, "]")) {
+                lexer = look;
+                next();
+            }
         }
         return array(result, 1);
     }
@@ -4557,6 +4569,14 @@ Type *Parser::type_id(bool *reference, bool *rvalue, ExceptionPattern *condition
     if (take("*")) {
         bool read_only = take("const");
         if (!close()) return nullptr;
+        if (is("[")) {
+            if (result_ref) {
+                fail("array of references");
+                return nullptr;
+            }
+            Type *row = array(result, 1);
+            return row ? qualified_type(pointer(row), read_only) : nullptr;
+        }
         return qualified_type(callback_signature(result, false, false, result_ref, result_rv, condition), read_only);
     }
     if (is("&") || is("&&")) {
@@ -8231,22 +8251,9 @@ Node *Parser::unary() {
         }
         bool paren = take("(");
         Type *type = nullptr;
-        if (paren && starts_type() && !type_expression()) {
-            bool ref = false;
-            type = declaration_type(&ref);
-            if (!type) return nullptr;
-            // An array of unknown bound still has its element alignment.
-            if (align && is("[")) {
-                Lexer look = lexer;
-                Token bound;
-                if (!next_token(&look, &bound, &state->error)) return nullptr;
-                if (matches(bound, "]")) {
-                    if (ref) return bad("invalid array of references");
-                    lexer = look;
-                    next();
-                }
-            }
-            type = array(type, align ? 1 : 0);
+        if (paren && starts_type() && (align || !type_expression())) {
+            bool ref = false, rv = false;
+            type = type_id(&ref, &rv, nullptr, align);
         } else {
             if (align) return bad("alignof requires a parenthesized type");
             Node *operand = query_operand(paren ? 0 : 14);
@@ -9946,7 +9953,7 @@ bool Parser::alignment_argument(int *alignment) {
     int32_t n = 0;
     if (starts_type() && !type_expression()) {
         bool ref = false, rv = false;
-        Type *type = type_id(&ref, &rv);
+        Type *type = type_id(&ref, &rv, nullptr, true);
         if (!type || !type->size) return fail("expected complete type in alignas");
         n = type->align;
     } else {

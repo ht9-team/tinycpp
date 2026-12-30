@@ -52,7 +52,21 @@ using Unchecked = Gate<false>::Call<int>;
 static_assert(std::is_same_v<Verified, int(int) noexcept>);
 static_assert(std::is_same_v<Unchecked, int(int)>);
 
+using RowPointer = int (*)[3];
+static_assert(sizeof(int (*)[3]) == sizeof(void *));
+static_assert(sizeof(int (&)[3]) == 3 * sizeof(int));
+static_assert(alignof(int (&&)[3]) == alignof(int));
+static_assert(alignof(int (*const)[3]) == alignof(void *));
+static_assert(sizeof(int (*)(long) noexcept) == sizeof(void *));
+static_assert(alignof(int (*)(int)) == alignof(void *));
+static_assert(alignof(int[][3]) == alignof(int));
+
 int main() {
+    alignas(int (*)[3]) char marker = 0;
+    int matrix[2][3] = {};
+    RowPointer base = matrix;
+    base[1][2] = 42;
+    if (matrix[1][2] != 42 || reinterpret_cast<unsigned long>(&marker) % alignof(RowPointer)) return 5;
     Row row{};
     const Row &view = row;
     static_assert(std::is_same_v<decltype(view.read()), const int &>);
