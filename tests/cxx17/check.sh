@@ -180,13 +180,22 @@ void test(A &a) { auto &[x] = a; }
 EOF
 reject_source 'tuple_size overrides field count'
 
+# GCC accepts this declaration until use. Require the early TinyCPP
+# diagnostic independently, then exercise the expression on all three.
+echo 'struct A{}; template<class T> int operator++(A&,long);' >bad.cpp
+status=0
+timeout 10 "$tcpp" -std=c++17 -fsyntax-only bad.cpp >out 2>log || status=$?
+if test "$status" -ne 1 || ! grep -Fq 'postfix operator requires an int parameter' log; then
+    cat log >&2
+    exit 1
+fi
 for code in \
     'struct A{}; template<class T> int operator+(A,T,int);' \
     'struct A{}; template<class T> int operator+(A,T=0);' \
     'template<class T> int operator+(int,int);' \
     'struct A{template<class T> static int operator+(T);};' \
     'struct A{template<class T> int operator[](T,T);};' \
-    'struct A{}; template<class T> int operator++(A&,long);' \
+    'struct A{}; template<class T> int operator++(A&,long); int f(A &a){return a++;}' \
     'struct A{}; template<class T> int operator+(A,T);template<class T> int operator+(T,A);int f(A a){return a+a;}' \
     'struct A{}; template<class T> int operator+(A,T t){return t.missing;} int f(A a){return a+1;}' \
     'template<class T,class U> struct A{};template<class T,class U> bool operator!=(A<T,U>,A<T,U>);bool f(A<int,int>a,A<int,long>b){return a!=b;}'

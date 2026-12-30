@@ -8,7 +8,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
-[运算符模板](tests/cxx17/operator-templates.cpp) 支持成员和非成员模板、普通重载竞争、按实参命名空间查找、链式引用返回及显式调用。例如 `sink << 20 << 22L` 可分别推导 int 和 long，`operator+<int>(m, 22)` 指定模板实参。还可从 `Pair<A,B>` 或 `Pair<B,A>` 推导两个类型。运行 `tcpp -std=c++17 -run tests/cxx17/operator-templates.cpp`。当前未覆盖分配运算符模板、任意嵌套推导和完整的偏序规则。模板实例采用 TinyCPP 内部符号。
+[运算符模板](tests/cxx17/operator-templates.cpp) 支持成员和非成员模板、普通重载竞争、按实参命名空间查找、链式引用返回及显式调用。例如 `sink << 20 << 22L` 可分别推导 int 和 long，`operator+<int>(m, 22)` 指定模板实参。还可从 `Pair<A,B>` 或 `Pair<B,A>` 推导两个类型。运行 `tcpp -std=c++17 -run tests/cxx17/operator-templates.cpp`。当前未覆盖分配运算符模板、任意嵌套推导和完整的偏序规则。模板实例采用 TinyCPP 内部符号。后置自增和自减的占位形参必须为 int，TinyCPP 会在声明时拒绝明确写成 long 的形参。
 
 [跨文件异常示例](tests/cxx17/exception-main.cpp) 演示 `throw`、按值或引用捕获、`catch (...)`、重抛、局部对象逆序析构和静态初始化失败后重试。运行 `tcpp -std=c++17 tests/cxx17/exception-lib.cpp -run tests/cxx17/exception-main.cpp`。异常传播使用 TinyCPP 自有的单线程实现。参与传播的所有函数和静态库都要用同版 TinyCPP 重编译，异常不能跨越 GCC 或 Clang 生成的栈帧。暂不支持并发异常。
 
@@ -444,7 +444,7 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
-697 份源码中的首组 125 个 GCC cpp1z 原始文件用于 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 26 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C、decomp29.C、decomp31.C 与 decomp34.C 另补入口或缺失函数，decomp57.C 直接链接运行，decomp17.C 仅做语法检查。这 33 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
+744 份源码中的首组 125 个 GCC cpp1z 原始文件用于 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 26 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C、decomp29.C、decomp31.C 与 decomp34.C 另补入口或缺失函数，decomp57.C 直接链接运行，decomp17.C 仅做语法检查。这 33 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
 
 另从 GCC cpp0x 目录选取 23 份成员函数引用限定样例和 3 份右值样例，同样按 C++17 模式检查，结果单列于 `references.json`。ref-qual12.C 直接运行原入口，覆盖类外定义的两种成员模板引用限定。ref-qual13.C 另附入口验证函数类型偏特化与未匹配时的回退。自研 [Cell 示例](tests/cxx17/rvalue.h) 通过 TinyCPP、G++ 和 Clang++ 交叉编译调用端与实现端，验证符号兼容性与重载结果。
 

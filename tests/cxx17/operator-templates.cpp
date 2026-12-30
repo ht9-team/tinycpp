@@ -16,6 +16,8 @@ int operator-(const Meter &m, int x) { return m.n - x - 1; }
 template<class T> int operator*(Meter, T) { return T::missing; }
 int operator*(Meter, int) { return 42; }
 
+template<class T> int operator++(T &m, int) { return m.n++; }
+
 struct Item { using value_type = int; };
 template<class T> typename T::value_type operator|(Meter, T *) { return 42; }
 template<class T> int operator|(Meter, T) { return 7; }
@@ -48,6 +50,7 @@ int main() {
     if (&(sink << 20 << 22L) != &sink || sink.n != 42) return 7;
     output::Pair<int,long> a{1,2}, b{1,3};
     if (!(a != b) || a != a || output::reversed(a) != 84) return 8;
+    if (m++ != 40 || m.n != 41) return 9;
     return 0;
 }
 
