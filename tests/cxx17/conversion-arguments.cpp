@@ -39,6 +39,19 @@ constexpr int unwrap(Number v) { return v.n; }
 Number from_int(int n) { return n; }
 Count tracked(int n) { return n; }
 
+struct Locked {
+    int *p;
+    explicit operator int &() const { return *p; }
+};
+template<class T> struct Packet {
+    T n;
+    Packet(T value) : n(value) {}
+    Packet(Packet &&other) noexcept : n(other.n) { other.n = 0; }
+};
+template<class T> struct Transfer {
+    Packet<T> *p;
+    operator Packet<T> &&() { return static_cast<Packet<T> &&>(*p); }
+};
 int main() {
     if (choose(false) != 2) return 1;
     if (made != 1 || destroyed != 1) return 2;
@@ -58,5 +71,12 @@ int main() {
     if (v != 42) return 11;
     int (*f)(const Count &) = inspect;
     if (f(40) != 42) return 12;
+    Locked locked{&n};
+    int &key(locked);
+    if (&key != &n || &static_cast<int &>(locked) != &n) return 13;
+    Packet<int> original(42);
+    Transfer<int> transfer{&original};
+    Packet<int> moved(transfer);
+    if (moved.n != 42 || original.n != 0) return 14;
     return made != 6 || destroyed != 6;
 }

@@ -656,6 +656,8 @@ GCC decomp52.C 要求同一声明区域的结构化绑定名与局部类名互�
 
 conversion_target 用 type_key 编码目标，类内声明、类外定义和显式成员调用共用同一标识。Unit 的 conversions 链只索引转换函数，普通类和普通调用不需要复制候选声明。输出 ELF 时 linkage_name 复用 write_type 编码 Itanium 的 cv 目标类型，包括 nullptr_t 的 Dn 和带限定的指针。tests/cxx17/conversion-main.cpp 与 conversion-lib.cpp 用三个编译器分别编译并交叉链接。
 
+引用返回用 R 和 O 区分左值与右值，按值返回用 V。引用仍沿用普通函数返回地址的约定。重载排序以被引用的类型和值类别为准，防止把返回 int & 的函数选为 int * 转换。reference_input 在临时量归属判断前寻找可直接绑定的引用，finish_call 生成一次调用和一次解引用。若无法直接绑定，只有常量左值引用或右值引用才尝试创建临时量。局部直接初始化和 static_cast 可选择 explicit 成员。类模板中的转换函数覆盖 GCC cpp1z/elide3.C，运行对照见 tests/cxx17/conversion-arguments.cpp。类按值返回和转换函数模板的目标类型推导仍未实现。
+
 standard_rank 处理标准转换。conversion_rank 在标准转换不可行时检查隐式转换构造函数和标量转换函数。conversion_method 根据对象限定、继承关系和结果到目标的标准转换选择成员。比较两个重载时，仅在使用同一转换函数时比较后续标准转换。不同转换函数带来的同级转换保留歧义。访问限制和删除状态由胜出的调用检查。explicit 函数仅在匹配的直接初始化等允许的上下文参与。
 
 converting_constructor 只检查首个实参、默认实参及模板替换后的签名。转换构造期间的显式实参只允许标准转换，避免递归串联两个用户定义转换。implicit_object 为选中的形参创建调用方槽，class_prvalue 与显式临时量共用对象生存期逻辑。按值参数可接管该槽，引用形参在调用后清理，局部常量引用延长对象寿命。tests/cxx17/conversion-arguments.cpp 检查禁止复制的参数、模板构造、返回值、间接调用和析构计数。GCC nullptr33.C 和 nullptr34.C 使用原始入口，分别覆盖经 nullptr_t 到 void * 的转换及 false 的类类型重载。

@@ -12,6 +12,21 @@ struct CustomIndex {
 };
 int check_null(void *p) { return p == nullptr; }
 
+int edit(int &n) { return ++n; }
+int edit(const int &n) { return -n; }
+int take(int &&n) { return ++n; }
+int take(const int &) { return -1; }
+struct Either {
+    operator int &() const { return *p; }
+    operator long &() const { return *q; }
+    int *p;
+    long *q;
+};
+int select_ref(int &n, int) { return n; }
+int select_ref(long &, long) { return -1; }
+int &borrow(Cell &c) { return c; }
+void update(Item &i) { ++i.n; }
+
 int main() {
     int count = 0;
     Missing missing{&count};
@@ -33,5 +48,24 @@ int main() {
     if (data[0] != 42 || (+b) != data || (b + 2) - b != 2) return 9;
     CustomIndex custom{data};
     if (custom[0] != 1 || *custom != 42) return 10;
+    Cell cell{39};
+    int &ref = cell;
+    if (&ref != &cell.n || &borrow(cell) != &ref) return 11;
+    ref = 40;
+    if (edit(cell) != 41 || cell.n != 41) return 12;
+    const Cell &fixed = cell;
+    const int &read = fixed;
+    if (&read != &ref || edit(fixed) != -41) return 13;
+    MovableCell movable{&ref};
+    if (take(static_cast<MovableCell &&>(movable)) != 42 || read != 42) return 14;
+    if (&cell.operator int &() != &ref || &fixed.operator const int &() != &read) return 15;
+    Item item{41};
+    View view{&item};
+    Item &alias = view;
+    update(view);
+    if (&alias != &item || alias.n != 42) return 16;
+    long other = 7;
+    Either either{&ref, &other};
+    if (select_ref(either, 1) != 42) return 17;
     return 0;
 }

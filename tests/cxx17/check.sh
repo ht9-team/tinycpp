@@ -2506,7 +2506,7 @@ for file in conversion-main conversion-lib; do
 done
 for app in conversion-main.o gcc-conversion-main.o clang-conversion-main.o; do
     for lib in conversion-lib.o gcc-conversion-lib.o clang-conversion-lib.o; do
-        echo "Checking scalar conversion ABI $app $lib"
+        echo "Checking scalar and reference conversion ABI $app $lib"
         g++ "$app" "$lib" -o conversion-app
         timeout 5 ./conversion-app
     done
@@ -2518,6 +2518,15 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./conversion-arguments || { status=$?; echo "$compiler conversion arguments returned $status"; exit "$status"; }
 done
 for code in \
+    'struct A{operator const int&();}; void f(int&); void test(A a){f(a);}' \
+    'struct A{operator int&();}; void f(int&&); void test(A a){f(a);}' \
+    'struct A{operator int&&();}; void f(int&); void test(A a){f(a);}' \
+    'struct A{explicit operator int&();}; int& test(A &a){return a;}' \
+    'struct A{operator int&()=delete;}; void test(A a){int &n=a;}' \
+    'struct A{operator int&() &&;}; void test(A a){int &n=a;}' \
+    'struct A{operator int&();}; void test(A a){int *p=a;}' \
+    'struct A{operator int&();}; void test(A a){long &n=a;}' \
+    'struct X{}; struct A{operator const X&();}; void test(A a){X &n=a;}' \
     'struct A{explicit A(int);}; void f(A); void test(){f(1);}' \
     'struct A{A(int)=delete;}; void f(A); void test(){f(1);}' \
     'class A{A(int);}; void f(A); void test(){f(1);}' \
@@ -2565,7 +2574,7 @@ for compiler in "$tcpp" g++ clang++; do
         head -n 3 log
     fi
 done
-echo 'Scalar conversion ABI, single user conversion, constructor selection and lifetime OK'
+echo 'Scalar and reference conversion ABI, single user conversion, constructor selection and lifetime OK'
 
 cp "$root/tests/cxx17/conversions.cpp" .
 for compiler in "$tcpp" g++ clang++; do

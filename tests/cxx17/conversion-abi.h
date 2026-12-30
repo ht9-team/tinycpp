@@ -12,3 +12,18 @@ struct Address {
     int *p;
     operator int *() const;
 };
+using MutableInt = int &;
+struct Cell {
+    int n;
+    operator MutableInt() &;
+    operator const int &() const &;
+};
+struct MovableCell {
+    int *p;
+    operator int &&() &&;
+};
+struct Item { int n; };
+struct View {
+    Item *item;
+    operator Item &() const;
+};

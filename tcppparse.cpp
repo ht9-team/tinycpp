@@ -1080,8 +1080,10 @@ struct Parser {
     MemberAlias *qualified_enum();
     Type *alias(Token name);
     Enumerator *enumerator(Token name);
-    Type *conversion_target(Token *name);
-    bool conversion_method(Node *input, Type *target, bool direct, ConversionChoice *choice);
+    Type *conversion_target(Token *name, bool *reference, bool *rvalue);
+    bool conversion_method(Node *input, Type *target, bool direct, ConversionChoice *choice,
+                           bool reference = false, bool rvalue = false);
+    Node *reference_input(Type *type, Node *value, bool rvalue, bool direct = false);
     Node *pointer_operand(Node *input);
     bool converting_constructor(Type *type, Node *arg);
     Node *implicit_object(Type *type, Node *arg);
@@ -1137,7 +1139,8 @@ struct Parser {
     bool placeholder(bool *read_only);
     Type *deduce(Node *value, bool read_only, bool reference, bool star);
     Node *reference_address(Type *target, Node *value, bool rvalue = false);
-    Node *binding(Type *type, Token name, Node *value, bool reference, bool rvalue = false, int alignment = 0);
+    Node *binding(Type *type, Token name, Node *value, bool reference, bool rvalue = false,
+                  int alignment = 0, bool direct = false);
     Node *hidden(Type *type, int alignment = 0);
     Symbol *range_function(Type *type, Token name);
     Node *range_element(Node *loop, Node *range, Node *group);
@@ -7666,14 +7669,15 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             }
             if (take("operator")) {
                 Token key = {};
-                Type *target = conversion_target(&key);
+                bool ref = false, rv = false;
+                Type *target = conversion_target(&key, &ref, &rv);
                 if (!target || is_static) {
                     fail("expected non-static conversion function");
                     return nullptr;
                 }
                 if (!declarator(target, key, t, true, access, local_tag, false, false,
-                                false, required, shared || required, false, false, false, false, direct_only,
-                                false, nullptr, nullptr, 0, declared_virtual))
+                                false, required, shared || required, false, ref, false, false, direct_only,
+                                rv, nullptr, nullptr, 0, declared_virtual))
                     return nullptr;
                 continue;
             }
@@ -8157,16 +8161,17 @@ static Type *wide_common(Type *a, Type *b) {
 
 // Use the same structural type key for a declaration, an out-of-class
 // definition and an explicit call, including targets spelled with aliases.
-Type *Parser::conversion_target(Token *name) {
-    *name = {TK_WORD, tok.at, "$cv", 3};
-    Type *target = stars(base_type());
-    if (!target || !is("(") || target->kind == VOID_TYPE || target->kind == RECORD ||
+Type *Parser::conversion_target(Token *name, bool *reference, bool *rvalue) {
+    Type *target = declaration_type(reference, rvalue);
+    if (!target || !is("(") || target->kind == VOID_TYPE || (!*reference && target->kind == RECORD) ||
         target->kind == ARRAY || target->kind == FUNCTION_TYPE) {
-        fail("expected a scalar conversion type");
+        fail("expected a scalar or reference conversion type");
         return nullptr;
     }
-    target = qualified_type(target, false);
-    return target && type_key(target, name) ? target : nullptr;
+    *name = {TK_WORD, tok.at, *rvalue ? "$cv$O" : *reference ? "$cv$R" : "$cv$V", 5};
+    if (!*reference) target = qualified_type(target, false);
+    if (!target || !type_key(target, name)) return nullptr;
+    return *reference ? pointer(target) : target;
 }
 
 Node *Parser::scalar(Node *input, Type *target, bool direct) {
@@ -8819,17 +8824,25 @@ static bool accepts_object(Symbol *s, Node *object) {
 
 // A conversion function has an implicit object parameter and a final
 // standard conversion. Inspect both without emitting a call or a cleanup.
-bool Parser::conversion_method(Node *input, Type *target, bool direct, ConversionChoice *choice) {
+bool Parser::conversion_method(Node *input, Type *target, bool direct, ConversionChoice *choice,
+                               bool reference, bool rvalue) {
     Parameter destination = {};
     destination.type = target;
     Node value = {};
-    value.kind = CALL;
     int best_object = 0;
     for (ConversionFunction *entry = unit->conversions; entry; entry = entry->next) {
         Symbol *s = entry->method;
         if (base_offset(input->type, s->owner) < 0 || !accepts_object(s, input)) continue;
-        if (s->direct_only && (!direct || !target || !same_unqualified_type(target, s->type))) continue;
-        if (!target && s->type->kind != POINTER) continue;
+        Type *result = s->returns_reference ? s->type->base : s->type;
+        if (s->direct_only && (!direct || !target || !same_unqualified_type(target, result))) continue;
+        if (!target && result->kind != POINTER) continue;
+        // Direct binding must preserve the identity and cv of the referent.
+        // A value conversion, if allowed, is considered in a separate step.
+        if (reference) {
+            if (!s->returns_reference || (result->read_only && !target->read_only)) continue;
+            if (rvalue ? !s->returns_rvalue : s->returns_rvalue && !target->read_only) continue;
+            if (!same_unqualified_type(target, result) && base_offset(result, target) < 0) continue;
+        }
         // A derived declaration hides only the same conversion type.
         if (input->type->name != s->owner->name) {
             ConversionFunction *h = unit->conversions;
@@ -8838,11 +8851,13 @@ bool Parser::conversion_method(Node *input, Type *target, bool direct, Conversio
                    base_offset(h->method->owner, s->owner) >= 0)) h = h->next;
             if (h) continue;
         }
-        value.type = s->type;
+        value.kind = s->returns_reference ? DEREF : CALL;
+        value.xvalue = s->returns_rvalue;
+        value.type = result;
         int rank = target ? standard_rank(&destination, &value) : 0;
         // [conv.bool] permits nullptr_t to bool in direct initialization
         // (including contextual bool), never in argument passing.
-        if (direct && target && target->kind == BOOL_TYPE && s->type->kind == NULLPTR_TYPE) rank = 3;
+        if (direct && target && target->kind == BOOL_TYPE && result->kind == NULLPTR_TYPE) rank = 3;
         if (rank < 0) continue;
         int object = s->is_const && !input->type->read_only ? 1 : 0;
         if (!lvalue(input) && s->ref_qualifier == 'R') object += 2;
@@ -8896,14 +8911,20 @@ int Parser::conversion_rank(Parameter *param, Node *arg, ConversionChoice *choic
     int rank = standard_rank(param, arg);
     if (rank >= 0) return rank;
     Type *target = param->reference ? param->type->base : param->type;
+    if (arg->type->kind == RECORD && base_offset(arg->type, target) >= 0) return -1;
+    ConversionChoice local = {};
+    if (!choice) choice = &local;
+    if (param->reference && arg->type->kind == RECORD &&
+        conversion_method(arg, target, false, choice, true, param->rvalue)) return 4;
     if (param->reference && !param->rvalue && !target->read_only) return -1;
     if (target->kind == RECORD) {
-        if (arg->type->kind == RECORD && base_offset(arg->type, target) >= 0) return -1;
         return converting_constructor(target, arg) ? 4 : -1;
     }
     if (arg->type->kind != RECORD || target->kind == FUNCTION_TYPE || target->kind == ARRAY) return -1;
-    ConversionChoice local = {};
-    return conversion_method(arg, target, false, choice ? choice : &local) ? 4 : -1;
+    if (!conversion_method(arg, target, false, choice)) return -1;
+    if (param->rvalue && choice->method->returns_reference &&
+        same_unqualified_type(target, choice->method->type->base)) return -1;
+    return 4;
 }
 
 bool Parser::viable(Symbol *s, Node *object, Node *raw, bool standard_only) {
@@ -8942,7 +8963,11 @@ bool Parser::better(Symbol *a, Symbol *b, Node *object, Node *raw, bool *equival
         // Distinct user-defined conversions are indistinguishable. Only
         // the same function permits comparing the trailing conversions.
         if (x == 4 && y == 4) {
-            if (!first.method || first.method != second.method || first.ambiguous || second.ambiguous) continue;
+            if (!first.method || first.method != second.method || first.ambiguous || second.ambiguous) {
+                p = p->next;
+                q = q->next;
+                continue;
+            }
             x = first.tail_rank;
             y = second.tail_rank;
         }
@@ -8959,7 +8984,8 @@ bool Parser::better(Symbol *a, Symbol *b, Node *object, Node *raw, bool *equival
         }
         if (x == y && p && q && p->reference && q->reference &&
             same_unqualified_type(p->type->base, q->type->base)) {
-            if (p->rvalue != q->rvalue && !lvalue(arg)) {
+            bool source_lvalue = first.method ? first.method->returns_reference && !first.method->returns_rvalue : lvalue(arg);
+            if (p->rvalue != q->rvalue && !source_lvalue) {
                 x = !p->rvalue;
                 y = !q->rvalue;
             } else {
@@ -9647,12 +9673,8 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
             Node *temporary = nullptr;
             if (param) {
                 Type *target = param->reference ? param->type->base : param->type;
-                if (target->kind == RECORD && !accepts(target, arg)) {
-                    if (param->reference && !param->rvalue && !target->read_only)
-                        return bad("non-const lvalue reference cannot bind to converted temporary");
-                    arg = implicit_object(target, arg);
-                } else if (param->reference && arg->type->kind == RECORD && target->kind != RECORD &&
-                           (param->rvalue || target->read_only)) arg = scalar(arg, target);
+                if (param->reference) arg = reference_input(target, arg, param->rvalue);
+                else if (target->kind == RECORD && !accepts(target, arg)) arg = implicit_object(target, arg);
                 if (!arg) return nullptr;
             }
             if (param && param->reference) {
@@ -11779,6 +11801,8 @@ Node *Parser::unary(Type *expected) {
         if (ref) {
             Node *value = expr(0);
             if (!value || !close()) return nullptr;
+            if (value->type->kind == RECORD && base_offset(target, value->type) < 0 &&
+                !(value = reference_input(target, value, rv, true))) return nullptr;
             Type *ptr = pointer(target), *source = pointer(value->type);
             if (!ptr || !source) return nullptr;
             Node *address = nullptr;
@@ -12472,7 +12496,8 @@ Node *Parser::postfix(Node *n) {
             Token name = tok;
             next();
             if (matches(name, "operator") && starts_type()) {
-                if (!conversion_target(&name)) return nullptr;
+                bool ref = false, rv = false;
+                if (!conversion_target(&name, &ref, &rv)) return nullptr;
             } else if (!operator_name(&name)) return nullptr;
             if (disambiguator && (!is("<") || !member_template(member_owner(n->type, name), name)))
                 return bad("expected member template-id");
@@ -13250,6 +13275,22 @@ Type *Parser::deduce(Node *value, bool read_only, bool reference, bool star) {
     return qualified_type(type, read_only || (reference && type->read_only));
 }
 
+// Resolve a reference conversion before deciding who owns a temporary.
+// finish_call already represents a reference result as a glvalue.
+Node *Parser::reference_input(Type *type, Node *value, bool rvalue, bool direct) {
+    if (accepts(type, value)) return value;
+    if (value->type->kind == RECORD) {
+        ConversionChoice choice = {};
+        if (conversion_method(value, type, direct, &choice, true, rvalue)) {
+            if (choice.ambiguous) return bad("ambiguous reference conversion");
+            return finish_call(choice.method, value, nullptr, false, false, true);
+        }
+    }
+    if (!rvalue && !type->read_only) return value;
+    if (type->kind == RECORD) return implicit_object(type, value);
+    return value->type->kind == RECORD ? scalar(value, type, direct) : value;
+}
+
 Node *Parser::reference_address(Type *target, Node *value, bool rvalue) {
     Type *type = target->base;
     if (type->kind == FUNCTION_TYPE) {
@@ -13289,13 +13330,9 @@ Node *Parser::reference_address(Type *target, Node *value, bool rvalue) {
     return address;
 }
 
-Node *Parser::binding(Type *type, Token name, Node *value, bool reference, bool rvalue, int alignment) {
+Node *Parser::binding(Type *type, Token name, Node *value, bool reference, bool rvalue, int alignment, bool direct) {
     if (!type || !value) return nullptr;
-    if (reference && (rvalue || type->read_only)) {
-        if (type->kind == RECORD && !accepts(type, value)) value = implicit_object(type, value);
-        else if (value->type->kind == RECORD && type->kind != RECORD) value = scalar(value, type);
-        if (!value) return nullptr;
-    }
+    if (reference && !(value = reference_input(type, value, rvalue, direct))) return nullptr;
     // A class prvalue already occupies its final storage. A local binding
     // (including a lifetime-extending reference) owns its cleanup instead.
     Node *owner = temporary_owner(value);
@@ -14582,7 +14619,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop, in
                 tail = &(*tail)->next;
                 continue;
             }
-            *tail = binding(type, name, value, reference, rvalue, alignment);
+            *tail = binding(type, name, value, reference, rvalue, alignment, !equal);
             if (!*tail) return nullptr;
             if (!required && (floating(type) || type->kind == MEMBER_POINTER)) locals->constant_value = nullptr;
             if (!required) locals->constant_address = nullptr;
@@ -15318,6 +15355,8 @@ Node *Parser::statement() {
             value = reference_address(fn.symbol->type, value, fn.symbol->returns_rvalue);
             if (!value) return nullptr;
         } else if (value && fn.symbol->returns_reference) {
+            value = reference_input(fn.symbol->type->base, value, fn.symbol->returns_rvalue);
+            if (!value) return nullptr;
             if (value->bits || (fn.symbol->returns_rvalue ? !value->xvalue : !lvalue(value)) ||
                 (value->kind == VAR && !value->symbol))
                 return bad("cannot return a reference to a local or temporary");
@@ -16069,7 +16108,7 @@ bool Parser::top_level() {
         name = tok;
         if (take("operator")) {
             class_scope = owner;
-            type = conversion_target(&name);
+            type = conversion_target(&name, &reference, &rvalue);
             class_scope = nullptr;
             if (!type) return false;
         } else {

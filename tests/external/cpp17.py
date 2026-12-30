@@ -828,6 +828,10 @@ for j, compiler in enumerate(compilers):
 print("GCC cpp1z runtime OK nontype-auto4.C", flush=True)
 
 elision_rows = survey("cpp1z", [f"elide{i}" for i in range(1, 9)], "elision.json")
+# elide3 declares a move constructor and a conversion to an rvalue
+# reference without definitions. Exercise the same pattern in conversion-arguments.cpp.
+if elision_rows[2]["status"] != "accepted":
+    raise SystemExit(f"lost reference conversion coverage: {elision_rows[2]}")
 # Keep the regression sources intact. Supply observers for the four
 # compile-only cases, including a constant instance with a noncopyable field.
 constructed = checkout / "exercise-nested.cpp"
@@ -1452,7 +1456,7 @@ if len(syntax) != 744 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 451 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 452 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)

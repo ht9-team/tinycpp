@@ -321,7 +321,7 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle, bool subobject) {
         if (symbol->conversion) {
             *p++ = 'c';
             *p++ = 'v';
-            p = write_type(a, p, symbol->type, &list, false, false);
+            p = write_type(a, p, symbol->type, &list, false, symbol->returns_reference, symbol->returns_rvalue);
             if (!p) return nullptr;
         } else if (symbol->constructor || symbol->destructor) {
             *p++ = symbol->constructor ? 'C' : 'D';
