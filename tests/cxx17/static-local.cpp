@@ -63,7 +63,23 @@ Base &instance() {
     static Derived object;
     return object;
 }
+int *static_array() {
+    alignas(128) static int values[] = {19, 23};
+    return values;
+}
+
 int main() {
+    static constexpr int grid[][2] = {{1,2},{19,23}};
+    static constexpr const int *last = grid[1] + 1;
+    static_assert(last[-1] + *last == 42);
+    static constexpr char text[] = "test";
+    static_assert(text[3] == 't' && text[4] == 0);
+    static int untouched[2];
+    if (untouched[0] || untouched[1] || *last != 23 || text[0] != 't') return 14;
+    int *values = static_array();
+    if (reinterpret_cast<unsigned long>(values) % 128 || values[0] + values[1] != 42) return 15;
+    ++values[0];
+    if (static_array() != values || static_array()[0] != 20) return 16;
     static constexpr Dimensions size{6, 7};
     const auto &[width, height] = size;
     static_assert(width * height == 42);

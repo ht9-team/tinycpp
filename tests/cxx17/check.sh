@@ -1162,6 +1162,13 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./static-local
 done
 for code in 'void f(){static const int n;}' \
+    'void f(){static constexpr int a[1];}' \
+    'void f(){static constexpr int a[1]={a[0]};}' \
+    'void f(){static int a[2]={42};static_assert(a[0]==42);}' \
+    'void f(){static constexpr int a[]={1};static_assert(a[1]==0);}' \
+    'template<int...I> void f(){int a[1]={I...};} void g(){f<1,2>();}' \
+    'template<int...I> void f(){unsigned char a[]={I...};} void g(){f<256>();}' \
+    'template<int...I> struct A{template<int...J> static int f(){int a[]={0,(I+J)...};return a[0];}}; int n=A<1>::f<2,3>();' \
     'void f(){static int n; int n;}' \
     'void f(int n){static constexpr int x=n;}' \
     'struct A { int x; }; void f(int n){static constexpr A a{n};}' \
@@ -1192,6 +1199,8 @@ int *record_$side() {
 }
 inline int *shared_value() { static int value = initialize_once(); return &value; }
 int *from_$side() { return shared_value(); }
+inline int *shared_array() { static int cells[] = {19,23}; return cells; }
+int *array_$side() { return shared_array(); }
 EOF
     "$tcpp" -std=c++17 -c "$side.cpp" -o "$side.o"
 done

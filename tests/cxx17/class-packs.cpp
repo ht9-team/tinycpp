@@ -194,7 +194,38 @@ template<> struct Pending<long> { long n; };
 static_assert(sizeof(Pending<long>) == sizeof(long));
 static_assert(sizeof(*before_specialization) == sizeof(long));
 
+template<int... Values> struct Lookup {
+    static constexpr int data[sizeof...(Values)] = {Values...};
+    static constexpr int twice[] = {0, (2 * Values)..., -1};
+};
+static_assert(Lookup<19, 23>::data[0] + Lookup<19, 23>::data[1] == 42);
+static_assert(Lookup<10, 11>::twice[1] + Lookup<10, 11>::twice[2] == 42);
+template<int... A> struct Zip {
+    template<int... B> static int *data() {
+        static int result[] = {(A + B)..., -1};
+        return result;
+    }
+};
+template<class... A> struct Sizes {
+    template<class... B> static unsigned long sum() {
+        static constexpr unsigned long data[] = {0UL, (sizeof(A) + sizeof(B))...};
+        return data[0] + data[sizeof...(B)];
+    }
+};
+template<class... T> int total(T... args) {
+    int a[] = {0, args..., (args + 1)...};
+    int sum = 0;
+    for (int x : a) sum += x;
+    return sum;
+}
+
 int main() {
+    if (total() != 0 || total(9, 11) != 42) return 15;
+    int *p = Zip<10, 20>::data<9, 3>();
+    if (p[0] + p[1] != 42 || p[2] != -1 || Zip<>::data<>()[0] != -1) return 16;
+    ++p[0];
+    if (Zip<10, 20>::data<9, 3>()[0] != 20 || Zip<10, 20>::data<9, 4>()[0] != 19) return 17;
+    if (Sizes<int, long>::sum<char, short>() != 10 || Sizes<>::sum<>() != 0) return 18;
     early = &complete;
     if (early->value != 42) return 14;
     if (Applied::count() != 2 || Apply<int>::count() != 0) return 13;

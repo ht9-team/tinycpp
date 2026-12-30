@@ -106,6 +106,7 @@ cpp0x/rv-cast.C
 cpp0x/rv-this.C
 cpp0x/rv-this2.C
 cpp0x/variadic-explicit2.C
+cpp0x/variadic-init.C
 cpp0x/variadic-sizeof1.C
 cpp0x/variadic-sizeof2.C
 cpp0x/variadic-sizeof3.C

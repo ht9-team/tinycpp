@@ -4,6 +4,8 @@
 #include <vector>
 #include <chrono>
 
+int *array_left();
+int *array_right();
 int *from_left();
 int *from_right();
 int *record_left();
@@ -43,5 +45,8 @@ int main() {
     for (int *p : results) if (p != results[0]) return 2;
     if (builds != 1 || !records[0]) return 3;
     for (int *p : records) if (p != records[0]) return 4;
+    if (array_left() != array_right() || array_left()[0] + array_right()[1] != 42) return 5;
+    ++array_left()[0];
+    if (array_right()[0] != 20) return 6;
     return from_left() != from_right() || calls != 1;
 }

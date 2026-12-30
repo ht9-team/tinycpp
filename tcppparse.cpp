@@ -624,7 +624,7 @@ struct Parser {
     ExplicitClass *explicit_classes;
     EnumTag *enum_tags;
     Token pack_type, pack_argument;
-    PackItem *pack, *expanding, *alignment_parent;
+    PackItem *pack, *expanding, *expanding_outer;
     int pack_size;
     int template_depth;
     bool discarded, declaration_only, preprocessor, global_expression, unnamed_scope;
@@ -738,8 +738,8 @@ struct Parser {
         }
         if (tok.kind != TK_WORD)
             return;
-        if (alignment_parent && same(tok, instantiating->enclosing->pack)) {
-            tok = alignment_parent->type_name;
+        if (expanding_outer && same(tok, instantiating->enclosing->pack)) {
+            tok = expanding_outer->type_name;
             return;
         }
         if (expanding) {
@@ -951,6 +951,8 @@ struct Parser {
     Node *member_access(Node *object, Node *offset, bool arrow);
     Node *member_address(Type *owner, Token name);
     Node *null_member(Type *type);
+    int expansion_source(Token part);
+    bool array_expansions(int *extra);
     Type *array(Type *base, int level = 0, bool identity = false);
     Type *bounded_array(Type *base, int count, bool identity = false);
     bool starts_type();
@@ -5004,6 +5006,45 @@ Type *Parser::stars(Type *base, Generic *parameter) {
     return base;
 }
 
+int Parser::expansion_source(Token part) {
+    if (pack_name(part)) return 1;
+    Generic *outer = instantiating ? instantiating->enclosing : nullptr;
+    return outer && outer->pack.length && same(part, outer->pack) ? 2 : 0;
+}
+
+// A written pack pattern counts as one clause in an unsized array.
+// Adjust that count before allocating storage, without evaluating the
+// expressions. A sizeof... query and an inner call own their ellipses.
+bool Parser::array_expansions(int *extra) {
+    if (!is("{") || expanding || expanding_outer ||
+        (!pack_type.length && !pack_argument.length &&
+         (!instantiating || !instantiating->enclosing || !instantiating->enclosing->pack.length))) return false;
+    Lexer scan = lexer;
+    Token part = {}, prior = {};
+    bool found = false;
+    int depth = 0, used = 0;
+    while (next_token(&scan, &part, &state->error) && part.kind != TK_END) {
+        if (!depth && (matches(part, "}") || matches(part, ";"))) break;
+        if (!depth && matches(part, ",")) used = 0;
+        if (!depth && matches(part, "...") && !matches(prior, "sizeof") && used) {
+            Lexer look = scan;
+            Token after;
+            if (!next_token(&look, &after, &state->error)) return false;
+            if (matches(after, ",") || matches(after, "}")) {
+                found = true;
+                int length = used & 1 ? pack_size : instantiating->enclosing_count;
+                if (extra) *extra += length - 1;
+            }
+        }
+        used |= expansion_source(part);
+        if (matches(part, "(") || matches(part, "[") || matches(part, "{")) ++depth;
+        if (matches(part, ")") || matches(part, "]") || matches(part, "}")) --depth;
+        if (depth < 0) break;
+        prior = part;
+    }
+    return found;
+}
+
 Type *Parser::array(Type *base, int level, bool identity) {
     if (!base || !take("[")) return base;
     if (level >= 32) {
@@ -5032,6 +5073,7 @@ Type *Parser::array(Type *base, int level, bool identity) {
         Lexer saved = lexer;
         Token mark = tok;
         take("=");
+        if (base->kind < VOID_TYPE) array_expansions(&count);
         if (base->kind == CHAR_TYPE && tok.kind == TK_QUOTED && tok.text[0] == '"') {
             ObjectImage bytes = {};
             if (!strings(&bytes) || bytes.size > 16777216) {
@@ -7666,20 +7708,23 @@ bool Parser::arguments(Node **out, const char *end, Symbol *sym, Parameter *hint
         Token first = tok;
         Lexer resume = lexer;
         bool expansion = false;
-        if ((pack_type.length || pack_argument.length) && !expanding) {
+        int used = 0;
+        if ((pack_type.length || pack_argument.length || (instantiating && instantiating->enclosing)) &&
+            !expanding && !expanding_outer) {
             Token part = first;
             int nesting = 0;
-            bool found = false;
             bool size_query = false;
             while (part.kind != TK_END) {
                 if (!nesting && (matches(part, ",") || matches(part, end) || matches(part, ";"))) break;
                 if (!nesting && matches(part, "...") && !size_query) {
-                    if (!found) return fail("argument expansion requires a parameter pack");
+                    if (!used) return fail("argument expansion requires a parameter pack");
+                    if (used == 3 && pack_size != instantiating->enclosing_count)
+                        return fail("mismatched argument pack lengths");
                     expansion = true;
                     if (expanded) *expanded = true;
                     break;
                 }
-                if (pack_name(part)) found = true;
+                used |= expansion_source(part);
                 size_query = matches(part, "sizeof");
                 if (matches(part, "(") || matches(part, "[") || matches(part, "{")) ++nesting;
                 if (matches(part, ")") || matches(part, "]") || matches(part, "}")) --nesting;
@@ -7687,15 +7732,18 @@ bool Parser::arguments(Node **out, const char *end, Symbol *sym, Parameter *hint
             }
         }
         Lexer start = lexer;
-        PackItem *item = expansion ? pack : nullptr;
-        if (!expansion || item) {
+        PackItem *item = expansion && (used & 1) ? pack : nullptr;
+        PackItem *outer = expansion && (used & 2) ? instantiating->enclosing_items : nullptr;
+        if (!expansion || item || outer) {
             do {
                 if (expansion) {
                     lexer = start;
                     expanding = item;
+                    expanding_outer = outer;
                     tok = first;
-                    if (same(first, pack_type)) tok = item->type_name;
-                    if (same(first, pack_argument)) tok = item->argument;
+                    if (outer && same(first, instantiating->enclosing->pack)) tok = outer->type_name;
+                    if (item && same(first, pack_type)) tok = item->type_name;
+                    if (item && same(first, pack_argument)) tok = item->argument;
                 }
                 if (sym && sym->overload && is("{"))
                     return fail("overloaded braced argument is unsupported");
@@ -7708,10 +7756,11 @@ bool Parser::arguments(Node **out, const char *end, Symbol *sym, Parameter *hint
                 out = &arg->next;
                 if (hint) hint = hint->next;
                 if (item) item = item->next;
-            } while (item);
+                if (outer) outer = outer->next;
+            } while (item || outer);
         }
         if (expansion) {
-            expanding = nullptr;
+            expanding = expanding_outer = nullptr;
             lexer = resume;
             next();
         }
@@ -11941,8 +11990,8 @@ Node *Parser::static_record(Symbol *storage, Node *value) {
 }
 
 Node *Parser::static_local(Token name, Type *type, Node *value, bool required, int alignment) {
-    if (!type || !type->size || type->kind == ARRAY || type->kind == FUNCTION_TYPE)
-        return bad("expected static scalar, pointer, initializer list or class");
+    if (!type || !type->size || (type->kind == ARRAY && !scalar_array(type)) || type->kind == FUNCTION_TYPE)
+        return bad("expected static scalar, pointer, scalar array, initializer list or class");
     bool record = type->kind == RECORD && !initializer_list_type(type);
     for (Local *l = locals; l && l->scope == scope; l = l->next)
         if (same(l->name, name)) return bad("duplicate local declaration");
@@ -11953,6 +12002,24 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required, i
     storage->is_constexpr = required;
     *entry = {name, type, 0, scope, locals, false, false, false, false, false, false, storage, nullptr, nullptr, nullptr, nullptr};
     locals = entry;
+    if (type->kind == ARRAY) {
+        if (value) return bad("expected static array initializer");
+        bool init = is("=") || is("{");
+        if (!init && (type->read_only || required)) return bad("static constant array requires an initializer");
+        ConstantObject *range = (ConstantObject *)unit->persistent.alloc(sizeof(ConstantObject));
+        if (!range) return bad("out of memory");
+        range->array_type = type;
+        range->array_symbol = storage;
+        range->count = type->extent;
+        range->address_only = !required;
+        range->constructing = true;
+        entry->constant_object = range;
+        if (required) storage->constant_object = range;
+        if (init && !declared_value(type, 0, storage)) return nullptr;
+        storage->constant_object = range;
+        range->constructing = false;
+        return node(BLOCK);
+    }
     if (record) {
         if (!required) return static_record(storage, value);
         if (!literal_record(type)) return bad("expected literal class for static constexpr");
@@ -12080,14 +12147,14 @@ bool Parser::object_alignment(int *alignment) {
         int sources = 0;
         if (!alignment_end(&end, &expand, &sources)) return false;
         if (expand) {
-            if (expanding || alignment_parent) return fail("nested alignment expansion");
+            if (expanding || expanding_outer) return fail("nested alignment expansion");
             PackItem *inner = (sources & 1) ? pack : nullptr;
             PackItem *outer = (sources & 2) ? instantiating->enclosing_items : nullptr;
             // Compare cardinalities before entering the loop, including
             // mismatches where either side has no elements.
             while (inner || outer) {
                 expanding = inner;
-                alignment_parent = outer;
+                expanding_outer = outer;
                 lexer = start;
                 next();
                 if (!alignment_argument(alignment) || !take("...") || !is(")") || lexer.offset != end.offset)
@@ -12095,7 +12162,7 @@ bool Parser::object_alignment(int *alignment) {
                 if (inner) inner = inner->next;
                 if (outer) outer = outer->next;
             }
-            expanding = alignment_parent = nullptr;
+            expanding = expanding_outer = nullptr;
             lexer = end;
             next();
         } else {
@@ -12253,6 +12320,8 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop, in
             if (!type) return nullptr;
         }
         if (persistent) {
+            type = array(type);
+            if (!type) return nullptr;
             *tail = static_local(name, type, nullptr, required, alignment);
             if (!*tail) return nullptr;
             tail = &(*tail)->next;
@@ -16181,7 +16250,13 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
             return bad("narrowing floating-point initializer");
         return init_value(type, slot, global, offset, value);
     }
-    bool elided = level && type->kind == ARRAY && !string && !is("{");
+    ClassInit expanded = {};
+    if (!parsed && type->kind == ARRAY && type->base->kind < VOID_TYPE && array_expansions(nullptr)) {
+        next();
+        if (!arguments(&expanded.args, "}", nullptr, nullptr)) return nullptr;
+        parsed = &expanded;
+    }
+    bool elided = !parsed && level && type->kind == ARRAY && !string && !is("{");
     if (!parsed && !string && !elided && !expect("{", "expected initializer list"))
         return nullptr;
     Node *group = node(BLOCK);
@@ -16338,6 +16413,8 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
                 return bad("narrowing union initializer");
             *tail = init_value(element, slot, global, pos, input, variant);
         } else if (input) {
+            if (parsed == &expanded && !list_integer(element, input))
+                return bad("narrowing array pack initializer");
             if ((floating(element) || floating(input->type)) && !list_integer(element, input))
                 return bad("narrowing floating-point initializer");
             *tail = init_value(element, slot, global, pos, input);
