@@ -439,7 +439,7 @@ required = {"auto1.C", "decomp1.C", "decomp11.C", "decomp7.C", "cplusplus.C", "c
             "constexpr-if29.C", "constexpr-if6.C", "constexpr-if7.C", "init-statement1.C",
             "fallthrough1.C", "fallthrough2.C", "init-statement5.C", "constexpr-if18.C",
             "init-statement3.C", "init-statement7.C"}
-runtime_cases = ["constexpr-if24.C", "constexpr-if35.C", "decomp9.C", "decomp58.C", "decomp36.C", "decomp57.C", "decomp12.C", "decomp27.C", "range-for1.C", "eval-order2.C", "eval-order9.C", "eval-order10.C", "eval-order11.C", "constexpr-if1.C", "constexpr-if22.C", "constexpr-if26.C", "constexpr-if37.C", "init-statement3.C", "init-statement7.C", "decomp1.C", "decomp5.C", "decomp7.C", "decomp8.C", "decomp19.C", "decomp47.C", "decomp48.C", "decomp49.C", "decomp56.C"] + [
+runtime_cases = ["constexpr-if20.C", "constexpr-if24.C", "constexpr-if35.C", "decomp9.C", "decomp58.C", "decomp36.C", "decomp57.C", "decomp12.C", "decomp27.C", "range-for1.C", "eval-order2.C", "eval-order9.C", "eval-order10.C", "eval-order11.C", "constexpr-if1.C", "constexpr-if22.C", "constexpr-if26.C", "constexpr-if37.C", "init-statement3.C", "init-statement7.C", "decomp1.C", "decomp5.C", "decomp7.C", "decomp8.C", "decomp19.C", "decomp47.C", "decomp48.C", "decomp49.C", "decomp56.C"] + [
     f"eval-order{i}.C" for i in range(4, 9)]
 required.update(runtime_cases)
 required.update({"decomp13.C", "decomp15.C", "decomp34.C", "decomp31.C", "decomp17.C", "decomp23.C", "decomp29.C"})
@@ -476,8 +476,9 @@ for i in (0, 2, 3):
     if expected - symbols:
         raise SystemExit(f"{labels[i]} missing binding symbols: {sorted(expected - symbols)}")
     print(f"GCC decomp13.C {labels[i]}: {len(expected)} binding symbols OK")
-# This compile-only source exposes foo() instead of main. A separate
-# translation unit observes the write through three nested closures.
+# The compile-only cases need a separate entry point or definition.
+conversion_driver = checkout / "invoke-conversion.cpp"
+conversion_driver.write_text("void ao(); int main() { ao(); }\n")
 variadic_driver = checkout / "empty-arguments.cpp"
 variadic_driver.write_text("void g(...) {}\n")
 driver = checkout / "invoke-constant.cpp"
@@ -491,7 +492,7 @@ instantiate.write_text('#include "constexpr-if33.C"\nint main() { d<int>(); }\n'
 fallback = checkout / "instantiate-fallback.cpp"
 fallback.write_text('#include "auto1.C"\ntemplate<class T> void g() {}\n')
 for name in runtime_cases + ["auto1.C", "fold1.C", "fold-lambda.C", "constexpr-if25.C", "constexpr-if33.C"]:
-    extra = {"constexpr-if25.C": [driver], "constexpr-if35.C": [variadic_driver]}.get(name, [])
+    extra = {"constexpr-if20.C": [conversion_driver], "constexpr-if25.C": [driver], "constexpr-if35.C": [variadic_driver]}.get(name, [])
     source = {"constexpr-if33.C": instantiate, "auto1.C": fallback}.get(name, checkout / name)
     print("GCC cpp1z runtime checking", name, flush=True)
     for i, compiler in enumerate(compilers):
@@ -567,7 +568,19 @@ def lambda_suite(suite, cases, report, drivers, invalid):
     checkout = sources / suite
     for row in survey(suite, cases, report):
         name = row["name"]
-        if name in invalid and row["status"] != "all-rejected":
+        # Clang suppresses its C++20 extension diagnostic under -w.
+        # Keep the original survey result and verify strict mode separately.
+        if name == "constexpr-lambda12.C":
+            if row["accepted"][2:] != [False, False] or not all(
+                    "variable requires an initializer" in text for text in row["diagnostics"][2:]):
+                raise SystemExit(f"missing C++17 uninitialized-local diagnostic: {row}")
+            for compiler in compilers[:2]:
+                strict = subprocess.run([compiler, "-std=c++17", "-pedantic-errors", "-fsyntax-only", checkout / name],
+                                        timeout=10, capture_output=True, text=True)
+                if strict.returncode != 1 or "uninitialized" not in strict.stderr:
+                    raise SystemExit(f"{compiler} strict constexpr check failed: {strict.stderr}")
+            print("C++17 uninitialized lambda local rejected in strict mode by all four compilers", flush=True)
+        elif name in invalid and row["status"] != "all-rejected":
             raise SystemExit(f"missing C++17 lambda diagnostic: {row}")
         if name not in drivers:
             continue
@@ -604,12 +617,18 @@ constant_cases = [f"constexpr-lambda{i}" for i in range(1, 29) if i not in (14, 
 constant_drivers = {
     "constexpr-lambda1.C": "return x != 9 || Add5(37) != 42;",
     "constexpr-lambda2.C": "return AddEleven(31) != 42;",
+    "constexpr-lambda3.C": "return add(19, 23)() != 42;",
     "constexpr-lambda4.C": "return I != 3 || ID(42) != 42;",
     "constexpr-lambda5.C": "return addOneFp(41) != 42 || addOne(41) != 42;",
     "constexpr-lambda9.C": "return [](int x){ [&x]{x+=2;}(); return x; }(40) != 42;",
+    "constexpr-lambda11.C": "return bind(monad(42))(monad)() != 42;",
     "constexpr-lambda15.C": None,
     "constexpr-lambda16.C": None,
+    "constexpr-lambda17.C": "ok_0(1); ok_1(2); fail_0(3);",
+    "constexpr-lambda18.C": None,
     "constexpr-lambda20.C": None,
+    "constexpr-lambda23.C": None,
+    "constexpr-lambda26.C": "baz(A{});",
 }
 lambda_suite("cpp1z", constant_cases, "constexpr-lambda.json", constant_drivers,
              {"constexpr-lambda8.C", "constexpr-lambda12.C", "constexpr-lambda13.C"})
@@ -916,7 +935,7 @@ if len(syntax) != 544 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 267 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 274 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -937,7 +956,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 172 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 179 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

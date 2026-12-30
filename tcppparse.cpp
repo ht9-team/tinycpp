@@ -2769,6 +2769,13 @@ Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *v
         *value = 0;
         return type;
     }
+    // A converted constant expression may use one non-explicit constexpr
+    // conversion. Keep its original width until the narrowing check below.
+    if (type && type->kind < FLOAT_TYPE && arg->type->kind == RECORD &&
+        !(g->dependent_value && reference)) {
+        arg = scalar(arg, type);
+        if (!arg) return nullptr;
+    }
     if (arg->null_literal || arg->type->kind >= FLOAT_TYPE || !evaluate(arg, value)) {
         fail("expected integral constant template argument");
         return nullptr;
@@ -8519,6 +8526,8 @@ Node *Parser::lambda() {
             if (!value) return nullptr;
             value->type = l->type;
             value->value = l->slot;
+            value->constant_value = l->constant_value;
+            value->constant_object = l->constant_object;
             if (l->reference) {
                 value = node(DEREF, value);
                 if (!value) return nullptr;
@@ -9157,7 +9166,7 @@ Node *Parser::unary() {
         }
         return result;
     }
-    if (take("[")) return lambda();
+    if (take("[")) return postfix(lambda());
     if (is("__builtin_abort")) {
         Symbol *target = lookup(tok);
         if (!target) {
@@ -9618,6 +9627,13 @@ Node *Parser::unary() {
             n->constant_function = local ? local->constant_function : sym->constant_function;
             n->constant_object = local ? local->constant_object :
                                  sym == initializing_record ? nullptr : sym->constant_object;
+            // Copying an empty closure reads no value, including when the
+            // named object itself was not declared constexpr.
+            if (!n->constant_object && n->type->kind == RECORD && !n->type->fields &&
+                lambda_type(n->type)) {
+                n->constant_object = (ConstantObject *)unit->persistent.alloc(sizeof(ConstantObject));
+                if (!n->constant_object) return bad("out of memory");
+            }
             if (local)
                 n->value = local->slot;
             if (local && local->reference && local->type->base->kind == FUNCTION_TYPE) {
@@ -9675,7 +9691,11 @@ Node *Parser::postfix(Node *n) {
         } else if (is("(")) {
             if (n->type->kind == RECORD) {
                 Closure *closure = lambda_type(n->type);
-                if (closure) return lambda_call(closure, n);
+                if (closure) {
+                    n = lambda_call(closure, n);
+                    if (!n) return nullptr;
+                    continue;
+                }
                 Token key = {TK_WORD, tok.at, "@cl", 3};
                 n = member(n, key);
                 if (!n) return nullptr;
@@ -13858,6 +13878,13 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
                 if (p->reference && arg->kind != ADDR) return false;
                 value = object(p->reference ? arg->left : arg, &callee.storage);
             }
+            if (value && value->live_closure && !p->reference) {
+                // A mutable call on a by-value parameter updates its copy.
+                ConstantObject *copy = (ConstantObject *)callee.storage.alloc(sizeof(ConstantObject));
+                if (!copy || !copy->append(&callee.storage, 0, value)) return false;
+                copy->live_closure = true;
+                value = copy;
+            }
             if (!callee.bind(p->local_slot, value)) return false;
             continue;
         }
@@ -14159,7 +14186,13 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
         if (n->left->closure_slot && n->third) return false;
         if (!frame && n->left->closure_slot) return immediate_closure(n, result);
         if (n->left->kind == EXPR) {
-            if (!expression(n->left->left, &ignored)) return false;
+            Node *before = n->left->left;
+            if (before->type->kind == RECORD) {
+                // A factory call producing the empty receiver still has
+                // to execute before the invocation of its result.
+                Arena scratch = {};
+                if (!object(before, &scratch)) return false;
+            } else if (!expression(before, &ignored)) return false;
         } else if (!frame || execute(n->left, &ignored) != EVAL_NEXT) return false;
         return expression(n->right, result);
     }

@@ -1156,6 +1156,15 @@ do
     echo "void test(){ $code }" >bad.cpp
     reject_source "$code"
 done
+for code in \
+    'struct I{explicit constexpr operator int() const{return 42;}}; Number<I{}> x;' \
+    'struct I{operator int() const{return 42;}}; Number<I{}> x;' \
+    'struct I{constexpr operator int() const{return 256;}}; Number<I{}> x;' \
+    'struct I{int n; constexpr operator int() const{return n;}}; void f(I n){ Number<n> x; }'
+do
+    echo "template<unsigned char N> struct Number{}; $code" >bad.cpp
+    reject_source "$code"
+done
 echo 'C++17 constexpr lambdas, captures and callback evaluation OK'
 
 cp "$root/tests/cxx17/lambda-pointer.cpp" "$root/tests/cxx17/lambda-pointer-lib.cpp" .

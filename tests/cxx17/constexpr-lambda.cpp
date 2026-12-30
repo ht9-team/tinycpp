@@ -21,7 +21,56 @@ constexpr int read_copy(int n) {
 static_assert(read_copy(41) == 42);
 static_assert([x = 40] () constexpr mutable { return x += 2; }() == 42);
 
+constexpr auto make_identity(int &calls) {
+    ++calls;
+    return [](auto i) { return i; };
+}
+constexpr int ordered() {
+    int calls = 0;
+    int result = make_identity(calls)(41);
+    return result + calls;
+}
+static_assert(ordered() == 42);
+constexpr auto combine = [](int a, int b) {
+    auto left = [a] { return a; };
+    auto right = [b] { return b; };
+    return [left, right] { return left() + right(); };
+};
+static_assert(combine(20, 22)() == 42);
+static_assert([](int n) { return [n](int v) { return n + v; }; }(40)(2) == 42);
+constexpr int copy_parameter(int n) {
+    auto counter = [n]() mutable { return ++n; };
+    auto advance = [](auto cb) { return cb(); };
+    int copy = advance(counter);
+    return copy + counter();
+}
+static_assert(copy_parameter(20) == 42);
+struct Pair { int a, b; };
+constexpr auto pair = [](int n) { return Pair{n, n + 1}; };
+static_assert(pair(41).b == 42);
+
+template<long N> struct Number { static constexpr long value = N; };
+struct Index {
+    int value;
+    constexpr operator int() const { return value; }
+};
+struct Fixed {
+    constexpr operator int() const { return 42; }
+};
+constexpr Index index_value{42};
+static_assert(Number<index_value>::value == 42);
+constexpr auto read_index = [](auto i) { return Number<i>::value; };
+static_assert(read_index(Fixed{}) == 42);
+
 int main() {
+    constexpr auto base = [](auto self, int n) -> int {
+        if (n == 0) return 0;
+        return n + self(self, n - 1);
+    };
+    constexpr auto twice = [base](int n) { return 2 * base(base, n); };
+    static_assert(twice(6) == 42);
+    if (ordered() != 42 || twice(6) != 42 || combine(20, 22)() != 42 || copy_parameter(20) != 42) return 3;
+    if (pair(41).b != 42 || [](int n){ return [n]{return n;}; }(42)() != 42) return 4;
     constexpr auto offset = [x = 7](int y) { return x + y; };
     static_assert(offset(35) == 42);
     auto runtime = [](int n) { static int total; return total += n; };

@@ -34,6 +34,16 @@ static const char unselected[] = RECORD_CASE "a" RECORD_CHECK;
 #undef RECORD_CHECK
 #undef RECORD_CASE
 
+// Fail after instantiating a generic closure and borrowing a local.
+#define CLOSURE_CASE "constexpr int apply(int n) {" \
+    "auto add=[&n](auto x){n+=x;}; add(2); return n;}" \
+    "constexpr int answer=apply(40);"
+static const char borrowed[] = CLOSURE_CASE
+    "static_assert(answer==42); int main(){return answer!=42;}";
+static const char wrong_result[] = CLOSURE_CASE
+    "static_assert(answer==41); int main(){return 0;}";
+#undef CLOSURE_CASE
+
 static int recovery(TCPPState &plain, TCPPState &enabled, ObjectImage &a, ObjectImage &b,
                     Source valid, Source invalid, int code) {
     if (!tcpp_compile(&plain, valid, &b) || !b.size || plain.error.message) return code;
@@ -75,5 +85,8 @@ int main() {
     status = recovery(plain, enabled, a, b, {selected, sizeof(selected)-1}, {unselected, sizeof(unselected)-1}, 9);
     if (status) return status;
     puts("1000 class variant reference failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {borrowed, sizeof(borrowed)-1}, {wrong_result, sizeof(wrong_result)-1}, 12);
+    if (status) return status;
+    puts("1000 constexpr closure failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

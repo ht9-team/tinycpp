@@ -117,6 +117,7 @@ cpp1z/constexpr-if16.C
 cpp1z/constexpr-if18.C
 cpp1z/constexpr-if19.C
 cpp1z/constexpr-if2.C
+cpp1z/constexpr-if20.C
 cpp1z/constexpr-if21.C
 cpp1z/constexpr-if22.C
 cpp1z/constexpr-if23.C
@@ -136,10 +137,16 @@ cpp1z/constexpr-if38.C
 cpp1z/constexpr-if6.C
 cpp1z/constexpr-if7.C
 cpp1z/constexpr-lambda1.C
+cpp1z/constexpr-lambda11.C
 cpp1z/constexpr-lambda15.C
 cpp1z/constexpr-lambda16.C
+cpp1z/constexpr-lambda17.C
+cpp1z/constexpr-lambda18.C
 cpp1z/constexpr-lambda2.C
 cpp1z/constexpr-lambda20.C
+cpp1z/constexpr-lambda23.C
+cpp1z/constexpr-lambda26.C
+cpp1z/constexpr-lambda3.C
 cpp1z/constexpr-lambda4.C
 cpp1z/constexpr-lambda5.C
 cpp1z/constexpr-lambda9.C
