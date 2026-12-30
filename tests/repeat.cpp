@@ -13,6 +13,16 @@ static const char missing[] = MEMBER_CASE
     "int main(){ Holder<P> h; return h.item.n; }";
 #undef MEMBER_CASE
 
+// Both variants share a byte offset. A failed inactive read must not
+// affect the next translation unit, even when it declares the same names.
+#define UNION_CASE "struct Packet { char tag; union { unsigned code : 6; int data; };" \
+    "constexpr Packet(int n):tag(1),code(n){} }; constexpr Packet p(37);"
+static const char active[] = UNION_CASE
+    "static_assert(p.code==37); int main(){return p.code!=37;}";
+static const char inactive[] = UNION_CASE
+    "static_assert(p.data==37); int main(){return 0;}";
+#undef UNION_CASE
+
 int main() {
     const char good[] = "int main(){return 42;}";
     const char bad[] = "int main(){return 42}";
@@ -43,5 +53,17 @@ int main() {
             return 5;
     }
     puts("1000 deferred constructor failure/recovery cycles, identical ELF objects OK");
+    if (!tcpp_compile(&plain, {active, sizeof(active)-1}, &b) || !b.size || plain.error.message)
+        return 6;
+    for (int i = 0; i < 1000; ++i) {
+        if (tcpp_compile(&enabled, {inactive, sizeof(inactive)-1}, &a) ||
+            a.size || !enabled.error.message || !enabled.error.at.line || enabled.stats.functions)
+            return 7;
+        if (!tcpp_compile(&enabled, {active, sizeof(active)-1}, &a) ||
+            enabled.error.message || !enabled.stats.functions ||
+            a.size != b.size || memcmp(a.data, b.data, a.size))
+            return 8;
+    }
+    puts("1000 inactive union failure/recovery cycles, identical ELF objects OK");
     return 0;
 }
