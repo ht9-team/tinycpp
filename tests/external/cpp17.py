@@ -1035,10 +1035,20 @@ array_cases = ["constexpr-array"] + [f"constexpr-array{i}" for i in range(2, 29)
 array_cases += ["constexpr-array-ptr"] + [f"constexpr-array-ptr{i}" for i in range(2, 11)]
 array_cases += ["constexpr-ptrsub", "constexpr-ptrsub2"]
 array_rows = survey("cpp0x", array_cases, "constexpr-arrays.json")
+clang_array_bound = False
 for row in array_rows:
     if row["name"] in {"constexpr-array5.C", "constexpr-ptrsub2.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"expected rejection of an invalid array position: {row}")
-    if row["name"] in {"constexpr-array-ptr3.C", "constexpr-array14.C"} and row["status"] != "accepted":
+    if row["name"] == "constexpr-array14.C" and row["accepted"] == [True, False, True, True]:
+        # Clang can treat the in-class bound as unknown while instantiating
+        # Holder<int>. Check the specific note before recording a difference.
+        diagnosis = subprocess.run(["clang++", "-std=c++17", "-fsyntax-only", sources / "cpp0x" / row["name"]],
+                                   timeout=10, capture_output=True, text=True)
+        if diagnosis.returncode != 1 or "array without known bound" not in diagnosis.stderr:
+            raise SystemExit(f"unexpected class array diagnostic: {diagnosis.stderr}")
+        print("Clang reports unknown array bound during class instantiation", flush=True)
+        clang_array_bound = True
+    elif row["name"] in {"constexpr-array-ptr3.C", "constexpr-array14.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost array reference and callback coverage: {row}")
 checkout = sources / "cpp0x"
 name = "constexpr-array-ptr3.C"
@@ -1054,7 +1064,7 @@ driver = checkout / "exercise-constexpr-array14.cpp"
 driver.write_text(f'#include "{name}"\nstatic_assert(HI::F==1 && Holder<long>::array[1]==2);\n'
                   'int main(){const int *p=HI::array; return p!=Holder<int>::array || p[2]!=3;}\n')
 for i in range(len(compilers)):
-    exercise(i, name, checkout / f"array-member-{i}", driver)
+    exercise(i, name, checkout / f"array-member-{i}", driver, skip=i == 1 and clang_array_bound)
 print("GCC constexpr array runtime OK", name, flush=True)
 
 if len(syntax) != 612 or not runtime.keys() <= syntax.keys():

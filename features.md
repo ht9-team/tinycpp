@@ -168,9 +168,10 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　CI 52691761270 中 Clang++ 将类模板内推导长度的数组视为未知长度。三方共同运行显式长度版本，GCC constexpr-array14.C 保留原文，并在标记参考分歧前复查 Clang++ 的具体诊断。
 - 2026-12-30　类模板静态常量数组和初始化顺序（in progress）。按顺序读取全局数组已有元素，类内静态数组使用内联数据。检查多文件地址、弱符号、继承与 GCC constexpr-array14.C。
 - 2026-12-30　原生数组常量迭代器和 GCC 数组调查（in progress）。iterator 头的五种取址函数支持常量调用，tests/libcxx/array-bound.cpp 复验。新增 39 份上游输入，语法调查共 612 份，constexpr-array-ptr3.C 加入四方运行。
-- 2026-12-30　常量初始化列表迭代（in progress）。用真实 begin 和 end 函数体统一原生数组与列表的位置运算，tests/libcxx/initializer-list.cpp 和 static-list.cpp 验证正反遍历、空列表、返回迭代器和临时对象，加入独立包复测。
+- 2026-12-30　常量初始化列表迭代（implemented，CI 52690815491）。用真实 begin 和 end 函数体统一原生数组与列表的位置运算，tests/libcxx/initializer-list.cpp 和 static-list.cpp 验证正反遍历、空列表、返回迭代器和临时对象，加入独立包复测。
 - 2026-12-30　常量函数返回数组指针（implemented，CI 52690429456）。通过独立的数组身份和元素下标传递结果，在退出求值帧前检查生存期。tests/cxx17/constexpr-array.cpp 测试条件返回、嵌套调用和查找，拒绝读取过期及尾后位置。
 - 2026-12-30　CI 52689497092 中 G++ 接受离开 if 作用域后读取数组。将普通退出、break 退出和先越界再回退共三项作为独立指针对照，要求 TinyCPP 与 Clang++ 一致拒绝。
 - 2026-12-30　常量数组生存期和指针自增（implemented，CI 52689830215）。标记源码作用域，离开时使内部数组失效，保留外部对象。tests/cxx17/constexpr-array.cpp 验证前后置步进、引用迭代和 continue，check.sh 拒绝离开作用域后读取。

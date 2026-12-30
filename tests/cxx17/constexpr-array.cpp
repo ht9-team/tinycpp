@@ -3,8 +3,8 @@ constexpr char label[] = "abc";
 constexpr int sequence[4] = {10, sequence[0] + 2, sequence[1] + 8};
 static_assert(sequence[0] + sequence[1] + sequence[2] + sequence[3] == 42);
 template<class T> struct Table {
-    static constexpr int values[] = {1, 40, 1};
-    static constexpr char name[] = "data";
+    static constexpr int values[3] = {1, 40, 1};
+    static constexpr char name[5] = "data";
     enum { total = values[0] + values[1] + values[2] };
 };
 struct Derived : Table<int> {};
