@@ -23,6 +23,31 @@ static const char inactive[] = UNION_CASE
     "static_assert(p.data==37); int main(){return 0;}";
 #undef UNION_CASE
 
+// The union marker and the selected object's first int have the same
+// address. A static reference must retain the enclosing branch identity.
+#define RECORD_CASE "struct Item {int n; constexpr Item(int x):n(x){} };" \
+    "union Slot {Item a; Item b; constexpr Slot():b(42){} }; constexpr Slot slot;" \
+    "struct Alias {static constexpr const int &r=slot."
+#define RECORD_CHECK ".n;}; static_assert(Alias::r==42); int main(){return Alias::r!=42;}"
+static const char selected[] = RECORD_CASE "b" RECORD_CHECK;
+static const char unselected[] = RECORD_CASE "a" RECORD_CHECK;
+#undef RECORD_CHECK
+#undef RECORD_CASE
+
+static int recovery(TCPPState &plain, TCPPState &enabled, ObjectImage &a, ObjectImage &b,
+                    Source valid, Source invalid, int code) {
+    if (!tcpp_compile(&plain, valid, &b) || !b.size || plain.error.message) return code;
+    for (int i = 0; i < 1000; ++i) {
+        if (tcpp_compile(&enabled, invalid, &a) || a.size || !enabled.error.message ||
+            !enabled.error.at.line || enabled.stats.functions)
+            return code + 1;
+        if (!tcpp_compile(&enabled, valid, &a) || enabled.error.message || !enabled.stats.functions ||
+            a.size != b.size || memcmp(a.data, b.data, a.size))
+            return code + 2;
+    }
+    return 0;
+}
+
 int main() {
     const char good[] = "int main(){return 42;}";
     const char bad[] = "int main(){return 42}";
@@ -41,29 +66,14 @@ int main() {
             return 2;
     }
     puts("100000 iterations, 300000 compilations, independent states OK");
-    if (!tcpp_compile(&plain, {supplied, sizeof(supplied)-1}, &b) || !b.size || plain.error.message)
-        return 3;
-    for (int i = 0; i < 1000; ++i) {
-        if (tcpp_compile(&enabled, {missing, sizeof(missing)-1}, &a) ||
-            a.size || !enabled.error.message || !enabled.error.at.line || enabled.stats.functions)
-            return 4;
-        if (!tcpp_compile(&enabled, {supplied, sizeof(supplied)-1}, &a) ||
-            enabled.error.message || !enabled.stats.functions ||
-            a.size != b.size || memcmp(a.data, b.data, a.size))
-            return 5;
-    }
+    int status = recovery(plain, enabled, a, b, {supplied, sizeof(supplied)-1}, {missing, sizeof(missing)-1}, 3);
+    if (status) return status;
     puts("1000 deferred constructor failure/recovery cycles, identical ELF objects OK");
-    if (!tcpp_compile(&plain, {active, sizeof(active)-1}, &b) || !b.size || plain.error.message)
-        return 6;
-    for (int i = 0; i < 1000; ++i) {
-        if (tcpp_compile(&enabled, {inactive, sizeof(inactive)-1}, &a) ||
-            a.size || !enabled.error.message || !enabled.error.at.line || enabled.stats.functions)
-            return 7;
-        if (!tcpp_compile(&enabled, {active, sizeof(active)-1}, &a) ||
-            enabled.error.message || !enabled.stats.functions ||
-            a.size != b.size || memcmp(a.data, b.data, a.size))
-            return 8;
-    }
+    status = recovery(plain, enabled, a, b, {active, sizeof(active)-1}, {inactive, sizeof(inactive)-1}, 6);
+    if (status) return status;
     puts("1000 inactive union failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {selected, sizeof(selected)-1}, {unselected, sizeof(unselected)-1}, 9);
+    if (status) return status;
+    puts("1000 class variant reference failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

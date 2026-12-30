@@ -296,6 +296,8 @@ examples/cxx17 的 Makefile 引入生成的 .d，CMake 对未知编译器显式�
 
 ### GCC C++17 专项语法调查
 
+整个调查按上游子目录和文件名构造唯一键。tests/external/gcc-required.txt 保存普通版和自举独立版必须同时接受的 244 个键。清单缺项、重复、条目少于 244 或必需源码在任一代编译器中退步都会令验证失败。参考编译器更换版本后即使对某个文件产生分歧，也不能隐去 TinyCPP 的退步。新增的四方共同接受文件写入 gcc-summary.json 的 gained 数组，复核后可加入清单。
+
 tests/external/cpp17.py 固定 GCC 14.2 的 cpp1z 目录中 125 个原始文件，覆盖结构化绑定、常量条件、选择初始化、求值顺序等。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。只比较整份文件的接受情况。未处理 DejaGNU 的预期警告、平台限制或特殊编译选项，因此单独列出参考分歧、共同拒绝、意外接受和未支持输入。下载失败、异常退出、超时或两代 TinyCPP 不一致会导致作业失败，结果与 539 组原有运行和诊断对照分开。cpp17.json 逐文件记录四个布尔值和首条诊断。
 
 ### 重载集合

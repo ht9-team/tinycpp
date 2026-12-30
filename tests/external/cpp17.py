@@ -39,6 +39,7 @@ def compiler_flags(index, name):
 # results too, so the always-upload step can show a failed build or timeout.
 runtime = {}
 syntax = {}
+tiny_accepted = set()
 labels = ["g++", "clang++", "plain", "standalone"]
 runtime_path = root / "build/comparison/gcc-runtime.json"
 
@@ -133,6 +134,8 @@ def survey(suite, cases, report, includes=()):
         if key in syntax:
             raise RuntimeError(f"duplicate syntax input {key}")
         syntax[key] = row["status"]
+        if row["accepted"][2:] == [True, True]:
+            tiny_accepted.add(key)
     counts = Counter(row["status"] for row in rows)
     result = dict(revision=revision, compilers=["g++", "clang++", "plain", "standalone"], results=rows)
     out = root / "build/comparison"
@@ -837,15 +840,30 @@ for row in union_rows:
 
 if len(syntax) != 503 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
+# A new success cannot compensate for losing an unrelated file. Check
+# both TinyCPP builds even if the two reference compilers start disagreeing.
+baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
+required = set(baseline)
+if len(required) < 244 or len(required) != len(baseline) or not required <= syntax.keys():
+    raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
+lost = sorted(required - tiny_accepted)
+gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
 counts = dict(sorted(Counter(syntax.values()).items()))
 print("GCC syntax total", len(syntax), counts)
 (root / "build/comparison/gcc-summary.json").write_text(json.dumps(
     dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), total=len(syntax),
-         classifications=counts, files=syntax), indent=2) + "\n")
+         classifications=counts, files=syntax, required=len(required), lost=lost, gained=gained), indent=2) + "\n")
 with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     print(f"\n### GCC syntax total ({len(syntax)} distinct files)\n", file=summary)
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
+
+    print(f"- Required TinyCPP syntax cases {len(required)}, lost {len(lost)}, gained {len(gained)}", file=summary)
+    for name in lost:
+        print(f"- Regression `{name}`", file=summary)
+print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
+if lost:
+    raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
 if len(runtime) < 149 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")

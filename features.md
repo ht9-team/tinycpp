@@ -168,8 +168,9 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　GCC 逐文件回归清单与类成员错误恢复（in progress）。tests/external/gcc-required.txt 锁定 244 个必需用例，在 gcc-summary.json 中单列丢失和新增。tests/repeat.cpp 增加 1,000 轮经静态引用读取非活动类成员后的编译恢复，逐字节比较 ELF。
 - 2026-12-30　联合体类成员的常量构造（in progress）。支持平凡复制和析构的类成员，独立记录活动分支。tests/cxx17/unions-main.cpp、check.sh 和 GCC constexpr-union7.C、constexpr-union7a.C 核验基类默认初值、成员偏移、常量读取和非法别名访问。
-- 2026-12-30　嵌套匿名联合体（in progress）。递归检查名字冲突，用最内层成员身份选择活动分支。tests/cxx17/unions-nested.cpp、check.sh 独立检查三层构造、实际存储、成员指针、位域和跨层错误。
+- 2026-12-30　嵌套匿名联合体（implemented，CI 52664563348）。递归检查名字冲突，用最内层成员身份选择活动分支。tests/cxx17/unions-nested.cpp、check.sh 独立检查三层构造、实际存储、成员指针、位域和跨层错误。
 - 2026-12-30　类内静态左值引用（implemented，CI 52663586901）。支持 inline static 和 static constexpr 引用绑定静态对象及固定偏移子对象，保留常量读取、取址、声明类型和写回语义。验收见 tests/cxx17/unions-main.cpp、check.sh、GCC constexpr-union6.C。
 - 2026-12-30　位域布局对照和联合体错误恢复（implemented，CI 52662678685）。tests/external/bitfields.py 生成 4,160 种布局并核对实际内存，tests/repeat.cpp 增加 1,000 轮非活动字段读取失败与恢复。
 - 2026-12-30　类内匿名联合体和联合体模板（implemented，CI 52662025153）。支持共享偏移的名字查找、成员指针和构造函数初始化，以及联合体模板的声明、实例化和特化。验收见 tests/cxx17/unions-main.cpp、check.sh、GCC constexpr-union4.C。
