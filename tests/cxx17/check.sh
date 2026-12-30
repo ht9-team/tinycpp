@@ -132,6 +132,13 @@ done
 echo 'Namespace structured bindings, subobject relocations and static references OK'
 
 cp "$root"/tests/cxx17/virtual* .
+"$tcpp" -std=c++17 -I "$root/libcxx/include" virtual-delete.cpp -o lifetime
+timeout 5 ./lifetime
+for host in g++ clang++; do
+    "$host" -std=c++17 -pedantic-errors virtual-delete.cpp -o lifetime
+    timeout 5 ./lifetime
+done
+echo 'Virtual destruction, implicit overrides, array and null delete OK'
 for unit in virtual-main virtual-lib; do
     if ! "$tcpp" -std=c++17 -I "$root/libcxx/include" -c "$unit.cpp" -o "$unit.o"; then
         nl -ba "$unit.cpp"
@@ -168,6 +175,9 @@ struct A { int f() = 0; };
 struct A { virtual int f() noexcept; }; struct B : A { int f(); };
 struct A { virtual int f(); }; struct B : A { long f(); };
 struct A { virtual int f(); }; struct B : A { static int f(); };
+struct A { virtual ~A() final {} }; struct B : A {};
+struct A { ~A() {} }; struct B : A { ~B() override {} };
+struct A { virtual ~A() noexcept {} }; struct B : A { ~B() noexcept(false) {} };
 struct A { virtual int n; };
 struct A { virtual A(); };
 struct A { static virtual void f(); };

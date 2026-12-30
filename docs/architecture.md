@@ -522,7 +522,9 @@ tests/cxx17/inheritance-main.cpp 与 inheritance-lib.cpp 分别由 TinyCPP、G++
 
 构造和复制构造在直接基类完成后、普通字段之前安装本类表。析构入口切回当前类，赋值仅复制字段。每个翻译单元按需创建本地表，前两个机器字保留为零，随后由 ELF 数据重定位填入方法地址。调用表达式保留静态声明用于重载、访问和默认参数，显式限定调用清除槽号。普通调用使用完成参数求值后的 RDI 或隐藏返回缓冲之后的 RSI 作为 this，只求值一次。
 
-tests/cxx17/virtual-main.cpp 和 virtual-lib.cpp 分别经三种编译器生成目标文件，九组组合使用宿主链接器，再单独验证自研链接器。宿主关闭 RTTI 和异常。本阶段只覆盖单一主表，不提供完整 Itanium ABI、虚析构、虚继承、多表调整或协变返回。
+tests/cxx17/virtual-main.cpp 和 virtual-lib.cpp 分别经三种编译器生成目标文件，九组组合使用宿主链接器，再单独验证自研链接器。宿主关闭 RTTI 和异常。本阶段只覆盖单一主表，不提供完整 Itanium ABI、虚继承、多表调整或协变返回。
+
+虚析构声明按顺序占用完整析构和释放析构两个槽，后续虚函数的偏移相应后移。类完成时给继承虚析构的类补齐缺省覆盖，也处理基类中恰好具有派生类复制赋值签名的虚函数。自动对象清理、基类析构和数组逆序清理直接调用对应入口。标量 delete 先保留一次求值得到的指针，跳过空指针，按第二个槽调用包装函数。包装函数先调用完整析构，再由 __tcpp_release 释放带计数前缀的分配。与宿主混合链接只验证普通虚调用，不能混用分配器。虚析构与 has_virtual_destructor 的运行验证见 tests/cxx17/virtual-delete.cpp。
 
 ### 基类构造与析构
 
@@ -884,7 +886,7 @@ tests/cxx17/global-bindings.cpp 检查嵌套字段偏移、数组副本、初始
 
 ### GCC 语法调查汇总
 
-tests/external/cpp17.py 按上游目录与文件名去重，将 415 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
+tests/external/cpp17.py 按上游目录与文件名去重，将 446 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
 
 ## 未求值操作数与函数原型
 

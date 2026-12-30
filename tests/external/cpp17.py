@@ -138,7 +138,8 @@ def survey(suite, cases, report, includes=()):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = {"alignment.json": "cpp0x alignment", "noexcept.json": "cpp1z exception specifications", "namespaces.json": "cpp1z namespaces and using", "deduction.json": "cpp1z class deduction", "initlists.json": "cpp0x constexpr initializer lists", "folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture",
+    label = {"overrides.json": "cpp0x override and virtual", "virtual.json": "inherit virtual",
+             "alignment.json": "cpp0x alignment", "noexcept.json": "cpp1z exception specifications", "namespaces.json": "cpp1z namespaces and using", "deduction.json": "cpp1z class deduction", "initlists.json": "cpp0x constexpr initializer lists", "folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture",
              "nontype-auto.json": "cpp1z nontype-auto", "elision.json": "cpp1z copy elision"}.get(report, suite)
     print("GCC", label, len(rows), dict(counts))
     for status in sorted(counts):
@@ -679,7 +680,42 @@ for number, source in [(2, checkout / "elide2.C"), (5, bases), (6, constructed),
         exercise(i, row["name"], checkout / f"elide-{number}-{i}", source, skip=gcc_rejects and i == 0)
     print("GCC cpp1z runtime", row["name"], runtime["cpp1z/" + row["name"]], flush=True)
 
-if len(syntax) != 415 or not runtime.keys() <= syntax.keys():
+# Full consecutive virtual/override groups. Preserve unsupported multiple
+# and virtual inheritance cases in the denominator, including compile-only tests.
+override_cases = [f"override{i}" for i in range(1, 5)] + [
+    "abstract-default1", "constexpr-virtual", "nsdmi-virtual1", "nsdmi-virtual1a", "nsdmi-virtual2"
+] + [f"constexpr-virtual{i}" for i in range(2, 7)]
+override_rows = survey("cpp0x", override_cases, "overrides.json")
+for row in override_rows:
+    if (row["name"].startswith("override") or row["name"] in {"abstract-default1.C", "constexpr-virtual5.C"}):
+        if row["status"] != "all-rejected":
+            raise SystemExit(f"invalid virtual declaration: {row}")
+
+virtual_cases = [f"virtual{i}" for i in range(1, 16)] + ["virtual15a", "override1"]
+virtual_rows = survey("inherit", virtual_cases, "virtual.json")
+checkout = sources / "inherit"
+virtual_drivers = {
+    "virtual5.C": None,
+    "virtual6.C": "int seen; void A::B(){++seen;} B::B(){} int main(){C c; A &a=c; a.B(); return seen!=1;}",
+    "virtual11.C": "int main(){return foo(17,25)!=42;}",
+    "virtual14.C": None,
+}
+for row in virtual_rows:
+    name = row["name"]
+    if name not in virtual_drivers:
+        continue
+    if row["status"] != "accepted":
+        raise SystemExit(f"lost virtual dispatch coverage: {row}")
+    source = checkout / name
+    body = virtual_drivers[name]
+    if body:
+        source = checkout / f"execute-{name}"
+        source.write_text(f'#include "{name}"\n{body}\n')
+    for i in range(len(compilers)):
+        exercise(i, name, checkout / f"dispatch-{name}-{i}", source)
+    print("GCC inherit virtual runtime OK", name, flush=True)
+
+if len(syntax) != 446 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 counts = dict(sorted(Counter(syntax.values()).items()))
 print("GCC syntax total", len(syntax), counts)
@@ -691,7 +727,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 118 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 122 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

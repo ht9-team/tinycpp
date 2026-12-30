@@ -773,6 +773,8 @@ struct Parser {
                     int alignment = 0, bool declared_virtual = false);
     bool prepare_dispatch(Type *type, bool sealed, int *size, int *extent);
     bool virtual_member(Symbol *method, bool declared_virtual, bool overrides, bool sealed);
+    bool implicit_overrides(Type *type);
+    Symbol *deleting_entry(Symbol *dtor);
     Node *install_table(Type *type, Node *object);
     bool parameter_slots(Symbol *sym);
     bool indirect_parameter(Type *type, int level);
@@ -5591,6 +5593,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         class_scope = t;
         while (!take("}")) {
             if (!attributes()) return nullptr;
+            if (take(";")) continue;
             if (take("static_assert")) {
                 if (!assertion()) return nullptr;
                 continue;
@@ -5692,13 +5695,14 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     next();
                 }
                 if (dtor || is("(")) {
-                    if (declared_virtual || aligned_member || is_static || (dtor && (direct_only || required))) {
+                    if ((declared_virtual && !dtor) || aligned_member || is_static || (dtor && (direct_only || required))) {
                         fail("invalid or unsupported special member specifier");
                         return nullptr;
                     }
                     if (!dtor) name = *t->name;
                     if (!declarator(&void_type, name, t, true, access, local_tag, false, false,
-                                    false, required, shared || required, false, false, false, false, direct_only))
+                                    false, required, shared || required, false, false, false, false, direct_only,
+                                    false, nullptr, nullptr, 0, declared_virtual))
                         return nullptr;
                     continue;
                 }
@@ -5877,6 +5881,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 q->view->read_only = true;
             }
         }
+        if (polymorphic(t) && !implicit_overrides(t)) return nullptr;
         // A friend can take its enclosing class by value while its layout
         // is still pending. Reclassify its ABI slots after completing it.
         for (Symbol *s = unit->symbols; s; s = s->next) {
@@ -7171,7 +7176,9 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
             n->third->left = action;
         }
         n->symbol = sym;
-        if (object) n->virtual_slot = sym->virtual_slot;
+        // Scope cleanup and base destruction always target the selected
+        // complete/base destructor directly. Scalar delete selects D0.
+        if (object && !sym->destructor) n->virtual_slot = sym->virtual_slot;
         n->value = count + sym->indirect_return;
         n->type = sym->type;
         if (n->type->kind == RECORD) {
@@ -7322,6 +7329,18 @@ Node *Parser::storage(bool create) {
     if (!body->left) return nullptr;
     Symbol *method = special(element, create);
     bool has_template = create && constructor_template(element);
+    if (!create && !array && method && method->virtual_slot) {
+        Node *object = node(DEREF, ptr);
+        if (!object) return nullptr;
+        object->type = element;
+        Node *invoke = call(method, object, true);
+        if (!invoke) return nullptr;
+        invoke->virtual_slot = method->virtual_slot + 1;
+        body->left->next = node(IF, ptr, node(EXPR, invoke));
+        Node *seq = node(SEQUENCE, body, node(NUM));
+        if (seq) seq->type = &void_type;
+        return seq;
+    }
     if (create && !array && (method || has_template || is("(") || is("{"))) {
         // Keep argument evaluation inside the allocation-success branch.
         Node *object = node(DEREF, ptr);
@@ -8236,8 +8255,9 @@ Node *Parser::unary() {
     }
     bool member_test = is("__is_member_pointer") || is("__is_member_object_pointer");
     bool integral_test = is("__is_integral"), real_test = is("__is_floating_point");
+    bool virtual_dtor = is("__has_virtual_destructor");
     bool poly_test = is("__is_polymorphic"), abstract_test = is("__is_abstract"), final_test = is("__is_final");
-    if (member_test || integral_test || real_test || poly_test || abstract_test || final_test ||
+    if (virtual_dtor || member_test || integral_test || real_test || poly_test || abstract_test || final_test ||
         is("__is_trivial") || is("__is_class")) {
         bool record_test = is("__is_class");
         next();
@@ -8254,6 +8274,7 @@ Node *Parser::unary() {
                                     integral_test ? type->kind < FLOAT_TYPE :
                                     real_test ? floating(type) :
                                     record_test ? type->kind == RECORD :
+                                    virtual_dtor ? special(type, false) && special(type, false)->virtual_slot :
                                     poly_test ? polymorphic(type) :
                                     abstract_test ? type->kind == RECORD && abstract_object(type) :
                                     final_test ? type->info && type->info->sealed :
@@ -9160,6 +9181,7 @@ Node *Parser::copy_part(Node *dest, Node *source, bool assign, bool base, int le
             if (!transfer_parameter(s)) continue;
             Node *invoke = finish_call(head, dest, source, false, converting);
             if (!invoke) return nullptr;
+            if (base && assign) invoke->virtual_slot = 0;
             return base && !assign ? base_action(invoke) : node(EXPR, invoke);
         }
     }
@@ -11280,7 +11302,60 @@ bool Parser::parameter_slots(Symbol *sym) {
     return true;
 }
 
+// An implicit destructor can be the final overrider. The same holds for
+// copy assignment when a base declared operator=(const Derived &).
+bool Parser::implicit_overrides(Type *type) {
+    for (VirtualSlot *v = type->info->slots; v; v = v->next) {
+        Symbol *base = v->method;
+        if (base->owner == type) continue;
+        Parameter *arg = base->params->next;
+        if (!base->destructor) {
+            if (!matches(base->name, "@aS") || base->is_const || base->ref_qualifier ||
+                !arg || arg->next || !arg->reference || arg->rvalue || !arg->type->base->read_only ||
+                arg->type->base->name != type->name || lookup(base->name, type)) continue;
+            if (!base->returns_reference || base->returns_rvalue || base->type->base->name != type->name ||
+                base->type->base->read_only) return fail("incompatible implicit assignment override");
+        }
+        if (base->sealed) return fail("implicit member overrides a final function");
+        Symbol *method = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+        Parameter *self = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
+        PendingBody *body = (PendingBody *)unit->persistent.alloc(sizeof(PendingBody));
+        if (!method || !self || !body) return fail("out of memory");
+        self->type = pointer(type);
+        if (!self->type) return false;
+        self->name = base->params->name;
+        if (arg) {
+            self->next = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
+            if (!self->next) return fail("out of memory");
+            *self->next = *arg;
+        }
+        method->name = base->name;
+        method->owner = type;
+        method->params = self;
+        method->arity = base->arity;
+        method->type = base->type;
+        method->returns_reference = base->returns_reference;
+        method->destructor = base->destructor;
+        method->nonthrowing = true;
+        method->defined = true;
+        method->is_inline = true;
+        method->defaulted = true;
+        method->virtual_slot = base->virtual_slot;
+        if (!parameter_slots(method)) return false;
+        method->link_name = linkage_name(&unit->persistent, method, true);
+        if (!method->link_name) return fail("out of memory");
+        method->next = unit->symbols;
+        unit->symbols = method;
+        v->method = method;
+        *body = {lexer, tok, method, pending, {}};
+        pending = body;
+    }
+    return true;
+}
+
 bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool overrides, bool sealed) {
+    if (method->constructor)
+        return (!declared_virtual && !overrides && !sealed) || fail("constructor cannot be virtual");
     ClassInfo *info = method->owner->info;
     VirtualSlot **slot = info ? &info->slots : nullptr;
     while (slot && *slot) {
@@ -11305,8 +11380,7 @@ bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool override
         if (overrides || (sealed && !declared_virtual)) return fail("member does not override a virtual function");
         if (!declared_virtual) return true;
     }
-    if (!info || method->is_static || method->is_constexpr || method->infer_return ||
-        method->constructor || method->destructor) return fail("invalid virtual member function");
+    if (!info || method->is_static || method->is_constexpr || method->infer_return) return fail("invalid virtual member function");
     if (*slot) {
         Symbol *prior = (*slot)->method;
         if (prior->sealed) return fail("cannot override a final function");
@@ -11318,6 +11392,7 @@ bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool override
         *slot = (VirtualSlot *)unit->persistent.alloc(sizeof(VirtualSlot));
         if (!*slot) return fail("out of memory");
         method->virtual_slot = ++info->count;
+        if (method->destructor) ++info->count; // complete and deleting entries
     }
     method->sealed = sealed;
     (*slot)->method = method;
@@ -12907,6 +12982,43 @@ Node *Parser::quoted() {
     return n;
 }
 
+// TinyCPP allocations carry a private count prefix. The second destructor
+// slot calls the complete destructor and releases that allocation once.
+Symbol *Parser::deleting_entry(Symbol *dtor) {
+    Symbol *entry = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+    if (!entry) {
+        fail("out of memory");
+        return nullptr;
+    }
+    Token prefix = {TK_WORD, tok.at, "$delete", 7};
+    if (!combine(&entry->name, prefix, *dtor->owner->name)) return nullptr;
+    entry->link_name = entry->name.text;
+    entry->internal = true;
+    entry->defined = true;
+    entry->arity = 1;
+    entry->params = dtor->params;
+    entry->registers = 1;
+    entry->type = &void_type;
+    Node *self = stored_part(entry->params->type, 8, nullptr, 0);
+    Node *invoke = node(CALL, self);
+    if (!self || !invoke) return nullptr;
+    invoke->symbol = dtor;
+    invoke->type = &void_type;
+    invoke->value = 1;
+    Node *first = node(EXPR, invoke);
+    Node *release = runtime_call("__tcpp_release", self);
+    if (!first || !release) return nullptr;
+    first->next = node(EXPR, release);
+    Function wrapper = {entry, node(BLOCK, first), 8, 0};
+    if (!first->next || !wrapper.body || !x86_64_generate(unit, &wrapper)) {
+        fail("cannot emit deleting destructor");
+        return nullptr;
+    }
+    entry->next = unit->symbols;
+    unit->symbols = entry;
+    return entry;
+}
+
 // Keep tables local to the translation unit. Reserve the two header
 // words preceding the address point (zero adjustment, no RTTI).
 Node *Parser::install_table(Type *type, Node *object) {
@@ -12927,8 +13039,13 @@ Node *Parser::install_table(Type *type, Node *object) {
         if (!unit->data.resize(table->offset + table->size)) return bad("virtual table too large");
         for (VirtualSlot *v = info->slots; v; v = v->next) {
             Symbol *target = v->method;
-            if (!target->pure && !target->deleted &&
-                !data_address(table, 8 + 8 * target->virtual_slot, target, 0)) return nullptr;
+            if (target->pure || target->deleted) continue;
+            int offset = 8 + 8 * target->virtual_slot;
+            if (!data_address(table, offset, target, 0)) return nullptr;
+            if (target->destructor) {
+                Symbol *entry = deleting_entry(target);
+                if (!entry || !data_address(table, offset + 8, entry, 0)) return nullptr;
+            }
         }
         table->next = unit->symbols;
         unit->symbols = table;
