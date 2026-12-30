@@ -7,6 +7,10 @@ struct Reader {
     static constexpr int limits[4] = {19, 23, 42};
     int read() const { return shared_value; }
 };
+struct LimitPair { int low, high; };
+inline constexpr LimitPair bounds{1, 42};
+inline constexpr const int *upper = &bounds.high;
+const int *other_upper();
 const int *other_limits();
 inline constexpr const int *third_limit = Reader::limits + 2;
 const int *other_third();

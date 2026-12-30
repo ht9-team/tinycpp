@@ -36,7 +36,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [数组迭代器示例](tests/libcxx/array-bound.cpp) 在编译期通过 `<iterator>` 的 `std::begin`、`std::end`、`std::cbegin`、`std::cend` 和 `std::data` 访问原生数组。运行 `tcpp -std=c++17 -I include -I libcxx/include -run tests/libcxx/array-bound.cpp`。
 
-[常量数组示例](tests/cxx17/constexpr-array.cpp) 可用 `tcpp -std=c++17 -run tests/cxx17/constexpr-array.cpp` 执行。标量元素的一维和多维 `constexpr` 数组支持全局、局部和类内静态定义。全局数组可从已经初始化的元素计算后续值。支持下标、指针传参、数组引用和 Lambda 引用捕获。例如 `constexpr int a[3] = {19, 23}; static_assert(a[0] + a[1] + a[2] == 42);`。可使用前后置自增、自减和按引用的范围循环。对于静态存储期的常量数组或列表，可用 `constexpr auto p = weights + 1;` 或 `constexpr auto p = fixed.begin() + 1;` 保存指针并用于静态断言。constexpr 函数可以返回全局或调用方数组中的指针，例如 `constexpr const int *offset(const int *p, int i) { return p + i; }`。允许指向末项后一位，读取该位置或已离开作用域的局部数组会使常量求值失败。多维数组按各维度独立校验范围，例如 `constexpr int m[][2] = {{1}, {42}}; constexpr const int *p = m[1]; static_assert(*p == 42);`。支持定长数组 typedef。尚未覆盖类元素、指针元素和可变数组的常量求值。
+[常量数组示例](tests/cxx17/constexpr-array.cpp) 可用 `tcpp -std=c++17 -run tests/cxx17/constexpr-array.cpp` 执行。标量元素的一维和多维 `constexpr` 数组支持全局、局部和类内静态定义。全局数组可从已经初始化的元素计算后续值。支持下标、指针传参、数组引用和 Lambda 引用捕获。例如 `constexpr int a[3] = {19, 23}; static_assert(a[0] + a[1] + a[2] == 42);`。可使用前后置自增、自减和按引用的范围循环。对于静态存储期的常量数组或列表，可用 `constexpr auto p = weights + 1;` 或 `constexpr auto p = fixed.begin() + 1;` 保存指针并用于静态断言。constexpr 函数可以返回全局或调用方数组中的指针，例如 `constexpr const int *offset(const int *p, int i) { return p + i; }`。允许指向末项后一位，读取该位置或已离开作用域的局部数组会使常量求值失败。多维数组按各维度独立校验范围，例如 `constexpr int m[][2] = {{1}, {42}}; constexpr const int *p = m[1]; static_assert(*p == 42);`。支持定长数组 typedef。可在常量表达式中读取窄字符串字面量、静态常量标量及静态常量对象的直接标量成员，例如 `constexpr const char *p = "tinycpp" + 4; static_assert(p[0] == 'c');`。尚未覆盖类元素、指针元素和可变数组的常量求值。
 
 [编译期 Lambda 示例](tests/cxx17/constexpr-lambda.cpp) 用 `tcpp -std=c++17 -run tests/cxx17/constexpr-lambda.cpp` 执行。支持显式和隐式 `constexpr`、标量按值捕获、修改局部副本、在同一次常量求值中通过引用写回局部变量，以及通过函数指针调用。还支持 `combine(20, 22)()` 等链式调用、递归泛型闭包和返回对象后访问成员。整数非类型模板实参可通过隐式常量转换得到，见示例中的 `Number<index_value>`。引用捕获不能跨求值帧保存。静态局部变量会阻止编译期调用。
 
@@ -336,9 +336,9 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 ## 外部测试
 
-下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 204 份，部分需要附加驱动。
+下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 206 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 306 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 308 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 

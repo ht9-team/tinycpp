@@ -147,6 +147,7 @@ struct ConstantObject {
     ConstantObject *array_root; // a subarray shares the complete object's lifetime
     Type *array_type;
     int row_offset; // absolute byte offset of this row in the complete object
+    ObjectImage *literal_storage; // rodata can grow after the expression is parsed
     Symbol *array_symbol; // origin of static data relocations
     Arena *array_owner; // transient backing storage must outlive any returned iterator
     ConstantReceiver *enclosing;
@@ -11558,6 +11559,7 @@ bool Parser::constant_definition(Symbol *storage, Node *value, ClassInit *parsed
     if (!storage->constant_object ||
         !storage->constant_object->write_data(unit->data.data + storage->offset, type, 0))
         return fail("expected constant construction");
+    storage->constant_object->array_symbol = storage;
     return true;
 }
 
@@ -11692,6 +11694,7 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required, i
         Node *init = init_value(type, 0, storage, 0, value);
         if (required || (!floating(type) && type->kind != MEMBER_POINTER))
             entry->constant_value = storage->constant_value;
+        entry->constant_object = storage->constant_object;
         entry->constant_address = storage->constant_address;
         return init;
     }
@@ -13743,8 +13746,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                 }
                 sym->constant_object = (ConstantObject *)unit->persistent.alloc(sizeof(ConstantObject));
                 if (!sym->constant_object) return fail("out of memory");
+                if (!initializer_list_type(type)) sym->constant_object->array_symbol = sym;
                 if (type->kind == ARRAY) {
-                    sym->constant_object->array_symbol = sym;
                     sym->constant_object->array_type = type;
                     sym->constant_object->count = type->extent;
                     sym->constant_object->constructing = true;
@@ -14208,7 +14211,7 @@ struct ConstantEvaluation {
         view->array_root = root;
         view->array_type = type;
         view->row_offset = offset;
-        view->count = type->extent;
+        view->count = type->kind == ARRAY ? type->extent : 1;
         return view;
     }
 
@@ -14408,8 +14411,12 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
     if (!temporaries && frame) temporaries = &frame->storage;
     if (n->kind == VAR && scalar_pointer(n->type) && n->constant_address) {
         Symbol *array = n->constant_address->target;
-        if (!array || !scalar_array(array->type)) return nullptr;
+        if (!array || !array->constant_object) return nullptr;
         *index = n->constant_address->index;
+        if (array->type->kind == RECORD)
+            return row(array->constant_object, n->type->base, n->constant_address->row_offset);
+        if (array->type->kind < VOID_TYPE) return array->constant_object;
+        if (!scalar_array(array->type)) return nullptr;
         if (array->type->base->kind != ARRAY) return array->constant_object;
         Type *inner = array->type;
         while (inner->base->kind == ARRAY) inner = inner->base;
@@ -14439,6 +14446,18 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
         return row(array->root_array(), n->type, offset);
     }
     if (n->kind == ADDR && n->left->kind == DEREF) return array_position(n->left->left, index, temporaries);
+    if (n->kind == ADDR && n->left->type->kind < VOID_TYPE) {
+        Node *source = n->left;
+        if (source->kind == VAR && source->symbol && source->symbol->is_constexpr &&
+            source->symbol->type->kind < VOID_TYPE) return source->symbol->constant_object;
+        if (source->kind == MEMBER && !source->bits && !source->variant && !source->mutable_member &&
+            !union_type(source->left->type) && temporaries) {
+            ConstantObject *owner = object(source->left, temporaries);
+            if (owner && owner->array_symbol && !owner->constructing)
+                return row(owner, source->type, (int)source->value);
+        }
+        return nullptr;
+    }
     if (n->kind == ADDR && scalar_array(n->left->type)) return array_position(n->left, index, temporaries);
     if ((n->kind == PREINC || n->kind == POSTINC) && n->type->kind == POINTER) {
         int64_t ignored;
@@ -14944,6 +14963,12 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
         if (array) {
             if (index >= array->count) return false;
             ConstantObject *root = array->root_array();
+            if (root->literal_storage) {
+                size_t position = root->array_symbol->offset + (size_t)index;
+                if (position >= root->literal_storage->size) return false;
+                *result = (int8_t)root->literal_storage->data[position];
+                return true;
+            }
             for (ConstantCell *f = root->fields; f; f = f->next) {
                 if (f->slot == array->row_offset + index * n->type->size) {
                     *result = f->value;
@@ -15201,6 +15226,12 @@ Node *Parser::quoted() {
     s->link_name = ".Lstring";
     s->arity = -1;
     s->literal = true;
+    s->constant_object = (ConstantObject *)unit->persistent.alloc(sizeof(ConstantObject));
+    if (!s->constant_object) return bad("out of memory");
+    s->constant_object->literal_storage = &unit->rodata;
+    s->constant_object->array_symbol = s;
+    s->constant_object->array_type = type;
+    s->constant_object->count = type->extent;
     s->defined = true;
     s->type = type;
     s->size = bytes.size;
@@ -15210,6 +15241,7 @@ Node *Parser::quoted() {
     Node *n = node(VAR);
     if (n) {
         n->symbol = s;
+        n->constant_object = s->constant_object;
         n->type = type;
     }
     return n;
@@ -15505,6 +15537,13 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
         }
         if (type->kind == BOOL_TYPE)
             value = value != 0;
+        if (global->is_constexpr && global->type == type && type->kind < VOID_TYPE && !global->constant_object) {
+            // A standalone scalar has a one-element range for pointer arithmetic.
+            global->constant_object = (ConstantObject *)unit->persistent.alloc(sizeof(ConstantObject));
+            if (!global->constant_object) return bad("out of memory");
+            global->constant_object->array_symbol = global;
+            global->constant_object->count = 1;
+        }
         if (global->constant_object &&
             !global->constant_object->store(&unit->persistent, offset, narrowed(type, value), variant))
             return bad("out of memory");

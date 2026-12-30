@@ -2,6 +2,8 @@
 int main() {
     static_assert(scale(2) == 6);
     Reader r;
+    static_assert(*upper == 42 && upper - &bounds.high == 0);
+    if (other_upper() != &bounds.high || upper != other_upper() || *upper != 42) return 5;
     static_assert(Reader::limits[0] + Reader::limits[1] == 42 && Reader::limits[3] == 0);
     if (r.limits != other_limits() || other_limits()[2] != 42) return 3;
     static_assert(*third_limit == 42 && third_limit - Reader::limits == 2);

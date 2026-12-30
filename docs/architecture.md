@@ -4,9 +4,9 @@
 
 ## 常量数组
 
-一维 constexpr 数组在声明时求出各项的值。全局声明同时写入静态数据，局部声明保留运行时的清零与赋值代码。常量调用为每次局部声明绑定独立的数组对象，复用只读初值，省略项按零读取。ConstantEvaluation::array_position 以数组身份和元素下标表示指针，步进只允许到达首项至末项后一位。比较与相减只处理同一数组，读取必须在实际范围内。指针形参、数组引用和闭包借用共享这套检查，复制到返回对象时不能带出借用。
+标量元素的 constexpr 数组在声明时求出各项的值。全局声明同时写入静态数据，局部声明保留运行时的清零与赋值代码。常量调用为每次局部声明绑定独立的数组对象，复用只读初值，省略项按零读取。ConstantEvaluation::array_position 以数组身份和元素下标表示指针，步进只允许到达首项至末项后一位。比较与相减只处理同一数组，读取必须在实际范围内。指针形参、数组引用和闭包借用共享这套检查，复制到返回对象时不能带出借用。
 
-tests/cxx17/constexpr-array.cpp 覆盖全局字符数组、整数数组、引用参数、范围循环、指针传参和模板内的引用捕获。GCC constexpr-lambda22.C 保留原静态断言，运行驱动分别调用两个模板实例。当前常量数组不支持多维、类元素、指针元素和修改。
+tests/cxx17/constexpr-array.cpp 覆盖全局字符数组、整数数组、引用参数、范围循环、指针传参和模板内的引用捕获。GCC constexpr-lambda22.C 保留原静态断言，运行驱动分别调用两个模板实例。当前常量数组不支持类元素、指针元素和修改。
 
 bounded_array 从元素类型继承 const，使 const T[N] 和按整体限定的数组在引用绑定时一致。tests/repeat.cpp 反复在闭包中读取尾后位置，然后重新编译合法下标，逐字节核对 1,000 次目标文件。对长度为 2 的数组，先传 a + 3 再在被调函数读取 p[-2] 超出允许的指针运算范围。CI 单列 G++ 对此项的接受结果，并要求 TinyCPP 和 Clang++ 拒绝。
 
@@ -20,9 +20,11 @@ Node::lexical_scope 区分源码作用域与初始化用的节点组。ConstantE
 
 类内 static constexpr 标量数组通过 declarator 分配内联数据。全局数组写入过程中标记 constructing，只允许读取已经保存的元素，初始化完成后未列出的元素按零读取。tests/cxx17/inline*.cpp 从两个翻译单元取得同一数组并比对地址。CI 验证 ELF 弱定义，并用两种链接器核对混合对象。GCC constexpr-array14.C 由独立入口验证模板静态成员、继承和枚举常量。仅当 Clang++ 拒绝且复查诊断明确包含 array without known bound 时，记为该参考编译器拒绝。带显式长度的版本三方均须执行。
 
-静态常量数组及静态初始化列表的后备数组保留 array_symbol。指向它们的常量指针只保存符号与下标，在写入 ELF 重定位时换算到字节偏移。函数和普通指针共享 ConstantAddress 存储，函数解析只读取带签名的记录。自动数组的地址不能用于初始化 constexpr 指针。tests/cxx17/inline.h 以 third_limit 指向静态成员数组的第三项，CI 用 readelf 核实绝对重定位和 8 字节加数，交叉链接验证真实地址。GCC constexpr-array13.C 检查指针下溢，constexpr-array-ptr、constexpr-array-ptr4 和 constexpr-array3.C 各配独立驱动。constexpr-array.C 没有验证原始汇编扫描条件，constexpr-array18.C 原文分配后未释放，只检查语法。
+静态常量数组及静态初始化列表的后备数组保留 array_symbol。指向它们的常量指针保存符号、行偏移与行内下标，在写入 ELF 重定位时换算到字节偏移。函数和普通指针共享 ConstantAddress 存储，函数解析只读取带签名的记录。自动数组的地址不能用于初始化 constexpr 指针。tests/cxx17/inline.h 以 third_limit 指向静态成员数组的第三项，CI 用 readelf 核实绝对重定位和 8 字节加数，交叉链接验证真实地址。GCC constexpr-array13.C 检查指针下溢，constexpr-array-ptr、constexpr-array-ptr4 和 constexpr-array3.C 各配独立驱动。constexpr-array.C 没有验证原始汇编扫描条件，constexpr-array18.C 原文分配后未释放，只检查语法。
 
 多维标量数组的每个子数组在求值期间拥有自己的起始字节偏移、类型和长度。行视图由一次求值共用的 Arena 分配，跨 constexpr 调用时始终检查原数组的生命周期。两个指针相减要求同一原数组和同一行。读取和 ELF 重定位都用行偏移加行内下标乘标量宽度，尾后位置不能移到相邻行读取。tests/cxx17/constexpr-array.cpp 验证三维数组、零填充、局部循环、行指针及 typedef 字符数组，GCC constexpr-array21.C 补充递归字符串长度和负偏移回退。
+
+窄字符串字面量的常量对象通过 ObjectImage 和符号偏移查找原始字节，避免只读段扩容后继续使用旧缓冲区。长度包括末尾的零。静态 constexpr 标量及非联合体中直接声明的普通标量成员采用单元素边界，允许构造尾后指针。成员从属对象的符号与字段偏移决定地址。暂不处理 mutable 字段的常量读取、位域地址和通用嵌套成员路径。GCC constexpr-ptrsub.C 通过方法取得同一成员的地址并计算差值，另用运行入口检查与直接取址一致。
 
 ## 常量 Lambda
 

@@ -1039,8 +1039,10 @@ clang_array_bound = False
 for row in array_rows:
     if row["name"] in {"constexpr-array5.C", "constexpr-array13.C", "constexpr-ptrsub2.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"expected rejection of an invalid array position: {row}")
-    if row["name"] in {"constexpr-array13.C", "constexpr-array20.C", "constexpr-array21.C"}:
-        print("GCC array diagnostic", row["name"], row["diagnostics"][2:], flush=True)
+    if row["name"] == "constexpr-array13.C" and any(
+            "constexpr-array13.C:6:" not in msg or "global initializer must be a constant" not in msg
+            for msg in row["diagnostics"][2:]):
+        raise SystemExit(f"expected failure at the invalid dereference, after the pointer declaration: {row}")
     if row["name"] == "constexpr-array14.C" and row["accepted"] == [True, False, True, True]:
         # Clang can treat the in-class bound as unknown while instantiating
         # Holder<int>. Check the specific note before recording a difference.
@@ -1072,6 +1074,7 @@ print("GCC constexpr array runtime OK", name, flush=True)
 for name, body in {
     "constexpr-array-ptr.C": "int data[]={11,22,42}; return var!=1 || get(data)!=42;",
     "constexpr-array-ptr4.C": "const int b[]={1,2}; return !answer || has_neg(b,IsNegative{});",
+    "constexpr-ptrsub.C": "return b!=&aa.x || b!=aa.begin() || *b!=0;",
     "constexpr-array21.C": "return s!=a[0] || t!=s || len(a[1])!=6 || len(a[2])!=9;",
     "constexpr-array3.C": "foo(); C c(42); return c.c!=42;",
 }.items():
@@ -1087,7 +1090,7 @@ if len(syntax) != 612 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 306 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 308 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1108,7 +1111,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 204 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 206 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

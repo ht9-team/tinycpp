@@ -960,6 +960,7 @@ grep -E 'WEAK +DEFAULT +[0-9]+ shared_value$' symbols
 grep -E 'WEAK +DEFAULT +[0-9]+ _ZN6Reader6limitsE$' symbols
 readelf -rW inline.o >relocations
 grep -E 'R_X86_64_64 .*_ZN6Reader6limitsE \+ 8$' relocations
+grep -E 'R_X86_64_64 .*bounds \+ 4$' relocations
 grep -E 'WEAK +DEFAULT +[0-9]+ _Z9incrementv$' symbols
 for lib in inline.o host-inline.o; do
     for app in inline-main.o host-inline-main.o; do
@@ -1244,6 +1245,12 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./constant-array
 done
 for code in \
+    'constexpr int x=42; static_assert(*(&x+1)==42);' \
+    'constexpr int x=42; static_assert(*(&x-1)==42);' \
+    'constexpr char c="tiny"[5];' \
+    'constexpr const char *p="xy"; constexpr char c=p[-1];' \
+    'struct A{int x,y;}; constexpr A a{3,4}; static_assert(*(&a.x+1)==4);' \
+    'struct A{mutable int x;}; constexpr A a{3}; static_assert(*(&a.x)==3);' \
     'constexpr int a[2][2]={{1,2},{3,4}}; static_assert(a[0][2]==3);' \
     'constexpr int a[2][2]={{1,2},{3,4}}; static_assert(a[1][-1]==2);' \
     'constexpr int a[2][2]={{1,2},{3,4}}; static_assert(a[2][0]==0);' \

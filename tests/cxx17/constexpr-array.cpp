@@ -35,6 +35,29 @@ constexpr const char *tail = &label[2];
 static_assert(*middle == 11 && finish[-3] == 24 && finish - middle == 4);
 static_assert(tail[0] == 'c' && tail[-2] == 'a' && tail[1] == 0);
 
+constexpr int answer = 42;
+constexpr const int *single = &answer;
+constexpr auto after_single = single + 1;
+static_assert(*single == 42 && after_single[-1] == 42 && after_single - &answer == 1);
+struct Entry {
+    int tag, value;
+    constexpr Entry(int n) : tag(1), value(n) {}
+    constexpr const int *address() const { return &value; }
+};
+constexpr Entry entry(42);
+constexpr auto member_ptr = entry.address();
+static_assert(*member_ptr == 42 && member_ptr - &entry.value == 0);
+static_assert(entry.address() + 1 - entry.address() == 1);
+constexpr int length(const char *p) { return *p ? 1 + length(p + 1) : 0; }
+constexpr const char *text = "tiny" "cpp";
+constexpr auto piece = text + 4;
+constexpr const char *embedded = "a\0b";
+static_assert(length(text) == 7 && length(piece) == 3 && length("") == 0);
+static_assert("abc"[1] == 'b' && "abc"[3] == '\0' && embedded[2] == 'b');
+static_assert(piece[-1] == 'y' && piece[2] == 'p' && piece[3] == 0);
+static_assert("a very long literal that forces the read-only section to grow"[0] == 'a');
+static_assert(text[0] == 't' && *piece == 'c');
+
 constexpr int grid[][3] = {{4, 6}, {12, 20}, {}};
 constexpr int cube[2][2][2] = {{{2, 3}, {}}, {{5}, {7, 11}}};
 constexpr bool flags[1][1] = {{true}};
@@ -125,6 +148,9 @@ template<class T> constexpr int captured() {
 static_assert(captured<int>() == 24 && captured<short>() == 24);
 
 int main() {
+    if (*single != 42 || after_single != &answer + 1) return 11;
+    if (member_ptr != &entry.value || *entry.address() != 42) return 12;
+    if (piece != text + 4 || length(piece) != 3 || embedded[2] != 'b') return 13;
     if (matrix_sum() != 42 || last != grid[1] + 1 || *last != 20) return 8;
     if (corner != cube[1][1] + 1 || *corner != 11 || suffix != words[1] + 1) return 9;
     if (!flags[0][0] || *suffix != 'w' || grid[2][1] != 0) return 10;
