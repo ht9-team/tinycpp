@@ -10924,7 +10924,12 @@ Node *Parser::copy_part(Node *dest, Node *source, bool assign, bool base, int le
     if (type->kind == ARRAY || (type->kind == RECORD && !union_type(type))) {
         // A function returning a reference can have side effects. Bind its
         // result once even when an implicit copy visits multiple fields.
-        if (!level && source->kind != VAR) {
+        // The implicit object pointer is fixed for this invocation. Reading
+        // its initialized fields separately also supports [*this] during
+        // construction without taking an address of the unfinished object.
+        bool self = source->kind == DEREF && source->left->kind == VAR && !source->left->symbol &&
+                    source->left->value == 8 && fn.symbol && fn.symbol->owner && !fn.symbol->is_static;
+        if (!level && source->kind != VAR && !self) {
             Node *ptr = hidden(pointer(source->type));
             Node *addr = node(ADDR, source);
             if (!ptr || !addr) return nullptr;
@@ -14185,7 +14190,6 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             return fail("expected int main() or int main(int, char **)");
     }
     if (compile_time) {
-        if (variadic) return fail("constexpr variadic function is unsupported");
         for (Parameter *p = owner && !is_static ? params->next : params; p; p = p->next) {
             Type *t = p->type;
             if (t->kind == POINTER && !t->signature) t = t->base;
@@ -15417,7 +15421,22 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
     for (Node *arg = n->left; arg; arg = arg->next) {
         Parameter *p = sym->params;
         while (p && p->abi_slot != arg->abi_slot) p = p->next;
-        if (!p) return false;
+        if (!p) {
+            // Unnamed arguments still have effects. No va_list cursor is
+            // available in a C++17 core constant expression.
+            if (!sym->variadic) return false;
+            int64_t ignored;
+            if (arg->type->kind == RECORD) {
+                if (!object(arg, arguments)) return false;
+            } else if (arg->type->signature) {
+                Symbol *callback = nullptr;
+                if (!resolve_address(arg, &callback)) return false;
+            } else if (pointer_like(arg->type)) {
+                ConstantCell address = {};
+                if (!bind_address(arg, &address, arguments)) return false;
+            } else if (!expression(arg, &ignored)) return false;
+            continue;
+        }
         if (sym->owner && !sym->is_static && p == sym->params) {
             if (arg->kind != ADDR) return false;
             callee.receiver = sym->constructor ? target : object(arg->left, arguments);

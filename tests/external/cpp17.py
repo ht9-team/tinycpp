@@ -684,6 +684,7 @@ lambda_suite("cpp1z", constant_cases, "constexpr-lambda.json", constant_drivers,
 receiver_cases = [f"lambda-this{i}" for i in range(1, 9)]
 receiver_drivers = {
     "lambda-this2.C": None,
+    "lambda-this3.C": "S s{}; return x != 5 || s.i != 5;",
     "lambda-this4.C": "S v{}; return v.i != 5 || v.a != 6 || s.i != v.i || s.a != v.a;",
     "lambda-this6.C": "return foo().a != 6;",
     "lambda-this7.C": "X x; x.foo();",
@@ -693,7 +694,7 @@ lambda_suite("cpp1z", receiver_cases, "lambda-this.json", receiver_drivers, set(
 list_cases = ["constexpr-initlist"] + [f"constexpr-initlist{i}" for i in range(2, 12)] + ["constexpr-initlist11a"]
 list_rows = survey("cpp0x", list_cases, "initlists.json")
 for row in list_rows:
-    if row["name"] in {"constexpr-initlist2.C", "constexpr-initlist3.C", "constexpr-initlist4.C", "constexpr-initlist5.C", "constexpr-initlist6.C", "constexpr-initlist8.C", "constexpr-initlist11.C"} and row["status"] != "accepted":
+    if row["name"] in {"constexpr-initlist2.C", "constexpr-initlist3.C", "constexpr-initlist4.C", "constexpr-initlist5.C", "constexpr-initlist6.C", "constexpr-initlist8.C", "constexpr-initlist10.C", "constexpr-initlist11.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost static list constant evaluation: {row}")
     if row["name"] == "constexpr-initlist7.C" and (row["status"] != "all-rejected" or
             not all("function parameter is not a constant initializer" in d for d in row["diagnostics"][2:])):
@@ -735,6 +736,13 @@ driver.write_text('#include "constexpr-initlist6.C"\n'
 for i, compiler in enumerate(compilers):
     exercise(i, "constexpr-initlist6.C", driver.with_name(f"reset-{i}"), driver)
 print("GCC cpp0x runtime OK constexpr-initlist6.C")
+
+driver = sources / "cpp0x" / "ellipsis-list.cpp"
+driver.write_text('#include "constexpr-initlist10.C"\n'
+                  'static_assert(b == 0);\nint main(){ C v{}; return v.c[0] != 0; }\n')
+for i, compiler in enumerate(compilers):
+    exercise(i, "constexpr-initlist10.C", driver.with_name(f"ellipsis-list-{i}"), driver)
+print("GCC cpp0x runtime OK constexpr-initlist10.C")
 
 for i, compiler in enumerate(compilers):
     program = driver.with_name(f"static-list-{i}")
@@ -1174,7 +1182,7 @@ if len(syntax) != 625 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 342 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 344 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1195,7 +1203,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 239 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 241 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

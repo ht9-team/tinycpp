@@ -2115,6 +2115,9 @@ status=0
 timeout 10 "$tcpp" -std=c++17 -fsyntax-only bad.cpp >out 2>log || status=$?
 test "$status" = 1 && grep -Fq 'constructor delegation cycle' log || { cat log >&2; exit 1; }
 for code in 'struct A{int n; constexpr A(){} };' \
+    'int g(); constexpr int f(...){return 0;} static_assert(f(g())==0);' \
+    'int n; constexpr int f(int i,...){return i;} constexpr int x=f(42,n);' \
+    'constexpr int f(int i,...){return i;} constexpr int x=f(42,1/0);' \
     'template<int... V>struct A{static constexpr int x[1]={};}; template<int... N>constexpr int A<N...>::y[];' \
     'template<int... V>struct A{static constexpr int x[1]={};}; template<int... N>constexpr long A<N...>::x[];' \
     'template<int... V>struct A{static constexpr int x[1]={};}; template<long... N>constexpr int A<N...>::x[];' \

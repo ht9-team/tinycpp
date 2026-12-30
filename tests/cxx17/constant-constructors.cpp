@@ -1,3 +1,28 @@
+constexpr int first_argument(int n, ...) { return n; }
+constexpr int ignore_all(...) { return 40; }
+constexpr int count_effects() {
+    int calls = 0;
+    int n = first_argument(40, ++calls, 1.5f, "tail");
+    ignore_all(++calls);
+    return n + calls;
+}
+static_assert(first_argument(42) == 42 && count_effects() == 42);
+static_assert(ignore_all(1, 2, 3, 4, 5, 6, 7, 8) == 40);
+struct Extra {
+    int n;
+    constexpr Extra(int initial, ...) : n(initial) {}
+};
+static_assert(Extra(42, 3, 4.0).n == 42);
+struct Snapshot {
+    int left, right;
+    constexpr Snapshot(int n) : left(n), right(2) {
+        auto old = [*this] { return left + right; };
+        left = 0;
+        right = old();
+    }
+};
+static_assert(Snapshot(40).right == 42);
+
 struct Delegated {
     int value;
     int step = 2;
@@ -146,6 +171,8 @@ static_assert(from_series.values[1] + from_array.values[2] == shorter.values[0])
 
 long read_scale(const Scale &s) { return s.left + s.right + s.step; }
 int main(int argc, char **argv) {
+    if (count_effects() != 42 || Extra(argc + 41, 3.0).n != 42) return 17;
+    if (Snapshot(argc + 39).right != 42 || ignore_all(argc, argv) != 40) return 18;
     if (from_series.values[argc] != 19 || from_array.values != from_series.values ||
         shorter.values[argc - 1] != 42) return 16;
     if (last_cell.data != &cells[1][1] || last_cell.name[1] != 'i' || *copied.at != 23) return 14;

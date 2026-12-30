@@ -35,6 +35,7 @@ cpp0x/constexpr-array9.C
 cpp0x/constexpr-delegating.C
 cpp0x/constexpr-delegating2.C
 cpp0x/constexpr-delegating3.C
+cpp0x/constexpr-initlist10.C
 cpp0x/constexpr-initlist11.C
 cpp0x/constexpr-initlist2.C
 cpp0x/constexpr-initlist3.C
@@ -273,6 +274,7 @@ cpp1z/init-statement3.C
 cpp1z/init-statement5.C
 cpp1z/init-statement7.C
 cpp1z/lambda-this2.C
+cpp1z/lambda-this3.C
 cpp1z/lambda-this4.C
 cpp1z/lambda-this6.C
 cpp1z/lambda-this7.C
