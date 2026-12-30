@@ -81,6 +81,7 @@ struct Symbol {
     Node *constant_body;
     Symbol *bound_object; // fixed-address namespace binding, separate from its declared type
     int bound_offset;
+    int object_alignment; // explicit requirement, independent of the type
     bool object_reference;
 };
 
@@ -111,6 +112,7 @@ struct Unit {
     unsigned closure_count, unnamed_count, initializer_count, finalizer_count;
     Relocation *relocs;
     DataRelocation *data_relocs;
+    int data_alignment;
     ObjectImage text, data, rodata;
 };
 

@@ -131,6 +131,32 @@ do
 done
 echo 'Namespace structured bindings, subobject relocations and static references OK'
 
+cp "$root"/tests/cxx17/alignment-*.cpp .
+"$tcpp" -std=c++17 -c alignment-lib.cpp -o aligned.o
+"$tcpp" -std=c++17 -c alignment-main.cpp -o observe.o
+readelf -SW aligned.o | grep -E '[[:space:]]\.data[[:space:]].*[[:space:]]4096$'
+for linker in "$tcpp" g++ clang++; do
+    "$linker" observe.o aligned.o -o aligned
+    timeout 5 ./aligned
+done
+for host in g++ clang++; do
+    "$host" -std=c++17 -pedantic-errors -c alignment-main.cpp -o host-observe.o
+    "$host" -std=c++17 -pedantic-errors -c alignment-lib.cpp -o host-aligned.o
+    for objects in 'host-observe.o aligned.o' 'observe.o host-aligned.o' 'host-observe.o host-aligned.o'; do
+        "$host" $objects -o aligned
+        timeout 5 ./aligned
+    done
+done
+for code in 'alignas(1) int x;' 'alignas(8192) char x;' \
+    'alignas(64) extern int x; alignas(16) int x;' \
+    'alignas(64) extern int x; int x;' 'int x; alignas(64) extern int x;' \
+    'void f(){alignas(1) static long x;}'; do
+    echo "$code" >bad.cpp
+    if "$tcpp" -std=c++17 -fsyntax-only bad.cpp 2>log; then exit 1; fi
+    grep -Fq 'alignment' log
+done
+echo 'ELF data alignment, static storage and cross-compiler address checks OK'
+
 for code in \
     'int bad(int &n = 42);' \
     'struct A{}; struct B{}; int bad(const A &a=B());' \

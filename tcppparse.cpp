@@ -658,7 +658,7 @@ struct Parser {
     bool skip_trailing_result();
     bool exception_spec(bool *nonthrowing);
     bool attributes(bool *fall = nullptr);
-    bool local_alignment(int *alignment);
+    bool object_alignment(int *alignment);
 
     Type *base_type(bool *reference = nullptr, bool *rvalue = nullptr);
     Type *unqualified_name(bool *reference, bool *rvalue, Type *parent = nullptr, int type_access = 0);
@@ -732,9 +732,9 @@ struct Parser {
     Symbol *range_function(Type *type, Token name);
     Node *range_element(Node *loop, Node *range, Node *group);
     Node *decompose(Node *loop, bool reference, bool read_only, bool forwarding, Node **iteration_stop, int alignment = 0);
-    Symbol *static_storage(Type *type, bool guard);
+    Symbol *static_storage(Type *type, bool guard, int alignment = 0);
     bool global_reference(Type *target, Token name, Node *value, bool internal);
-    Node *static_local(Token name, Type *type, Node *value, bool required);
+    Node *static_local(Token name, Type *type, Node *value, bool required, int alignment);
     Node *declaration(Node *loop = nullptr, Node **decision = nullptr, Node **iteration_stop = nullptr);
     Node *selection_head(Node **init);
     Node *quoted();
@@ -752,7 +752,8 @@ struct Parser {
                     int access, bool internal, bool external, bool c_linkage, bool local_decl = false,
                     bool compile_time = false, bool shared = false, bool infer = false,
                     bool returns_reference = false, bool exact_return = false, bool is_static = false,
-                    bool direct_only = false, bool returns_rvalue = false, Node *deduced_init = nullptr, ClassInit *parsed = nullptr);
+                    bool direct_only = false, bool returns_rvalue = false, Node *deduced_init = nullptr, ClassInit *parsed = nullptr,
+                    int alignment = 0);
     bool parameter_slots(Symbol *sym);
     bool indirect_parameter(Type *type, int level);
     Node *argument_object(Parameter *param, Node *source);
@@ -9616,7 +9617,7 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
             if (!backing) return bad("expected static object for structured reference");
         } else {
             if (nontrivial(type, 0)) return bad("unsupported nontrivial static binding");
-            backing = static_storage(type, false);
+            backing = static_storage(type, false, alignment);
             if (!backing) return nullptr;
             Node *dest = node(VAR);
             if (!dest) return nullptr;
@@ -9742,9 +9743,21 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
     return group;
 }
 
+// Both the byte offset and the enclosing ELF section must satisfy the
+// declaration. A stricter object alignment never changes array stride.
+static size_t data_offset(Unit *unit, Type *type, int alignment) {
+    if (!alignment) alignment = type->align;
+    if (alignment > unit->data_alignment) unit->data_alignment = alignment;
+    return (unit->data.size + alignment - 1) & ~(size_t)(alignment - 1);
+}
+
 // Each declaration gets a stable key within its enclosing function.
 // Copies of an inline definition must share both storage and guard.
-Symbol *Parser::static_storage(Type *type, bool guard) {
+Symbol *Parser::static_storage(Type *type, bool guard, int alignment) {
+    if (alignment && alignment < type->align) {
+        fail("alignment weaker than natural alignment");
+        return nullptr;
+    }
     Symbol *s = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
     if (!s) {
         fail("out of memory");
@@ -9763,7 +9776,7 @@ Symbol *Parser::static_storage(Type *type, bool guard) {
     s->defined = true;
     s->is_inline = fn.symbol && !fn.symbol->internal && (fn.symbol->is_inline || instantiating);
     s->internal = !s->is_inline;
-    s->offset = (unit->data.size + type->align - 1) & ~(size_t)(type->align - 1);
+    s->offset = data_offset(unit, type, alignment);
     s->size = type->size;
     if (!unit->data.resize(s->offset + s->size)) {
         fail("data section too large");
@@ -9774,14 +9787,14 @@ Symbol *Parser::static_storage(Type *type, bool guard) {
     return s;
 }
 
-Node *Parser::static_local(Token name, Type *type, Node *value, bool required) {
+Node *Parser::static_local(Token name, Type *type, Node *value, bool required, int alignment) {
     if (!type || !type->size || (type->kind == RECORD && !initializer_list_type(type)) ||
         type->kind == ARRAY || type->kind == FUNCTION_TYPE)
         return bad("expected a static scalar, pointer or initializer list");
     for (Local *l = locals; l && l->scope == scope; l = l->next)
         if (same(l->name, name)) return bad("duplicate local declaration");
     ++static_index;
-    Symbol *storage = static_storage(type, false);
+    Symbol *storage = static_storage(type, false, alignment);
     Local *entry = (Local *)temporary.alloc(sizeof(Local));
     if (!storage || !entry) return bad("cannot allocate static local");
     storage->is_constexpr = required;
@@ -9851,9 +9864,9 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required) {
     return node(STATIC_INIT, guard, assign);
 }
 
-// The SysV prologue keeps rbp on a 16-byte boundary. Stronger object
-// alignment would require realigning the stack and a separate frame base.
-bool Parser::local_alignment(int *alignment) {
+// Object alignment is distinct from type alignment. The ELF linker accepts
+// up to a page, while automatic storage uses the SysV frame alignment.
+bool Parser::object_alignment(int *alignment) {
     while (take("alignas")) {
         if (!expect("(", "expected '(' after alignas")) return false;
         int32_t n = 0;
@@ -9868,7 +9881,7 @@ bool Parser::local_alignment(int *alignment) {
                 return fail("expected constant integer alignment");
         }
         if (!close()) return false;
-        if (n < 0 || n > 16 || (n & (n - 1))) return fail("unsupported stack alignment");
+        if (n < 0 || n > 4096 || (n & (n - 1))) return fail("unsupported object alignment");
         if (n > *alignment) *alignment = n;
         if (!attributes()) return false;
     }
@@ -9878,12 +9891,12 @@ bool Parser::local_alignment(int *alignment) {
 Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
     int alignment = 0;
     bool specified = is("alignas");
-    if (!local_alignment(&alignment)) return nullptr;
+    if (!object_alignment(&alignment)) return nullptr;
     Local *before = locals;
     bool persistent = take("static");
     bool required = take("constexpr"), read_only = false;
     if (!persistent && required) persistent = take("static");
-    if (specified && persistent) return bad("alignment on static locals is not supported");
+    if (!persistent && alignment > 16) return bad("unsupported stack alignment");
     if (persistent && fn.symbol->is_constexpr) return bad("static local in constexpr function");
     bool exact = exact_placeholder(), base_reference = false;
     bool inferred = exact || placeholder(&read_only);
@@ -9996,7 +10009,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
                     type = pointer(type);
                     if (!type || !(value = reference_address(type, value))) return nullptr;
                 }
-                *tail = static_local(name, type, value, required);
+                *tail = static_local(name, type, value, required, alignment);
                 if (!*tail) return nullptr;
                 locals->reference = reference;
                 tail = &(*tail)->next;
@@ -10021,7 +10034,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
             if (!type) return nullptr;
         }
         if (persistent) {
-            *tail = static_local(name, type, nullptr, required);
+            *tail = static_local(name, type, nullptr, required, alignment);
             if (!*tail) return nullptr;
             tail = &(*tail)->next;
             continue;
@@ -10735,6 +10748,9 @@ bool Parser::top_level() {
         Type *type = type_id(&ref, &rv);
         return type_alias(name, type, ref, rv, true) && semi();
     }
+    bool specified = is("alignas");
+    int alignment = 0;
+    if (!object_alignment(&alignment)) return false;
     bool internal = false, required = false, external = false, shared = false, c_linkage = false;
     while (is("static") || is("constexpr") || is("extern") || is("inline")) {
         if (!internal && !external && take("static")) internal = true;
@@ -10749,11 +10765,12 @@ bool Parser::top_level() {
     if (exact || placeholder(&read_only)) {
         bool two = !exact && take("&&");
         bool one = !exact && !two && take("&");
+        if (specified && (one || two)) return fail("unsupported alignment on reference declaration");
         if (!exact && take("[")) {
             if (internal || required || external || shared)
                 return fail("invalid C++17 structured binding specifier");
             global_expression = true;
-            Node *bindings = decompose(nullptr, one || two, read_only, two, nullptr);
+            Node *bindings = decompose(nullptr, one || two, read_only, two, nullptr, alignment);
             global_expression = false;
             return bindings != nullptr;
         }
@@ -10769,7 +10786,7 @@ bool Parser::top_level() {
         }
         if (matches(var, "operator") && !free_operator_name(&var)) return false;
         if (is("(")) {
-            if (read_only) return fail("invalid deduced return type");
+            if (specified || read_only) return fail("invalid deduced return type");
             return declarator(&void_type, var, nullptr, false, false, internal, external,
                               c_linkage, false, required, shared || required, true, false, exact);
         }
@@ -10795,7 +10812,7 @@ bool Parser::top_level() {
         }
         return declarator(type, var, nullptr, false, false, internal || (type->read_only && !shared),
                           external, c_linkage, false, required, shared, false, false, false,
-                          false, false, false, list ? nullptr : value) && semi();
+                          false, false, false, list ? nullptr : value, nullptr, alignment) && semi();
     }
     bool direct = take("explicit");
     Generic *guide_class = generic(tok);
@@ -10803,7 +10820,7 @@ bool Parser::top_level() {
         Lexer look = lexer;
         Token open;
         if (next_token(&look, &open, &state->error) && matches(open, "(")) {
-            if (internal || required || external || shared) return fail("invalid deduction guide specifier");
+            if (specified || internal || required || external || shared) return fail("invalid deduction guide specifier");
             Generic *model = (Generic *)unit->persistent.alloc(sizeof(Generic));
             if (!model) return fail("out of memory");
             model->area = area;
@@ -10825,7 +10842,7 @@ bool Parser::top_level() {
         type = qualified_type(type, read_only || required);
         return type && declarator(type, var, nullptr, false, false, internal || (type->read_only && !shared),
                                   false, false, false, required, shared, false, false, false, false,
-                                  false, false, nullptr, &init) && semi();
+                                  false, false, nullptr, &init, alignment) && semi();
     }
     bool base_reference = false, base_rvalue = false;
     Type *base = base_type(&base_reference, &base_rvalue);
@@ -10835,7 +10852,7 @@ bool Parser::top_level() {
     if (take("const") && !base_reference) base = qualified_type(base, true);
     if (!base) return false;
     if (base->kind == RECORD && take(";"))
-        return true;
+        return !specified || fail("alignment requires an object");
     Type *type = stars(base);
     if (!type)
         return false;
@@ -10882,6 +10899,7 @@ bool Parser::top_level() {
     }
     type = array(type);
     if (!type) return false;
+    if (specified && (reference || owner)) return fail("unsupported alignment on reference or member");
     if (owner && !is("(")) {
         Symbol *member_sym = lookup(name, owner);
         if (!member_sym || !member_sym->is_static || member_sym->arity >= 0 ||
@@ -10897,7 +10915,7 @@ bool Parser::top_level() {
                      !type->signature && !literal_record(type)) || matches(name, "main")))
         return fail("expected constexpr integer declaration");
     if (owner || type->kind == FUNCTION_TYPE || (is("(") && !direct_global(type)))
-        return declarator(type, name, owner, false, false, internal, external,
+        return specified ? fail("alignment on function declaration") : declarator(type, name, owner, false, false, internal, external,
                           c_linkage, false, required, shared || required, false, reference, false, false, false, rvalue);
     if (reference) {
         if (rvalue || required || external || shared || !take("="))
@@ -10912,7 +10930,7 @@ bool Parser::top_level() {
         }
         bool local_linkage = internal || (type->read_only && !shared && !external && !lookup(name));
         if (!declarator(type, name, nullptr, false, false, local_linkage, external, c_linkage,
-                        false, required, shared))
+                        false, required, shared, false, false, false, false, false, false, nullptr, nullptr, alignment))
             return false;
         if (!take(",")) return semi();
         type = stars(base);
@@ -10981,7 +10999,7 @@ bool Parser::parameter_slots(Symbol *sym) {
 
 bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         int access, bool internal, bool external, bool c_linkage, bool local_decl,
-                        bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static, bool direct_only, bool returns_rvalue, Node *deduced_init, ClassInit *parsed) {
+                        bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static, bool direct_only, bool returns_rvalue, Node *deduced_init, ClassInit *parsed, int alignment) {
     Type *grantor = in_class && !owner ? class_scope : nullptr;
     bool conversion = owner && (matches(name, "$cvb") || matches(name, "$cvi"));
     bool template_ctor = owner && instantiating && instantiating->constructor && same(name, instance_name);
@@ -11307,7 +11325,14 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     // Discarded calls still require a valid substituted signature. Only
     // placeholder returns require a body to determine the call's type.
     if (declaration_only && !infer && instantiating && same(name, instance_name)) return true;
-    if (arity < 0 && external && !deduced_init && (is(";") || is(","))) return true;
+    if (arity < 0) {
+        if (alignment && alignment < type->align) return fail("alignment weaker than natural alignment");
+        if (alignment && (sym->object_alignment || sym->defined) && alignment != sym->object_alignment)
+            return fail("conflicting object alignment");
+        if (alignment) sym->object_alignment = alignment;
+        if (external && !deduced_init && (is(";") || is(","))) return true;
+        if (alignment != sym->object_alignment) return fail("missing alignment on object definition");
+    }
     if (arity < 0 && external && in_class) {
         // The initializer supplies a constant, but taking its address still
         // requires a separate namespace-scope definition for storage.
@@ -11355,7 +11380,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             return fail("unsupported global object lifetime");
         if (!type->size)
             return fail("incomplete global type");
-        sym->offset = (unit->data.size + type->align - 1) & ~(size_t)(type->align - 1);
+        sym->offset = data_offset(unit, type, alignment);
         sym->size = type->size;
         if (!unit->data.resize(sym->offset + sym->size))
             return fail("data section too large");

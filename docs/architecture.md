@@ -240,9 +240,11 @@ auto 按初始化表达式的类型推导，按值时移除顶层 const 并使�
 
 tests/cxx17/deduction.cpp 和反例分别用 TinyCPP、G++ 和 Clang++ 验证。静态库与多代 CTest 的[首次 Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/52493480709/job/162397234376)成功，续行和后置 const 接入后，CMake 已能自动探测目标 ABI。测试还核对生成配置的指针宽度。遇到类名与函数同名时，选择语句优先按普通名字查找解析调用，显式 struct 仍可指定类型。
 
-### 局部对象对齐
+### 自动和静态存储期对象对齐
 
-local_alignment 在块作用域声明前读取 alignas，按类型或整数常量确定最强请求。仅改变 add_local 和 hidden 分配的栈槽偏移，保留类型本身的自然对齐和数组步长。x86-64 System V 函数序言将帧指针保持在 16 字节边界，因此只接受 0、1、2、4、8、16，并拒绝非零且比自然对齐弱的最终请求。按值结构化绑定对齐的是承载对象。非平凡纯右值通过 INITIALIZE_INTO 在对齐槽上构造，沿用原有作用域析构逻辑。静态局部、显式引用、全局、成员及更强的对齐仍待实现。
+object_alignment 在声明前读取 alignas，按类型或整数常量确定最强请求。对自动对象仅改变 add_local 和 hidden 分配的栈槽偏移，保留类型本身的自然对齐和数组步长。x86-64 System V 函数序言将帧指针保持在 16 字节边界，因此只接受 0、1、2、4、8、16，并拒绝非零且比自然对齐弱的最终请求。按值结构化绑定对齐的是承载对象。非平凡纯右值通过 INITIALIZE_INTO 在对齐槽上构造，沿用原有作用域析构逻辑。显式引用、类和成员上的对齐仍待实现。
+
+全局变量、全局按值结构化绑定和受支持的静态局部标量通过 data_offset 选择节内偏移。Symbol 单独记录显式要求，用于同一翻译单元内的重声明检查。Unit 保存最大对齐，tcppelf.cpp 同时设置 .data 的文件偏移和 sh_addralign，最少 8 字节。内置链接器按节头对齐各输入，最高支持一页即 4096 字节。tests/cxx17/alignment-lib.cpp 和 alignment-main.cpp 分别生成定义和地址观察器，分别通过内置链接器、宿主链接器、G++ 和 Clang++ 对象互换验证。
 
 tests/cxx17/range.cpp 比较实际地址和析构次数。GCC decomp15.C 通过独立入口调用 foo，覆盖按类型指定对齐、标准属性及 GNU unused 属性。GNU 属性只识别 unused 与 __unused__，不会把其他属性一律忽略。
 
