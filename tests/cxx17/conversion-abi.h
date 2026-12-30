@@ -27,3 +27,7 @@ struct View {
     Item *item;
     operator Item &() const;
 };
+struct ItemSource {
+    int n;
+    operator Item() const;
+};

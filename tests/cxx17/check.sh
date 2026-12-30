@@ -2514,10 +2514,29 @@ done
 "$tcpp" conversion-main.o conversion-lib.o -o conversion-app
 timeout 5 ./conversion-app
 for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 conversion-templates.cpp -o conversion-templates
+    timeout 5 ./conversion-templates || { status=$?; echo "$compiler conversion templates returned $status"; exit "$status"; }
     "$compiler" -std=c++17 conversion-arguments.cpp -o conversion-arguments
     timeout 5 ./conversion-arguments || { status=$?; echo "$compiler conversion arguments returned $status"; exit "$status"; }
 done
 for code in \
+    'struct A{template<class T> static operator T();};' \
+    'struct A{template<class T> operator T(int);};' \
+    'struct A{template<class T> operator T(...);};' \
+    'struct A{template<class T> operator auto(){return 1;}}; int f(A a){return a;}' \
+    'struct A{template<class T> operator T() -> int;};' \
+    'struct A{template<class T> explicit operator T();}; int f(A a){return a;}' \
+    'struct A{template<class T> operator T()=delete; operator bool();}; int f(A a){return a;}' \
+    'class A{template<class T> operator T();}; int f(A a){return a;}' \
+    'struct A{template<class T> operator T&();}; int f(A a){return a.operator int();}' \
+    'struct A{template<class T> operator const T*();}; int *f(A a){return a;}' \
+    'struct A{template<class T> operator T*();}; int f(A a){return *a;}' \
+    'struct A{template<class T> operator T() &&;}; long f(A &a){return a;}' \
+    'struct A{template<class T> operator T();}; void f(int); void f(long); void test(A a){f(a);}' \
+    'struct A{template<class T> operator T();}; template<class U> A::operator U*(){return 0;}' \
+    'struct A{template<class T> operator T(); template<class U> operator U();};' \
+    'struct A{}; struct B{explicit operator A();}; A f(B b){return b;}' \
+    'struct A{}; struct B{operator A()=delete;}; void f(B b){A a=b;}' \
     'struct A{operator const int&();}; void f(int&); void test(A a){f(a);}' \
     'struct A{operator int&();}; void f(int&&); void test(A a){f(a);}' \
     'struct A{operator int&&();}; void f(int&); void test(A a){f(a);}' \

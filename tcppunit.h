@@ -130,7 +130,7 @@ struct Unit {
     EnumTag *member_enums;
     MemberUsing *member_usings;
     ConversionFunction *conversions;
-    Generic *member_templates, *member_type_templates;
+    Generic *member_templates, *member_type_templates, *conversion_templates;
     ClassArguments *class_arguments;
     QualifiedRecord *incomplete;
     Closure *closures;

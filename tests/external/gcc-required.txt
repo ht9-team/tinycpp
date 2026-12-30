@@ -450,3 +450,7 @@ rtti/typeid2.C
 rtti/typeid5.C
 rtti/typeid7.C
 rtti/typeid9.C
+template/conv2.C
+template/conv3.C
+template/conv6.C
+template/conv9.C

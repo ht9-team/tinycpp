@@ -67,5 +67,8 @@ int main() {
     long other = 7;
     Either either{&ref, &other};
     if (select_ref(either, 1) != 42) return 17;
+    ItemSource source{42};
+    Item converted = source;
+    if (converted.n != 42 || source.operator Item().n != 42) return 18;
     return 0;
 }

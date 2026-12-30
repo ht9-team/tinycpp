@@ -248,6 +248,13 @@ static const char ref_cast_ok[] = REF_CASE "int test(A &a){int &n=a;return ++n;}
 static const char ref_cast_error[] = REF_CASE "int test(const A &a){int &n=a;return ++n;}";
 #undef REF_CASE
 
+#define CAST_TEMPLATE_CASE "struct S{int n;template<class T> operator T()const{return n;}};"
+static const char cast_template_ok[] = CAST_TEMPLATE_CASE
+    "long f(S a){long n=a;return n+a.operator int();}";
+static const char cast_template_error[] = CAST_TEMPLATE_CASE
+    "int f(int);int f(long);int test(S a){return f(a);}";
+#undef CAST_TEMPLATE_CASE
+
 #define OP_CASE "struct A{int n;};template<class T> int operator+(A a,T x){return a.n+x.value;}"
 static const char op_ok[] = OP_CASE
     "struct B{int value;};int test(){A a{20};B b{22};return a+b;}";
@@ -422,5 +429,9 @@ int main() {
                       {ref_cast_error, sizeof(ref_cast_error)-1}, 108);
     if (status) return status;
     puts("1000 reference conversion failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {cast_template_ok, sizeof(cast_template_ok)-1},
+                      {cast_template_error, sizeof(cast_template_error)-1}, 111);
+    if (status) return status;
+    puts("1000 conversion template failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

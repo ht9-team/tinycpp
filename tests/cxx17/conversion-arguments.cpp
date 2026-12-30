@@ -39,6 +39,12 @@ constexpr int unwrap(Number v) { return v.n; }
 Number from_int(int n) { return n; }
 Count tracked(int n) { return n; }
 
+struct CounterSource {
+    int n;
+    operator Count() const { return Count(n); }
+};
+Count make_count(CounterSource s) { return s; }
+
 struct Locked {
     int *p;
     explicit operator int &() const { return *p; }
@@ -78,5 +84,15 @@ int main() {
     Transfer<int> transfer{&original};
     Packet<int> moved(transfer);
     if (moved.n != 42 || original.n != 0) return 14;
-    return made != 6 || destroyed != 6;
+    if (made != 6 || destroyed != 6) return 15;
+    CounterSource source{40};
+    {
+        Count c = source;
+        if (c.n != 42 || made != 7 || destroyed != 6) return 16;
+        const Count &r = source;
+        if (r.n != 42 || made != 8 || destroyed != 6) return 17;
+    }
+    if (destroyed != 8 || make_count(source).n != 42) return 18;
+    if (made != 9 || destroyed != 9 || choose(source) != 42) return 19;
+    return made != 10 || destroyed != 10;
 }

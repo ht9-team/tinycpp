@@ -8,3 +8,4 @@ Cell::operator int &() & { return n; }
 Cell::operator const int &() const & { return n; }
 MovableCell::operator int &&() && { return static_cast<int &&>(*p); }
 View::operator Item &() const { return *item; }
+ItemSource::operator Item() const { return Item{n}; }

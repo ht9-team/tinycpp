@@ -1450,13 +1450,31 @@ for row in member_rows:
         exercise(i, name, checkout / f"member-{name}-{i}", source)
     print("GCC member pointer runtime OK", name, flush=True)
 
-if len(syntax) != 744 or not runtime.keys() <= syntax.keys():
+# Conversion function templates. Preserve the complete upstream source,
+# including negative tests and cases that are still unsupported.
+conversion_numbers = [1, 2, 3, 4, 6, 9, 11, 12, 13, 14, 19]
+conversion_rows = survey("template", [f"conv{i}" for i in conversion_numbers],
+                         "conversion-templates.json")
+checkout = sources / "template"
+for number, row in zip(conversion_numbers, conversion_rows):
+    if number in {4, 11, 12, 13} and row["status"] != "all-rejected":
+        raise SystemExit(f"expected invalid conversion template: {row}")
+    if number not in {2, 3, 6, 9}:
+        continue
+    if row["status"] != "accepted":
+        raise SystemExit(f"lost conversion template support: {row}")
+    if number in {2, 3}:
+        for i in range(len(compilers)):
+            exercise(i, row["name"], checkout / f"conversion-{number}-{i}", checkout / row["name"])
+        print("GCC conversion template runtime OK", row["name"], flush=True)
+
+if len(syntax) != 755 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 452 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 456 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1509,7 +1527,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 307 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 309 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:
