@@ -5,7 +5,7 @@ root=$PWD/tests/pp
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
-for macro in __UINTPTR_TYPE__ __INTPTR_TYPE__; do
+for macro in __UINTPTR_TYPE__ __INTPTR_TYPE__ __SIZE_TYPE__ __PTRDIFF_TYPE__; do
     echo "static_assert(sizeof($macro) == sizeof(void *)); int main(){return 0;}" > address.cpp
     "$tcpp" -c address.cpp -o direct.o
     "$tcpp" -E address.cpp -o address.ii

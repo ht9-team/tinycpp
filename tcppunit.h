@@ -50,10 +50,11 @@ struct FriendAccess {
     FriendAccess *next;
 };
 
-// A known callback (possibly null), or an element of a static array.
+// A known callback (possibly null), or a bounded position in static storage.
 struct ConstantAddress {
     Symbol *target;
     int index, row_offset;
+    Type *range_type;
 };
 
 struct Symbol {

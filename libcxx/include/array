@@ -10,14 +10,14 @@ template<class T, int N> struct array {
     using iterator = T *;
     using const_iterator = const T *;
     T elements[N];
-    size_t size() const { return N; }
+    constexpr size_t size() const noexcept { return N; }
     T *data() { return elements; }
-    const T *data() const { return elements; }
+    constexpr const T *data() const noexcept { return elements; }
     T *begin() { return elements; }
     T *end() { return elements + N; }
-    const T *begin() const { return elements; }
-    const T *end() const { return elements + N; }
-    const T &operator[](size_t i) const { return elements[i]; }
+    constexpr const T *begin() const noexcept { return elements; }
+    constexpr const T *end() const noexcept { return elements + N; }
+    constexpr const T &operator[](size_t i) const { return elements[i]; }
     T &operator[](size_t i) { return elements[i]; }
 };
 }

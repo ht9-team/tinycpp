@@ -19,6 +19,8 @@ done
 grep -Fx TinyCPP native
 echo 'Dynamic array lifetime, vector<string>, copy, move and allocation failure OK'
 for compiler in g++ clang++; do
+    "$compiler" -std=c++17 -pedantic-errors "$root/tests/libcxx/array.cpp" -o array-reference
+    timeout 5 ./array-reference
     "$compiler" -std=c++17 -pedantic-errors "$root/tests/libcxx/string.cpp" -o reference
     timeout 5 ./reference
     "$compiler" -std=c++17 -pedantic-errors "$root/tests/libcxx/nested.cpp" -o nested
@@ -185,6 +187,10 @@ for compiler in "$bin" g++ clang++; do
     fi
     timeout 5 ./array-bound
     for code in \
+        'struct A{int a[2]; constexpr A(){} }; constexpr A x{};' \
+        'struct A{int a[2]; int b;}; constexpr A x{{1,2},3}; static_assert(x.a[2]==3);' \
+        'struct A{mutable int a[2];}; constexpr A x{{1,2}}; static_assert(x.a[0]==1);' \
+        'constexpr const int &fetch(const int *p,int i){return p[i];} constexpr int a[]={1,2}; static_assert(fetch(a,2)==0);' \
         'template<class T,int N,class F> void f(T (&)[N],F); int a[2]; void g(){f<int,3>(a,0);}' \
         'template<class T,int N,class U> void f(T (&)[N],U,U); int a[2]; void g(){f(a,1,2L);}' \
         'template<class T,int N,class U> void f(T (&)[N]); int a[2]; void g(){f(a);}' \

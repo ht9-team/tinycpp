@@ -14,7 +14,7 @@ Itanium 名字编码在数组元素上写入一次 K。tests/cxx17/matrix*.cpp �
 
 Node::lexical_scope 区分源码作用域与初始化用的节点组。ConstantEvaluation::execute 在进入作用域时保存对象链表头，在正常退出、break、continue 和 return 时恢复，并使本层创建的数组副本失效。指针及其副本通过同一数组对象检查生存期。前后置步进共用边界检查，前置返回新位置，后置读取原位置。普通退出和 break 退出后读取失效元素的两项反例与中间指针越界一起逐项记录，G++ 允许返回 0 或 1，TinyCPP 与 Clang++ 必须返回 1。
 
-常量指针返回由 ConstantFrame::array_output 传递数组身份，整数结果仅表示下标。调用完成后先结束局部对象的生存期，在销毁求值帧之前检查结果是否仍有效。可以返回静态数组或调用方传入的有效位置，不能把地址作为整数常量。tests/cxx17/constexpr-array.cpp 的 search 和 select_item 验证嵌套调用、条件返回值和尾后位置。暂未支持任意地址和引用返回的常量求值。
+常量指针返回由 ConstantFrame::array_output 传递数组身份，整数结果仅表示下标。调用完成后先结束局部对象的生存期，在销毁求值帧之前检查结果是否仍有效。可以返回静态数组或调用方传入的有效位置，不能把地址作为整数常量。tests/cxx17/constexpr-array.cpp 的 search 和 select_item 验证嵌套调用、条件返回值和尾后位置。可返回指向有效元素的标量左值引用，构造引用时排除尾后位置。暂未覆盖任意地址和类引用返回。
 
 当两个非类型形参都固定时，Generic::value_tail 保存第二个形参的声明类型，second 保存名字，pack 保持为空。第二个实参借用 items 中一个节点保存类型、值和可选目标符号，绑定时直接按名字注册，不展开参数包。默认实参在原始声明的作用域中重放，先绑定第一个值。实例键包含两项各自的类型和值。GCC constexpr-array20.C 用两个枚举实参索引二维 bool 数组，保留上游 main 直接运行。
 
@@ -29,6 +29,8 @@ Node::lexical_scope 区分源码作用域与初始化用的节点组。ConstantE
 多维标量数组的每个子数组在求值期间拥有自己的起始字节偏移、类型和长度。行视图由一次求值共用的 Arena 分配，跨 constexpr 调用时始终检查原数组的生命周期。两个指针相减要求同一原数组和同一行。读取和 ELF 重定位都用行偏移加行内下标乘标量宽度，尾后位置不能移到相邻行读取。tests/cxx17/constexpr-array.cpp 验证三维数组、零填充、局部循环、行指针及 typedef 字符数组，GCC constexpr-array21.C 补充递归字符串长度和负偏移回退。
 
 窄字符串字面量的常量对象通过 ObjectImage 和符号偏移查找原始字节，避免只读段扩容后继续使用旧缓冲区。长度包括末尾的零。静态 constexpr 标量及非联合体中直接声明的普通标量成员采用单元素边界，允许构造尾后指针。成员从属对象的符号与字段偏移决定地址。暂不处理 mutable 字段的常量读取、位域地址和通用嵌套成员路径。GCC constexpr-ptrsub.C 通过方法取得同一成员的地址并计算差值，另用运行入口检查与直接取址一致。
+
+静态常量类对象的数组字段使用已有字段偏移和子数组视图。ConstantAddress 保存所属范围的类型，使从字段恢复的指针保留行长。write_data 只写显式初始化的元素，未指定部分由零填充区提供。const 下标运算符执行真实的引用返回函数体，检查指向的元素在有效范围内。tests/libcxx/array.cpp 同时测试静态对象、相邻字段、二维行偏移及 256 个 unsigned long 的构造清零。预处理器按 Linux x86-64 目标模型提供 __SIZE_TYPE__ 和 __PTRDIFF_TYPE__，tests/pp/check.sh 检查预处理前后对象相同和 -U 后重新定义。GCC constexpr-array2.C 与 constexpr-array22.C 以原始入口执行。
 
 ## 常量 Lambda
 

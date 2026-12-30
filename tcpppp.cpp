@@ -657,6 +657,7 @@ bool preprocess(TCPPState *state, Source source, ObjectImage *out) {
     out->size = 0;
     // The target is LP64 even when the host compiler uses LLP64.
     const char *builtins[] = {"__cplusplus=201703L", "__UINTPTR_TYPE__=unsigned long",
+                              "__SIZE_TYPE__=unsigned long", "__PTRDIFF_TYPE__=long",
                               "__INTPTR_TYPE__=long", "__cpp_fold_expressions=201603L",
                               "__cpp_aggregate_bases=201603L", "__cpp_enumerator_attributes=201411L"};
     for (size_t i = 0; i < sizeof(builtins) / sizeof(*builtins); ++i) {

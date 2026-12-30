@@ -1071,10 +1071,10 @@ for i in range(len(compilers)):
     exercise(i, name, checkout / f"array-member-{i}", driver, skip=i == 1 and clang_array_bound)
 print("GCC constexpr array runtime OK", name, flush=True)
 
-name = "constexpr-array20.C"
-for i in range(len(compilers)):
-    exercise(i, name, checkout / f"enum-array-{i}", checkout / name)
-print("GCC constexpr array runtime OK", name, flush=True)
+for name in ("constexpr-array2.C", "constexpr-array20.C", "constexpr-array22.C"):
+    for i in range(len(compilers)):
+        exercise(i, name, checkout / f"main-{name}-{i}", checkout / name)
+    print("GCC constexpr array runtime OK", name, flush=True)
 
 for name, body in {
     "constexpr-array-ptr.C": "int data[]={11,22,42}; return var!=1 || get(data)!=42;",
@@ -1097,7 +1097,7 @@ if len(syntax) != 612 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 308 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 313 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1118,7 +1118,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 206 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 211 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

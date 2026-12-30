@@ -138,6 +138,8 @@ struct ConstantReceiver {
     int boundary, capture_offset;
 };
 
+static bool scalar_array(Type *type);
+
 struct ConstantObject {
     ConstantCell *fields;
     ConstantObject *elements;
@@ -197,6 +199,19 @@ struct ConstantObject {
                 if (!write_data(bytes, f->type, pos)) return false;
                 continue;
             }
+            if (scalar_array(f->type) && !union_type(type)) {
+                Type *element = f->type;
+                while (element->kind == ARRAY) element = element->base;
+                // Cells for array elements already carry their absolute
+                // destination offset. The zero-filled section covers holes.
+                for (ConstantCell *c = fields; c; c = c->next) {
+                    if (c->slot < pos || c->slot >= pos + f->type->size) continue;
+                    if (c->array || c->target || c->key || (c->slot - pos) % element->size) return false;
+                    for (int i = 0; i < element->size; ++i)
+                        bytes[c->slot + i] = (unsigned char)((uint64_t)c->value >> (8 * i));
+                }
+                continue;
+            }
             if (f->type->kind >= VOID_TYPE && f->type->kind != POINTER) return false;
             ConstantCell *c = fields;
             while (c && (c->slot != pos || c->key != (f->bit_width || union_type(type) ? f : nullptr))) c = c->next;
@@ -239,6 +254,7 @@ static bool integer_record(Type *type, int depth = 0) {
     for (Field *f = type->fields; f; f = f->next) {
         // An inactive array has no elements to evaluate or serialize.
         Type *part = f->type;
+        if (scalar_array(part)) continue;
         if (union_type(type)) while (part->kind == ARRAY) part = part->base;
         if (part->kind >= VOID_TYPE && (part->kind != POINTER || f->reference) &&
             (part != f->type || !integer_record(part, depth + 1))) return false;
@@ -13985,6 +14001,11 @@ Node *Parser::member_initializer(Node *group) {
                 init = node(EXPR, assign);
             }
         }
+    } else if (scalar_array(field->type) && take("(")) {
+        if (!close()) return nullptr;
+        Node *part = injected ? member(receiver(), name, false) : direct_base(receiver(), field);
+        if (!part) return nullptr;
+        init = node(ZERO_FILL, part);
     } else if ((field->type->kind == ARRAY || field->type->kind == RECORD) && is("{")) {
         init = subobject_initializer(injected ? member(receiver(), name, false) : direct_base(receiver(), field));
     } else if (special(field->type, true) || constructor_template(field->type)) {
@@ -14130,7 +14151,7 @@ bool Parser::definition(Symbol *sym) {
         for (Field *field = sym->owner->fields; field; field = field->next) {
             if (union_type(sym->owner)) break;
             ++index;
-            bool required = sym->is_constexpr && (field->type->kind < VOID_TYPE || anonymous_union(field));
+            bool required = sym->is_constexpr && (field->type->kind < VOID_TYPE || scalar_array(field->type) || anonymous_union(field));
             if (!required && !field->reference && !reference_fields(field->type)) continue;
             Node *entry = initial->left;
             while (entry && entry->value != index) entry = entry->next;
@@ -14496,14 +14517,14 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
         Symbol *array = n->constant_address->target;
         if (!array || !array->constant_object) return nullptr;
         *index = n->constant_address->index;
-        if (array->type->kind == RECORD)
-            return row(array->constant_object, n->type->base, n->constant_address->row_offset);
-        if (array->type->kind < VOID_TYPE) return array->constant_object;
-        if (!scalar_array(array->type)) return nullptr;
-        if (array->type->base->kind != ARRAY) return array->constant_object;
-        Type *inner = array->type;
-        while (inner->base->kind == ARRAY) inner = inner->base;
-        return row(array->constant_object, inner, n->constant_address->row_offset);
+        if (!n->constant_address->range_type) return array->constant_object;
+        return row(array->constant_object, n->constant_address->range_type, n->constant_address->row_offset);
+    }
+    if (n->kind == MEMBER && scalar_array(n->type) && temporaries &&
+        !n->mutable_member && !n->variant && !union_type(n->left->type)) {
+        ConstantObject *owner = object(n->left, temporaries);
+        if (!owner || !owner->array_symbol || owner->constructing) return nullptr;
+        return row(owner, n->type, (int)n->value);
     }
     if (n->kind == VAR && scalar_array(n->type)) {
         ConstantObject *array = frame && !n->symbol ? frame->record(n->value) : nullptr;
@@ -14650,7 +14671,9 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
     // An indirect call carries the pointer's signature for ABI and
     // noexcept, but only the proven target supplies a constexpr body.
     if (n->right && !resolve_address(n->right, &sym)) return false;
-    if (!sym || sym->returns_reference || !sym->constant_body || depth >= 64) return false;
+    if (!sym || !sym->constant_body || depth >= 64) return false;
+    if (sym->returns_reference && (!array_output || sym->returns_rvalue || !scalar_pointer(sym->type)))
+        return false;
     if ((sym->constructor || sym->type->kind == RECORD) != (target != nullptr)) return false;
     if ((sym->type->kind == POINTER) != (array_output != nullptr)) return false;
     ConstantFrame callee = {};
@@ -14724,7 +14747,8 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
     if (flow != EVAL_RETURN) return false;
     // Scope exit has already invalidated local arrays. Check before
     // releasing this frame, never exposing a callee's storage to its caller.
-    if (array_output) return *array_output && !(*array_output)->root_array()->expired &&
+    if (array_output) return *array_output && (!sym->returns_reference || *result < (*array_output)->count) &&
+                             !(*array_output)->root_array()->expired &&
                              (*array_output)->root_array()->array_owner != &callee.storage;
     if (callee.output) return true;
     *result = narrowed(sym->type, *result);
@@ -14833,6 +14857,8 @@ int ConstantEvaluation::step(Node *n, int64_t *result) {
         return expression(n->left, &value) ? EVAL_NEXT : EVAL_ERROR;
     }
     case ZERO_FILL: {
+        if (frame->construction && n->left->kind == MEMBER && scalar_array(n->left->type) &&
+            !union_type(n->left->left->type)) return EVAL_NEXT;
         if (n->left->kind == VAR && !n->left->symbol && initializer_list_type(n->left->type)) {
             ConstantObject *empty = (ConstantObject *)frame->storage.alloc(sizeof(ConstantObject));
             return frame->bind(n->left->value, empty) ? EVAL_NEXT : EVAL_ERROR;
@@ -15566,7 +15592,7 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
             Arena *arena = global ? &unit->persistent : &temporary;
             ConstantAddress *address = (ConstantAddress *)arena->alloc(sizeof(ConstantAddress));
             if (!address) return bad("out of memory");
-            *address = {source, (int)index, array->row_offset};
+            *address = {source, (int)index, array->row_offset, array->array_root ? array->array_type : nullptr};
             if (global) {
                 global->constant_address = address;
                 if (!data_address(global, offset, source, address->row_offset + address->index * type->base->size))
