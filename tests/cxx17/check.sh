@@ -85,9 +85,15 @@ for compiler in "$tcpp" g++ clang++; do
     if test "$compiler" = "$tcpp"; then set -- -I "$root/libcxx/include"; fi
     "$compiler" -std=c++17 "$@" class-deduction.cpp -o class-deduction
     timeout 5 ./class-deduction
-    "$compiler" -std=c++17 "$@" tuple.cpp -o tuple
+    if ! "$compiler" -std=c++17 "$@" tuple.cpp -o tuple; then
+        if test "$compiler" = "$tcpp"; then "$compiler" "$@" -E tuple.cpp | nl -ba | tail -100; fi
+        exit 1
+    fi
     timeout 5 ./tuple
-    "$compiler" -std=c++17 "$@" indexed-specialization.cpp -o indexed
+    if ! "$compiler" -std=c++17 "$@" indexed-specialization.cpp -o indexed; then
+        if test "$compiler" = "$tcpp"; then "$compiler" "$@" -E indexed-specialization.cpp | nl -ba | tail -100; fi
+        exit 1
+    fi
     timeout 5 ./indexed
     if ! "$compiler" -std=c++17 "$@" tuple-custom.cpp -o custom; then
         if test "$compiler" = "$tcpp"; then "$compiler" "$@" -E tuple-custom.cpp | nl -ba | tail -90; fi

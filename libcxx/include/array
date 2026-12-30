@@ -30,8 +30,6 @@ template<class T, int N> struct array {
     }
 };
 
-template<class T, int N> struct __tc_fixed_array<array<T, N>> { static constexpr bool value = true; };
-template<class T, int N> struct __tc_fixed_array<const array<T, N>> { static constexpr bool value = true; };
 template<class T, int N> struct tuple_size<array<T, N>> {
     static constexpr unsigned long value = N;
 };
@@ -41,10 +39,12 @@ template<class T, int N> struct tuple_size<const array<T, N>> {
 template<unsigned long I, class T, int N> struct tuple_element<I, array<T, N>> {
     static_assert(I < N);
     using type = T;
+    static constexpr T &__tc_read(array<T, N> &a) { return a[I]; }
 };
 template<unsigned long I, class T, int N> struct tuple_element<I, const array<T, N>> {
     static_assert(I < N);
     using type = const T;
+    static constexpr const T &__tc_read(const array<T, N> &a) { return a[I]; }
 };
 }
 #endif

@@ -40,14 +40,11 @@ template<class T> struct __tc_tuple_index<0, T> {
 };
 template<unsigned long I, class T> struct tuple_element {
     using type = typename __tc_tuple_index<I, T>::type;
+    static type &__tc_read(T &value) { return __tc_tuple_index<I, T>::read(value); }
 };
 template<unsigned long I, class T> using tuple_element_t = typename tuple_element<I, T>::type;
-template<class T> struct __tc_fixed_array { static constexpr bool value = false; };
 template<unsigned long I, class T> constexpr decltype(auto) get(T &value) {
-    if constexpr (__tc_fixed_array<T>::value) {
-        static_assert(I < tuple_size<T>::value);
-        return value[I];
-    } else return __tc_tuple_index<I, T>::read(value);
+    return tuple_element<I, T>::__tc_read(value);
 }
 template<class... T> auto make_tuple(T... values) {
     return tuple<T...>{values...};

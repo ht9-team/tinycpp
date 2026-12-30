@@ -42,7 +42,7 @@ Node::lexical_scope 区分源码作用域与初始化用的节点组。ConstantE
 
 偏特化支持 F<Box<T, N>> 与 G<I, Box<T, N>> 两种形状。bounded_specialization 校验内层主模板、长度类型和形参位置，记录 const 限定。实例化时由 ClassArguments 取回实际元素类型和长度，外层索引与内层长度分别绑定。完整特化优先，固定第二实参与嵌套模式同时匹配时选固定类型，固定索引和嵌套模式冲突时报歧义。tests/cxx17/indexed-specialization.cpp 覆盖前置声明、不同模板、const 和引用的独立匹配。
 
-精简 array 在头文件中偏特化 tuple_size 和 tuple_element，结构化绑定走已有成员 get 查找。左值 std::get 使用 if constexpr 在数组下标和递归元组访问之间选择。tests/libcxx/array.cpp 检查复制和引用绑定、只读访问、循环写回和常量下标，check.sh 检查越界、重定义、歧义和绑定数量。
+精简 array 在头文件中偏特化 tuple_size 和 tuple_element，结构化绑定走已有成员 get 查找。左值 std::get 通过 tuple_element 的内部读函数选择数组下标或递归元组访问，实例化时只解析适用的访问函数。tests/libcxx/array.cpp 检查复制和引用绑定、只读访问、循环写回和常量下标，check.sh 检查越界、重定义、歧义和绑定数量。
 
 ## 常量 Lambda
 
