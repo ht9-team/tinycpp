@@ -467,7 +467,7 @@ GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/
 
 767 份源码中的首组 125 个 GCC cpp1z 原始文件用于 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 26 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C、decomp29.C、decomp31.C 与 decomp34.C 另补入口或缺失函数，decomp57.C 直接链接运行，decomp17.C 仅做语法检查。这 33 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
 
-返回值专项见 `move-return.json`。move-return1.C 和 elision_conv.C 附加调用入口，move-return3.C 使用原有 main，move-return5.C 检查被删除的移动构造不能回退到复制。ref-qual19.C 与 ref-qual20.C 使用原有 main，在两代 TinyCPP 上包含自研 `<utility>`，比较隐式移动和 std::move 的结果。
+返回值专项见 `move-return.json`。move-return1.C 和 elision_conv.C 附加调用入口，move-return3.C 使用原有 main，G++ 和两代 TinyCPP 必须直接链接原例。Clang++ 的驱动给原例缺失的 X(const T &) 增加一个返回退出码 93 的定义，若选中则单列为 `reference-const-copy`，不计入成功。move-return5.C 检查被删除的移动构造不能回退到复制。ref-qual19.C 与 ref-qual20.C 使用原有 main，在两代 TinyCPP 上包含自研 `<utility>`，比较隐式移动和 std::move 的结果。
 
 另从 GCC cpp0x 目录选取 23 份成员函数引用限定样例和 3 份右值样例，同样按 C++17 模式检查，结果单列于 `references.json`。ref-qual12.C 直接运行原入口，覆盖类外定义的两种成员模板引用限定。ref-qual13.C 另附入口验证函数类型偏特化与未匹配时的回退。自研 [Cell 示例](tests/cxx17/rvalue.h) 通过 TinyCPP、G++ 和 Clang++ 交叉编译调用端与实现端，验证符号兼容性与重载结果。
 

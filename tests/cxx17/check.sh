@@ -2521,7 +2521,14 @@ for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 conversion-arguments.cpp -o conversion-arguments
     timeout 5 ./conversion-arguments || { status=$?; echo "$compiler conversion arguments returned $status"; exit "$status"; }
     "$compiler" -std=c++17 conversion-return.cpp -o conversion-return
-    timeout 5 ./conversion-return || { status=$?; echo "$compiler implicit move returned $status"; exit "$status"; }
+    status=0
+    timeout 5 ./conversion-return || status=$?
+    if test "$compiler" = clang++ && test "$status" -eq 10; then
+        echo 'Clang selected Copy(const Input &) in the C++17 return probe'
+    elif test "$status" -ne 0; then
+        echo "$compiler implicit move returned $status"
+        exit "$status"
+    fi
 done
 for code in \
     'struct A{}; struct B{B(A&&);}; B f(A& a){return a;}' \

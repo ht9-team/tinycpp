@@ -660,6 +660,8 @@ GCC decomp52.C 要求同一声明区域的结构化绑定名与局部类名互�
 
 该子集以 [CWG 1579](https://cplusplus.github.io/CWG/issues/1579.html) 和 [P1155R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2019/p1155r3.html) 讨论的行为及 GCC、Clang 的 C++17 实际对照为依据。尚未统一 throw 的移动选择、标量目标、volatile 和全部隐式删除规则。GCC move-return1.C 还依赖一元偏特化的前置声明。未完成的偏特化保留 ClassArguments 的 pending_type，补充定义后再按原类型身份完成布局。验证入口见 [conversion-return.cpp](../tests/cxx17/conversion-return.cpp)、[外部样例](../tests/external/cpp17.py) 及 [失败恢复](../tests/repeat.cpp)。
 
+GCC move-return3.C 有意省略 X(const T &) 的定义。两代 TinyCPP 和 G++ 必须直接链接运行。Clang++ 驱动单独补充这个构造函数，若被调用则以 93 退出。报告将此结果记录为 reference-const-copy，不归入成功运行。自研样例把构造函数选择放到最后，先验证模板转发和偏特化完成，只有构造结果恰为 -1 才返回 10。其他退出码和所有链接错误仍令作业失败。
+
 ### 回调目标类型与重载取址
 
 静态和非静态普通成员可按不同的显式参数列表重载。declarator 在插入 this 前用 same_parameters 匹配类外定义。mixed_call 和普通调用共用 choose_overload，静态候选的隐式对象不参与优劣比较。没有对象时先用假设的左值排序，若选中非静态函数则报错。只有选中函数才能进入访问检查和调用生成。静态目标通过 sequence_receiver 保留对象表达式副作用。暂不处理通过 using 导入的混合重载集和混合成员模板。GCC 的 template/overload5.C 同时覆盖类内外的非类型模板实参，附加驱动分别调用静态和非静态版本。

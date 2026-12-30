@@ -188,6 +188,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-31　[隐式移动首轮](https://github.com/ht9-team/tinycpp/actions/runs/52828573036) 中普通版和 G++ 通过，Clang 在复制回退和模板转发的合并检查中返回 8。拆分退出码，并对 Clang 的 move-return3.C 单独记录是否选中 const 引用构造函数。两代 TinyCPP 均须原样链接并正常退出。
 - 2026-12-31　返回值的隐式移动（in progress，0.244.0）。增加 9 个拒绝用例，第 40 类失败恢复，GCC move-return1 至 5 及 elision_conv.C，补齐 ref-qual19、20 的 utility 路径。语法调查 767 份，必过 476 份，运行门槛 323 份。
 - 2026-12-31　[0.243.0 重载取址验收](https://github.com/ht9-team/tinycpp/actions/runs/52825316110) 七项通过。overload5.C 及其余新驱动均通过，独立自举文件 1,851,392 字节。30 万次编译和 39 类各 1,000 轮失败恢复通过。
 - 2026-12-31　静态与非静态普通成员重载（in progress，0.243.0）。[首轮对照](https://github.com/ht9-team/tinycpp/actions/runs/52821993407) 在 GCC template/overload5.C 的异参声明处失败。按显式参数匹配类外定义，复用调用排序与目标类型取址。增加 7 个拒绝用例，覆盖同参声明、缺少对象、歧义和访问权限。保留原必过项，并为 overload5.C 增加运行驱动，门槛升至 318 份。

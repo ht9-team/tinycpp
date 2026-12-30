@@ -63,9 +63,12 @@ int main() {
     if (calls != 8 || retry(LeftOnly{}).n != 42) return 6;
     Input in{42};
     if (consume(in).n != 42 || keep(in).n != -1) return 7;
-    if (copy(in).n != 42 || forward(in).n != 42) return 8;
+    if (forward(in).n != 42) return 8;
     Tag<int &> tag{42};
     saved = &tag;
     if (saved->n != 42) return 9;
+    int copied = copy(in).n;
+    if (copied == -1) return 10; // Copy(const Input &) selected
+    if (copied != 42) return 11;
     return 0;
 }

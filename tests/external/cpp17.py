@@ -72,6 +72,10 @@ def exercise(index, name, program, source, extra=(), skip=False):
         expected = 12 if case == "cpp0x/forw_enum14.C" else 0
         result["expected_exit"] = expected
         result["exit"] = subprocess.run([program], timeout=5).returncode
+        if case == "cpp0x/move-return3.C" and label == "clang++" and result["exit"] == 93:
+            result["status"] = "reference-const-copy"
+            print("Clang selected X(const T &) in move-return3.C", flush=True)
+            return
         if result["exit"] != expected:
             raise subprocess.CalledProcessError(result["exit"], [program])
         result["status"] = "passed"
@@ -489,7 +493,14 @@ for name in ("ref-qual19.C", "ref-qual20.C", "move-return3.C", "move-return1.C",
         source = source.with_name(f"execute-{name}")
         source.write_text(f'#include "{name}"\nint main(){{f();}}\n')
     for i in range(len(compilers)):
-        exercise(i, name, source.with_name(f"move-{name}-{i}"), source)
+        driver = source
+        if name == "move-return3.C" and labels[i] == "clang++":
+            # The upstream link test deliberately omits this constructor.
+            # Make this one choice observable without ignoring linker errors.
+            driver = source.with_name("observe-const-copy.C")
+            driver.write_text('#include <cstdlib>\n#include "move-return3.C"\n'
+                              'X::X(const T &){std::_Exit(93);}\n')
+        exercise(i, name, source.with_name(f"move-{name}-{i}"), driver)
     print("GCC implicit move runtime OK", name, flush=True)
 ref_source = sources / "cpp0x" / "ref-qual-mangle1.C"
 for i in range(len(compilers)):
@@ -1573,12 +1584,13 @@ all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in run
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())
 message = (f"GCC runtime: {len(runtime)} files, {all_four} passed on all four compilers, "
            f"{totals['passed']} successful runs, {totals['reference-rejected']} reference rejections, "
-           f"{totals['reference-aborted']} reference assertion failures")
+           f"{totals['reference-aborted']} reference assertion failures, "
+           f"{totals['reference-const-copy']} reference const-copy selections")
 print(message)
 with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     print(f"\n### GCC execution matrix\n\n{message}\n", file=summary)
-    print("| Compiler | Passed | Syntax rejected | Assertion aborted | Missing |", file=summary)
-    print("|---|---:|---:|---:|---:|", file=summary)
+    print("| Compiler | Passed | Syntax rejected | Assertion aborted | Const copy | Missing |", file=summary)
+    print("|---|---:|---:|---:|---:|---:|", file=summary)
     by_compiler = {}
     differences = []
     for label in labels:
@@ -1592,7 +1604,8 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
                                         syntax_exit=result.get("syntax_exit"), exit=result.get("exit")))
         by_compiler[label] = dict(outcomes)
         print(f"| {label} | {outcomes['passed']} | {outcomes['reference-rejected']} | "
-              f"{outcomes['reference-aborted']} | {outcomes['missing']} |", file=summary)
+              f"{outcomes['reference-aborted']} | {outcomes['reference-const-copy']} | "
+              f"{outcomes['missing']} |", file=summary)
         print("GCC execution", label, by_compiler[label])
     for item in differences:
         code = item["syntax_exit"] if item["syntax_exit"] is not None else item["exit"]
