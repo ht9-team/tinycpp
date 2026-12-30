@@ -75,18 +75,19 @@ jobs:
           cp -R libc libcxx examples cmake dist/
           mkdir -p dist/tests/{abi,libcxx,cxx17}
           cp tests/cxx17/{allocation,protected,special-members,constant-constructors,range-lifetime,iterators,value-abi-main,value-abi-lib}.cpp tests/cxx17/value-abi.h dist/tests/cxx17/
-          cp tests/cxx17/result-abi* dist/tests/cxx17/
+          cp tests/cxx17/result-abi* tests/cxx17/alignment*.cpp tests/cxx17/alignment.h tests/cxx17/range.cpp dist/tests/cxx17/
           cp tests/abi/{storage,library}.cpp dist/tests/abi/
           cp tests/libcxx/main.cpp dist/tests/libcxx/
           cp tests/embed.c dist/tests/
           cp README.md dist/
           cd dist
-          for example in allocation protected special-members constant-constructors range-lifetime iterators; do
+          for example in allocation protected special-members constant-constructors range-lifetime iterators range alignment-pack; do
             timeout 10 ./tcpp-standalone -std=c++17 -run "tests/cxx17/$example.cpp"
           done
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/value-abi-lib.cpp -run tests/cxx17/value-abi-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/result-abi-lib.cpp -run tests/cxx17/result-abi-main.cpp
-          echo 'Packaged C++17 lifetime, iterator and cross-unit examples OK'
+          timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/alignment-lib.cpp -run tests/cxx17/alignment-main.cpp
+          echo 'Packaged C++17 lifetime, alignment, iterator and cross-unit examples OK'
           ./plain/tcpp examples/totals/totals.cpp -run examples/totals/main.cpp >totals.log
           grep -Fx 'Total: 42' totals.log
           ./tcpp-standalone -I include -DTCPP_FREESTANDING libc/linux.cpp -run tests/abi/storage.cpp

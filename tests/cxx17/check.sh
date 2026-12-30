@@ -160,6 +160,19 @@ for code in 'alignas(1) int x;' 'alignas(8192) char x;' \
     grep -Fq 'alignment' log
 done
 echo 'ELF data alignment, static storage and cross-compiler address checks OK'
+for compiler in "$tcpp" clang++ g++; do
+    "$compiler" -std=c++17 alignment-pack.cpp -o alignment-pack
+    result=0
+    timeout 5 ./alignment-pack || result=$?
+    if test "$compiler" = g++ && test "$result" = 44; then
+        echo 'G++ reference difference: alignment packs with a weaker final type produced 4/4 instead of 8/16'
+    elif test "$result" -ne 0; then
+        echo "Unexpected alignment pack result $result with $compiler" >&2
+        exit 1
+    else
+        echo "Strongest alignment in non-monotone type packs: 8/16 with $compiler"
+    fi
+done
 
 for code in \
     'int bad(int &n = 42);' \
