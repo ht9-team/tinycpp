@@ -88,6 +88,7 @@ jobs:
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/result-abi-lib.cpp -run tests/cxx17/result-abi-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/alignment-lib.cpp -run tests/cxx17/alignment-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/unions-lib.cpp -run tests/cxx17/unions-main.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/unions-nested.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/bitfields-lib.cpp -run tests/cxx17/bitfields-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/bitfields-conditional.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/bitfields-chain.cpp

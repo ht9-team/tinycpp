@@ -7,11 +7,15 @@ trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
 reject_source() {
     description=$1
+    extension=${2:-}
     for compiler in "$tcpp" g++ clang++; do
         status=0
         set -- -std=c++17 -fsyntax-only bad.cpp
         if test "$compiler" != "$tcpp"; then
             set -- -pedantic-errors "$@"
+            if test "$compiler" = clang++ && test "$extension" = nested; then
+                set -- -Wno-nested-anon-types "$@"
+            fi
         else
             set -- -I "$root/libcxx/include" "$@"
         fi
@@ -253,6 +257,28 @@ for main in unions-main.o gcc-unions-main.o clang-unions-main.o; do
 done
 "$tcpp" unions-main.o unions-lib.o -o variants
 timeout 5 ./variants
+# Clang classifies nested anonymous types as an extension. Check that
+# separately so the shared ABI matrix retains full pedantic diagnostics.
+for compiler in "$tcpp" g++ clang++; do
+    set -- -std=c++17
+    case "$compiler" in
+        g++) set -- "$@" -pedantic-errors ;;
+        clang++) set -- "$@" -pedantic-errors -Wno-nested-anon-types ;;
+    esac
+    "$compiler" "$@" unions-nested.cpp -o nested
+    timeout 5 ./nested
+done
+while IFS= read -r code; do
+    echo "Checking invalid nested union $code"
+    echo "$code" >bad.cpp
+    reject_source "$code" nested
+done <<'INVALID'
+struct X { union { union { int a; }; }; int a; };
+struct X { int a; union { union { int a; }; }; };
+struct X { union { union { int a; }; int b; }; X():a(1),b(2){} };
+struct X { union { union { int a; int b; }; }; constexpr X():a(1){} }; constexpr X x; static_assert(x.b==1);
+struct X { union { union { int a; }; int b; }; constexpr X():a(1){} }; constexpr X x; static_assert(x.b==1);
+INVALID
 while IFS= read -r code; do
     echo "Checking invalid union $code"
     echo "$code" >bad.cpp
@@ -278,11 +304,6 @@ union X { int a; }; void f(X &u) { auto &[a] = u; }
 union X { int a; int b; constexpr X() {} };
 struct X { union { int a; long b; }; X():a(1),b(2){} };
 struct X { union { int a; int b; }; int a; };
-struct X { union { union { int a; }; }; int a; };
-struct X { int a; union { union { int a; }; }; };
-struct X { union { union { int a; }; int b; }; X():a(1),b(2){} };
-struct X { union { union { int a; int b; }; }; constexpr X():a(1){} }; constexpr X x; static_assert(x.b==1);
-struct X { union { union { int a; }; int b; }; constexpr X():a(1){} }; constexpr X x; static_assert(x.b==1);
 struct X { int b; union { int a; int b; }; };
 struct X { union { int a; private: int b; }; };
 struct X { union { int a; void f(); }; };

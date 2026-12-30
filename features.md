@@ -168,8 +168,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
-- 2026-12-30　嵌套匿名联合体（in progress）。递归检查名字冲突，用最内层成员身份选择活动分支。tests/cxx17/unions-main.cpp、check.sh 检查三层构造、实际存储、成员指针、位域和跨层错误。
-- 2026-12-30　类内静态左值引用（in progress）。支持 inline static 和 static constexpr 引用绑定静态对象及固定偏移子对象，保留常量读取、取址、声明类型和写回语义。验收见 tests/cxx17/unions-main.cpp、check.sh、GCC constexpr-union6.C。
+- 2026-12-30　嵌套匿名联合体（in progress）。递归检查名字冲突，用最内层成员身份选择活动分支。tests/cxx17/unions-nested.cpp、check.sh 独立检查三层构造、实际存储、成员指针、位域和跨层错误。
+- 2026-12-30　类内静态左值引用（implemented，CI 52663586901）。支持 inline static 和 static constexpr 引用绑定静态对象及固定偏移子对象，保留常量读取、取址、声明类型和写回语义。验收见 tests/cxx17/unions-main.cpp、check.sh、GCC constexpr-union6.C。
 - 2026-12-30　位域布局对照和联合体错误恢复（implemented，CI 52662678685）。tests/external/bitfields.py 生成 4,160 种布局并核对实际内存，tests/repeat.cpp 增加 1,000 轮非活动字段读取失败与恢复。
 - 2026-12-30　类内匿名联合体和联合体模板（implemented，CI 52662025153）。支持共享偏移的名字查找、成员指针和构造函数初始化，以及联合体模板的声明、实例化和特化。验收见 tests/cxx17/unions-main.cpp、check.sh、GCC constexpr-union4.C。
 - 2026-12-30　具名联合体（implemented，CI 52661359410）。支持重叠布局、包含非活动数组时的标量常量求值、平凡复制、位域、构造和 is_union。验收见 tests/cxx17/unions-*.cpp、check.sh、GCC constexpr-union 和 tests/external/traits.py。

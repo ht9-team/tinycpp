@@ -34,21 +34,6 @@ template<class T> union Storage { T value; long fallback; };
 template<class T> union Storage<T *> { T *pointer; long alternative; };
 template<> union Storage<char> { int tag; char letter; };
 template union Storage<long>;
-struct Nested {
-    char tag;
-    union {
-        long all;
-        union {
-            unsigned small : 6;
-            union { int leaf; int other; };
-        };
-    };
-    char tail;
-    constexpr Nested(int n) : tag(1), leaf(n), tail(2) {}
-};
-constexpr Nested nested(39);
-static_assert(nested.leaf + nested.tag + nested.tail == 42);
-static_assert(sizeof(Nested) == 24 && alignof(Nested) == 8);
 union Source { static constexpr int value = 42; };
 Coordinates coords{7, 19};
 int count;
@@ -70,15 +55,6 @@ int main() {
     if (Links::calls != 1 || coords.x != 7 || coords.y != 42) return 16;
     ++Alias::again;
     if (&Alias::again != &coords.y || coords.y != 43) return 17;
-    int Nested::*ptr_leaf = &Nested::leaf;
-    if (nested.*ptr_leaf != 39) return 18;
-    Nested node(21);
-    node.*ptr_leaf *= 2;
-    if (node.leaf != 42 || node.tag != 1 || node.tail != 2) return 19;
-    node.small = 35;
-    if (node.small != 35 || node.tail != 2) return 20;
-    node.all = 128;
-    if (node.all != 128 || node.tag != 1) return 21;
     Storage<int> cell{42};
     Storage<int *> ptr{&cell.value};
     Storage<char> flag{7};
