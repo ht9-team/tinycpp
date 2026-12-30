@@ -22,6 +22,7 @@ struct Local {
     int64_t *constant_value;
     ConstantObject *constant_object;
     FunctionAddress *constant_function;
+    Field *bits;
 };
 
 // Keep immutable scope snapshots until all forward branches are resolved.
@@ -75,7 +76,28 @@ struct ConstantCell {
     ConstantCell *target;
     bool immutable;
     Symbol *callback;
+    Field *bits;
 };
+
+static int64_t bit_value(Field *bits, int64_t value) {
+    if (!bits || bits->bit_width == 64) return value;
+    if (bits->type->kind == BOOL_TYPE) return value != 0;
+    uint64_t top = (uint64_t)1 << (bits->bit_width - 1);
+    uint64_t mask = (top << 1) - 1;
+    uint64_t raw = (uint64_t)value & mask;
+    if (signed_bits(bits->type) && (raw & top)) raw |= ~mask;
+    return (int64_t)raw;
+}
+
+static void write_bits(unsigned char *bytes, Field *field, int64_t value) {
+    uint64_t raw = (uint64_t)value << field->bit_shift;
+    int end = field->bit_shift + field->bit_width;
+    for (int i = 0; i * 8 < end; ++i) {
+        int mask = end - i * 8 >= 8 ? 255 : (1 << (end - i * 8)) - 1;
+        if (!i) mask &= 255 << field->bit_shift;
+        bytes[i] = (unsigned char)((bytes[i] & ~mask) | ((raw >> (8 * i)) & mask));
+    }
+}
 
 struct ConstantObject {
     ConstantCell *fields;
@@ -83,10 +105,10 @@ struct ConstantObject {
     int count;
     bool constructing;
 
-    bool store(Arena *storage, int offset, int64_t value) {
+    bool store(Arena *storage, int offset, int64_t value, Field *bits = nullptr) {
         ConstantCell *field = (ConstantCell *)storage->alloc(sizeof(ConstantCell));
         if (!field) return false;
-        *field = {offset, value, fields, nullptr, true, nullptr};
+        *field = {offset, bit_value(bits, value), fields, nullptr, true, nullptr, bits};
         fields = field;
         return true;
     }
@@ -96,7 +118,7 @@ struct ConstantObject {
     bool append(Arena *storage, int offset, ConstantObject *part) {
         if (!part || part->elements || part->constructing) return false;
         for (ConstantCell *c = part->fields; c; c = c->next)
-            if (!store(storage, offset + c->slot, c->value)) return false;
+            if (!store(storage, offset + c->slot, c->value, c->bits)) return false;
         return true;
     }
 
@@ -109,8 +131,12 @@ struct ConstantObject {
             }
             if (f->type->kind >= VOID_TYPE && f->type->kind != POINTER) return false;
             ConstantCell *c = fields;
-            while (c && c->slot != pos) c = c->next;
+            while (c && (c->slot != pos || c->bits != (f->bit_width ? f : nullptr))) c = c->next;
             if (!c) continue;
+            if (f->bit_width) {
+                write_bits(bytes + pos, f, c->value);
+                continue;
+            }
             if (f->type->kind == POINTER && c->value) return false;
             for (int i = 0; i < f->type->size; ++i)
                 bytes[pos + i] = (unsigned char)((uint64_t)c->value >> (8 * i));
@@ -628,6 +654,11 @@ struct Parser {
         n->type = &int_type;
         n->left = left;
         n->right = right;
+        if (left && (kind == PREINC || kind == COMPOUND || kind == ASSIGN)) n->bits = left->bits;
+        if (kind == SEQUENCE && right) {
+            n->bits = right->bits;
+            n->mixed_bits = right->mixed_bits;
+        }
         n->height = left ? left->height : 0;
         if (right && right->height > n->height)
             n->height = right->height;
@@ -661,7 +692,7 @@ struct Parser {
         Local *l = (Local *)temporary.alloc(sizeof(Local));
         if (!l)
             return fail("out of memory");
-        *l = {name, type, existing ? existing : fn.frame, scope, locals, false, false, false, false, false, false, nullptr, nullptr, nullptr, nullptr};
+        *l = {name, type, existing ? existing : fn.frame, scope, locals, false, false, false, false, false, false, nullptr, nullptr, nullptr, nullptr, nullptr};
         locals = l;
         return true;
     }
@@ -824,6 +855,8 @@ struct Parser {
     Node *leave_scope(Node *body, Node *stop);
     bool schedule(Node *object, int level, bool base = false);
     Node *base_action(Node *call_node);
+    bool bit_field(Type *owner, Type *type, Token name, int access, bool writable_field,
+                   int *size, int *position);
     bool defer_member(PendingDefault *entry, Field *field);
     DefaultExpression *save_context(Lexer start, Token first, size_t end);
     void restore_context(DefaultExpression *saved);
@@ -5163,7 +5196,9 @@ int Parser::base_bytes(Type *type) {
     if (empty_class(type)) return 0;
     if (type->fields && type->fields->name.length && !nontrivial(type, 0)) return type->size;
     int end = polymorphic(type) ? 8 : 0;
+    if (type->info && type->info->bit_extent > end) end = type->info->bit_extent;
     for (Field *f = type->fields; f; f = f->next) {
+        if (f->bit_width) continue;
         int n = f->name.length ? f->type->size : base_bytes(f->type);
         if (n && f->offset + n > end) end = f->offset + n;
     }
@@ -5221,7 +5256,7 @@ bool Parser::add_base(Type *type, int access, int *size, int *extent) {
     if (offset > 16777216 - base->size) return fail("base class layout too large");
     Field *part = (Field *)unit->persistent.alloc(sizeof(Field));
     if (!part) return fail("out of memory");
-    *part = {{}, base, offset, type->fields, access, false, false, false, false, 0, nullptr, nullptr};
+    *part = {{}, base, offset, type->fields, access, false, false, false, false, 0, nullptr, nullptr, 0, 0};
     type->fields = part;
     if (base->align > type->align) type->align = base->align;
     if (bytes) *size = offset + bytes;
@@ -5426,6 +5461,43 @@ bool Parser::friend_function() {
                       required, shared || required, infer, ref, false, false, false, rv);
 }
 
+// SysV x86-64 allocates low bits first. Adjacent declarations can
+// share bytes even when their declared integer types differ, provided
+// the new field fits in a naturally aligned unit of its own type.
+bool Parser::bit_field(Type *owner, Type *type, Token name, int access, bool writable_field,
+                       int *size, int *position) {
+    bool unnamed = matches(name, ":");
+    if (representation(type)->kind >= FLOAT_TYPE || (unnamed && writable_field))
+        return fail("expected integral or enumeration bit-field");
+    int32_t width;
+    Node *bound = expr(2);
+    if (!bound || bound->type->kind >= FLOAT_TYPE || !constant(bound, &width) ||
+        width < 0 || (!unnamed && !width)) return fail("invalid bit-field width");
+    if (is("=") || is("{")) return fail("bit-field default initializer requires C++20");
+    int unit_bits = 8 * type->size;
+    if (width > unit_bits) return fail("oversized bit-field is unsupported");
+    int start = *position < 0 ? 8 * *size : *position;
+    if (!width || start % unit_bits + width > unit_bits) start = align_to(start, unit_bits);
+    if (start > 8 * 16777216 - width) return fail("class layout too large");
+    *position = start + width;
+    *size = (*position + 7) / 8;
+    if (!width) return true;
+    if (!owner->info) {
+        owner->info = (ClassInfo *)unit->persistent.alloc(sizeof(ClassInfo));
+        if (!owner->info) return fail("out of memory");
+        owner->info->local = fn.symbol != nullptr;
+    }
+    owner->info->bit_extent = *size;
+    if (unnamed) return true;
+    Field *f = (Field *)unit->persistent.alloc(sizeof(Field));
+    if (!f) return fail("out of memory");
+    *f = {name, type, start / 8, owner->fields, access, false, false, writable_field, false, 0,
+          nullptr, nullptr, start % 8, type->kind == BOOL_TYPE ? 1 : width};
+    owner->fields = f;
+    if (type->align > owner->align) owner->align = type->align;
+    return true;
+}
+
 Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int type_access) {
     if (take("decltype")) {
         if (!expect("(", "expected '(' after decltype")) return nullptr;
@@ -5614,7 +5686,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             fail("repeated or nested record definition");
             return nullptr;
         }
-        int size = 0, extent = 0;
+        int size = 0, extent = 0, bit_position = -1;
         if (take(":") && !base_list(t, access, &size, &extent)) return nullptr;
         if (!expect("{", "expected class definition") || !prepare_dispatch(t, sealed, &size, &extent)) return nullptr;
         Type *enclosing = class_scope;
@@ -5772,7 +5844,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                         return nullptr;
                 } else if (field && identifier()) {
                     next();
-                } else {
+                } else if (!field || !is(":")) {
                     fail("expected member name");
                     return nullptr;
                 }
@@ -5835,6 +5907,15 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     lexer = saved;
                     tok = mark;
                 }
+                if (take(":")) {
+                    if (reference || is_static || shared || required || aligned_member) {
+                        fail("invalid bit-field specifier");
+                        return nullptr;
+                    }
+                    if (!bit_field(t, field, name, access, mutable_field, &size, &bit_position))
+                        return nullptr;
+                    continue;
+                }
                 if (reference && (is_static || is("[") || !field->base || field->base->kind == VOID_TYPE)) {
                     fail("invalid or unsupported reference member");
                     return nullptr;
@@ -5874,13 +5955,14 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     fail("alignment weaker than natural field alignment");
                     return nullptr;
                 }
+                bit_position = -1;
                 int boundary = member_align ? member_align : field->align;
                 size = extent ? class_offset(t, field, size, boundary) : align_to(size, boundary);
                 if (size > 16777216 - field->size) {
                     fail("class layout too large");
                     return nullptr;
                 }
-                *f = {name, field, size, t->fields, access, reference, rvalue, mutable_field, false, 0, nullptr, nullptr};
+                *f = {name, field, size, t->fields, access, reference, rvalue, mutable_field, false, 0, nullptr, nullptr, 0, 0};
                 if (is("=") || is("{")) {
                     PendingDefault *entry = (PendingDefault *)temporary.alloc(sizeof(PendingDefault));
                     if (!entry) {
@@ -6032,7 +6114,7 @@ static bool has_defaults(Type *t, bool storage = true) {
 }
 
 static bool writable(Node *n) {
-    if (!lvalue(n) || n->function_designator || n->type->read_only || n->type->kind == ARRAY)
+    if (n->mixed_bits || !lvalue(n) || n->function_designator || n->type->read_only || n->type->kind == ARRAY)
         return false;
     while (n->kind == MEMBER) {
         if (n->mutable_member) return true;
@@ -6150,6 +6232,14 @@ Node *Parser::convert(Type *to, Node *value) {
     return c;
 }
 
+// Integral promotion applies to the value, never to the declared type
+// observed by decltype, typeid, or assignment.
+static bool promote_bits(Node *value) {
+    if (!value || !value->bits || value->type->kind >= FLOAT_TYPE) return false;
+    int width = value->bits->bit_width;
+    return width < 32 || (width == 32 && signed_bits(value->type));
+}
+
 Node *Parser::binary(Kind kind, Node *a, Node *b) {
     if (kind == ASSIGN && a) {
         b = scalar(b, a->type);
@@ -6158,6 +6248,8 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
         Type *target = condition ? &bool_type : &int_type;
         a = scalar(a, target, condition);
         b = scalar(b, target, condition);
+        if (promote_bits(a)) a = convert(&int_type, a);
+        if (promote_bits(b)) b = convert(&int_type, b);
     }
     if (!a || !b)
         return nullptr;
@@ -6526,6 +6618,7 @@ Node *Parser::member(Node *object, Token name, bool invoke) {
     Node *n = node(MEMBER, object);
     if (!n)
         return nullptr;
+    n->bits = f->bit_width ? f : nullptr;
     n->mutable_member = f->mutable_field;
     n->type = object->type->read_only && !f->mutable_field ? qualified_type(f->type, true) : f->type;
     if (!n->type) return nullptr;
@@ -7620,7 +7713,7 @@ bool Parser::capture(Closure *closure, Token name, bool reference, bool automati
     if (type->size > 16777216 - offset) return fail("excessive closure size");
     Field *f = (Field *)unit->persistent.alloc(sizeof(Field));
     if (!f) return fail("out of memory");
-    *f = {name, type, offset, owner->fields, true, reference, false, false, false, 0, nullptr, nullptr};
+    *f = {name, type, offset, owner->fields, true, reference, false, false, false, 0, nullptr, nullptr, 0, 0};
     owner->fields = f;
     owner->size = offset + type->size;
     if (owner->align < type->align) owner->align = type->align;
@@ -7983,12 +8076,14 @@ Node *Parser::lambda() {
                 value = node(DEREF, value);
                 if (!value) return nullptr;
                 value->type = l->type->base;
+                value->bits = l->bits;
             }
         } else {
             value = member(receiver(), f->name, false);
             if (!value) return nullptr;
         }
         if (f->reference) {
+            if (value->bits) return bad("cannot capture a bit-field by reference");
             value = node(ADDR, value);
             if (!value) return nullptr;
             value->type = f->type;
@@ -8094,6 +8189,8 @@ static bool list_integer(Type *target, Node *value) {
     bool u = unsigned_integer(src) || src->kind == UCHAR_TYPE || src->kind == USHORT_TYPE;
     bool v = unsigned_integer(dst) || dst->kind == UCHAR_TYPE || dst->kind == USHORT_TYPE;
     if (src->kind == BOOL_TYPE) return true;
+    if (value->bits && !value->mixed_bits && dst->kind != BOOL_TYPE && (u || !v) &&
+        value->bits->bit_width + (u && !v) <= 8 * dst->size) return true;
     if (dst->kind != BOOL_TYPE && (u == v ? dst->size >= src->size : u && dst->size > src->size))
         return true;
     int64_t n;
@@ -8348,7 +8445,7 @@ Node *Parser::pointer_cast(bool change_const) {
     Type *from = value->type;
     if (to->signature || from->signature) return bad("unsupported function pointer cast");
     if (ref) {
-        if ((!lvalue(value) && !(rv && (value->xvalue || from->kind == RECORD))) ||
+        if (value->bits || (!lvalue(value) && !(rv && (value->xvalue || from->kind == RECORD))) ||
             !cast_pointee(to, from, change_const))
             return bad("invalid reference cast");
         Node *address = node(ADDR, value);
@@ -8398,6 +8495,7 @@ Node *Parser::member_address(Type *owner, Token name) {
     Field *fields = entry ? entry->field : owner->fields;
     for (Field *f = fields; f; f = f->next) {
         if (!same(f->name, name)) continue;
+        if (f->bit_width) return bad("cannot form a pointer to a bit-field");
         if (f->reference || !accessible(owner, entry ? entry->access : f->access, qualifier))
             return bad("cannot take address of reference or private member");
         Node *value = node(NUM);
@@ -8445,8 +8543,9 @@ Node *Parser::apply_operator(const Operator *op, Node *lhs, Node *rhs) {
     if (op->precedence != 1 || op->kind == ASSIGN) return binary(op->kind, lhs, rhs);
     if (!writable(lhs) || lhs->type->kind == RECORD) return bad("assignment requires a variable");
     Node *operation = binary(op->kind, lhs, rhs);
-    if (!operation || !accepts(lhs->type, operation) ||
-        (operation->left != lhs && (operation->left->kind != CONVERT || operation->left->left != lhs)))
+    Node *original = operation ? operation->left : nullptr;
+    while (original && original != lhs && original->kind == CONVERT) original = original->left;
+    if (!operation || !accepts(lhs->type, operation) || original != lhs)
         return bad("invalid compound assignment");
     Node *n = node(COMPOUND, lhs, operation->right);
     if (n) {
@@ -8639,7 +8738,7 @@ Node *Parser::unary() {
             Node *address = nullptr;
             int down = base_offset(target, value->type);
             if (down >= 0 && !check_base(target, value->type)) return nullptr;
-            if ((lvalue(value) || (rv && value->xvalue)) &&
+            if (!value->bits && (lvalue(value) || (rv && value->xvalue)) &&
                 (compatible(ptr, source) || (down >= 0 && (!value->type->read_only || target->read_only)))) {
                 address = node(ADDR, value);
                 if (!address) return nullptr;
@@ -8721,6 +8820,7 @@ Node *Parser::unary() {
         } else {
             if (align) return bad("alignof requires a parenthesized type");
             Node *operand = query_operand(paren ? 0 : 14);
+            if (operand && operand->bits) return bad("sizeof applied to a bit-field");
             if (operand)
                 type = operand->type;
         }
@@ -8777,6 +8877,7 @@ Node *Parser::unary() {
             function->function_designator = true;
             return function;
         }
+        if (address && operand->bits) return bad("cannot take address of a bit-field");
         if (address ? !lvalue(operand) : !pointer_like(operand->type))
             return bad("invalid address or dereference");
         Node *n = node(address ? ADDR : DEREF, operand);
@@ -8802,7 +8903,7 @@ Node *Parser::unary() {
         Type *type = positive->type;
         if (type->kind == ARRAY) type = pointer(type->base);
         if (!type) return nullptr;
-        result->type = type->size < 4 ? &int_type : qualified_type(type, false);
+        result->type = type->size < 4 || promote_bits(positive) ? &int_type : qualified_type(type, false);
         return result->type ? result : nullptr;
     }
     if (is("-") || is("!") || is("~") || is("++") || is("--")) {
@@ -8818,6 +8919,8 @@ Node *Parser::unary() {
             if (result || state->error.message) return result;
         }
         if (kind != PREINC) operand = scalar(operand, kind == NOT ? &bool_type : &int_type, kind == NOT);
+        if (!operand) return nullptr;
+        if ((kind == NEG || kind == INV) && promote_bits(operand)) operand = convert(&int_type, operand);
         if (!operand) return nullptr;
         if (operand->type->kind == MEMBER_POINTER) return bad("invalid unary operator on data member pointer");
         if (operand->type->kind == SCOPED_ENUM) return bad("invalid unary operator on scoped enum");
@@ -8845,7 +8948,7 @@ Node *Parser::unary() {
             if (!operand)
                 return nullptr;
             if (ref) {
-                if (!lvalue(operand) || !same_unqualified_type(target, operand->type))
+                if (operand->bits || !lvalue(operand) || !same_unqualified_type(target, operand->type))
                     return bad("expected a matching lvalue for reference cast");
                 Node *addr = node(ADDR, operand);
                 if (!addr || !(addr->type = pointer(target))) return nullptr;
@@ -9015,6 +9118,7 @@ Node *Parser::unary() {
             if (!n) return nullptr;
             n->declared_type = type;
             n->declared_reference = sym->object_reference;
+            n->bits = sym->bound_bits;
         } else if (implicit) {
             Type *declaring = member_owner(owner, name);
             if (declaring && !check_base(owner, declaring)) return nullptr;
@@ -9049,6 +9153,7 @@ Node *Parser::unary() {
             }
             n->declared_type = n->type;
             n->declared_rvalue = local && local->rvalue;
+            if (local) n->bits = local->bits;
             n->declared_reference = local && local->reference && !local->indirect &&
                                     (!local->structured || local->structured_reference);
             if (local && owner && matches(name, "this")) {
@@ -9254,6 +9359,12 @@ Node *Parser::expr(int minimum) {
                 Type *a = yes->type, *b = no->type;
                 if (((lvalue(yes) && lvalue(no)) || (yes->xvalue && no->xvalue)) && same_type(a, b)) {
                     lhs->xvalue = yes->xvalue;
+                    if (yes->bits || no->bits) {
+                        Field *x = yes->bits, *y = no->bits;
+                        lhs->bits = !x || (y && y->bit_width > x->bit_width) ? y : x;
+                        lhs->mixed_bits = yes->mixed_bits || no->mixed_bits || !x || !y ||
+                                          x->bit_width != y->bit_width || x->bit_shift != y->bit_shift;
+                    }
                     lhs->type = a;
                     lhs->third = no;
                     continue;
@@ -9396,6 +9507,7 @@ Node *Parser::direct_base(Node *object, Field *field) {
     if (part) {
         part->type = field->type;
         part->value = field->offset;
+        part->bits = field->bit_width ? field : nullptr;
         part->base_subobject = !field->name.length && field->type->kind == RECORD &&
                                object->type->kind == RECORD;
     }
@@ -9777,7 +9889,7 @@ Node *Parser::prototype(Type *type, Token name) {
         return nullptr;
     Local *entry = (Local *)temporary.alloc(sizeof(Local));
     if (!entry) return bad("out of memory");
-    *entry = {name, type, 0, scope, locals, false, false, false, false, false, false, lookup(name), nullptr, nullptr, nullptr};
+    *entry = {name, type, 0, scope, locals, false, false, false, false, false, false, lookup(name), nullptr, nullptr, nullptr, nullptr};
     locals = entry;
     return node(BLOCK);
 }
@@ -9824,7 +9936,7 @@ Node *Parser::reference_address(Type *target, Node *value, bool rvalue) {
     Type *source = pointer(value->type);
     if (!source) return nullptr;
     Node *address = nullptr;
-    if ((lvalue(value) || ((rvalue || type->read_only) && value->xvalue)) && compatible(target, source)) {
+    if (!value->bits && (lvalue(value) || ((rvalue || type->read_only) && value->xvalue)) && compatible(target, source)) {
         address = node(ADDR, value);
     } else if ((rvalue || type->read_only) && value->type->kind == RECORD && compatible(target, source)) {
         address = node(ADDR, value);
@@ -10305,12 +10417,14 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
             entry->type = part->type;
             entry->bound_object = backing;
             entry->bound_offset = start + part->value;
+            entry->bound_bits = field && field->bit_width ? field : nullptr;
             entry->next = unit->bindings;
             unit->bindings = entry;
         } else {
             *tail = binding(part->type, l->name, part, true);
             if (!*tail) return nullptr;
             locals->structured = true;
+            locals->bits = field && field->bit_width ? field : nullptr;
             locals->structured_reference = ref_member;
             locals->rvalue = ref_member && field->rvalue;
             tail = &(*tail)->next;
@@ -10387,7 +10501,7 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required, i
     Local *entry = (Local *)temporary.alloc(sizeof(Local));
     if (!storage || !entry) return bad("cannot allocate static local");
     storage->is_constexpr = required;
-    *entry = {name, type, 0, scope, locals, false, false, false, false, false, false, storage, nullptr, nullptr, nullptr};
+    *entry = {name, type, 0, scope, locals, false, false, false, false, false, false, storage, nullptr, nullptr, nullptr, nullptr};
     locals = entry;
     if (initializer_list_type(type)) {
         if (required) {
@@ -10627,7 +10741,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
             bool braces = !equal && take("{");
             bool parens = !equal && !braces && take("(");
             if (!equal && !braces && !parens) return bad("expected initializer");
-            Local pending_name = {name, nullptr, 0, scope, locals, false, false, false, false, false, false, nullptr, nullptr, nullptr, nullptr};
+            Local pending_name = {name, nullptr, 0, scope, locals, false, false, false, false, false, false, nullptr, nullptr, nullptr, nullptr, nullptr};
             locals = &pending_name;
             Node *value = equal && is("{") && inferred && !exact ? list_literal(nullptr, persistent) : expr();
             locals = pending_name.next;
@@ -11064,7 +11178,7 @@ Node *Parser::statement() {
             return node(RETURN, value, cleanup(nullptr));
         }
         if (value && fn.symbol->returns_reference) {
-            if ((fn.symbol->returns_rvalue ? !value->xvalue : !lvalue(value)) ||
+            if (value->bits || (fn.symbol->returns_rvalue ? !value->xvalue : !lvalue(value)) ||
                 (value->kind == VAR && !value->symbol))
                 return bad("cannot return a reference to a local or temporary");
             Node *address = node(ADDR, value);
@@ -12628,7 +12742,7 @@ struct ConstantFrame {
         if (!create) return nullptr;
         ConstantCell *c = (ConstantCell *)storage.alloc(sizeof(ConstantCell));
         if (!c) return nullptr;
-        *c = {slot, 0, cells, nullptr, false, nullptr};
+        *c = {slot, 0, cells, nullptr, false, nullptr, nullptr};
         cells = c;
         return c;
     }
@@ -12724,7 +12838,7 @@ bool ConstantEvaluation::initialize(ConstantObject *object, Arena *storage, Node
     if ((dest->type->kind >= VOID_TYPE && dest->type->kind != POINTER) ||
         !expression(assignment->right, &value) ||
         (dest->type->kind == POINTER && value)) return false;
-    return object->store(storage, offset, narrowed(dest->type, value));
+    return object->store(storage, offset, narrowed(dest->type, value), dest->bits);
 }
 
 static ConstantObject *constant_record(Arena *storage, Node *init, int slot) {
@@ -12775,7 +12889,7 @@ ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage) {
         if (!part) return nullptr;
         for (ConstantCell *f = parent->fields; f; f = f->next) {
             int offset = f->slot - n->value;
-            if (offset >= 0 && offset < n->type->size && !part->store(storage, offset, f->value))
+            if (offset >= 0 && offset < n->type->size && !part->store(storage, offset, f->value, f->bits))
                 return nullptr;
         }
         return part;
@@ -13009,9 +13123,9 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
     ConstantCell *c = nullptr;
     if (field) {
         c = frame->receiver->fields;
-        while (c && c->slot != dest->value) c = c->next;
+        while (c && (c->slot != dest->value || c->bits != dest->bits)) c = c->next;
         if (!c && n->kind == ASSIGN) {
-            if (!frame->receiver->store(frame->construction, dest->value, 0)) return false;
+            if (!frame->receiver->store(frame->construction, dest->value, 0, dest->bits)) return false;
             c = frame->receiver->fields;
         }
     } else c = dest->kind == DEREF ? dereference(dest) : frame->cell(dest->value, n->kind == ASSIGN);
@@ -13043,7 +13157,7 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
         if (!expression(&op, &rhs)) return false;
         if (floating(op.type) && !real_cast(op.type, dest->type, rhs, &rhs)) return false;
     }
-    c->value = narrowed(dest->type, rhs);
+    c->value = bit_value(dest->bits, narrowed(dest->type, rhs));
     *result = n->kind == POSTINC ? old : c->value;
     return true;
 }
@@ -13125,7 +13239,7 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
         ConstantObject *o = object(n->left, &storage);
         if (!o) return false;
         for (ConstantCell *f = o->fields; f; f = f->next) {
-            if (f->slot != n->value) continue;
+            if (f->slot != n->value || f->bits != n->bits) continue;
             *result = f->value;
             return true;
         }
@@ -13738,6 +13852,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         }
         if (polymorphic(type)) return bad("polymorphic class is not an aggregate");
         Type *element = type;
+        Field *bits = field && field->bit_width ? field : nullptr;
         bool bind_reference = field && field->reference;
         bool rvalue = bind_reference && field->rvalue;
         bool base = field && !field->name.length;
@@ -13761,7 +13876,37 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
             return bad("too many scalar initializers");
         }
         Symbol *ctor = special(element, true);
-        if (ctor || constructor_template(element)) {
+        if (bits) {
+            if (!input) {
+                bool braces = take("{");
+                input = braces && is("}") ? node(NUM) : expr();
+                if (braces) {
+                    take(",");
+                    if (!expect("}", "invalid bit-field initializer")) return nullptr;
+                }
+            }
+            if (!input || !accepts(element, input) || (element->kind != SCOPED_ENUM && !list_integer(element, input)))
+                return bad("invalid or narrowing bit-field initializer");
+            Node *value = convert(element, input);
+            if (!value) return nullptr;
+            if (global) {
+                int64_t raw;
+                if (!evaluate(value, &raw)) return bad("expected constant bit-field initializer");
+                raw = bit_value(bits, raw);
+                if (global->constant_object && !global->constant_object->store(&unit->persistent, pos, raw, bits))
+                    return bad("out of memory");
+                write_bits(unit->data.data + global->offset + pos, bits, raw);
+                *tail = node(BLOCK);
+            } else {
+                Node *dest = stored_part(element, slot, nullptr, pos);
+                if (!dest) return nullptr;
+                dest->bits = bits;
+                Node *store = node(ASSIGN, dest, value);
+                if (!store) return nullptr;
+                store->type = element;
+                *tail = node(EXPR, store);
+            }
+        } else if (ctor || constructor_template(element)) {
             Node *part = stored_part(element, slot, global, pos);
             if (!part) return nullptr;
             *tail = construct(ctor, part, true, base, input);

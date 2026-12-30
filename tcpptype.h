@@ -16,6 +16,7 @@ struct ClassInfo {
     Symbol *table, *descriptor;
     int count;
     bool sealed, local;
+    int bit_extent; // occupied bytes, including unnamed padding fields
 };
 
 struct Type;
@@ -52,6 +53,7 @@ extern Type const_int_type;
 extern Type const_char_type;
 Type *representation(Type *t);
 bool unsigned_integer(Type *t);
+bool signed_bits(Type *type);
 bool same_type(Type *a, Type *b);
 bool indirect_result(Type *type);
 int vector_mask(Type *type);

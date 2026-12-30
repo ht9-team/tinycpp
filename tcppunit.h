@@ -29,6 +29,7 @@ struct Field {
     int64_t initial;
     Field *referent;
     DefaultExpression *initializer;
+    int bit_shift, bit_width; // LSB within the first byte and number of value bits
 };
 
 struct Parameter {
@@ -81,6 +82,7 @@ struct Symbol {
     bool extern_template, explicit_definition;
     Node *constant_body;
     DefaultExpression *deferred_constructor; // uninstantiated class-template body
+    Field *bound_bits;
     Symbol *bound_object; // fixed-address namespace binding, separate from its declared type
     int bound_offset;
     int object_alignment; // explicit requirement, independent of the type

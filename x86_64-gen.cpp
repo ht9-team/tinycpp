@@ -153,7 +153,40 @@ struct Generator {
         }
     }
 
-    void load(Type *t) {
+    void extract_bits(Field *field) {
+        int shift = 64 - field->bit_width;
+        if (shift > field->bit_shift) {
+            pair(0x48, 0xc1);
+            pair(0xe0, shift - field->bit_shift); // shl rax
+        }
+        if (shift) {
+            pair(0x48, 0xc1);
+            pair(signed_bits(field->type) ? 0xf8 : 0xe8, shift);
+        }
+        if (field->type->size < 8) pair(0x89, 0xc0);
+    }
+
+    // Touch only the bytes spanned by the field. The declared type can
+    // be wider than the space left in a base subobject or a packed run.
+    void load(Node *operand) {
+        Type *t = operand->type;
+        Field *field = operand->bits;
+        if (field) {
+            pair(0x49, 0x89);
+            emit(0xc0); // mov r8,rax
+            pair(0x31, 0xc0);
+            int bytes = (field->bit_shift + field->bit_width + 7) / 8;
+            for (int i = bytes - 1; i >= 0; --i) {
+                if (i < bytes - 1) {
+                    pair(0x48, 0xc1);
+                    pair(0xe0, 8);
+                }
+                pair(0x41, 0x8a);
+                pair(0x40, i); // mov al,[r8+i]
+            }
+            extract_bits(field);
+            return;
+        }
         t = representation(t);
         if (t->kind == ARRAY || t->kind == RECORD)
             return;
@@ -170,7 +203,50 @@ struct Generator {
         }
     }
 
-    void store(Type *t) {
+    // RCX stays live for a chained assignment, RDX for postfix ++/--.
+    void store(Node *operand) {
+        Type *t = operand->type;
+        Field *field = operand->bits;
+        if (field) {
+            if (t->kind == BOOL_TYPE) {
+                pair(0x85, 0xc0);
+                boolean(0x95);
+            }
+            if (field->bit_shift) {
+                pair(0x48, 0xc1);
+                pair(0xe0, field->bit_shift);
+            }
+            pair(0x49, 0x89);
+            emit(0xc0); // mov r8,rax
+            int end = field->bit_shift + field->bit_width;
+            for (int i = 0; 8 * i < end; ++i) {
+                int mask = end - 8 * i >= 8 ? 255 : (1 << (end - 8 * i)) - 1;
+                if (!i) mask &= 255 << field->bit_shift;
+                if (i) {
+                    pair(0x49, 0xc1);
+                    pair(0xe8, 8); // shr r8,8
+                }
+                if (mask == 255) {
+                    pair(0x44, 0x88);
+                    pair(0x41, i); // mov [rcx+i],r8b
+                } else {
+                    pair(0x45, 0x89);
+                    emit(0xc1); // mov r9d,r8d
+                    pair(0x41, 0x80);
+                    pair(0xe1, mask); // and r9b,mask
+                    pair(0x44, 0x8a);
+                    pair(0x51, i); // mov r10b,[rcx+i]
+                    pair(0x41, 0x80);
+                    pair(0xe2, mask ^ 255);
+                    pair(0x45, 0x08);
+                    emit(0xd1); // or r9b,r10b
+                    pair(0x44, 0x88);
+                    pair(0x49, i); // mov [rcx+i],r9b
+                }
+            }
+            extract_bits(field);
+            return;
+        }
         t = representation(t);
         // RCX holds the address, RAX the value of the assignment expression.
         if (t->size == 8)
@@ -501,7 +577,7 @@ void Generator::expr(Node *n) {
             return;
         }
         address(n);
-        load(n->type);
+        load(n);
         if (n->kind == MEMBER && n->type->kind != RECORD && n->type->kind != ARRAY) {
             Node *base = n->left;
             while (base->kind == MEMBER) base = base->left;
@@ -559,7 +635,7 @@ void Generator::expr(Node *n) {
             pair(0x48, 0x91); // xchg rax, rcx
         } else {
             emit(0x50); // evaluate lvalue only once
-            load(n->type);
+            load(n->left);
             Type *common = n->calculation_type;
             if (common && floating(common)) {
                 real_convert(n->type, common);
@@ -578,12 +654,12 @@ void Generator::expr(Node *n) {
             } else calculate((Kind)n->value, n->type, n->right->type);
             emit(0x59);
         }
-        store(n->type);
+        store(n->left);
         return;
     case PREINC: case POSTINC:
         address(n->left);
         emit(0x50);
-        load(n->type);
+        load(n->left);
         if (n->kind == POSTINC) {
             pair(0x48, 0x89);
             emit(0xc2); // save old value in rdx
@@ -604,7 +680,7 @@ void Generator::expr(Node *n) {
             word(n->value * (n->type->kind == POINTER ? n->type->base->size : 1));
         }
         emit(0x59);
-        store(n->type);
+        store(n->left);
         if (n->kind == POSTINC) {
             pair(0x48, 0x89);
             emit(0xd0);

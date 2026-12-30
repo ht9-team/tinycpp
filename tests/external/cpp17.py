@@ -752,7 +752,7 @@ for row in typeid_rows:
     name = row["name"]
     if name in {"missing-typeinfo-include.C", "typeid3.C", "typeid8.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid typeid operand or missing header: {row}")
-    if name not in {"typeid2.C", "typeid11.C"}:
+    if name not in {"typeid2.C", "typeid11.C", "typeid12.C"}:
         continue
     if row["status"] != "accepted":
         raise SystemExit(f"lost typeid coverage: {row}")
@@ -816,7 +816,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 141 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 142 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

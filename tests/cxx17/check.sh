@@ -229,6 +229,45 @@ for compiler in "$tcpp" g++ clang++; do
 done
 echo 'Runtime default members, receiver binding, abstract bases and override order OK'
 
+cp "$root"/tests/cxx17/bitfields* .
+for unit in bitfields-main bitfields-lib; do
+    if ! "$tcpp" -std=c++17 -c "$unit.cpp" -o "$unit.o"; then
+        nl -ba "$unit.cpp"
+        nl -ba bitfields.h
+        exit 1
+    fi
+    g++ -std=c++17 -pedantic-errors -c "$unit.cpp" -o "gcc-$unit.o"
+    clang++ -std=c++17 -pedantic-errors -c "$unit.cpp" -o "clang-$unit.o"
+done
+for main in bitfields-main.o gcc-bitfields-main.o clang-bitfields-main.o; do
+    for lib in bitfields-lib.o gcc-bitfields-lib.o clang-bitfields-lib.o; do
+        echo "Checking bit-fields $main $lib"
+        g++ "$main" "$lib" -o fields
+        timeout 5 ./fields || { status=$?; echo "bit-fields returned $status"; exit "$status"; }
+    done
+done
+"$tcpp" bitfields-main.o bitfields-lib.o -o fields
+timeout 5 ./fields
+while IFS= read -r code; do
+    echo "Checking invalid bit-field $code"
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done <<'INVALID'
+struct X { int x : -1; };
+struct X { int x : 0; };
+int n; struct X { unsigned x : n; };
+struct X { float x : 4; };
+struct X { static int x : 3; };
+struct X { int x : 4; }; int *p = &X{}.x;
+struct X { int x : 4; }; auto p = &X::x;
+struct X { int x : 4; }; int f(X &x) { return sizeof(x.x); }
+struct X { int x : 4; }; void f(const X &x) { x.x = 1; }
+struct X { int x : 4; }; void f(X &x) { int &r = x.x; }
+struct X { int x : 4; }; int *f(X &x) { return &x.x; }
+struct X { int x : 4; }; int *f(X &x) { return &(++x.x); }
+struct X { int x : 4; }; void f(X &x) { auto &[a] = x; int *p = &a; }
+struct X { int x : 4; }; void f(X &x) { int &v = reinterpret_cast<int &>(x.x); }
+INVALID
 cp "$root"/tests/cxx17/virtual* .
 "$tcpp" -std=c++17 -I "$root/libcxx/include" virtual-delete.cpp -o lifetime
 timeout 5 ./lifetime

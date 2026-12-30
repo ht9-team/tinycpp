@@ -33,6 +33,11 @@ bool unsigned_integer(Type *t) {
     return t->kind == UINT_TYPE || t->kind == ULONG_TYPE || t->kind == ULLONG_TYPE;
 }
 
+bool signed_bits(Type *type) {
+    Type *t = representation(type);
+    return !unsigned_integer(t) && t->kind != UCHAR_TYPE && t->kind != USHORT_TYPE && t->kind != BOOL_TYPE;
+}
+
 bool same_type(Type *a, Type *b) {
     while (a != b) {
         if (a->kind != b->kind || a->size != b->size || a->read_only != b->read_only)
@@ -90,7 +95,7 @@ bool polymorphic(Type *type) {
 // Direct and indirect empty bases share storage with unrelated objects.
 // A named field is a real subobject even when its own type is empty.
 bool empty_class(Type *type) {
-    if (type->kind != RECORD || polymorphic(type)) return false;
+    if (type->kind != RECORD || polymorphic(type) || (type->info && type->info->bit_extent)) return false;
     for (Field *f = type->fields; f; f = f->next)
         if (f->name.length || !empty_class(f->type)) return false;
     return true;
