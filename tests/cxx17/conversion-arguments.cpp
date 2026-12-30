@@ -24,7 +24,7 @@ struct Width { operator short() const { return 42; } };
 struct Base { operator long() const { return 40; } };
 struct Derived : Base { operator long() const { return 42; } };
 int choose(Count c) { return c.n; }
-int choose(Pointer p) { return *p; }
+int choose(Pointer wrapper) { return *wrapper.p; }
 int inspect(const Count &c) { return c.n; }
 int consume(Count &&c) { return c.n; }
 int exact(int n) { return n; }

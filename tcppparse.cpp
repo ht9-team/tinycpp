@@ -1082,6 +1082,7 @@ struct Parser {
     Enumerator *enumerator(Token name);
     Type *conversion_target(Token *name);
     bool conversion_method(Node *input, Type *target, bool direct, ConversionChoice *choice);
+    Node *pointer_operand(Node *input);
     bool converting_constructor(Type *type, Node *arg);
     Node *implicit_object(Type *type, Node *arg);
     Node *class_prvalue(Node *object, Node *init);
@@ -8294,6 +8295,10 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
         b = scalar(b, a->type);
     } else if (kind != ASSIGN) {
         bool condition = kind == LAND || kind == LOR;
+        if (kind == ADD || kind == SUB || (kind >= LT && kind <= NE)) {
+            if (a && a->type->kind == RECORD) a = pointer_operand(a);
+            if (b && b->type->kind == RECORD) b = pointer_operand(b);
+        }
         Type *target = condition ? &bool_type : &int_type;
         a = promote_enum(scalar(a, target, condition));
         b = promote_enum(scalar(b, target, condition));
@@ -8822,7 +8827,8 @@ bool Parser::conversion_method(Node *input, Type *target, bool direct, Conversio
     for (ConversionFunction *entry = unit->conversions; entry; entry = entry->next) {
         Symbol *s = entry->method;
         if (base_offset(input->type, s->owner) < 0 || !accepts_object(s, input)) continue;
-        if (s->direct_only && (!direct || !same_unqualified_type(target, s->type))) continue;
+        if (s->direct_only && (!direct || !target || !same_unqualified_type(target, s->type))) continue;
+        if (!target && s->type->kind != POINTER) continue;
         // A derived declaration hides only the same conversion type.
         if (input->type->name != s->owner->name) {
             ConversionFunction *h = unit->conversions;
@@ -8832,7 +8838,7 @@ bool Parser::conversion_method(Node *input, Type *target, bool direct, Conversio
             if (h) continue;
         }
         value.type = s->type;
-        int rank = standard_rank(&destination, &value);
+        int rank = target ? standard_rank(&destination, &value) : 0;
         if (rank < 0) continue;
         int object = s->is_const && !input->type->read_only ? 1 : 0;
         if (!lvalue(input) && s->ref_qualifier == 'R') object += 2;
@@ -8844,6 +8850,16 @@ bool Parser::conversion_method(Node *input, Type *target, bool direct, Conversio
         } else if (object == best_object && rank == choice->tail_rank) choice->ambiguous = true;
     }
     return choice->method != nullptr;
+}
+
+// Built-in dereference and subscripting do not prescribe a pointee
+// type. Retain the original operand when there is no pointer conversion.
+Node *Parser::pointer_operand(Node *input) {
+    if (!input || input->type->kind != RECORD) return input;
+    ConversionChoice choice = {};
+    if (!conversion_method(input, nullptr, false, &choice)) return input;
+    if (choice.ambiguous) return bad("ambiguous pointer conversion");
+    return finish_call(choice.method, input, nullptr, false, false, true);
 }
 
 // Probe only the parameter list of converting constructors. Their first
@@ -11895,8 +11911,8 @@ Node *Parser::unary(Type *expected) {
             Closure *c = lambda_type(operand->type);
             if (c) {
                 operand = lambda_pointer(operand, c, nullptr);
-                if (!operand) return nullptr;
-            }
+            } else operand = pointer_operand(operand);
+            if (!operand) return nullptr;
         }
         if (address && operand->function_designator) {
             if (operand->kind == VAR) {
@@ -11933,7 +11949,7 @@ Node *Parser::unary(Type *expected) {
             if (overloaded || state->error.message) return overloaded;
             Closure *c = lambda_type(positive->type);
             if (c) return lambda_pointer(positive, c, nullptr);
-            positive = promote_enum(scalar(positive, &int_type));
+            positive = promote_enum(scalar(pointer_operand(positive), &int_type));
         }
         if (!positive || positive->type->kind == MEMBER_POINTER || positive->type->kind == SCOPED_ENUM ||
             positive->type->kind == VOID_TYPE || positive->type->kind == NULLPTR_TYPE || positive->type->kind == RECORD)
@@ -12382,7 +12398,12 @@ Node *Parser::postfix(Node *n) {
             break;
         } else if (is("[") && n->type->kind == RECORD) {
             Token subscript = {TK_WORD, tok.at, "@ix", 3};
-            n = member(n, subscript);
+            if (member_owner(n->type, subscript)) n = member(n, subscript);
+            else {
+                if (state->error.message) return nullptr;
+                n = pointer_operand(n);
+                if (n && n->type->kind != POINTER) return bad("no subscript operator or pointer conversion");
+            }
             if (!n) return nullptr;
         } else if (take("[")) {
             Node *index = expr(0);

@@ -2531,6 +2531,9 @@ for code in \
     'struct A{operator int*() &&;}; void f(int*); void test(A a){f(a);}' \
     'struct A{operator const int*();}; void f(int*); void test(A a){f(a);}' \
     'struct A{operator decltype(nullptr)();}; void f(bool); void test(A a){f(a);}' \
+    'struct A{operator int*();operator long*();}; void test(A a){*a;}' \
+    'struct A{explicit operator int*();}; int test(A a){return a[0];}' \
+    'struct A{int *p;}; int test(A a){return *a;}' \
     'bool test(){return nullptr;}'
 do
     echo "$code" >bad.cpp

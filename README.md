@@ -212,7 +212,7 @@ chmod +x tcpp-standalone
 
 [求值顺序与引用返回](tests/cxx17/order.cpp) 展示函数和成员返回左值引用、匿名形参、局部函数指针别名与间接调用。暂不支持全局引用对象。
 
-[用户定义转换](tests/cxx17/conversions.cpp) 可在类内声明、类外定义标量转换函数，如 `operator long() const &`、`operator double() &&`、`operator int *()` 和 `operator decltype(nullptr)()`。支持直接调用转换函数。explicit operator bool 可用于条件、逻辑运算和显式转换。[跨文件示例](tests/cxx17/conversion-main.cpp) 核对重载选择、指针转换和调用次数。
+[用户定义转换](tests/cxx17/conversions.cpp) 可在类内声明、类外定义标量转换函数，如 `operator long() const &`、`operator double() &&`、`operator int *()` 和 `operator decltype(nullptr)()`。支持直接调用转换函数。explicit operator bool 可用于条件、逻辑运算和显式转换。[跨文件示例](tests/cxx17/conversion-main.cpp) 核对重载选择、指针转换和调用次数。只有一个可用隐式指针转换时，支持解引用、下标访问和指针算术。类声明了下标运算符时先查找该成员。
 
 [转换构造函数](tests/cxx17/conversion-arguments.cpp) 可将实参隐式转换为按值或按引用传递的类对象。普通转换优先于用户定义转换，后者优先于省略号。一次隐式转换最多调用一个转换函数或转换构造函数。尚未覆盖返回引用或类的转换函数、转换函数模板、所有内建运算符候选及多重继承下的完整排序。
 

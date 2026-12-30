@@ -660,6 +660,8 @@ standard_rank 处理标准转换。conversion_rank 在标准转换不可行时�
 
 converting_constructor 只检查首个实参、默认实参及模板替换后的签名。转换构造期间的显式实参只允许标准转换，避免递归串联两个用户定义转换。implicit_object 为选中的形参创建调用方槽，class_prvalue 与显式临时量共用对象生存期逻辑。按值参数可接管该槽，引用形参在调用后清理，局部常量引用延长对象寿命。tests/cxx17/conversion-arguments.cpp 检查禁止复制的参数、模板构造、返回值、间接调用和析构计数。GCC nullptr33.C 和 nullptr34.C 使用原始入口，分别覆盖经 nullptr_t 到 void * 的转换及 false 的类类型重载。
 
+pointer_operand 在内建解引用、下标、加减和比较中查找隐式指针转换。转换得到的指针保留元素类型与写权限，继续使用现有的偏移和取址逻辑。重载解引用和下标成员先参与查找。测试区分包装指针的普通字段与真正的转换函数，检查写回和多个目标之间的歧义。
+
 当前边界包括转换函数返回类或引用、转换函数模板、完整的内建运算符候选生成和多重继承下的全部转换排序。逻辑短路、constexpr 和显式布尔转换见 tests/cxx17/conversions.cpp。
 
 ### 右值引用和转发
