@@ -18,6 +18,8 @@ int *binding_address() { return &first; }
 int sum() { return first + second; }
 
 #include "alignment.h"
+alignas(256) int DataPage::number = 19;
+alignas(64) unsigned char DataPage::bytes[3] = {0, 1, 23};
 ShortRow shift(ShortRow r, int delta) {
     return ShortRow{r.value + delta};
 }

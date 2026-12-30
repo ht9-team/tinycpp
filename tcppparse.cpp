@@ -924,6 +924,7 @@ struct Parser {
     bool alignment_end(Lexer *end, bool *expand, int *sources = nullptr);
     bool alignment_argument(int *alignment);
     bool object_alignment(int *alignment);
+    bool gnu_alignment(int *alignment, bool *fall = nullptr);
 
     Type *base_type(bool *reference = nullptr, bool *rvalue = nullptr);
     bool inject_members(Type *owner, Type *group);
@@ -6511,11 +6512,8 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             }
             bool aligned_member = is("alignas");
             int member_align = 0;
-            if (!object_alignment(&member_align)) return nullptr;
-            if (member_align > 16) {
-                fail("unsupported field alignment");
-                return nullptr;
-            }
+            if (!object_alignment(&member_align) || !gnu_alignment(&member_align)) return nullptr;
+            if (member_align) aligned_member = true;
             bool is_static = false, required = false, shared = false, direct_only = false;
             bool mutable_field = false, declared_virtual = false;
             while (is("virtual") || is("static") || is("constexpr") || is("inline") || is("explicit") || is("mutable")) {
@@ -6537,8 +6535,8 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 fail("invalid virtual member specifier");
                 return nullptr;
             }
-            if (aligned_member && (is_static || is("operator") || is("~"))) {
-                fail("alignment requires a non-static data member");
+            if (aligned_member && (is("operator") || is("~"))) {
+                fail("alignment requires a data member");
                 return nullptr;
             }
             if (mutable_field && (is_static || required || shared || is("operator") || is("~") ||
@@ -6613,6 +6611,14 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                          infer ? &void_type : base_type(&alias_ref, &alias_rv);
             if (!base)
                 return nullptr;
+            // GNU aligned between the type and the declarators applies to
+            // every field in this declaration, without changing the type.
+            if (!gnu_alignment(&member_align)) return nullptr;
+            if (member_align) aligned_member = true;
+            if (!is_static && member_align > 16) {
+                fail("unsupported field alignment");
+                return nullptr;
+            }
             bool inject = union_type(base) && base->info->anonymous;
             if (inject) {
                 if (is_static || required || shared || mutable_field || !base->fields) {
@@ -6772,7 +6778,8 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     }
                     if (!field || !declarator(field, name, t, true, access, false, !defined_here,
                                               false, false, required && (floating(field) || field->kind == RECORD || scalar_array(field)),
-                                              defined_here, false, false, false, true, false, false, member_init))
+                                              defined_here, false, false, false, true, false, false, member_init,
+                                              nullptr, member_align))
                         return nullptr;
                     continue;
                 }
@@ -12324,6 +12331,26 @@ bool Parser::alignment_argument(int *alignment) {
     return true;
 }
 
+bool Parser::gnu_alignment(int *alignment, bool *fall) {
+    while (take("__attribute__")) {
+        if (!expect("(", "expected GNU attribute") || !expect("(", "expected GNU attribute"))
+            return false;
+        do {
+            if (take("aligned") || take("__aligned__")) {
+                int requested = 0;
+                if (!take("(") || (starts_type() && !type_expression()) ||
+                    !alignment_argument(&requested) || !close() || !requested)
+                    return fail("expected positive GNU alignment");
+                if (requested > *alignment) *alignment = requested;
+            } else if (!take("unused") && !take("__unused__")) {
+                return fail("unsupported GNU attribute");
+            }
+        } while (take(","));
+        if (!close() || !close() || !attributes(fall)) return false;
+    }
+    return true;
+}
+
 // Object alignment is distinct from type alignment. The ELF linker accepts
 // up to a page. Automatic objects can request a realigned frame.
 bool Parser::object_alignment(int *alignment) {
@@ -12828,21 +12855,7 @@ Node *Parser::statement() {
     bool fall = false;
     if (!attributes(&fall)) return nullptr;
     int alignment = 0;
-    while (take("__attribute__")) {
-        if (!expect("(", "expected GNU attribute") || !expect("(", "expected GNU attribute"))
-            return nullptr;
-        do {
-            if (take("aligned") || take("__aligned__")) {
-                int requested = 0;
-                if (!take("(") || starts_type() || !alignment_argument(&requested) || !close() || !requested)
-                    return bad("expected positive GNU alignment");
-                if (requested > alignment) alignment = requested;
-            } else if (!take("unused") && !take("__unused__")) {
-                return bad("unsupported GNU attribute");
-            }
-        } while (take(","));
-        if (!close() || !close() || !attributes(&fall)) return nullptr;
-    }
+    if (!gnu_alignment(&alignment, &fall)) return nullptr;
     if (alignment) {
         if (fall || !(is("static") || is("alignas") || starts_type()))
             return bad("alignment requires an object");
@@ -13666,7 +13679,7 @@ bool Parser::top_level() {
     if (no_inline && !is("(")) return fail("noinline requires a function");
     type = array(type);
     if (!type) return false;
-    if (specified && (reference || owner)) return fail("unsupported alignment on reference or member");
+    if (specified && reference) return fail("unsupported alignment on reference");
     if (owner && !is("(")) {
         Symbol *member_sym = lookup(name, owner);
         if (!member_sym || !member_sym->is_static || member_sym->arity >= 0 ||
@@ -13679,7 +13692,7 @@ bool Parser::top_level() {
             return ok && semi();
         }
         bool ok = declarator(type, name, owner, false, member_sym->access, false, false, false,
-                             false, false, shared, false, false, false, true);
+                             false, false, shared, false, false, false, true, false, false, nullptr, nullptr, alignment);
         class_scope = nullptr;
         return ok && semi();
     }

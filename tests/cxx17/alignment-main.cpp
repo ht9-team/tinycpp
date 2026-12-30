@@ -8,6 +8,9 @@ int *cached(int);
 int *binding_address();
 int sum();
 int main() {
+    if (reinterpret_cast<Address>(&DataPage::number) % 256 ||
+        reinterpret_cast<Address>(DataPage::bytes) % 64 ||
+        DataPage::number + DataPage::bytes[2] != 42) return 15;
     if (prefix != 7 || one + two != 9 || counter + detected != 42) return 1;
     if (reinterpret_cast<Address>(&one) % alignof(long) ||
         reinterpret_cast<Address>(&two) % alignof(long)) return 2;

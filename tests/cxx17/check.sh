@@ -523,6 +523,11 @@ for host in g++ clang++; do
     done
 done
 for code in 'alignas(1) int x;' 'alignas(8192) char x;' \
+    'struct S{alignas(1) static int x;};' \
+    'struct S{alignas(32) static int x;}; alignas(64) int S::x;' \
+    'struct S{alignas(64) static int x;}; int S::x;' \
+    'struct S{alignas(32) static int f();};' \
+    'struct S{char __attribute__((aligned(3))) x;};' \
     'alignas(64) extern int x; alignas(16) int x;' \
     'alignas(64) extern int x; int x;' 'int x; alignas(64) extern int x;' \
     'template<class...T> struct S{alignas(int...) char c;}; S<> x;' \

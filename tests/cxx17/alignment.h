@@ -40,3 +40,11 @@ static_assert(alignof(BothEmpty) == 1 && alignof(Combined) == 16);
 
 Row build_aligned(int, int, int, int, int, long, int);
 int aligned_recursion(int depth, int seed);
+
+
+struct DataPage {
+    char tag;
+    alignas(256) static int number;
+    alignas(64) static unsigned char bytes[3];
+};
+static_assert(sizeof(DataPage) == 1 && alignof(DataPage) == 1);
