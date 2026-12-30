@@ -33,7 +33,37 @@ struct Sink {
     }
     template<class T> int array(T &) { return -1; }
 };
+struct Later;
+void discard(Later *p) { delete p; }
+void discard_array(Later *p) { delete[] p; }
+struct Later { int value; };
+template<class... T> int *values(T... args) { return new int[4]{args...}; }
 int main() {
+    discard(new Later{42});
+    discard_array(new Later[2]());
+    discard(nullptr);
+    discard_array(nullptr);
+    int length = 3, next = 19;
+    int *data = new int[++length]{next++, next++, ++next,};
+    if (length != 4 || next != 22 || data[0]!=19 || data[1]!=20 || data[2]!=22 || data[3]) return 24;
+    const int *constant = new const int[3]{data[1], data[2]};
+    if (constant[0] + constant[1] != 42 || constant[2]) return 25;
+    int **pointers = new int*[3]{data, data + 1};
+    if (*pointers[0]!=19 || *pointers[1]!=20 || pointers[2]) return 26;
+    double *real = new double[3]{0.5, 1.5};
+    if (real[0]+real[1]!=2.0 || real[2]!=0.0) return 27;
+    int *expanded = values(19, 23);
+    if (expanded[0]+expanded[1]!=42 || expanded[2] || expanded[3]) return 28;
+    delete[] expanded;
+    delete[] real;
+    delete[] pointers;
+    delete[] constant;
+    delete[] data;
+#ifdef TCPP_CHECK_SHORT_BOUND
+    int short_bound = 1;
+    int *rejected = new int[short_bound]{++next, ++next};
+    if (rejected || next != 22) return 29;
+#endif
     Sink sink;
     int source = 42;
     if (sink.take(source) != 42 || sink.array(new int[2]{}) != 0) return 23;

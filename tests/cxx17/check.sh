@@ -2751,7 +2751,7 @@ for compiler in g++ clang++; do
     "$compiler" -std=c++17 -pedantic-errors allocation.cpp -o allocation
     timeout 5 ./allocation
 done
-"$tcpp" -std=c++17 -c allocation.cpp -o allocation.o
+"$tcpp" -std=c++17 -DTCPP_CHECK_SHORT_BOUND -c allocation.cpp -o allocation.o
 for linker in "$tcpp" cc; do
     "$linker" allocation.o -o allocation
     timeout 5 ./allocation
@@ -2761,6 +2761,12 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 timeout 10 ./allocation-asan
 for code in 'int main(){int *&p=new int;}' \
     'int main(){int *&p=new int[2];}' \
     'int main(){(new int)=nullptr;}' \
+    'int main(){auto p=new int[1]{1,2};}' \
+    'int main(){auto p=new unsigned char[2]{256};}' \
+    'int main(){auto p=new int[2]{1.5};}' \
+    'int main(){int n=1; auto p=new short[2]{n};}' \
+    'int main(){int n; auto p=new int*[2]{&n,1};}' \
+    'void f(void (*p)()){delete p;}' \
     'int main(){auto p=new int[-2];}' \
     'struct T{int *operator new(unsigned long,void*);};' \
     'struct T{void *operator new(int,void*);};' \

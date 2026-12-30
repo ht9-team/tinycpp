@@ -8917,6 +8917,9 @@ static const char storage_source[] =
     "  if (!p) return nullptr;\n"
     "  *p = count; return p + 2;\n"
     "}\n"
+    "static unsigned long __tcpp_array_bound(unsigned long n, unsigned long required) {\n"
+    "  return n < required ? ~0UL : n;\n"
+    "}\n"
     "static unsigned long __tcpp_count(const void *p) {\n"
     "  if (!p) return 0; return *((const unsigned long *)p - 2);\n"
     "}\n"
@@ -8982,7 +8985,7 @@ Node *Parser::storage(bool create, bool global) {
     bool array = false;
     Type *element = nullptr, *result_type = nullptr;
     int per_row = 1;
-    Node *value = nullptr, *placement = nullptr;
+    Node *value = nullptr, *placement = nullptr, *items = nullptr;
     if (create) {
         bool grouped = take("("), ref = false, rv = false;
         if (grouped && (!starts_type() || type_expression(true))) {
@@ -9028,9 +9031,30 @@ Node *Parser::storage(bool create, bool global) {
             element = qualified_type(element, false);
             if (!element) return nullptr;
         }
-        if (array && ((take("(") && !close()) ||
-                      (take("{") && !expect("}", "expected empty array initializer"))))
-            return nullptr;
+        if (array && take("(")) {
+            if (!close()) return nullptr;
+        } else if (array && take("{")) {
+            if (!arguments(&items, "}")) return nullptr;
+            if (items) {
+                if (result_type->base->kind == ARRAY ||
+                    (element->kind >= VOID_TYPE && element->kind != POINTER))
+                    return bad("expected a one-dimensional scalar array initializer");
+                Node *count = node(NUM);
+                if (!count) return nullptr;
+                count->type = &ulong_type;
+                for (Node *v = items; v; v = v->next) ++count->value;
+                int64_t bound;
+                if (evaluate(length, &bound)) {
+                    if ((uint64_t)bound < (uint64_t)count->value)
+                        return bad("too many array initializers");
+                } else {
+                    // Evaluate the bound once. An undersized request takes
+                    // the allocator's overflow path before any list effects.
+                    length = runtime_call("__tcpp_array_bound", length, count);
+                    if (!length) return nullptr;
+                }
+            }
+        }
         Node *width = node(NUM);
         if (!width) return nullptr;
         width->value = result_type->base->size;
@@ -9055,8 +9079,13 @@ Node *Parser::storage(bool create, bool global) {
         array = take("[");
         if (array && !expect("]", "expected ']'")) return nullptr;
         value = expr(14);
-        if (!value || value->type->kind != POINTER || !value->type->base->size)
-            return bad("delete requires a typed pointer");
+        if (!value || value->type->kind != POINTER || value->type->signature)
+            return bad("delete requires an object pointer");
+        // C++17 permits an incomplete class here when its eventual definition
+        // has a trivial destructor and no class-specific deallocation function.
+        if (!value->type->base->size && value->type->base->kind == RECORD)
+            return runtime_call("__tcpp_release", value);
+        if (!value->type->base->size) return bad("delete requires a typed pointer");
         element = value->type->base;
         while (element->kind == ARRAY) element = element->base;
         per_row = value->type->base->size / element->size;
@@ -9085,7 +9114,33 @@ Node *Parser::storage(bool create, bool global) {
         if (seq) seq->type = &void_type;
         return seq;
     }
-    if (create && !array && (method || has_template || is("(") || is("{") ||
+    if (items) {
+        Node *group = node(BLOCK);
+        if (!group) return nullptr;
+        Node **tail = &group->left;
+        int i = 0;
+        while (items) {
+            Node *item = items;
+            items = item->next;
+            item->next = nullptr;
+            if (element->kind == BOOL_TYPE && pointer_like(item->type))
+                return bad("narrowing array initializer");
+            item = scalar(item, element);
+            if (!item || (element->kind < VOID_TYPE && !list_integer(element, item)))
+                return bad("narrowing array initializer");
+            Node *index = node(NUM);
+            if (!index) return nullptr;
+            index->value = i++;
+            Node *dest = node(DEREF, binary(ADD, ptr, index));
+            if (!dest) return nullptr;
+            dest->type = element;
+            *tail = node(EXPR, binary(ASSIGN, dest, item));
+            if (!*tail) return nullptr;
+            tail = &(*tail)->next;
+        }
+        body->left->next = node(IF, ptr, group);
+        if (!body->left->next) return nullptr;
+    } else if (create && !array && (method || has_template || is("(") || is("{") ||
                              has_defaults(element) || needs_constructor(element, 0))) {
         // Keep argument evaluation inside the allocation-success branch.
         Node *object = node(DEREF, ptr);

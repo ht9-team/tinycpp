@@ -342,6 +342,7 @@ inherit/virtual11.C
 inherit/virtual14.C
 inherit/virtual5.C
 inherit/virtual6.C
+init/delete1.C
 init/new1.C
 init/new10.C
 init/new12.C

@@ -237,7 +237,7 @@ for row in alignment_rows:
 allocation_cases = [f"new{i}" for i in range(1, 17)] + [f"delete{i}" for i in range(1, 6)]
 allocation_rows = survey("init", allocation_cases, "allocation.json")
 for row in allocation_rows:
-    if row["name"] in {"new1.C", "new2.C", "new3.C", "new4.C", "new8.C", "new9.C", "new10.C", "new12.C", "new14.C", "new15.C", "new16.C"} and row["status"] != "accepted":
+    if row["name"] in {"delete1.C", "new1.C", "new2.C", "new3.C", "new4.C", "new8.C", "new9.C", "new10.C", "new12.C", "new14.C", "new15.C", "new16.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost new-expression coverage: {row}")
     if row["name"] in {"new7.C", "delete3.C", "delete5.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid allocation declaration not rejected: {row}")
@@ -246,6 +246,8 @@ for i in range(len(compilers)):
     exercise(i, "new16.C", checkout / f"placement-{i}", checkout / "new16.C")
 print("GCC init runtime OK new16.C", flush=True)
 for name, setup, body in [
+        ("delete1.C", "class C { public: int value; };",
+         "C *p = new C[3](); p[2].value=42; foo(p); foo(nullptr); return 0;"),
         ("new1.C", "int calls; void *bar::operator new(size_t size, void *p) {"
                    "if(size==sizeof(bar) && p) ++calls; return p;}",
          "foo f; f.mem(); return calls!=1;"),
@@ -1274,7 +1276,7 @@ if len(syntax) != 651 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 364 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 365 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1327,7 +1329,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 259 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 260 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:
