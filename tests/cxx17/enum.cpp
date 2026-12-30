@@ -11,3 +11,4 @@ int result(Status s) {
 }
 int result(Code c) { return static_cast<int>(c); }
 Flag flip(Flag f) { return f == Flag::high ? Flag::low : Flag::high; }
+Switch toggle(Switch s) { return Switch{!static_cast<bool>(s)}; }

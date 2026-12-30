@@ -144,7 +144,8 @@ def survey(suite, cases, report, includes=()):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = {"unions.json": "cpp0x constexpr unions", "members.json": "cpp0x default member initializers", "typeid.json": "rtti typeid", "dynamic.json": "rtti dynamic_cast",
+    label = {"enum-init.json": "cpp1z enum initialization", "scoped-enums.json": "cpp0x enumerations",
+             "unions.json": "cpp0x constexpr unions", "members.json": "cpp0x default member initializers", "typeid.json": "rtti typeid", "dynamic.json": "rtti dynamic_cast",
              "overrides.json": "cpp0x override and virtual", "virtual.json": "inherit virtual",
              "alignment.json": "cpp0x alignment", "noexcept.json": "cpp1z exception specifications", "namespaces.json": "cpp1z namespaces and using", "deduction.json": "cpp1z class deduction", "initlists.json": "cpp0x constexpr initializer lists", "folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture",
              "nontype-auto.json": "cpp1z nontype-auto", "elision.json": "cpp1z copy elision"}.get(report, suite)
@@ -929,13 +930,37 @@ for row in union_rows:
         exercise(i, name, checkout / f"union-{name}-{i}", source)
     print("GCC constexpr union runtime OK", name, flush=True)
 
-if len(syntax) != 544 or not runtime.keys() <= syntax.keys():
+# Distinguish the C++17 direct-list rules from the older scoped-enum
+# tests. The original P0138 file contains both valid and invalid statements.
+enum_rows = survey("cpp1z", ["attributes-enum-1", "direct-enum-init1", "direct-enum-init2"],
+                   "enum-init.json")
+for row in enum_rows:
+    if row["name"].startswith("direct-enum-init") and row["status"] != "all-rejected":
+        raise SystemExit(f"expected rejection of invalid enum list: {row}")
+    if row["name"] == "direct-enum-init2.C" and not all(
+            "invalid or narrowing direct enum initializer" in msg for msg in row["diagnostics"][2:]):
+        raise SystemExit(f"expected CWG 2374 identity diagnostic: {row}")
+checkout = sources / "cpp0x"
+enum_rows = survey("cpp0x", [f"enum{i}" for i in range(1, 16)], "scoped-enums.json")
+for row in enum_rows:
+    name = row["name"]
+    if name in {"enum1.C", "enum2.C", "enum7.C", "enum15.C"} and row["status"] != "all-rejected":
+        raise SystemExit(f"invalid enum source accepted: {row}")
+    if name != "enum10.C":
+        continue
+    if row["status"] != "accepted":
+        raise SystemExit(f"lost opaque bool enum: {row}")
+    for i in range(len(compilers)):
+        exercise(i, name, checkout / f"enum-{name}-{i}", checkout / name)
+    print("GCC enum runtime OK", name, flush=True)
+
+if len(syntax) != 562 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 278 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 280 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -956,7 +981,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 183 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 184 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

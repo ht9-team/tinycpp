@@ -1,6 +1,19 @@
 #pragma once
 enum class Status { start = -1, ok, done = ok + 7 };
-enum class Code : unsigned char { ok = 250, next };
+enum class Code : unsigned char;
+enum struct Code : unsigned char;
+int result(Code);
+static_assert(sizeof(Code) == 1);
+constexpr Code initial{250};
+enum class [[nodiscard]] Code : unsigned char { ok = 250, next [[maybe_unused]] };
+enum class Switch : bool;
+Switch toggle(Switch);
+enum struct Switch : bool { off, on };
+enum class Switch : bool;
+enum class Opaque;
+constexpr Opaque answer{42};
+enum class Opaque { value = 42 };
+enum Legacy { old_code [[maybe_unused]] = 250 };
 enum struct Flag : unsigned long long { low = 1, high = 1ULL << 63 };
 Status advance(Status s);
 int result(Status s);

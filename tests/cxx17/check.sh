@@ -984,6 +984,8 @@ for file in enum enum-main; do
     "$tcpp" -c "$file.cpp" -o "$file.o"
     g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "host-$file.o"
 done
+clang++ -std=c++17 -pedantic-errors enum.cpp enum-main.cpp -o scoped
+./scoped
 for lib in enum.o host-enum.o; do
     for app in enum-main.o host-enum-main.o; do
         g++ "$app" "$lib" -o scoped
@@ -993,6 +995,9 @@ done
 "$tcpp" enum.o enum-main.o -o scoped
 ./scoped
 for code in 'int x=Code::next;' 'Code x=250;' 'Code x=Status::ok;' \
+    'Code x = {250};' 'Code x{256};' 'Code x{-1};' 'Code x{2.5};' \
+    'int n=1; Code x{n};' 'Switch x{2};' 'Code x{1,2};' 'Code x{Status::ok};' \
+    'auto x=Code{Status::ok};' 'static Code x = {250};' 'Code a[]={{1}};' \
     'auto x=Code::ok + 1;' 'int x=ok;' 'if(Status::ok){}' \
     'bool b=Code::ok == Status::ok;' 'switch(Code::ok){case 250:break;}' \
     'Code x=Code::ok; ++x;' 'while(Flag::low){}' 'static_assert(Code::ok);'; do
@@ -1005,12 +1010,22 @@ for code in 'int x=Code::next;' 'Code x=250;' 'Code x=Status::ok;' \
     done
 done
 for code in 'enum class Bad : unsigned char { x=256 };' \
-    'enum class Bad : unsigned char { x=255, y };' 'enum class Bad {x,x};'; do
+    'enum class A { a [[fallthrough]] };' 'enum class Bad : unsigned char { x=255, y };' 'enum class Bad {x,x};'; do
     echo "$code" >bad.cpp
     if "$tcpp" -fsyntax-only bad.cpp 2>log; then exit 1; fi
     grep -Fq '[ERROR]' log
 done
-echo 'Scoped enums, distinct overloads, integer representation and mixed ABI OK'
+for code in 'enum class A; enum class A : short {};' \
+    'enum class A : long; enum class A;' 'enum class A {}; enum class A {};' \
+    'enum class A; enum A : int {};' 'enum class A : bool { a, b, c };' \
+    'enum class A; enum class B; extern A a; B b{a};' \
+    'enum class A; struct S { A a = {1}; };' 'enum class A; struct S{A a;}; S s{{1}};' \
+    'enum class A; void f(A); void g(){f({1});}'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Scoped enums, opaque declarations, direct lists and mixed ABI OK'
 
 cp "$root/tests/cxx17/functions.cpp" .
 for compiler in "$tcpp" g++ clang++; do
@@ -1144,6 +1159,8 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./constant-lambda
 done
 for code in \
+    'auto f=[](auto... a){auto g=[](auto x){return x;}; if constexpr(sizeof...(a)==0) return g(a...);}; f();' \
+    'auto f=[](auto... a){auto g=[](auto x){return x;}; if constexpr(false) return g(unknown,a...);}; f();' \
     'auto f=[]() constexpr constexpr {return 1;};' \
     'auto f=[]() mutable mutable {return 1;};' \
     'auto f=[]() constexpr {int i; i=1; return i;};' \

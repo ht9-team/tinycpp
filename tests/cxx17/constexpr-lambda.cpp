@@ -76,7 +76,15 @@ static_assert(first.n == 40 && first.original == 7 && first.answer == 42);
 struct PlainInit { int n = [this] { return 42; }(); };
 PlainInit make_plain() { return {}; }
 
+constexpr auto first_or_default = [](auto... args) {
+    auto first = [](auto x, auto... rest) { return x; };
+    if constexpr (sizeof...(args) == 0) return 42;
+    else return first(args...);
+};
+static_assert(first_or_default() == 42 && first_or_default(17, 21) == 17);
+
 int main() {
+    if (first_or_default() != 42 || first_or_default(42) != 42) return 8;
     (void)Operator<int>::plus_two;
     Init a{8};
     Init b{9};

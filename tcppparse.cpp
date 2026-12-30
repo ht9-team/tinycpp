@@ -42,6 +42,15 @@ struct Alias {
     int scope;
 };
 
+// An opaque declaration is already a complete type, even before the
+// single definition that introduces its enumerators.
+struct EnumTag {
+    Token name;
+    Type type;
+    bool defined;
+    EnumTag *next;
+};
+
 struct MemberAlias {
     Type *owner;
     Alias info;
@@ -498,6 +507,7 @@ struct Parser {
     Import *imports;
     Generic *generics, *instantiating, *lexical;
     ExplicitClass *explicit_classes;
+    EnumTag *enum_tags;
     Token pack_type, pack_argument;
     PackItem *pack, *expanding, *alignment_parent;
     int pack_size;
@@ -817,6 +827,8 @@ struct Parser {
     bool starts_type();
     bool type_expression(bool expression_only = false);
     Node *functional(Type *type);
+    Node *enum_input(Type *type, Node *value);
+    Node *declared_value(Type *type, int slot, Symbol *global);
     bool type_alias(Token name, Type *type, bool reference = false, bool rvalue = false, bool repeat = false);
     bool enumeration();
     bool scoped_enum();
@@ -8269,7 +8281,12 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
 Node *Parser::lambda_call(Closure *closure, Node *object) {
     if (!expect("(", "expected lambda call")) return nullptr;
     Node *raw = nullptr;
-    if (!arguments(&raw, ")")) return nullptr;
+    bool expanded = false;
+    if (!arguments(&raw, ")", nullptr, nullptr, &expanded)) return nullptr;
+    // The argument pattern was checked above. In an unselected template
+    // branch an empty expansion must not trigger deduction of the callee.
+    if (discarded && expanded && (instantiating || (active_lambda && active_lambda->generic)))
+        return node(NUM);
     Symbol *method = lambda_method(closure, raw);
     if (!method) return nullptr;
     if (closure->captureless) return sequence_receiver(object, finish_call(method, nullptr, raw));
@@ -8669,6 +8686,26 @@ static bool list_integer(Type *target, Node *value) {
     return evaluate(value, &n) && !(n < 0 && u != v) && narrowed(dst, n) == n;
 }
 
+// C++17 [dcl.init.list] permits a single non-narrowing integer in
+// direct-list-initialization of a fixed enum. Check the source identity
+// before looking at the representation. A different scoped enum has no
+// implicit conversion to the underlying integer (CWG 2374).
+Node *Parser::enum_input(Type *type, Node *value) {
+    if (!value) return nullptr;
+    if (!accepts(type, value) && (value->type->kind >= FLOAT_TYPE || !list_integer(type->base, value)))
+        return bad("invalid or narrowing direct enum initializer");
+    Node *cast = node(CONVERT, value);
+    if (cast) cast->type = type;
+    return cast;
+}
+
+Node *Parser::declared_value(Type *type, int slot, Symbol *global) {
+    bool copy = take("=");
+    if (!copy && type->kind == SCOPED_ENUM && is("{"))
+        return init_value(type, slot, global, 0, functional(type));
+    return initializer(type, slot, global, 0, 0);
+}
+
 // Find the next declarator without binding names. A less-than comparison
 // must not consume its following comma as a template argument separator.
 bool Parser::defer_member(PendingDefault *entry, Field *field) {
@@ -8731,9 +8768,9 @@ Node *Parser::member_reference(Field *field, Node *value) {
 bool Parser::member_default(Field *field) {
     Type *type = field->type;
     bool aggregate = type->kind == ARRAY || type->kind == RECORD;
-    bool braces = false;
+    bool braces = false, direct = false;
     if (!aggregate) {
-        take("=");
+        direct = !take("=");
         braces = take("{");
     }
     if (!braces || !is("}")) {
@@ -8746,6 +8783,7 @@ bool Parser::member_default(Field *field) {
         member_receiver->type = class_scope;
         Node *self = member_receiver;
         Node *value = aggregate ? subobject_initializer(direct_base(self, field)) : expr();
+        if (braces && direct && type->kind == SCOPED_ENUM) value = enum_input(type, value);
         if (field->reference) value = member_reference(field, value);
         member_receiver = outer;
         cleanups = stop;
@@ -8794,6 +8832,7 @@ Node *Parser::functional(Type *type) {
     if (!input) return nullptr;
     if (list) take(",");
     if (!expect(end, "expected one conversion operand")) return nullptr;
+    if (list && type->kind == SCOPED_ENUM) return enum_input(type, input);
     if (type->kind != VOID_TYPE) {
         if (list && type->kind < VOID_TYPE && !list_integer(type, input))
             return bad("narrowing list conversion");
@@ -10313,6 +10352,9 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
                 init = default_expression(f->initializer, self, dest);
             } else {
                 Node *value = default_expression(f->initializer, self);
+                // The definition already checked the initializer form. Replay
+                // the enum conversion on the new object's scalar expression.
+                if (part->kind == SCOPED_ENUM) value = enum_input(part, value);
                 if (f->reference) value = member_reference(f, value);
                 if (!value || !accepts(part, value)) return bad("invalid member initializer expression");
                 Node *store = node(ASSIGN, dest, convert(part, value));
@@ -11389,8 +11431,10 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required, i
         }
         if (braces && take("}")) {
             value = type->kind == MEMBER_POINTER ? null_member(type) : node(NUM);
+            if (value && type->kind == SCOPED_ENUM) value->type = type;
         } else {
             value = expr();
+            if (braces && !equal && type->kind == SCOPED_ENUM) value = enum_input(type, value);
             if (!value || (parens && !close())) return nullptr;
             if (braces) {
                 take(",");
@@ -11703,8 +11747,8 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
             }
             if (!*tail) return nullptr;
             tail = &(*tail)->next;
-        } else if (take("=") || is("{")) {
-            *tail = initializer(type, locals->slot, nullptr, 0, 0);
+        } else if (is("=") || is("{")) {
+            *tail = declared_value(type, locals->slot, nullptr);
             if (!*tail)
                 return nullptr;
             tail = &(*tail)->next;
@@ -12235,19 +12279,34 @@ bool Parser::type_alias(Token name, Type *type, bool reference, bool rvalue, boo
 }
 
 bool Parser::scoped_enum() {
-    if (!identifier()) return fail("expected scoped enum name");
-    Token *name = (Token *)unit->persistent.alloc(sizeof(Token));
-    Type *type = (Type *)unit->persistent.alloc(sizeof(Type));
-    if (!name || !type) return fail("out of memory");
-    *name = tok;
+    if (!attributes() || !identifier() || !qualify()) return fail("expected scoped enum name");
+    Token name = tok;
     next();
     Type *base = take(":") ? base_type() : &int_type;
-    if (!base || base->kind >= FLOAT_TYPE || base->kind == BOOL_TYPE)
-        return fail("expected integer enum base");
-    *type = {SCOPED_ENUM, base->size, base->align, base, name, nullptr, nullptr, false, nullptr, nullptr, nullptr, 0};
-    if (!type_alias(*name, type)) return false;
+    if (!base || base->kind >= FLOAT_TYPE) return fail("expected integer enum base");
+    if (base->read_only) base = qualified_type(base, false);
+    if (!base) return false;
+    EnumTag *tag = enum_tags;
+    while (tag && !same(tag->name, name)) tag = tag->next;
+    if (!tag) {
+        tag = (EnumTag *)unit->persistent.alloc(sizeof(EnumTag));
+        if (!tag) return fail("out of memory");
+        tag->name = name;
+        tag->type = {SCOPED_ENUM, base->size, base->align, base, &tag->name,
+                     nullptr, nullptr, false, nullptr, nullptr, nullptr, 0};
+        tag->defined = false;
+        tag->next = enum_tags;
+        enum_tags = tag;
+        if (!type_alias(name, &tag->type)) return false;
+    } else if (!same_type(tag->type.base, base)) {
+        return fail("inconsistent enum underlying type");
+    }
+    if (take(";")) return true;
+    if (tag->defined) return fail("redefinition of scoped enum");
+    tag->defined = true;
+    Type *type = &tag->type;
     Token saved = area;
-    area = *name;
+    area = name;
     if (!expect("{", "expected enum definition")) return false;
     int64_t value = 0;
     bool overflow = false;
@@ -12256,6 +12315,7 @@ bool Parser::scoped_enum() {
         if (!identifier() || !qualify() || enumerator(tok)) return fail("invalid scoped enumerator");
         Token key = tok;
         next();
+        if (!attributes()) return false;
         if (take("=")) {
             Node *init = expr();
             if (!init || init->type->kind >= FLOAT_TYPE || !evaluate(init, &value))
@@ -12281,6 +12341,7 @@ bool Parser::scoped_enum() {
 
 bool Parser::enumeration() {
     if (take("class") || take("struct")) return scoped_enum();
+    if (!attributes()) return false;
     if (identifier()) {
         if (!type_alias(tok, &int_type))
             return false;
@@ -12294,6 +12355,7 @@ bool Parser::enumeration() {
             return fail("invalid or duplicate enumerator");
         Token name = tok;
         next();
+        if (!attributes()) return false;
         if (take("=")) {
             int32_t value;
             if (!constant(expr(), &value))
@@ -13197,8 +13259,9 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             if (is("=") || is("{")) return fail("repeated static member initializer");
             for (int i = 0; i < type->size; ++i)
                 unit->data.data[sym->offset + i] = (unsigned char)((uint64_t)*sym->constant_value >> (8 * i));
-        } else if (deduced_init || take("=") || is("{")) {
+        } else if (deduced_init || is("=") || is("{")) {
             if (compile_time && type->kind == RECORD) {
+                take("=");
                 if (!is("{")) return fail("expected braced constant record");
                 sym->constant_object = (ConstantObject *)unit->persistent.alloc(sizeof(ConstantObject));
                 if (!sym->constant_object) return fail("out of memory");
@@ -13206,7 +13269,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             }
             global_expression = !in_class && !fn.symbol;
             Node *init = deduced_init ? init_value(type, 0, sym, 0, deduced_init) :
-                                       initializer(type, 0, sym, 0, 0);
+                                       declared_value(type, 0, sym);
             global_expression = false;
             if (!init) return false;
             initializing_record = nullptr;
@@ -14768,6 +14831,20 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         }
         Node *list = list_literal(type);
         return list ? init_value(type, slot, global, offset, list) : nullptr;
+    }
+    if (type->kind == SCOPED_ENUM && take("{")) {
+        // Only copy-list or subaggregate initialization reaches here.
+        // An empty list value-initializes the enum, including constexpr.
+        Node *value = nullptr;
+        if (is("}")) {
+            value = node(NUM);
+            if (value) value->type = type;
+        } else {
+            value = expr();
+            take(",");
+        }
+        if (!value || !expect("}", "expected one enum initializer")) return nullptr;
+        return init_value(type, slot, global, offset, value);
     }
     if (type->kind == MEMBER_POINTER && take("{")) {
         Node *value = is("}") ? null_member(type) : expr();

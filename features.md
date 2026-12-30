@@ -168,7 +168,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
-- 2026-12-30　成员初值中的 Lambda（in progress）。静态常量闭包复用同一初值，聚合在立即调用期间允许借用 this 读写前面声明的标量成员。验收见 tests/cxx17/constexpr-lambda.cpp、GCC lambda-this4、lambda-this6 和 constexpr-lambda19，另将函数组合 constexpr-if27 纳入运行测试。
+- 2026-12-30　全局限定枚举的前置声明、直接列表初始化与枚举项属性（in progress）。通过 tests/cxx17/enum* 检查不同底层类型、重复声明、窄化和跨编译器链接，tests/repeat.cpp 增加 1,000 轮枚举失败恢复。GCC 新增 18 份，含 CWG 2374 诊断检查。
+- 2026-12-30　成员初值中的 Lambda（in progress，CI 52677169765 发现空包触发未选分支实例化，已补针对性回归）。静态常量闭包复用同一初值，聚合在立即调用期间允许借用 this 读写前面声明的标量成员。验收见 tests/cxx17/constexpr-lambda.cpp、GCC lambda-this4、lambda-this6 和 constexpr-lambda19，另将函数组合 constexpr-if27 纳入运行测试。
 - 2026-12-30　连续调用、递归闭包及整数模板常量转换（implemented，CI 52676120498）。tests/cxx17/constexpr-lambda.cpp 检查求值顺序、独立副本、递归和转换。tests/repeat.cpp 增加 1,000 轮失败恢复。GCC constexpr-lambda12.C 在保留参考分歧的同时复查严格模式诊断。
 - 2026-12-30　C++17 常量 Lambda（implemented，CI 52676120498）。按实例保存显式和隐式 constexpr 函数体，支持标量捕获、局部写回及间接调用。验收见 tests/cxx17/constexpr-lambda.cpp、GCC constexpr-lambda 系列及 lambda-conv5、lambda-conv9 的执行驱动。
 - 2026-12-30　Lambda 回调的显式转换、解引用与变参（implemented，CI 52674166641）。tests/cxx17/lambda-pointer.cpp 覆盖显式类型、求值次数、变参直接与间接调用。GCC 增加 cpp0x/lambda 下 15 份原例，按嵌套路径保存语法及运行结果。

@@ -44,6 +44,13 @@ static const char wrong_result[] = CLOSURE_CASE
     "static_assert(answer==41); int main(){return 0;}";
 #undef CLOSURE_CASE
 
+#define ENUM_CASE "enum class Code:unsigned char; constexpr Code c{42};"
+static const char enum_ok[] = ENUM_CASE
+    "enum class Code:unsigned char { answer=42 }; int main(){return c!=Code::answer;}";
+static const char enum_error[] = ENUM_CASE
+    "enum class Code:short { answer=42 }; int main(){return 0;}";
+#undef ENUM_CASE
+
 static int recovery(TCPPState &plain, TCPPState &enabled, ObjectImage &a, ObjectImage &b,
                     Source valid, Source invalid, int code) {
     if (!tcpp_compile(&plain, valid, &b) || !b.size || plain.error.message) return code;
@@ -88,5 +95,8 @@ int main() {
     status = recovery(plain, enabled, a, b, {borrowed, sizeof(borrowed)-1}, {wrong_result, sizeof(wrong_result)-1}, 12);
     if (status) return status;
     puts("1000 constexpr closure failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {enum_ok, sizeof(enum_ok)-1}, {enum_error, sizeof(enum_error)-1}, 15);
+    if (status) return status;
+    puts("1000 opaque enum failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

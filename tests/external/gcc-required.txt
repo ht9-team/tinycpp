@@ -17,6 +17,7 @@ cpp0x/constexpr-union7.C
 cpp0x/constexpr-union7a.C
 cpp0x/constexpr-variadic.C
 cpp0x/constexpr-virtual4.C
+cpp0x/enum10.C
 cpp0x/lambda/lambda-conv.C
 cpp0x/lambda/lambda-conv14.C
 cpp0x/lambda/lambda-conv2.C
@@ -93,6 +94,7 @@ cpp1y/lambda-init3.C
 cpp1y/lambda-init4.C
 cpp1y/lambda-init5.C
 cpp1y/lambda-init8.C
+cpp1z/attributes-enum-1.C
 cpp1z/auto1.C
 cpp1z/class-deduction1.C
 cpp1z/class-deduction13.C
