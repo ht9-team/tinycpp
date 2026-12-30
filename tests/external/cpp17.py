@@ -11,7 +11,7 @@ import time
 import urllib.request
 
 revision = "04696df09633baf97cdbbdd6e9929b9d472161d3"
-base = f"https://raw.githubusercontent.com/gcc-mirror/gcc/{revision}/gcc/testsuite/g++.dg/"
+GCC_SOURCE_URL = f"https://raw.githubusercontent.com/gcc-mirror/gcc/{revision}/gcc/testsuite/g++.dg/"
 cases = ["auto1", "bool-increment1", "cplusplus", "cplusplus_1z", "static_assert-nomsg",
          "range-for1", "fallthrough1", "fallthrough2"]
 for group, first, last in [("decomp", 1, 59), ("constexpr-if", 1, 38),
@@ -97,7 +97,7 @@ def inspect(checkout, name):
     try:
         for i in range(4):
             try:
-                with urllib.request.urlopen(base + src.relative_to(sources).as_posix(), timeout=15) as response:
+                with urllib.request.urlopen(GCC_SOURCE_URL + src.relative_to(sources).as_posix(), timeout=15) as response:
                     data = response.read()
                 if not data.strip() or b"<html" in data[:100].lower():
                     raise ValueError("unexpected response")
@@ -1163,7 +1163,7 @@ for name, body in {
 
 # Each e is a bool followed by an 8-byte self pointer at offset 8.
 # Inspect the object before linking, independently of the execution driver.
-for i in (2, 3):
+def check_receiver_relocations(checkout, i):
     obj = checkout / f"receiver-{i}.o"
     subprocess.run([compilers[i], "-std=c++17", "-c", checkout / "constexpr-array27.C", "-o", obj],
                    timeout=10, check=True)
@@ -1175,13 +1175,17 @@ for i in (2, 3):
             continue
         if len(fields) != 7 or fields[5] != "+":
             raise SystemExit(f"unexpected receiver relocation: {line}")
-        position, base, addend = (int(fields[j], 16) for j in (0, 3, 6))
-        if position != base + addend + 8:
+        position, symbol_value, addend = (int(fields[j], 16) for j in (0, 3, 6))
+        if position != symbol_value + addend + 8:
             raise SystemExit(f"incorrect receiver destination: {line}")
         offsets.setdefault(fields[4], []).append(addend)
     if sorted(sorted(v) for v in offsets.values()) != [[0], list(range(0, 42 * 42 * 16, 16))]:
         raise SystemExit(f"missing or duplicate receiver relocation in {obj}")
     print("GCC constexpr-array27.C", labels[i], "1765 receiver relocations OK", flush=True)
+
+
+for i in (2, 3):
+    check_receiver_relocations(checkout, i)
 
 delegating = survey("cpp0x", ["constexpr-delegating", "constexpr-delegating2", "constexpr-delegating3"],
                     "delegating.json")
