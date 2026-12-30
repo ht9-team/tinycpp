@@ -97,7 +97,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 ### F13 自研 C++17 语法与构建 · in progress
 
 - **验收进度**　[0.250.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52857360667) 中，767 份 GCC 源码有 485 份共同接受、202 份共同拒绝、38 份参考分歧、42 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 487 份必过项，分别通过 334 份运行样例。329 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **有序映射和输入（进行中）**　[AVL 树](libcxx/include/map) 提供有序查询、插入、删除和双向迭代。[集成示例](tests/libcxx/selection.cpp) 覆盖标准输入、字符串和捕获 Lambda 的短路查询。后续补充分配器与异构查询。
+- **有序映射和输入（精简版已验收）**　[AVL 树](libcxx/include/map) 提供有序查询、插入、删除和双向迭代。[集成示例](tests/libcxx/selection.cpp) 覆盖标准输入、字符串和捕获 Lambda 的短路查询。后续补充分配器与异构查询。
 - **基类运算符导入（已验证子集）**　[使用示例](tests/cxx17/using-operators.cpp) 覆盖转换函数包、受保护成员、多个重载集和成员指针。后续扩展成员函数模板导入及嵌套包。
 - **数组参数包（已验证子集）**　[聚合与指针数组](tests/cxx17/array-packs.cpp) 用整数序列构造常量表并对照求值顺序。后续扩展多维数组行及零长度 std::array。
 - **可替换分配与释放函数（进行中）**　[跨单元替换](tests/cxx17/replace-main.cpp) 核对普通与数组分配、全局限定、多继承释放及链接次序。[类内重载](tests/cxx17/allocation-overloads.cpp) 验证带大小的释放与构造失败。后续补齐超对齐、new_handler 与全局带大小的释放规则。
@@ -196,7 +196,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 
 ## 变更记录
 
-- 2026-12-31　精简 map、谓词和行输入（in progress，0.251.0）。增加五个运行程序、四个编译反例、宿主内存检测以及独立版检查。将 init-statement6.C 加入必过语法清单，门槛提高至 488。[首轮检查](https://github.com/ht9-team/tinycpp/actions/runs/52860581252) 的谓词和行输入通过，三个容器程序均在 std::swap 处失败。修正直接成员与命名空间同名时的解析，增加独立的名字查找用例和交换非空树与空树的回归。[第二轮检查](https://github.com/ht9-team/tinycpp/actions/runs/52861820570) 通过成员查找、树顺序、综合输入和宿主容器内存检测。补充 constexpr 引用与指针参数、命名空间混合声明列表和四个拒绝用例。
+- 2026-12-31　[0.251.0 精简 map、谓词和行输入验收](https://github.com/ht9-team/tinycpp/actions/runs/52862541535) 七项通过。提交 `1cd8f25` 的静态 CLI 为 1,429,672 字节，独立版为 1,921,024 字节，独立种子和两代重建结果逐字节一致。普通版和独立版各通过 488 份必过语法样例及 334 份运行样例。767 份 GCC 调查中四方共同接受 486 份、共同拒绝 202 份，参考编译器存在分歧 38 份，尚不支持 41 份。宿主容器内存检测和 30 万次编译通过。
+  - 增加五个运行程序、四个编译反例、宿主内存检测以及独立版检查。将 init-statement6.C 加入必过语法清单，门槛提高至 488。[首轮检查](https://github.com/ht9-team/tinycpp/actions/runs/52860581252) 的谓词和行输入通过，三个容器程序均在 std::swap 处失败。修正直接成员与命名空间同名时的解析，增加独立的名字查找用例和交换非空树与空树的回归。[第二轮检查](https://github.com/ht9-team/tinycpp/actions/runs/52861820570) 通过成员查找、树顺序、综合输入和宿主容器内存检测。补充 constexpr 引用与指针参数、命名空间混合声明列表和四个拒绝用例。
 - 2026-12-31　[0.250.0 运算符导入验收](https://github.com/ht9-team/tinycpp/actions/runs/52857360667) 七项通过。静态 CLI 1,429,672 字节，独立版 1,916,928 字节。两代各通过 334 份运行样例，30 万次编译和 46 类各 1,000 轮失败恢复通过。
 
 - 2026-12-31　[0.250.0 首轮](https://github.com/ht9-team/tinycpp/actions/runs/52856744754) 新增自研程序和 GCC 驱动在普通版、G++、Clang++ 上均运行通过。既有反例发现 auto 取址过早排除静态函数。改为只在目标为成员函数指针时排除，另加两组导入重载的歧义反例。
