@@ -208,7 +208,23 @@ template<class T> constexpr int captured() {
 }
 static_assert(captured<int>() == 24 && captured<short>() == 24);
 
+int writable_data[2] = {19, 23};
+constexpr const int *positions[7] = {
+    writable_data, &writable_data[2], grid[1] + 1, weights + 2, nullptr, positions[2] - 1
+};
+constexpr auto measured = positions[1] - positions[0];
+static_assert(measured == 2 && positions[1] != nullptr && (int*)0 != positions[0]);
+static_assert(positions[4] == nullptr && nullptr == positions[6]);
+static_assert(*positions[2] == 20 && positions[3][-1] == 11 && *positions[5] == 12);
+static_assert(positions[2] - positions[5] == 1 && positions[5] == grid[1]);
+bool constexpr present(unsigned i) { return positions[i] != 0; }
+static_assert(present(0) && present(1) && !present(4) && !present(6));
+
 int main() {
+    if (positions[1] != writable_data + 2 || positions[0][0] + positions[1][-1] != 42) return 24;
+    writable_data[0] = 42;
+    if (*positions[0] != 42 || positions[2] != &grid[1][1] || *positions[5] != 12) return 25;
+    if (!present(3) || present(4) || present(6)) return 26;
     WordList::Item following{23};
     WordList list{{19}, &following};
     if (list.first.n + list.next->n != 42) return 20;
