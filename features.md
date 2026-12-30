@@ -168,9 +168,10 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　常量初始化列表迭代（in progress）。用真实 begin 和 end 函数体统一原生数组与列表的位置运算，tests/libcxx/initializer-list.cpp 和 static-list.cpp 验证正反遍历、空列表、返回迭代器和临时对象，加入独立包复测。
 - 2026-12-30　常量函数返回数组指针（in progress）。通过独立的数组身份和元素下标传递结果，在退出求值帧前检查生存期。tests/cxx17/constexpr-array.cpp 测试条件返回、嵌套调用和查找，拒绝读取过期及尾后位置。
 - 2026-12-30　CI 52689497092 中 G++ 接受离开 if 作用域后读取数组。将普通退出、break 退出和先越界再回退共三项作为独立指针对照，要求 TinyCPP 与 Clang++ 一致拒绝。
-- 2026-12-30　常量数组生存期和指针自增（in progress）。标记源码作用域，离开时使内部数组失效，保留外部对象。tests/cxx17/constexpr-array.cpp 验证前后置步进、引用迭代和 continue，check.sh 拒绝离开作用域后读取。
+- 2026-12-30　常量数组生存期和指针自增（implemented，CI 52689830215）。标记源码作用域，离开时使内部数组失效，保留外部对象。tests/cxx17/constexpr-array.cpp 验证前后置步进、引用迭代和 continue，check.sh 拒绝离开作用域后读取。
 - 2026-12-30　数组参数的 Itanium 编码（implemented，CI 52689120622）。CI 52688816814 在矩阵跨编译器链接时发现 const 被重复编码。在 tcppmangle.cpp 仅编码元素限定，用 nm 和双向链接核对指针与引用。
 - 2026-12-30　CI 52688560403 通过常量数组正例，G++ 接受越界后再回退的指针表达式。该项单独记录参考结果，TinyCPP 和 Clang++ 仍须拒绝。
 - 2026-12-30　数组引用的 const 一致性（implemented，CI 52689120622）。CI 52688243227 发现常量数组无法绑定同类型只读数组引用。统一 bounded_array 与 qualified_type 的限定，补充可写引用反例和 1,000 轮越界后恢复。

@@ -8,11 +8,27 @@ constexpr int edges(List l) { return l.size() ? l.begin()[0] + l.end()[-1] : 0; 
 constexpr int from_parameter(int n) { return edges({n, 1, n + 2}); }
 static_assert(edges({}) == 0 && edges({20, 2, 22}) == 42);
 static_assert(from_parameter(20) == 42);
-int sum(List values) {
+constexpr int sum(List values) {
     int total = 0;
     for (int n : values) total += n;
     return total;
 }
+constexpr int reverse_sum(List values) {
+    auto p = values.end();
+    int total = 0;
+    while (p != values.begin()) total += *--p;
+    return total;
+}
+constexpr int literal_range(int seed) {
+    int total = 0;
+    for (const int &value : {seed, seed + 1, seed + 2}) total += value;
+    return total;
+}
+constexpr const int *next_item(List values) { return values.begin() + 1; }
+static_assert(sum({}) == 0 && sum({19, 20, 3}) == 42);
+static_assert(reverse_sum({}) == 0 && reverse_sum({1, 39, 2}) == 42);
+static_assert(literal_range(13) == 42);
+static_assert(*next_item({20, 42, 7}) == 42);
 int order;
 int item(int n) { order = 10 * order + n; return n; }
 template<class... T> int packed(T... xs) {
@@ -21,6 +37,8 @@ template<class... T> int packed(T... xs) {
 }
 struct Point { int x, y; };
 int main() {
+    if (reverse_sum({1, 39, 2}) != 42 || literal_range(13) != 42) return 10;
+    if (*next_item({20, 42, 7}) != 42) return 11;
     constexpr int value = edges({21, 21});
     static_assert(value == 42);
     if (from_parameter(20) != 42) return 9;

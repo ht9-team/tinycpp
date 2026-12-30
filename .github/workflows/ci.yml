@@ -80,10 +80,13 @@ jobs:
           cp tests/cxx17/{tuple,tuple-custom,tuple-global,indexed-specialization}.cpp dist/tests/cxx17/
           cp tests/cxx17/unions* tests/cxx17/bitfields* tests/cxx17/runtime-members.cpp tests/cxx17/typeid* tests/cxx17/dynamic* tests/cxx17/virtual* tests/cxx17/result-abi* tests/cxx17/alignment*.cpp tests/cxx17/alignment.h tests/cxx17/range.cpp dist/tests/cxx17/
           cp tests/abi/{storage,library,va-arg,va-arg-main}.cpp dist/tests/abi/
-          cp tests/libcxx/{main,string}.cpp dist/tests/libcxx/
+          cp tests/libcxx/{main,string,initializer-list,static-list}.cpp dist/tests/libcxx/
           cp tests/embed.c dist/tests/
           cp README.md dist/
           cd dist
+          for example in initializer-list static-list; do
+            timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -run "tests/libcxx/$example.cpp"
+          done
           for example in allocation protected special-members constant-constructors range-lifetime iterators range alignment-pack runtime-members constexpr-lambda constexpr-array enum-local enum-member enum-inferred; do
             timeout 10 ./tcpp-standalone -std=c++17 -run "tests/cxx17/$example.cpp"
           done

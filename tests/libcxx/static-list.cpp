@@ -6,6 +6,9 @@ constexpr Numbers nothing{};
 constexpr Numbers fixed{10, 12, 20};
 constexpr auto pair_values = {20, 22};
 static_assert(nothing.size() == 0);
+static_assert(nothing.begin() == nothing.end());
+static_assert(fixed.end() - fixed.begin() == 3);
+static_assert(*(fixed.begin() + 3 - 2) == 12);
 static_assert(*fixed.begin() == 10 && fixed.begin()[1] == 12 && fixed.end()[-1] == 20);
 static_assert(*(pair_values.end() - 2) + pair_values.begin()[1] == 42);
 static_assert(fixed.size() == 3 && pair_values.size() == 2);
@@ -21,11 +24,12 @@ Numbers local_values() {
     static_assert(saved.size() == 2 && saved.end()[-1] == 25);
     return saved;
 }
-int sum(Numbers xs) {
+constexpr int sum(Numbers xs) {
     int n = 0;
     for (int i : xs) n += i;
     return n;
 }
+static_assert(sum(fixed) == 42 && sum(pair_values) == 42 && sum(nothing) == 0);
 template<class T> int valid(int value) {
     constexpr int width = sizeof(value);
     constexpr int n = sizeof(T);
