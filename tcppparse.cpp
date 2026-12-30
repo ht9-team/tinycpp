@@ -638,6 +638,12 @@ struct ExplicitClass {
     ExplicitClass *next;
 };
 
+struct ConversionChoice {
+    Symbol *method;
+    int tail_rank;
+    bool ambiguous;
+};
+
 struct Parser {
     Lexer lexer;
     Token tok;
@@ -1074,6 +1080,17 @@ struct Parser {
     MemberAlias *qualified_enum();
     Type *alias(Token name);
     Enumerator *enumerator(Token name);
+    Type *conversion_target(Token *name);
+    bool conversion_method(Node *input, Type *target, bool direct, ConversionChoice *choice);
+    bool converting_constructor(Type *type, Node *arg);
+    Node *implicit_object(Type *type, Node *arg);
+    Node *class_prvalue(Node *object, Node *init);
+    int conversion_rank(Parameter *param, Node *arg, ConversionChoice *choice = nullptr);
+    bool viable(Symbol *s, Node *object, Node *raw, bool standard_only = false);
+    bool better(Symbol *a, Symbol *b, Node *object, Node *raw, bool *equivalent);
+    bool preferred(CallCandidate *a, CallCandidate *b, Node *raw, Node *object = nullptr);
+    bool better_guide(CallCandidate *a, CallCandidate *b, Node *args);
+    bool operator_better(CallCandidate *a, CallCandidate *b, Node *args);
     Node *scalar(Node *input, Type *target, bool direct = false);
     Node *convert(Type *to, Node *value);
     Node *binary(Kind kind, Node *a, Node *b);
@@ -4562,9 +4579,6 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
     return !g->result_pattern || valid_result(g, args);
 }
 
-static bool viable(Symbol *s, Node *object, Node *raw);
-static bool better(Symbol *a, Symbol *b, Node *object, Node *raw, bool *equivalent);
-
 // Construct just the type needed for overload ranking. The selected
 // specialization will parse its declarator with the original type aliases.
 Type *Parser::packed_signature(Pattern *pattern, FunctionBinding *args) {
@@ -4706,7 +4720,7 @@ static bool covers(Pattern *broad, Pattern *narrow, Node *raw) {
     return !(narrow && narrow->expansion && !broad);
 }
 
-static bool preferred(CallCandidate *a, CallCandidate *b, Node *raw, Node *object = nullptr) {
+bool Parser::preferred(CallCandidate *a, CallCandidate *b, Node *raw, Node *object) {
     bool tied = true;
     if (better(a->signature, b->signature, object, raw, &tied)) return true;
     if (!tied || !b->source) return false;
@@ -4837,7 +4851,7 @@ Type *Parser::guide_result(Generic *g, CallCandidate *choice) {
     return result && child.semi() ? result : nullptr;
 }
 
-static bool better_guide(CallCandidate *a, CallCandidate *b, Node *args) {
+bool Parser::better_guide(CallCandidate *a, CallCandidate *b, Node *args) {
     if (preferred(a, b, args)) return true;
     if (preferred(b, a, args)) return false;
     bool tied = true;
@@ -7650,12 +7664,12 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 return nullptr;
             }
             if (take("operator")) {
-                Type *target = base_type();
-                if (is_static || (target != &bool_type && target != &int_type) || !is("(")) {
-                    fail("expected non-static int or bool conversion");
+                Token key = {};
+                Type *target = conversion_target(&key);
+                if (!target || is_static) {
+                    fail("expected non-static conversion function");
                     return nullptr;
                 }
-                Token key = {TK_WORD, tok.at, target == &bool_type ? "$cvb" : "$cvi", 4};
                 if (!declarator(target, key, t, true, access, local_tag, false, false,
                                 false, required, shared || required, false, false, false, false, direct_only,
                                 false, nullptr, nullptr, 0, declared_virtual))
@@ -8140,8 +8154,20 @@ static Type *wide_common(Type *a, Type *b) {
     return u ? &ulong_type : &long_type;
 }
 
-// Select one user conversion followed by a standard integer conversion.
-// Explicit bool is considered in conditions, but not for copy initialization.
+// Use the same structural type key for a declaration, an out-of-class
+// definition and an explicit call, including targets spelled with aliases.
+Type *Parser::conversion_target(Token *name) {
+    *name = {TK_WORD, tok.at, "$cv", 3};
+    Type *target = stars(base_type());
+    if (!target || !is("(") || target->kind == VOID_TYPE || target->kind == RECORD ||
+        target->kind == ARRAY || target->kind == FUNCTION_TYPE) {
+        fail("expected a scalar conversion type");
+        return nullptr;
+    }
+    target = qualified_type(target, false);
+    return target && type_key(target, name) ? target : nullptr;
+}
+
 Node *Parser::scalar(Node *input, Type *target, bool direct) {
     if (input && target->kind == POINTER && target->signature && input->type->kind == RECORD) {
         Closure *c = lambda_type(input->type);
@@ -8166,19 +8192,19 @@ Node *Parser::scalar(Node *input, Type *target, bool direct) {
     if (input && target->kind == BOOL_TYPE && object_pointer(input->type)) return convert(target, input);
     if (input && direct && target->kind == BOOL_TYPE && floating(input->type))
         return convert(target, input);
-    if (!input || input->type->kind != RECORD || enum_type(target) || target->kind >= VOID_TYPE) return input;
-    bool boolean = target->kind == BOOL_TYPE;
-    Token key = {TK_WORD, tok.at, boolean ? "$cvb" : "$cvi", 4};
-    Symbol *method = member_symbol(input->type, key);
-    if (!method || (method->direct_only && !direct)) {
-        key.text = boolean ? "$cvi" : "$cvb";
-        method = member_symbol(input->type, key);
-        if (!method || method->direct_only) return bad("no implicit scalar conversion");
-    }
-    Node *call_node = finish_call(method, input, nullptr);
-    if (call_node && call_node->symbol->direct_only && (!direct || target->kind != call_node->type->kind))
-        return bad("explicit conversion requires matching direct initialization");
-    return call_node;
+    if (!input || input->type->kind != RECORD || target->kind == VOID_TYPE ||
+        target->kind == RECORD || target->kind == ARRAY || target->kind == FUNCTION_TYPE) return input;
+    ConversionChoice choice = {};
+    if (!conversion_method(input, target, direct, &choice)) return bad("no viable scalar conversion");
+    if (choice.ambiguous) return bad("ambiguous scalar conversion");
+    Node *result = finish_call(choice.method, input, nullptr, false, false, true);
+    // Preserve the call (including side effects) when its result is a
+    // null pointer constant or requires a subsequent boolean conversion.
+    if (result && target->kind == MEMBER_POINTER && null_constant(result)) return null_member(target, result);
+    if (result && target->kind == BOOL_TYPE && result->type->kind == MEMBER_POINTER)
+        return binary(NE, result, null_member(result->type));
+    if (result && target->kind == BOOL_TYPE && pointer_like(result->type)) return convert(target, result);
+    return result;
 }
 
 Node *Parser::base_object(Node *object, Type *base, bool granted) {
@@ -8740,8 +8766,8 @@ static bool same_unqualified_type(Type *a, Type *b) {
 
 // Smaller ranks are better. Conversion sequences for different arguments
 // are compared independently; a sum would incorrectly break some ties.
-static int conversion_rank(Parameter *param, Node *arg) {
-    if (!param) return 4;
+static int standard_rank(Parameter *param, Node *arg) {
+    if (!param) return 5;
     Type *src = arg->type;
     Type *dst = param->reference ? param->type->base : param->type;
     if (param->reference && dst->kind == ARRAY && src->kind == ARRAY) {
@@ -8759,6 +8785,7 @@ static int conversion_rank(Parameter *param, Node *arg) {
                (!lvalue(arg) || src->read_only ||
                 (!same_unqualified_type(dst, src) && base_offset(src, dst) < 0))) return -1;
     if (same_unqualified_type(dst, src)) return 0;
+    if (dst->kind == BOOL_TYPE && (pointer_like(src) || src->kind == MEMBER_POINTER)) return 3;
     if (!accepts(dst, arg)) return -1;
     if (dst->kind == POINTER && pointer_like(src)) {
         if (same_type(dst->base, src->base)) return 0;
@@ -8784,7 +8811,82 @@ static bool accepts_object(Symbol *s, Node *object) {
     return s->ref_qualifier != 'R' || s->is_const || lvalue(object);
 }
 
-static bool viable(Symbol *s, Node *object, Node *raw) {
+// A conversion function has an implicit object parameter and a final
+// standard conversion. Inspect both without emitting a call or a cleanup.
+bool Parser::conversion_method(Node *input, Type *target, bool direct, ConversionChoice *choice) {
+    Parameter destination = {};
+    destination.type = target;
+    Node value = {};
+    value.kind = CALL;
+    int best_object = 0;
+    for (ConversionFunction *entry = unit->conversions; entry; entry = entry->next) {
+        Symbol *s = entry->method;
+        if (base_offset(input->type, s->owner) < 0 || !accepts_object(s, input)) continue;
+        if (s->direct_only && (!direct || !same_unqualified_type(target, s->type))) continue;
+        // A derived declaration hides only the same conversion type.
+        if (input->type->name != s->owner->name) {
+            ConversionFunction *h = unit->conversions;
+            while (h && !(h->method->owner->name != s->owner->name &&
+                   same(h->method->name, s->name) && base_offset(input->type, h->method->owner) >= 0 &&
+                   base_offset(h->method->owner, s->owner) >= 0)) h = h->next;
+            if (h) continue;
+        }
+        value.type = s->type;
+        int rank = standard_rank(&destination, &value);
+        if (rank < 0) continue;
+        int object = s->is_const && !input->type->read_only ? 1 : 0;
+        if (!lvalue(input) && s->ref_qualifier == 'R') object += 2;
+        if (!choice->method || object < best_object || (object == best_object && rank < choice->tail_rank)) {
+            choice->method = s;
+            choice->tail_rank = rank;
+            choice->ambiguous = false;
+            best_object = object;
+        } else if (object == best_object && rank == choice->tail_rank) choice->ambiguous = true;
+    }
+    return choice->method != nullptr;
+}
+
+// Probe only the parameter list of converting constructors. Their first
+// argument may not itself require a second user-defined conversion.
+bool Parser::converting_constructor(Type *type, Node *arg) {
+    Node single = *arg;
+    single.next = nullptr;
+    for (Symbol *s = special(type, true); s; s = s->overload) {
+        if (s->direct_only) continue;
+        Parameter *p = s->params->next;
+        if (!p ? s->variadic : ((!p->next || p->next->has_default) && standard_rank(p, &single) >= 0))
+            return true;
+    }
+    if (template_depth >= 16) return false;
+    for (Generic *g = constructor_template(type); g; g = g->overload) {
+        if (g->direct_only || g->replaced) continue;
+        CallCandidate entry = {};
+        entry.source = g;
+        if (!deduce_call(g, &entry.binding, &single, nullptr, false) || !candidate_signature(&entry)) {
+            if (state->error.message && !strcmp(state->error.message, "out of memory")) return false;
+            state->error = {};
+            continue;
+        }
+        if (viable(entry.signature, nullptr, &single, true)) return true;
+    }
+    return false;
+}
+
+int Parser::conversion_rank(Parameter *param, Node *arg, ConversionChoice *choice) {
+    int rank = standard_rank(param, arg);
+    if (rank >= 0) return rank;
+    Type *target = param->reference ? param->type->base : param->type;
+    if (param->reference && !param->rvalue && !target->read_only) return -1;
+    if (target->kind == RECORD) {
+        if (arg->type->kind == RECORD && base_offset(arg->type, target) >= 0) return -1;
+        return converting_constructor(target, arg) ? 4 : -1;
+    }
+    if (arg->type->kind != RECORD || target->kind == FUNCTION_TYPE || target->kind == ARRAY) return -1;
+    ConversionChoice local = {};
+    return conversion_method(arg, target, false, choice ? choice : &local) ? 4 : -1;
+}
+
+bool Parser::viable(Symbol *s, Node *object, Node *raw, bool standard_only) {
     Parameter *p = s->params;
     if (object) {
         if (!p || !accepts_object(s, object))
@@ -8792,13 +8894,13 @@ static bool viable(Symbol *s, Node *object, Node *raw) {
         p = p->next;
     }
     for (Node *arg = raw; arg; arg = arg->next) {
-        if ((!p && !s->variadic) || conversion_rank(p, arg) < 0) return false;
+        if ((!p && !s->variadic) || (standard_only ? standard_rank(p, arg) : conversion_rank(p, arg)) < 0) return false;
         if (p) p = p->next;
     }
     return !p || p->has_default;
 }
 
-static bool better(Symbol *a, Symbol *b, Node *object, Node *raw, bool *equivalent) {
+bool Parser::better(Symbol *a, Symbol *b, Node *object, Node *raw, bool *equivalent) {
     Parameter *p = a->params, *q = b->params;
     bool wins = false;
     if (object) {
@@ -8815,7 +8917,15 @@ static bool better(Symbol *a, Symbol *b, Node *object, Node *raw, bool *equivale
         q = q->next;
     }
     for (Node *arg = raw; arg; arg = arg->next) {
-        int x = conversion_rank(p, arg), y = conversion_rank(q, arg);
+        ConversionChoice first = {}, second = {};
+        int x = conversion_rank(p, arg, &first), y = conversion_rank(q, arg, &second);
+        // Distinct user-defined conversions are indistinguishable. Only
+        // the same function permits comparing the trailing conversions.
+        if (x == 4 && y == 4) {
+            if (!first.method || first.method != second.method || first.ambiguous || second.ambiguous) continue;
+            x = first.tail_rank;
+            y = second.tail_rank;
+        }
         if (x == y && p && q && x >= 2) {
             Type *left = p->type, *right = q->type;
             if (left->kind == POINTER && right->kind == POINTER) {
@@ -8879,7 +8989,7 @@ static Pattern *operator_pattern_view(Pattern *self, Generic *g) {
     return self;
 }
 
-static bool operator_better(CallCandidate *a, CallCandidate *b, Node *args) {
+bool Parser::operator_better(CallCandidate *a, CallCandidate *b, Node *args) {
     if (a->signature->owner && b->signature->owner) return preferred(a, b, args->next, args);
     if (!a->signature->owner && !b->signature->owner) return preferred(a, b, args);
     OperatorView x, y;
@@ -9151,12 +9261,12 @@ Symbol *Parser::select_constructor(Generic *templates, Symbol *ordinary, Node *o
             if (state->error.message) return nullptr;
             continue;
         }
-        if (!viable(choice->signature, nullptr, raw)) continue;
+        if (!viable(choice->signature, nullptr, raw, implicit)) continue;
         choice->next = choices;
         choices = choice;
     }
     for (Symbol *s = ordinary; s; s = s->overload) {
-        if ((implicit && s->direct_only) || !viable(s, object, raw)) continue;
+        if ((implicit && s->direct_only) || !viable(s, object, raw, implicit)) continue;
         CallCandidate *choice = (CallCandidate *)temporary.alloc(sizeof(CallCandidate));
         Symbol *view = (Symbol *)temporary.alloc(sizeof(Symbol));
         if (!choice || !view) {
@@ -9429,11 +9539,11 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
     if ((sym->overload || sym->hidden_friend) && !selected) {
         Symbol *best = nullptr;
         for (Symbol *s = sym; s; s = s->overload)
-            if (associated_friend(s, raw) && (!converting || !s->direct_only) && viable(s, object, raw) &&
+            if (associated_friend(s, raw) && (!converting || !s->direct_only) && viable(s, object, raw, converting) &&
                 (!best || better(s, best, object, raw, nullptr))) best = s;
         if (!best) return bad("no viable overload");
         for (Symbol *s = sym; s; s = s->overload)
-            if (s != best && associated_friend(s, raw) && (!converting || !s->direct_only) && viable(s, object, raw) &&
+            if (s != best && associated_friend(s, raw) && (!converting || !s->direct_only) && viable(s, object, raw, converting) &&
                 !better(best, s, object, raw, nullptr))
                 return bad("ambiguous overload");
         sym = best;
@@ -9474,6 +9584,8 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
     }
     while (raw || (!callee && param && param->has_default)) {
         Node *arg = raw;
+        if (converting && raw && param && standard_rank(param, raw) < 0)
+            return bad("a second user-defined conversion is not permitted");
         if (raw) {
             raw = raw->next;
             arg->next = nullptr;
@@ -9513,6 +9625,16 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
             }
         } else {
             Node *temporary = nullptr;
+            if (param) {
+                Type *target = param->reference ? param->type->base : param->type;
+                if (target->kind == RECORD && !accepts(target, arg)) {
+                    if (param->reference && !param->rvalue && !target->read_only)
+                        return bad("non-const lvalue reference cannot bind to converted temporary");
+                    arg = implicit_object(target, arg);
+                } else if (param->reference && arg->type->kind == RECORD && target->kind != RECORD &&
+                           (param->rvalue || target->read_only)) arg = scalar(arg, target);
+                if (!arg) return nullptr;
+            }
             if (param && param->reference) {
                 Node *owner = temporary_owner(arg);
                 if (owner) temporary = owner->third;
@@ -12324,7 +12446,9 @@ Node *Parser::postfix(Node *n) {
             bool disambiguator = take("template");
             Token name = tok;
             next();
-            if (!operator_name(&name)) return nullptr;
+            if (matches(name, "operator") && starts_type()) {
+                if (!conversion_target(&name)) return nullptr;
+            } else if (!operator_name(&name)) return nullptr;
             if (disambiguator && (!is("<") || !member_template(member_owner(n->type, name), name)))
                 return bad("expected member template-id");
             n = member(n, name);
@@ -12388,7 +12512,25 @@ Node *Parser::temporary_record(Type *t, bool copy_list) {
         if (!is("{")) return bad("expected record initializer");
         init = initializer(t, object->value, nullptr, 0, 0);
     }
+    return class_prvalue(object, init);
+}
+
+Node *Parser::implicit_object(Type *type, Node *arg) {
+    type = qualified_type(type, false);
+    if (!type || abstract_object(type)) return bad("invalid class conversion target");
+    Symbol *ctor = special(type, true);
+    if (!ctor && !constructor_template(type)) return bad("no converting constructor");
+    Node *object = hidden(type);
+    if (!object) return nullptr;
+    Node *init = constructor_args(ctor, object, true, false, arg, false, false);
+    return class_prvalue(object, init);
+}
+
+// A converted argument uses the same prvalue storage and destruction
+// rules as a written T(expr). The ABI may adopt it without a copy.
+Node *Parser::class_prvalue(Node *object, Node *init) {
     if (!init) return nullptr;
+    Type *t = object->type;
     if (nontrivial(t, 0)) return object_expression(object, init, object);
     Node *value = node(TEMPORARY, init);
     if (value) {
@@ -13124,6 +13266,11 @@ Node *Parser::reference_address(Type *target, Node *value, bool rvalue) {
 
 Node *Parser::binding(Type *type, Token name, Node *value, bool reference, bool rvalue, int alignment) {
     if (!type || !value) return nullptr;
+    if (reference && (rvalue || type->read_only)) {
+        if (type->kind == RECORD && !accepts(type, value)) value = implicit_object(type, value);
+        else if (value->type->kind == RECORD && type->kind != RECORD) value = scalar(value, type);
+        if (!value) return nullptr;
+    }
     // A class prvalue already occupies its final storage. A local binding
     // (including a lifetime-extending reference) owns its cleanup instead.
     Node *owner = temporary_owner(value);
@@ -15153,9 +15300,15 @@ Node *Parser::statement() {
             if (!address || !(address->type = pointer(value->type))) return nullptr;
             value = address;
         }
+        if (value && fn.symbol->type->kind == RECORD && !nontrivial(fn.symbol->type, 0) &&
+            !accepts(fn.symbol->type, value)) {
+            value = implicit_object(fn.symbol->type, value);
+            if (!value) return nullptr;
+        }
         value = scalar(value, fn.symbol->type);
-        if (value && fn.symbol->type == &bool_type && value->type->kind == SCOPED_ENUM)
-            return bad("scoped enum is not a boolean");
+        if (value && fn.symbol->type == &bool_type &&
+            (value->type->kind == SCOPED_ENUM || value->type->kind == NULLPTR_TYPE))
+            return bad("return requires an implicit boolean conversion");
         if (value && fn.symbol->type == &bool_type && value->type != &bool_type)
             value = node(NOT, node(NOT, value));
         if (value && fn.symbol->type->kind == RECORD && nontrivial(fn.symbol->type, 0)) {
@@ -15889,13 +16042,20 @@ bool Parser::top_level() {
         owner = type;
         type = &void_type;
         name = tok;
-        if (take("~")) {
-            if (!same(tok, *owner->name))
-                return fail("expected destructor name");
-        } else if (!same(tok, *owner->name)) {
-            return fail("expected constructor name");
+        if (take("operator")) {
+            class_scope = owner;
+            type = conversion_target(&name);
+            class_scope = nullptr;
+            if (!type) return false;
+        } else {
+            if (take("~")) {
+                if (!same(tok, *owner->name))
+                    return fail("expected destructor name");
+            } else if (!same(tok, *owner->name)) {
+                return fail("expected constructor name");
+            }
+            next();
         }
-        next();
     } else {
         if (!identifier())
             return fail("expected identifier");
@@ -16206,7 +16366,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         int access, bool internal, bool external, bool c_linkage, bool local_decl,
                         bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static, bool direct_only, bool returns_rvalue, Node *deduced_init, ClassInit *parsed, int alignment, bool declared_virtual, bool defining_reference) {
     Type *grantor = in_class && !owner ? class_scope : nullptr;
-    bool conversion = owner && (matches(name, "$cvb") || matches(name, "$cvi"));
+    bool conversion = owner && name.length > 4 && !memcmp(name.text, "$cv$", 4);
     bool template_ctor = owner && instantiating && instantiating->constructor && same(name, instance_name);
     bool constructor = template_ctor || (owner && same(*owner->name, name));
     bool destructor = owner && matches(name, "~");
@@ -16520,6 +16680,12 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->is_const = is_const;
         sym->ref_qualifier = ref_qualifier;
         sym->conversion = conversion;
+        if (conversion) {
+            ConversionFunction *entry = (ConversionFunction *)unit->persistent.alloc(sizeof(ConversionFunction));
+            if (!entry) return fail("out of memory");
+            *entry = {sym, unit->conversions};
+            unit->conversions = entry;
+        }
         sym->direct_only = direct_only;
         sym->constructor = constructor;
         sym->template_constructor = template_ctor;

@@ -652,9 +652,15 @@ GCC decomp52.C 要求同一声明区域的结构化绑定名与局部类名互�
 
 仅含整数字段的平凡记录可用花括号初始化 constexpr 对象。全局初始化时把目标宽度的值按字段偏移保存在翻译单元中，局部对象从初始化语句中提取同样的值。临时对象的初始化表达式在调用方环境中解释，缺省字段读取零。实例方法的常量调用帧单独记录接收对象，嵌套调用在使用 this 时复用接收对象。无需读取字段的方法可在普通具名对象上常量求值。受现有调用深度和步数限制，暂不支持嵌套聚合、非常量对象字段读取或解释器内的成员写入。入口为 tests/cxx17/constant-members.cpp 和 GCC constexpr-if12.C。
 
-### 用户定义的整数转换
+### 用户定义转换与重载排序
 
-类内 operator bool 与 operator int 用专用内部名登记，输出时使用 Itanium 的 cvb 和 cvi 编码。标量上下文通过普通成员调用路径检查访问级别和 const，区分显式转换、布尔条件与普通隐式转换。逻辑运算把转换留在对应操作数中以保持短路行为。Lambda 的平凡记录形参复用函数的寄存器和栈分配。tests/cxx17/conversions.cpp 检查 constexpr、运行时转换、短路、访问诊断与符号名。尚未实现多个不同转换候选的完整排序、转换构造函数和类外定义。
+conversion_target 用 type_key 编码目标，类内声明、类外定义和显式成员调用共用同一标识。Unit 的 conversions 链只索引转换函数，普通类和普通调用不需要复制候选声明。输出 ELF 时 linkage_name 复用 write_type 编码 Itanium 的 cv 目标类型，包括 nullptr_t 的 Dn 和带限定的指针。tests/cxx17/conversion-main.cpp 与 conversion-lib.cpp 用三个编译器分别编译并交叉链接。
+
+standard_rank 处理标准转换。conversion_rank 在标准转换不可行时检查隐式转换构造函数和标量转换函数。conversion_method 根据对象限定、继承关系和结果到目标的标准转换选择成员。比较两个重载时，仅在使用同一转换函数时比较后续标准转换。不同转换函数带来的同级转换保留歧义。访问限制和删除状态由胜出的调用检查。explicit 函数仅在匹配的直接初始化等允许的上下文参与。
+
+converting_constructor 只检查首个实参、默认实参及模板替换后的签名。转换构造期间的显式实参只允许标准转换，避免递归串联两个用户定义转换。implicit_object 为选中的形参创建调用方槽，class_prvalue 与显式临时量共用对象生存期逻辑。按值参数可接管该槽，引用形参在调用后清理，局部常量引用延长对象寿命。tests/cxx17/conversion-arguments.cpp 检查禁止复制的参数、模板构造、返回值、间接调用和析构计数。GCC nullptr33.C 和 nullptr34.C 使用原始入口，分别覆盖经 nullptr_t 到 void * 的转换及 false 的类类型重载。
+
+当前边界包括转换函数返回类或引用、转换函数模板、完整的内建运算符候选生成和多重继承下的全部转换排序。逻辑短路、constexpr 和显式布尔转换见 tests/cxx17/conversions.cpp。
 
 ### 右值引用和转发
 

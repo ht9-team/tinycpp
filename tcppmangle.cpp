@@ -295,6 +295,7 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle, bool subobject) {
     if (symbol->owner)
         cap += symbol->owner->name->length + 32;
     if (mangle) {
+        if (symbol->conversion && !type_capacity(symbol->type, &cap, 0)) return nullptr;
         for (Parameter *p = explicit_params; p; p = p->next)
             if (!type_capacity(p->type, &cap, 0)) return nullptr;
     }
@@ -320,7 +321,8 @@ char *linkage_name(Arena *a, Symbol *symbol, bool mangle, bool subobject) {
         if (symbol->conversion) {
             *p++ = 'c';
             *p++ = 'v';
-            *p++ = symbol->type->kind == BOOL_TYPE ? 'b' : 'i';
+            p = write_type(a, p, symbol->type, &list, false, false);
+            if (!p) return nullptr;
         } else if (symbol->constructor || symbol->destructor) {
             *p++ = symbol->constructor ? 'C' : 'D';
             *p++ = subobject ? '2' : '1';

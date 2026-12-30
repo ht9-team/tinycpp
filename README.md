@@ -212,7 +212,14 @@ chmod +x tcpp-standalone
 
 [求值顺序与引用返回](tests/cxx17/order.cpp) 展示函数和成员返回左值引用、匿名形参、局部函数指针别名与间接调用。暂不支持全局引用对象。
 
-[用户定义转换](tests/cxx17/conversions.cpp) 支持类内定义的 operator int 和 operator bool。explicit operator bool 可用于条件、逻辑运算和显式转换，普通拷贝初始化会检查 explicit。暂不支持通用转换目标和完整的重载决议。
+[用户定义转换](tests/cxx17/conversions.cpp) 可在类内声明、类外定义标量转换函数，如 `operator long() const &`、`operator double() &&`、`operator int *()` 和 `operator decltype(nullptr)()`。支持直接调用转换函数。explicit operator bool 可用于条件、逻辑运算和显式转换。[跨文件示例](tests/cxx17/conversion-main.cpp) 核对重载选择、指针转换和调用次数。
+
+[转换构造函数](tests/cxx17/conversion-arguments.cpp) 可将实参隐式转换为按值或按引用传递的类对象。普通转换优先于用户定义转换，后者优先于省略号。一次隐式转换最多调用一个转换函数或转换构造函数。尚未覆盖返回引用或类的转换函数、转换函数模板、所有内建运算符候选及多重继承下的完整排序。
+
+```sh
+tcpp -std=c++17 tests/cxx17/conversion-lib.cpp -run tests/cxx17/conversion-main.cpp
+tcpp -std=c++17 -run tests/cxx17/conversion-arguments.cpp
+```
 
 [引用成员示例](tests/cxx17/reference-fields.cpp) 演示聚合与构造函数中的左值引用绑定、按值复制后的引用关系、结构化绑定与仅包含数据的局部类。同一块内结构化绑定与类名冲突时报告错误。尚不支持引用字段的静态存储初始化。
 
@@ -438,9 +445,9 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 305 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 307 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 448 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 451 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 

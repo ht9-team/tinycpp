@@ -131,6 +131,8 @@ cpp0x/nullptr26.C
 cpp0x/nullptr27.C
 cpp0x/nullptr28.C
 cpp0x/nullptr32.C
+cpp0x/nullptr33.C
+cpp0x/nullptr34.C
 cpp0x/nullptr35.C
 cpp0x/nullptr38.C
 cpp0x/nullptr39.C
@@ -290,6 +292,7 @@ cpp1z/decomp47.C
 cpp1z/decomp48.C
 cpp1z/decomp49.C
 cpp1z/decomp5.C
+cpp1z/decomp50.C
 cpp1z/decomp53.C
 cpp1z/decomp56.C
 cpp1z/decomp57.C

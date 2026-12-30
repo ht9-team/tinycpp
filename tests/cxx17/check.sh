@@ -2498,6 +2498,46 @@ for code in 'struct A{int n; constexpr A(){} };' \
 done
 echo 'Constant construction, direct field updates, static data and runtime construction OK'
 
+cp "$root"/tests/cxx17/conversion-* .
+for file in conversion-main conversion-lib; do
+    "$tcpp" -std=c++17 -c "$file.cpp" -o "$file.o"
+    g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "gcc-$file.o"
+    clang++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "clang-$file.o"
+done
+for app in conversion-main.o gcc-conversion-main.o clang-conversion-main.o; do
+    for lib in conversion-lib.o gcc-conversion-lib.o clang-conversion-lib.o; do
+        echo "Checking scalar conversion ABI $app $lib"
+        g++ "$app" "$lib" -o conversion-app
+        timeout 5 ./conversion-app
+    done
+done
+"$tcpp" conversion-main.o conversion-lib.o -o conversion-app
+timeout 5 ./conversion-app
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 conversion-arguments.cpp -o conversion-arguments
+    timeout 5 ./conversion-arguments || { status=$?; echo "$compiler conversion arguments returned $status"; exit "$status"; }
+done
+for code in \
+    'struct A{explicit A(int);}; void f(A); void test(){f(1);}' \
+    'struct A{A(int)=delete;}; void f(A); void test(){f(1);}' \
+    'class A{A(int);}; void f(A); void test(){f(1);}' \
+    'struct A{A(int);}; void f(A&); void test(){f(1);}' \
+    'struct A{A(int);}; struct B{B(A);}; void f(B); void test(){f(1);}' \
+    'struct A{operator int();}; struct B{B(int);}; void f(B); void test(A a){f(a);}' \
+    'struct A{A(int);}; struct B{B(long);}; void f(A); void f(B); void test(){f(1);}' \
+    'struct A{operator int();operator long();}; void f(int); void f(long); void test(A a){f(a);}' \
+    'struct A{operator int();operator long();}; double test(A a){return a;}' \
+    'struct A{explicit operator int*() const;}; void f(int*); void test(A a){f(a);}' \
+    'struct A{operator int*() &&;}; void f(int*); void test(A a){f(a);}' \
+    'struct A{operator const int*();}; void f(int*); void test(A a){f(a);}' \
+    'struct A{operator decltype(nullptr)();}; void f(bool); void test(A a){f(a);}' \
+    'bool test(){return nullptr;}'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Scalar conversion ABI, single user conversion, constructor selection and lifetime OK'
+
 cp "$root/tests/cxx17/conversions.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 conversions.cpp -o conversions

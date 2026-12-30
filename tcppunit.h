@@ -115,6 +115,11 @@ struct DataRelocation {
     DataRelocation *next;
 };
 
+struct ConversionFunction {
+    Symbol *method;
+    ConversionFunction *next;
+};
+
 struct Unit {
     Arena persistent;
     Symbol *exceptions; // shared pending and currently caught object pointers
@@ -124,6 +129,7 @@ struct Unit {
     MemberAlias *member_aliases;
     EnumTag *member_enums;
     MemberUsing *member_usings;
+    ConversionFunction *conversions;
     Generic *member_templates, *member_type_templates;
     ClassArguments *class_arguments;
     QualifiedRecord *incomplete;
