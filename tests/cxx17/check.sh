@@ -25,6 +25,10 @@ reject_source() {
             echo 'Clang++ accepts a variadic literal operator declaration'
             continue
         fi
+        if test "$compiler" = g++ && test "$description" = 'int operator"" _x(unsigned long long = 0);' && test "$status" = 0; then
+            echo 'G++ accepts a literal operator declaration with a default argument'
+            continue
+        fi
         if test "$status" -ne 1; then
             cat log >&2
             echo "unexpected exit $status from $compiler for $description" >&2
