@@ -207,6 +207,26 @@ struct B { explicit B(int); }; struct A { B b = {1}; };
 struct B { explicit B(int); }; struct A { B b = 1; };
 struct B { int a; }; struct A { B b{1,2}; };
 INVALID
+cat >emit-members.cpp <<'CPP'
+extern "C" void used_member();
+extern "C" void unused_member();
+struct Part { int x; };
+template<class T> struct Box {
+    T item{};
+    Box() { unused_member(); }
+    Box(T source) : item(source) { used_member(); }
+};
+int probe() { Box<Part> b{Part{42}}; return b.item.x; }
+CPP
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 -c emit-members.cpp -o emit-members.o
+    readelf -rW emit-members.o >member-relocs
+    grep -wq used_member member-relocs
+    if grep -wq unused_member member-relocs; then
+        echo "unused constructor emitted by $compiler" >&2
+        exit 1
+    fi
+done
 echo 'Runtime default members, receiver binding, abstract bases and override order OK'
 
 cp "$root"/tests/cxx17/virtual* .

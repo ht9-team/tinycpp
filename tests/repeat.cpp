@@ -2,6 +2,17 @@
 #include <stdio.h>
 #include <string.h>
 
+// Both sources share the specialization. Only the selected constructor
+// differs, so a stale diagnostic or instantiation affects the next pass.
+#define MEMBER_CASE "struct P { int n; };" \
+    "template<class T> struct Holder { T item = T(42);" \
+    " Holder(){} Holder(T v): item(v){} };"
+static const char supplied[] = MEMBER_CASE
+    "int main(){ Holder<P> h{P{21}}; return h.item.n != 21; }";
+static const char missing[] = MEMBER_CASE
+    "int main(){ Holder<P> h; return h.item.n; }";
+#undef MEMBER_CASE
+
 int main() {
     const char good[] = "int main(){return 42;}";
     const char bad[] = "int main(){return 42}";
@@ -20,5 +31,17 @@ int main() {
             return 2;
     }
     puts("100000 iterations, 300000 compilations, independent states OK");
+    if (!tcpp_compile(&plain, {supplied, sizeof(supplied)-1}, &b) || !b.size || plain.error.message)
+        return 3;
+    for (int i = 0; i < 1000; ++i) {
+        if (tcpp_compile(&enabled, {missing, sizeof(missing)-1}, &a) ||
+            a.size || !enabled.error.message || !enabled.error.at.line || enabled.stats.functions)
+            return 4;
+        if (!tcpp_compile(&enabled, {supplied, sizeof(supplied)-1}, &a) ||
+            enabled.error.message || !enabled.stats.functions ||
+            a.size != b.size || memcmp(a.data, b.data, a.size))
+            return 5;
+    }
+    puts("1000 deferred constructor failure/recovery cycles, identical ELF objects OK");
     return 0;
 }
