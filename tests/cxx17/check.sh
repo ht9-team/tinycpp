@@ -514,6 +514,24 @@ struct A { virtual int f(); int n; }; A a{42};
 INVALID
 echo 'Single inheritance dispatch, lifetime, virtual tables and invalid overrides OK'
 
+cp "$root"/tests/cxx17/function-specializations.cpp .
+for compiler in "$tcpp" g++ clang++; do
+    if ! "$compiler" -std=c++17 function-specializations.cpp -o specializations; then
+        nl -ba function-specializations.cpp
+        exit 1
+    fi
+    timeout 5 ./specializations
+done
+for code in 'template<class T> int f(T,T); template<> int f(int,long);' \
+            'template<class T> int f(T*); template<> int f(int);' \
+            'template<class T> int f(T) noexcept; template<> int f(int);' \
+            'template<class T> int f(T*,T); template<class T> int f(T,T*); template<> int f(int,int);' \
+            'template<class T> int f(T,int); template<class U> int f(int,U); template<> int f(int,int);'; do
+    printf '%s\n' "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Function specialization deduction, pointer ordering and exact signatures OK'
+
 cp "$root"/tests/cxx17/literals-*.cpp "$root"/tests/cxx17/literals.h .
 for unit in literals-main literals-lib; do
     if ! "$tcpp" -std=c++17 -c "$unit.cpp" -o "$unit.o"; then

@@ -2,7 +2,7 @@
 
 TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重建自身，内置 x86-64 代码生成器、ELF 静态链接器和最小 Linux 运行时。所有宿主目前都生成 **Linux x86-64 ELF**。仅 Linux CLI 支持链接和直接运行。
 
-[自由函数模板显式特化](tests/cxx17/literals-main.cpp) 支持显式给出模板实参的单一主模板。例如 `template<> constexpr int offset<int>(int n) { return n + 2; }` 可被 `offset(40)`、`offset<int>(40)` 和取址表达式选中。也支持字面量运算符对特定字符包的特化。暂不支持通过函数签名在多个主模板之间匹配特化、推导省略的模板实参或自动推导主模板返回类型的特化。
+[自由函数模板显式特化](tests/cxx17/literals-main.cpp) 支持完整、部分或省略模板实参的写法。例如 `template<> constexpr int offset<int>(int n) { return n + 2; }` 可被 `offset(40)`、`offset<int>(40)` 和取址表达式选中。也支持字面量运算符对特定字符包的特化。[按签名推导的示例](tests/cxx17/function-specializations.cpp) 覆盖参数类型相同、指针模式、const 引用和 noexcept 的匹配，运行 `tcpp -std=c++17 -run tests/cxx17/function-specializations.cpp` 可验证。暂不支持仅靠返回类型推导模板参数、自动推导主模板返回类型的特化和完整的模板偏序。
 
 [自定义字面量示例](tests/cxx17/literals-main.cpp) 可用 `tcpp -std=c++17 tests/cxx17/literals-lib.cpp -run tests/cxx17/literals-main.cpp` 运行。整型说明符支持 `long long unsigned`、`int unsigned short` 等不同次序。支持下划线开头的用户后缀、unsigned long long 整数、四种字符、字符串与长度、接收 const char * 的数字原始拼写。长度按码元计算，保留内嵌零。可用 `using namespace units;` 或 `using ticks::operator"" _ticks;` 引入后缀。数字字面量模板支持 `template<char... C>`，例如 `1.0e+3_digits` 将六个字符传给模板。暂不支持 long double 形参。GCC udlit 的十份运行原例验证常量数组长度、字符串长度、符号、重载、名字导入、函数地址、原始拼写、模板声明和显式特化，另有十份拒绝用例，结果见 user-literals.json。
 

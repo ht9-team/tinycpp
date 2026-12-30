@@ -1900,6 +1900,8 @@ bool Parser::template_pack_head(Generic *g) {
     return true;
 }
 
+static bool covers(Pattern *broad, Pattern *narrow, Node *raw);
+
 // An explicit specialization shares the primary's substituted signature
 // and lookup key, but supplies its own body, constexpr and inline status.
 bool Parser::function_specialization() {
@@ -1923,14 +1925,72 @@ bool Parser::function_specialization() {
         primary = generic(name, true);
         next();
     }
-    if (!primary || primary->variable || primary->owner || primary->placeholder_result ||
-        !is("<")) return fail("expected function template with explicit arguments");
-    for (Generic *other = primary->overload; other; other = other->overload)
-        if (!other->replaced) return fail("overloaded specialization needs signature deduction");
-    FunctionBinding args = {};
-    if (!explicit_arguments(primary, &args) || !deduce_call(primary, &args, nullptr, nullptr, true))
-        return false;
-    if (!is("(")) return fail("expected function specialization parameters");
+    if (!primary || primary->variable || primary->owner)
+        return fail("expected free function template");
+    // Read the written function type once. No expression conversions or
+    // default function arguments participate in specialization matching.
+    Token start = tok, open = {};
+    Lexer before = lexer, parameters = {};
+    Symbol *written = nullptr;
+    Node *operands = nullptr;
+    CallCandidate *choices = nullptr;
+    for (Generic *g = primary; g; g = g->overload) {
+        if (g->replaced || g->placeholder_result) continue;
+        tok = start;
+        lexer = before;
+        CallCandidate *candidate = (CallCandidate *)temporary.alloc(sizeof(CallCandidate));
+        if (!candidate) return fail("out of memory");
+        candidate->source = g;
+        if (!explicit_arguments(g, &candidate->binding)) {
+            if (state->error.message && !strcmp(state->error.message, "out of memory")) return false;
+            state->error = {};
+            continue;
+        }
+        if (!written) {
+            open = tok;
+            parameters = lexer;
+            Type *signature = callback_signature(result, true);
+            if (!signature) return false;
+            written = signature->signature;
+            Node **tail = &operands;
+            for (Parameter *p = written->params; p; p = p->next) {
+                Node *argument = node(p->reference && !p->rvalue ? VAR : NUM);
+                if (!argument) return false;
+                argument->type = p->reference ? p->type->base : p->type;
+                *tail = argument;
+                tail = &argument->next;
+            }
+        } else if (!is("(") || lexer.offset != parameters.offset) continue;
+        if (!deduce_call(g, &candidate->binding, nullptr, written->params, false) ||
+            !candidate_signature(candidate)) {
+            if (state->error.message && !strcmp(state->error.message, "out of memory")) return false;
+            state->error = {};
+            continue;
+        }
+        if (g->ellipsis != written->variadic) continue;
+        Parameter *a = candidate->signature->params, *b = written->params;
+        while (a && b && a->reference == b->reference && a->rvalue == b->rvalue &&
+               same_unqualified_type(a->type, b->type)) {
+            a = a->next;
+            b = b->next;
+        }
+        if (a || b) continue;
+        candidate->next = choices;
+        choices = candidate;
+    }
+    if (!choices) return fail("no matching function template for specialization");
+    CallCandidate *winner = choices;
+    for (CallCandidate *c = choices->next; c; c = c->next)
+        if (covers(winner->source->parameters, c->source->parameters, operands) &&
+            !covers(c->source->parameters, winner->source->parameters, operands)) winner = c;
+    for (CallCandidate *c = choices; c; c = c->next)
+        if (c != winner && (!covers(c->source->parameters, winner->source->parameters, operands) ||
+            covers(winner->source->parameters, c->source->parameters, operands)))
+            return fail("ambiguous function specialization");
+    tok = open;
+    lexer = parameters;
+    primary = winner->source;
+    FunctionBinding args = winner->binding;
     Symbol *sym = lookup(args.unique);
     if (sym && !sym->specialization) return fail("specialization after instantiation");
     if (!sym) {
