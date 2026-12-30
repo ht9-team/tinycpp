@@ -73,7 +73,17 @@ static_assert(std::is_same_v<decltype(Links::answer_ref), const int &>);
 static_assert(std::is_same_v<decltype(Alias::again), long &>);
 Links link_object;
 Links &receiver() { ++count; return link_object; }
+constexpr const int &constant_alias = Source::value;
+constexpr auto &deduced_alias = Source::value;
+static_assert(constant_alias == 42 && deduced_alias == 42);
+static_assert(std::is_same_v<decltype(Shared::left), long &>);
+static_assert(std::is_same_v<decltype(Shared::view), const long &>);
 int main() {
+    if (&Shared::left != &shared_coordinates().x || &Shared::view != &shared_coordinates().y) return 26;
+    Shared::right += 15;
+    if (Shared::view != 32 || sum_shared() != 42 || &shared_alias != &Shared::right) return 27;
+    shared_coordinates().x = 3;
+    if (Shared::left != 3 || &constant_alias != &Source::value) return 28;
     if (&Links::answer_ref != &Source::value || &Links::number_ref != &answer.integer) return 15;
     receiver().right += 23;
     if (Links::calls != 1 || coords.x != 7 || coords.y != 42) return 16;

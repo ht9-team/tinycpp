@@ -6,7 +6,7 @@
 
 类内定义的 `inline static` 与 `static constexpr` 左值引用共用命名空间引用的绑定逻辑。`global_reference` 检查类型和访问权限，将目标符号、字节偏移、联合体字段和 mutable 属性保留在符号表内。引用自身的数据槽含指向目标的 ELF 重定位。`static_object` 在读取时恢复目标左值，允许通过引用写回，也让 decltype 保留声明中的引用类型。只有目标自身支持常量求值时才能在静态断言中读取它。对象表达式的副作用由 sequence_receiver 执行一次。
 
-支持例如 `struct Links { inline static long &right{coords.y}; };`，其中 coords 是静态存储期对象。目前仅接受能直接解析到固定地址的左值，未覆盖临时对象、动态绑定或类外引用定义。验收见 tests/cxx17/unions-main.cpp 和 GCC constexpr-union6.C。
+支持例如 `struct Links { inline static long &right{coords.y}; };`，其中 coords 是静态存储期对象。也可在类中声明 `static long &left;` 后在其他翻译单元定义，命名空间引用则使用 extern 声明。定义出现前，static_object 从外部符号指向的数据槽加载目标地址，再经 DEREF 形成左值。定义可见时保留目标的符号和固定偏移。声明和定义要分别核对引用身份及目标类型，避免误将指针定义当作引用定义。尚不支持临时对象或动态绑定。验收见 tests/cxx17/unions-main.cpp 和 GCC constexpr-union6.C。
 
 ## 具名联合体
 

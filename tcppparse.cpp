@@ -840,7 +840,8 @@ struct Parser {
     Node *decompose(Node *loop, bool reference, bool read_only, bool forwarding, Node **iteration_stop, int alignment = 0);
     Symbol *static_storage(Type *type, bool guard, int alignment = 0);
     bool global_reference(Type *target, Token name, Node *value, bool internal,
-                          Type *owner = nullptr, int access = 0);
+                          Type *owner = nullptr, int access = 0, bool shared = false);
+    Node *reference_initializer();
     Node *static_local(Token name, Type *type, Node *value, bool required, int alignment);
     Node *declaration(Node *loop = nullptr, Node **decision = nullptr, Node **iteration_stop = nullptr);
     Node *selection_head(Node **init);
@@ -860,7 +861,7 @@ struct Parser {
                     bool compile_time = false, bool shared = false, bool infer = false,
                     bool returns_reference = false, bool exact_return = false, bool is_static = false,
                     bool direct_only = false, bool returns_rvalue = false, Node *deduced_init = nullptr, ClassInit *parsed = nullptr,
-                    int alignment = 0, bool declared_virtual = false);
+                    int alignment = 0, bool declared_virtual = false, bool defining_reference = false);
     bool prepare_dispatch(Type *type, bool sealed, int *size, int *extent);
     bool virtual_member(Symbol *method, bool declared_virtual, bool overrides, bool sealed);
     bool implicit_overrides(Type *type);
@@ -6049,24 +6050,22 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     continue;
                 }
                 if (reference && is_static) {
-                    if ((!shared && !required) || rvalue || same(name, *t->name) ||
-                        !field->base || field->base->kind == VOID_TYPE) {
-                        fail("expected inline static lvalue reference");
+                    if (rvalue || same(name, *t->name) || !field->base || field->base->kind == VOID_TYPE) {
+                        fail("expected static lvalue reference");
                         return nullptr;
                     }
-                    bool equal = take("=");
-                    bool braces = take("{");
-                    if (!equal && !braces) {
-                        fail("static reference requires an initializer");
+                    if (!shared && !required) {
+                        if (!is(";") && !is(",")) {
+                            fail("static reference initializer requires inline or constexpr");
+                            return nullptr;
+                        }
+                        if (!declarator(field, name, t, true, access, false, true, false, false,
+                                        false, false, false, false, false, true)) return nullptr;
+                        Symbol *decl = lookup(name, t);
+                        if (!decl) return nullptr;
+                        decl->object_reference = true;
+                    } else if (!global_reference(field, name, reference_initializer(), false, t, access, true))
                         return nullptr;
-                    }
-                    Node *value = expr();
-                    if (!value) return nullptr;
-                    if (braces) {
-                        take(",");
-                        if (!expect("}", "expected end of reference initializer")) return nullptr;
-                    }
-                    if (!global_reference(field, name, value, false, t, access)) return nullptr;
                     continue;
                 }
                 if (reference && (is("[") || !field->base || field->base->kind == VOID_TYPE)) {
@@ -6635,7 +6634,17 @@ Node *Parser::static_object(Symbol *sym) {
     Node *result = nullptr;
     Symbol *storage = sym->object_reference ? sym->bound_object : sym;
     Type *type = sym->object_reference ? sym->type->base : sym->type;
-    if (sym->object_reference && (sym->bound_offset || !same_unqualified_type(type, storage->type))) {
+    if (!storage) {
+        // Another translation unit supplies the referent. The Itanium
+        // data symbol contains its address, not the referred-to value.
+        Node *slot = node(VAR);
+        if (!slot) return nullptr;
+        slot->symbol = sym;
+        slot->type = sym->type;
+        result = node(DEREF, slot);
+        if (!result) return nullptr;
+        result->type = type;
+    } else if (sym->object_reference && (sym->bound_offset || !same_unqualified_type(type, storage->type))) {
         result = stored_part(type, 0, storage, sym->bound_offset);
         if (!result) return nullptr;
         if (!sym->bound_inactive) result->left->constant_object = storage->constant_object;
@@ -10456,15 +10465,30 @@ static Symbol *static_subobject(Node *source, int *offset) {
     return source && source->kind == VAR ? source->symbol : nullptr;
 }
 
-bool Parser::global_reference(Type *target, Token name, Node *value, bool internal, Type *owner, int access) {
-    if (!value || !lvalue(value) || lookup(name, owner)) return fail("expected distinct global reference to an lvalue");
+Node *Parser::reference_initializer() {
+    bool equal = take("=");
+    bool braces = take("{");
+    if (!equal && !braces) return bad("static reference requires an initializer");
+    Node *value = expr();
+    if (!value) return nullptr;
+    if (braces) {
+        take(",");
+        if (!expect("}", "expected end of reference initializer")) return nullptr;
+    }
+    return value;
+}
+
+bool Parser::global_reference(Type *target, Token name, Node *value, bool internal, Type *owner, int access, bool shared) {
+    Symbol *prior = lookup(name, owner);
+    if (!value || !lvalue(value) || (prior && (!prior->object_reference || prior->defined)))
+        return fail("expected distinct global reference to an lvalue");
     Node *address = reference_address(target, value);
     int offset = 0;
     Symbol *object = address && address->kind == ADDR ? static_subobject(address->left, &offset) : nullptr;
     if (!object) return fail("expected static object or subobject");
     bool member = owner != nullptr;
-    if (!declarator(target, name, owner, member, access, internal, false, false, false, false,
-                    member, false, false, false, member, false, false, address)) return false;
+    if (!declarator(target, name, owner, member && !prior, access, internal, false, false, false, false,
+                    shared, false, false, false, member, false, false, address, nullptr, 0, false, true)) return false;
     Symbol *sym = lookup(name, owner);
     if (!sym) return fail("missing global reference");
     sym->object_reference = true;
@@ -11822,10 +11846,11 @@ bool Parser::top_level() {
         Token var = tok;
         next();
         if (one) {
-            if (external || shared || required || !take("=")) return fail("expected global reference initializer");
-            Node *source = expr();
+            if (external) return fail("expected global reference initializer");
+            Node *source = reference_initializer();
             Type *target = deduce(source, read_only, true, false);
-            return target && (target = pointer(target)) && global_reference(target, var, source, internal);
+            return target && (target = pointer(target)) &&
+                   global_reference(target, var, source, internal, nullptr, 0, shared);
         }
         if (matches(var, "operator") && !free_operator_name(&var)) return false;
         if (is("(")) {
@@ -11946,9 +11971,14 @@ bool Parser::top_level() {
     if (owner && !is("(")) {
         Symbol *member_sym = lookup(name, owner);
         if (!member_sym || !member_sym->is_static || member_sym->arity >= 0 ||
-            internal || external || reference || required || c_linkage)
+            internal || external || reference != member_sym->object_reference || rvalue || required || c_linkage)
             return fail("invalid static member definition");
         class_scope = owner;
+        if (reference) {
+            bool ok = global_reference(type, name, reference_initializer(), false, owner, member_sym->access, shared);
+            class_scope = nullptr;
+            return ok && semi();
+        }
         bool ok = declarator(type, name, owner, false, member_sym->access, false, false, false,
                              false, false, shared, false, false, false, true);
         class_scope = nullptr;
@@ -11961,9 +11991,22 @@ bool Parser::top_level() {
         return specified ? fail("alignment on function declaration") : declarator(type, name, owner, false, false, internal, external,
                           c_linkage, false, required, shared || required, false, reference, false, false, false, rvalue);
     if (reference) {
-        if (rvalue || required || external || shared || !take("="))
+        if (external && !c_linkage && !required && !shared && !rvalue && is(";")) {
+            Symbol *prior = lookup(name);
+            if (prior) {
+                if (!prior->object_reference || !same_type(prior->type, type))
+                    return fail("conflicting reference declaration");
+            } else {
+                if (!declarator(type, name, nullptr, false, 0, false, true, false)) return false;
+                prior = lookup(name);
+                if (!prior) return fail("missing reference declaration");
+                prior->object_reference = true;
+            }
+            return semi();
+        }
+        if (rvalue || c_linkage || (required && external && is(";")))
             return fail("expected global lvalue reference initializer");
-        return global_reference(type, name, expr(), internal);
+        return global_reference(type, name, reference_initializer(), internal, nullptr, 0, shared);
     }
     for (;;) {
         if (required) {
@@ -12174,7 +12217,7 @@ bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool override
 
 bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         int access, bool internal, bool external, bool c_linkage, bool local_decl,
-                        bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static, bool direct_only, bool returns_rvalue, Node *deduced_init, ClassInit *parsed, int alignment, bool declared_virtual) {
+                        bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static, bool direct_only, bool returns_rvalue, Node *deduced_init, ClassInit *parsed, int alignment, bool declared_virtual, bool defining_reference) {
     Type *grantor = in_class && !owner ? class_scope : nullptr;
     bool conversion = owner && (matches(name, "$cvb") || matches(name, "$cvi"));
     bool template_ctor = owner && instantiating && instantiating->constructor && same(name, instance_name);
@@ -12182,7 +12225,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     bool destructor = owner && matches(name, "~");
     if (compile_time && destructor) return fail("constexpr destructor requires C++20");
     Symbol *head = lookup(name, owner);
-    if (head && head->bound_object) return fail("conflicting binding declaration");
+    if (head && (head->bound_object || (head->object_reference && !defining_reference)))
+        return fail("conflicting binding declaration");
     if (owner && !in_class && head) is_static = head->is_static;
     if (owner && !is_static && !is("("))
         return fail("expected member function parameters");

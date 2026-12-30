@@ -296,7 +296,16 @@ union X { int a; long b; X():a(1),b(2){} };
 union X { int a = 1; int b = 2; };
 union X { virtual void f(); };
 union X { int &r; };
+extern int &r; int *r;
+extern int &r; extern const int &r;
 struct X { inline static int &r; };
+struct X { static int &r; }; int &X::r;
+struct X { static int &r; }; int *X::r;
+int n; struct X { static int *r; }; int &X::r=n;
+int n; struct X { static int &r; }; int &X::r=n; int &X::r=n;
+int n; struct X { static int &r=n; };
+int n; struct X { static const int &r; }; int &X::r=n;
+struct X { static const int &r; }; void f(){X::r=1;}
 int n; struct X { static constexpr int &r=n; }; static_assert(X::r==0);
 const int n=1; struct X { inline static int &r=n; };
 struct A { int n:4; }; A a; struct X { inline static int &r=a.n; };

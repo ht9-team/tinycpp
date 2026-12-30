@@ -17,3 +17,11 @@ Number to_real(Number n);
 Real scale(Real r);
 Block translate(Block b);
 void replace(Bits &b);
+
+struct Shared {
+    static long &left, &right;
+    static const long &view;
+};
+extern long &shared_alias;
+Coordinates &shared_coordinates();
+long sum_shared();

@@ -17,3 +17,12 @@ void replace(Bits &b) {
     int n = b.a;
     b.b = -n;
 }
+
+static Coordinates data{10, 17};
+// This function sees only the declarations, even in the defining unit.
+long sum_shared() { return Shared::left + Shared::right; }
+long &shared_alias = data.y;
+long &Shared::left = data.x;
+long &Shared::right{data.y};
+const long &Shared::view = data.y;
+Coordinates &shared_coordinates() { return data; }
