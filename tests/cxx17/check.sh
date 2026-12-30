@@ -3219,6 +3219,19 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./member-spelling
 done
 echo 'Member and namespace lookup with matching names OK'
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 "$root"/tests/cxx17/prototypes.cpp -o prototypes
+    timeout 5 ./prototypes
+done
+for code in \
+    'extern int f(int), g(int) { return 1; }' \
+    'int f(int), f(int,);' \
+    'void f(), &g();' \
+    'struct X { ~X() {} }; constexpr int f(X x) { return 3; }'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Mixed namespace declarations and constexpr indirection OK'
 
 cp "$root"/tests/cxx17/using-operators.cpp .
 for compiler in "$tcpp" g++ clang++; do

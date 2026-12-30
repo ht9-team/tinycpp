@@ -1259,7 +1259,8 @@ struct Parser {
                     bool compile_time = false, bool shared = false, bool infer = false,
                     bool returns_reference = false, bool exact_return = false, bool is_static = false,
                     bool direct_only = false, bool returns_rvalue = false, Node *deduced_init = nullptr, ClassInit *parsed = nullptr,
-                    int alignment = 0, bool declared_virtual = false, bool defining_reference = false);
+                    int alignment = 0, bool declared_virtual = false, bool defining_reference = false,
+                    bool *in_list = nullptr);
     bool prepare_dispatch(Type *type, bool sealed, int *size, int *extent);
     bool virtual_member(Symbol *method, bool declared_virtual, bool overrides, bool sealed);
     bool implicit_overrides(Type *type);
@@ -17738,7 +17739,7 @@ bool Parser::top_level() {
                      type->kind != POINTER && !scalar_array(type) && !pointer_table(type) && !literal_record(type) &&
                      !literal_record(record_element(type))) || matches(name, "main")))
         return fail("expected constexpr scalar, array or literal class declaration");
-    if (owner || type->kind == FUNCTION_TYPE || (is("(") && !direct_global(type))) {
+    if (owner || type->kind == FUNCTION_TYPE) {
         if (specified) return fail("alignment on function declaration");
         // For N::C::f, the parameter list and body see C's enclosing
         // namespace. The next top-level token belongs to the outer scope.
@@ -17765,7 +17766,7 @@ bool Parser::top_level() {
         }
         return ok;
     }
-    if (reference) {
+    if (reference && !(is("(") && !direct_global(type))) {
         if (external && !c_linkage && !required && !shared && !rvalue && is(";")) {
             Symbol *prior = lookup(name);
             if (prior) {
@@ -17783,26 +17784,48 @@ bool Parser::top_level() {
             return fail("expected global lvalue reference initializer");
         return global_reference(type, name, reference_initializer(type), internal, nullptr, 0, shared, required);
     }
+    bool in_list = false;
     for (;;) {
-        if (required) {
-            if (type->kind >= VOID_TYPE && type->kind != NULLPTR_TYPE && type->kind != MEMBER_POINTER && !type->signature &&
-                !object_pointer(type) && !scalar_array(type) && !pointer_table(type) && !integer_record(type) &&
-                !literal_record(record_element(type)))
-                return fail("expected constexpr scalar, array, callback or record");
-            type = qualified_type(type, true);
-            if (!type) return false;
+        if (is("(") && !direct_global(type)) {
+            if (specified) return fail("alignment on function declaration");
+            if (!declarator(type, name, nullptr, false, 0, internal, external, c_linkage, false,
+                            required, shared || required, false, reference, false, false, false,
+                            rvalue, nullptr, nullptr, 0, false, false, &in_list)) return false;
+            if (!in_list) return true;
+        } else {
+            if (reference) return fail("unsupported reference in declaration list");
+            if (required) {
+                if (type->kind >= VOID_TYPE && type->kind != NULLPTR_TYPE && type->kind != MEMBER_POINTER && !type->signature &&
+                    !object_pointer(type) && !scalar_array(type) && !pointer_table(type) && !integer_record(type) &&
+                    !literal_record(record_element(type)))
+                    return fail("expected constexpr scalar, array, callback or record");
+                type = qualified_type(type, true);
+                if (!type) return false;
+            }
+            bool local_linkage = internal || (type->read_only && !type->is_volatile && !shared && !external && !lookup(name));
+            if (!declarator(type, name, nullptr, false, false, local_linkage, external, c_linkage,
+                            false, required, shared, false, false, false, false, false, false, nullptr, nullptr, alignment))
+                return false;
         }
-        bool local_linkage = internal || (type->read_only && !type->is_volatile && !shared && !external && !lookup(name));
-        if (!declarator(type, name, nullptr, false, false, local_linkage, external, c_linkage,
-                        false, required, shared, false, false, false, false, false, false, nullptr, nullptr, alignment))
-            return false;
         if (!take(",")) return semi();
+        in_list = true;
+        // Only the declaration specifiers are shared. Each declarator
+        // supplies its own pointer depth, reference and parameter list.
         type = stars(base);
-        if (!type || !identifier() || !qualify()) return fail("expected global variable name");
+        if (!type || (base_reference && type != base)) return fail("invalid declarator type");
+        two = take("&&");
+        one = !two && take("&");
+        reference = two || one || base_reference;
+        rvalue = !one && (base_reference ? base_rvalue : two);
+        if (reference) {
+            if (type->kind == VOID_TYPE) return fail("invalid void reference");
+            type = pointer(type);
+        }
+        if (!type || !identifier() || !qualify()) return fail("expected global declarator name");
         name = tok;
         next();
         type = array(type);
-        if (!type || (is("(") && !direct_global(type))) return fail("expected global object");
+        if (!type) return false;
     }
 }
 
@@ -18017,7 +18040,7 @@ bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool override
 
 bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         int access, bool internal, bool external, bool c_linkage, bool local_decl,
-                        bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static, bool direct_only, bool returns_rvalue, Node *deduced_init, ClassInit *parsed, int alignment, bool declared_virtual, bool defining_reference) {
+                        bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static, bool direct_only, bool returns_rvalue, Node *deduced_init, ClassInit *parsed, int alignment, bool declared_virtual, bool defining_reference, bool *in_list) {
     bool defer_definition = defer_method;
     defer_method = false;
     Type *grantor = in_class && !owner ? class_scope : nullptr;
@@ -18279,8 +18302,10 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     if (compile_time) {
         for (Parameter *p = owner && !is_static ? params->next : params; p; p = p->next) {
             Type *t = p->type;
-            if (t->kind == POINTER && !t->signature) t = t->base;
-            if (t->kind >= VOID_TYPE && t->kind != NULLPTR_TYPE && t->kind != MEMBER_POINTER && !t->signature && !(p->reference && t->kind == ARRAY) &&
+            // A pointer or reference is a literal type regardless of
+            // whether its target has a non-trivial destructor.
+            if (p->reference || t->kind == POINTER) continue;
+            if (t->kind >= VOID_TYPE && t->kind != NULLPTR_TYPE && t->kind != MEMBER_POINTER && !t->signature &&
                 !literal_record(t))
                 return fail("unsupported constexpr parameter");
         }
@@ -18314,7 +18339,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             return fail("conflicting declaration");
         Parameter *old = sym->params;
         for (Parameter *param = params; param; param = param->next) {
-            if (!local_decl && !is(";")) {
+            if (!local_decl && !is(";") && !is(",")) {
                 old->name = param->name;
                 old->type = param->type;
             }
@@ -18398,6 +18423,14 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     if (!local_decl) sym->block_only = false;
     if (owner && in_class && arity >= 0 && !redeclared &&
         !virtual_member(sym, declared_virtual, overrides, sealed)) return false;
+    if (arity >= 0 && in_list) {
+        if (is(",")) {
+            *in_list = true;
+            return true;
+        }
+        if (*in_list && !is(";")) return fail("function definition in declaration list");
+        *in_list = false;
+    }
     if (arity >= 0 && take(";")) return true;
     // Discarded calls still require a valid substituted signature. Only
     // placeholder returns require a body to determine the call's type.

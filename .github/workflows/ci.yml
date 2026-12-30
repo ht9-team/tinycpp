@@ -43,7 +43,7 @@ jobs:
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run "tests/libcxx/$sample.cpp"
             echo "libcxx/$sample status $?"
           done
-          for sample in member-spelling using-operators array-packs allocation-overloads allocation-late allocation-failure allocation class-patterns methods-constant methods-address methods-packs operator-templates conversion-templates conversion-qualified conversion-arguments conversion-bool conversion-return; do
+          for sample in prototypes member-spelling using-operators array-packs allocation-overloads allocation-late allocation-failure allocation class-patterns methods-constant methods-address methods-packs operator-templates conversion-templates conversion-qualified conversion-arguments conversion-bool conversion-return; do
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_CHECK_SHORT_BOUND -run "tests/cxx17/$sample.cpp"
             echo "$sample status $?"
           done
