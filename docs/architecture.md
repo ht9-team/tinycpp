@@ -12,6 +12,8 @@ nested_pattern 解析 Box<N> 时保存类模板及 N 的位置。deduce_call 读
 
 value_parameter_type 记录引用和 auto 的 const 限定。template_value 对具名静态对象检查类型、引用资格与存储期，按其链接符号生成实例标识。引用参数包不走从零开始的整数范围压缩。实例化后引用名恢复为左值，沿用原对象的静态存储和常量数据。禁止把临时对象、字符串字面量、子对象与普通自动变量绑定成此类模板实参。
 
+decltype(auto) 非类型模板参数复用 expression_type。未加括号的变量按声明类型取值，括号内的左值保留引用和对象限定。每个 FunctionBinding、ClassArguments 和 PackItem 分开保存引用信息，组合实例名时引用有独立标识。解析默认实参时把前一个参数的绑定传入子解析器，保证同一模板的按值实例、混合包与写回实例互不干扰。当前仅接受已有静态目标，右值引用和子对象仍然拒绝。
+
 函数引用声明复用 callback_signature 解析参数和 noexcept，模板实参使用函数指示符对应的 FUNCTION_TYPE 和链接符号。固定签名要求类型一致，auto 引用从目标函数推导。实例化时 function_use 复用普通函数调用和取址处理，未调用的函数名保留引用标志供 decltype 使用。template-references.cpp 覆盖函数类型别名、常量调用及混合异常说明的引用包。重复编译测试在不满足 noexcept 的失败后重新生成相同的 ELF 对象。
 
 成员函数模板声明把 operator() 记录为普通调用运算符的内部名字 @cl。隐式调用和显式 operator()<T> 都经 member_template_call 检查对象的 const 与引用限定，实例化时跳过名字中的空括号，保留实际形参列表。GCC nontype-auto22.C 使用带重载取址运算符的对象作为引用包实参。绑定直接读取静态符号，无需执行取址运算符。

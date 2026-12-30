@@ -54,7 +54,28 @@ template<auto &F> constexpr bool preserves_type() {
 template<auto &... F> int calls(int n) { return (0 + ... + F(n)); }
 static_assert(invoke<add_two>(40) == 42);
 static_assert(preserves_type<add_two>() && !preserves_type<subtract_one>());
+template<decltype(auto) V> struct Exact {
+    using type = decltype(V);
+    static decltype(auto) get() { return V; }
+};
+template<decltype(auto) V = (left)> int update() { return ++V; }
+template<decltype(auto)... V> int exact_sum() { return (0 + ... + V); }
+template<decltype(auto) F> int call_exact(int n) { return F(n); }
+template<decltype(auto) A, decltype(auto) B = (A)> int swap_in(int n) {
+    int old = B;
+    B = n;
+    return old;
+}
+static_assert(std::is_same_v<Exact<base>::type, int>);
+static_assert(std::is_same_v<Exact<(base)>::type, const int &>);
+static_assert(std::is_same_v<Exact<(right)>::type, int &>);
+static_assert(!std::is_same_v<Exact<(left)>, Exact<(right)>>);
+static_assert(std::is_same_v<Exact<(add_two)>::type, int (&)(int) noexcept>);
 int main() {
+    if (update<>() != 21 || exact_sum<(left), base, 1>() != 43) return 9;
+    if (swap_in<(left)>(20) != 21 || left != 20) return 10;
+    if (&Exact<(right)>::get() != &right || Exact<base>::get() != 21) return 11;
+    if (call_exact<(add_two)>(40) != 42) return 12;
     if (via_alias<subtract_one>(43) != 42 || calls<add_two, subtract_one>(20) != 41) return 8;
     Scale scale{2};
     const Scale frozen{2};

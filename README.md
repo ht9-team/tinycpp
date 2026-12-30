@@ -2,7 +2,7 @@
 
 TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重建自身，内置 x86-64 代码生成器、ELF 静态链接器和最小 Linux 运行时。所有宿主目前都生成 **Linux x86-64 ELF**。仅 Linux CLI 支持链接和直接运行。
 
-[引用非类型模板参数](tests/cxx17/template-references.cpp) 支持 `template<int &N>`、`template<auto &Object>` 和 `template<const auto &Object>`。具名全局对象与局部静态对象按存储身份区分，支持通过非 const 引用写回。函数和静态成员的 `auto &` 返回值保留左值属性，`const auto &` 保留只读限制。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/template-references.cpp`。具名函数可绑定到固定签名、函数类型别名和 `auto &` 引用参数或引用包，保留 noexcept 类型信息。暂限可直接解析的静态目标，尚未完整支持重载集和间接引用表达式。成员模板 `operator()` 支持 `reader()`、`reader.operator()<long>()` 和按对象的 const 与引用限定选择方法。GCC nontype-auto22 使用原入口，nontype-auto16 和两份 constexpr-template 原例验证空类静态对象，constexpr-specialization 检查前后不一致的特化声明。
+[引用非类型模板参数](tests/cxx17/template-references.cpp) 支持 `template<int &N>`、`template<auto &Object>` 和 `template<const auto &Object>`。具名全局对象与局部静态对象按存储身份区分，支持通过非 const 引用写回。函数和静态成员的 `auto &` 返回值保留左值属性，`const auto &` 保留只读限制。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/template-references.cpp`。`template<decltype(auto) V>` 根据每个实参独立推导，`Exact<base>` 保存常量值，`Exact<(base)>` 保留对原对象的引用。具名函数可绑定到固定签名、函数类型别名和 `auto &` 引用参数或引用包，保留 noexcept 类型信息。暂限可直接解析的静态目标，尚未完整支持重载集和间接引用表达式。成员模板 `operator()` 支持 `reader()`、`reader.operator()<long>()` 和按对象的 const 与引用限定选择方法。GCC nontype-auto22 使用原入口，nontype-auto16 和两份 constexpr-template 原例验证空类静态对象，constexpr-specialization 检查前后不一致的特化声明。
 
 [自由函数模板显式特化](tests/cxx17/literals-main.cpp) 支持完整、部分或省略模板实参的写法。例如 `template<> constexpr int offset<int>(int n) { return n + 2; }` 可被 `offset(40)`、`offset<int>(40)` 和取址表达式选中。也支持字面量运算符对特定字符包的特化。[按签名推导的示例](tests/cxx17/function-specializations.cpp) 覆盖参数类型相同、指针模式、const 引用和 noexcept 的匹配，运行 `tcpp -std=c++17 -run tests/cxx17/function-specializations.cpp` 可验证。暂不支持仅靠返回类型推导模板参数、自动推导主模板返回类型的特化和完整的模板偏序。
 

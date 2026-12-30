@@ -524,7 +524,10 @@ for compiler in "$tcpp" g++ clang++; do
     fi
     timeout 5 ./reference-args
 done
-for code in 'int f(int); template<int (&F)(int) noexcept> struct X{}; X<f> x;' \
+for code in 'int n; template<decltype(auto)> struct A{}; A<n> a;' \
+            'template<decltype(auto)> struct A{}; void f(){int n; A<(n)> a;}' \
+            'struct S {int i;}; S s; template<decltype(auto)> struct A{}; A<(s.i)> a;' \
+            'int f(int); template<int (&F)(int) noexcept> struct X{}; X<f> x;' \
             'int f(int); template<int (&F)(long)> struct X{}; X<f> x;' \
             'int f(int); template<auto &F> struct X{}; X<&f> x;' \
             'struct A { template<class T> static int operator()(T); };' \
@@ -542,7 +545,7 @@ for code in 'int f(int); template<int (&F)(int) noexcept> struct X{}; X<f> x;' \
     printf '%s\n' "$code" >bad.cpp
     reject_source "$code"
 done
-echo 'Static object reference template arguments, distinct identity and writable packs OK'
+echo 'Object and function references, decltype(auto) arguments and mixed packs OK'
 
 cp "$root"/tests/cxx17/function-specializations.cpp .
 for compiler in "$tcpp" g++ clang++; do
