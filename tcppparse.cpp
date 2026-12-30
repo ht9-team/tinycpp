@@ -842,11 +842,12 @@ struct Parser {
     Node *range_element(Node *loop, Node *range, Node *group);
     Symbol *tuple_size_member(Type *type);
     Node *tuple_get(Node *object, int index);
+    bool global_tuple_element(Token name, Alias *element, Node *value, bool rv);
     Node *tuple_bindings(Type *type, Node *object, bool as_lvalue, Local *list, Symbol *size);
     Node *decompose(Node *loop, bool reference, bool read_only, bool forwarding, Node **iteration_stop, int alignment = 0);
     Symbol *static_storage(Type *type, bool guard, int alignment = 0);
     bool global_reference(Type *target, Token name, Node *value, bool internal,
-                          Type *owner = nullptr, int access = 0, bool shared = false);
+                          Type *owner = nullptr, int access = 0, bool shared = false, bool required = false);
     Node *reference_initializer();
     Node *static_local(Token name, Type *type, Node *value, bool required, int alignment);
     Node *declaration(Node *loop = nullptr, Node **decision = nullptr, Node **iteration_stop = nullptr);
@@ -6682,8 +6683,8 @@ Node *Parser::static_object(Symbol *sym) {
     Symbol *storage = sym->object_reference ? sym->bound_object : sym;
     Type *type = sym->object_reference ? sym->type->base : sym->type;
     if (!storage) {
-        // Another translation unit supplies the referent. The Itanium
-        // data symbol contains its address, not the referred-to value.
+        // External references and dynamically initialized bindings load
+        // the referent's address from the Itanium data symbol.
         Node *slot = node(VAR);
         if (!slot) return nullptr;
         slot->symbol = sym;
@@ -6706,7 +6707,8 @@ Node *Parser::static_object(Symbol *sym) {
         result->constant_object = storage->constant_object;
     }
     result->declared_type = type;
-    result->declared_reference = sym->object_reference;
+    result->declared_reference = sym->tuple_binding ? sym->tuple_reference : sym->object_reference;
+    result->declared_rvalue = sym->tuple_rvalue;
     return result;
 }
 
@@ -10526,14 +10528,22 @@ Node *Parser::reference_initializer() {
     return value;
 }
 
-bool Parser::global_reference(Type *target, Token name, Node *value, bool internal, Type *owner, int access, bool shared) {
+bool Parser::global_reference(Type *target, Token name, Node *value, bool internal, Type *owner, int access, bool shared, bool required) {
     Symbol *prior = lookup(name, owner);
     if (!value || !lvalue(value) || (prior && (!prior->object_reference || prior->defined)))
         return fail("expected distinct global reference to an lvalue");
     Node *address = reference_address(target, value);
     int offset = 0;
     Symbol *object = address && address->kind == ADDR ? static_subobject(address->left, &offset) : nullptr;
-    if (!object) return fail("expected static object or subobject");
+    // A reference initialized from a previous address slot must load it
+    // after its initializer runs. It cannot become a constant relocation.
+    if (!object) {
+        if (required || shared || owner || !address || address->kind != ADDR ||
+            address->left->kind != DEREF || address->left->left->kind != VAR ||
+            !address->left->left->symbol || !address->left->left->symbol->object_reference)
+            return fail("expected static object or subobject");
+        address = address->left->left;
+    }
     bool member = owner != nullptr;
     if (!declarator(target, name, owner, member && !prior, access, internal, false, false, false, false,
                     shared, false, false, false, member, false, false, address, nullptr, 0, false, true)) return false;
@@ -10546,7 +10556,7 @@ bool Parser::global_reference(Type *target, Token name, Node *value, bool intern
     sym->bound_mutable = value->mutable_member;
     // Flattening the relocation must not make an inactive enclosing
     // variant readable through a reference to one of its scalar fields.
-    if (object->constant_object) {
+    if (object && object->constant_object) {
         Node *part = address->left;
         while (part->kind == MEMBER) {
             if (part->mutable_member || (part->variant && !object->constant_object->selected(offset, part->variant)))
@@ -10613,6 +10623,40 @@ Node *Parser::tuple_get(Node *object, int index) {
     return template_call(g, nullptr, nullptr, index, object);
 }
 
+// Each namespace binding has a data symbol holding the result address.
+// Scalar prvalues need separate static storage, since the initializer's
+// stack disappears before the next element (or main) can use the result.
+bool Parser::global_tuple_element(Token name, Alias *element, Node *value, bool rv) {
+    if (lookup(name) || enumerator(name) || record(name)) return fail("conflicting namespace binding");
+    Type *target = pointer(element->type);
+    if (!target) return false;
+    if (!lvalue(value) && !value->xvalue) {
+        if ((!rv && !element->type->read_only) || element->type->kind >= VOID_TYPE ||
+            !accepts(element->type, value)) return fail("unsupported static tuple temporary");
+        Symbol *temp = static_storage(element->type, false);
+        if (!temp || !dynamic_initializer(temp, value)) return false;
+        value = node(VAR);
+        if (!value) return false;
+        value->type = temp->type;
+        value->symbol = temp;
+        value->xvalue = rv;
+    }
+    Node *address = reference_address(target, value, rv);
+    if (!address || address->kind != ADDR) return fail("expected static tuple element address");
+    bool prior = global_expression;
+    bool ok = declarator(target, name, nullptr, false, 0, false, false, false, false,
+                         false, false, false, false, false, false, false, false, address);
+    global_expression = prior;
+    if (!ok) return false;
+    Symbol *slot = lookup(name);
+    if (!slot) return fail("missing tuple element storage");
+    slot->object_reference = true;
+    slot->tuple_binding = true;
+    slot->tuple_reference = element->reference;
+    slot->tuple_rvalue = element->rvalue;
+    return true;
+}
+
 Node *Parser::tuple_bindings(Type *type, Node *object, bool as_lvalue, Local *list, Symbol *size) {
     int count = 0;
     for (Local *l = list; l; l = l->next) ++count;
@@ -10647,12 +10691,16 @@ Node *Parser::tuple_bindings(Type *type, Node *object, bool as_lvalue, Local *li
         Node *value = tuple_get(view, index);
         if (!value) return nullptr;
         bool rv = !lvalue(value) && (!alias->info.reference || alias->info.rvalue);
-        *tail = binding(alias->info.type, l->name, value, true, rv);
-        if (!*tail) return nullptr;
-        locals->structured = true;
-        locals->structured_reference = alias->info.reference;
-        locals->rvalue = alias->info.rvalue;
-        tail = &(*tail)->next;
+        if (!fn.symbol) {
+            if (!global_tuple_element(l->name, &alias->info, value, rv)) return nullptr;
+        } else {
+            *tail = binding(alias->info.type, l->name, value, true, rv);
+            if (!*tail) return nullptr;
+            locals->structured = true;
+            locals->structured_reference = alias->info.reference;
+            locals->rvalue = alias->info.rvalue;
+            tail = &(*tail)->next;
+        }
         ++index;
     }
     return block;
@@ -10726,7 +10774,7 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
             copy->type = type;
             if (!lifetime_function(backing, node(EXPR, copy), false)) return nullptr;
         }
-        object = source;
+        object = stored_part(type, 0, backing, start);
         *tail = node(BLOCK);
     } else if (!alignment && source->kind == SEQUENCE && source->result_slot) {
         object = source->right;
@@ -10772,7 +10820,6 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
         Symbol *size = tuple_size_member(subject);
         if (state->error.message) return nullptr;
         if (size) {
-            if (global) return bad("unsupported namespace tuple binding");
             bool as_lvalue = reference && (!forwarding || lvalue(source));
             *tail = tuple_bindings(subject, object, as_lvalue, names_list, size);
             if (!*tail) return nullptr;
@@ -12005,7 +12052,7 @@ bool Parser::top_level() {
             Node *source = reference_initializer();
             Type *target = deduce(source, read_only, true, false);
             return target && (target = pointer(target)) &&
-                   global_reference(target, var, source, internal, nullptr, 0, shared);
+                   global_reference(target, var, source, internal, nullptr, 0, shared, required);
         }
         if (matches(var, "operator") && !free_operator_name(&var)) return false;
         if (is("(")) {
@@ -12161,7 +12208,7 @@ bool Parser::top_level() {
         }
         if (rvalue || c_linkage || (required && external && is(";")))
             return fail("expected global lvalue reference initializer");
-        return global_reference(type, name, reference_initializer(), internal, nullptr, 0, shared);
+        return global_reference(type, name, reference_initializer(), internal, nullptr, 0, shared, required);
     }
     for (;;) {
         if (required) {
@@ -14226,6 +14273,9 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
                 if (!check_base(source->type, type->base)) return nullptr;
             }
             Symbol *target = static_subobject(source, &addend);
+            if (!target && source->kind == DEREF && global_expression && !global->is_constexpr &&
+                !global->is_inline && !global->constant_object && !offset && same_type(type, global->type))
+                return dynamic_initializer(global, n);
             if (!target || global->constant_object) return bad("expected static address");
             if (!data_address(global, offset, target, addend)) return nullptr;
             return node(BLOCK);

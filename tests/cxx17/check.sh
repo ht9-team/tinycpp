@@ -75,7 +75,7 @@ cmake --build ninja --verbose
 ctest --test-dir ninja --output-on-failure
 ./ninja/demo >reference
 cmp actual reference
-cp "$root/tests/cxx17/indexed-specialization.cpp" "$root/tests/cxx17/tuple-custom.cpp" .
+cp "$root/tests/cxx17/tuple-global.cpp" "$root/tests/cxx17/indexed-specialization.cpp" "$root/tests/cxx17/tuple-custom.cpp" .
 cp "$root/tests/cxx17/global-bindings.cpp" "$root/tests/cxx17/using-list.cpp" .
 cp "$root/tests/cxx17/constructor-templates.cpp" "$root/tests/cxx17/default-expressions.cpp" .
 cp "$root/tests/cxx17/local-classes.cpp" "$root/tests/cxx17/class-deduction.cpp" "$root/tests/cxx17/tuple.cpp" .
@@ -93,6 +93,15 @@ for compiler in "$tcpp" g++ clang++; do
         exit 1
     fi
     timeout 5 ./custom
+    if ! "$compiler" -std=c++17 "$@" tuple-global.cpp -o tuple-global; then
+        if test "$compiler" = "$tcpp"; then "$compiler" "$@" -E tuple-global.cpp | nl -ba | tail -60; fi
+        exit 1
+    fi
+    timeout 5 ./tuple-global
+    "$compiler" -std=c++17 "$@" -c tuple-global.cpp -o tuple-global.o
+    nm -g --defined-only tuple-global.o >tuple-symbols
+    grep -Eq ' [BD] _ZN6nested4leftE$' tuple-symbols
+    grep -Eq ' [BD] _ZN6nested5rightE$' tuple-symbols
     # GCC 13 still requires value on a complete tuple_size (CWG 2386).
     if test "$compiler" != g++; then
         "$compiler" -std=c++17 "$@" -DTEST_EMPTY_SIZE tuple-custom.cpp -o empty-size
@@ -167,6 +176,7 @@ for code in \
     'struct A{int i;}; A a; const auto &[x]=a; void f(){++x;}' \
     'int x; long &bad=x;' \
     'int &bad=42;' \
+    'extern int &r; constexpr int &bad=r;' \
     'void f(){static int &r=42;}'
 do
     echo "$code" >bad.cpp

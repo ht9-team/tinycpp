@@ -89,6 +89,7 @@ struct Symbol {
     int bound_offset;
     int object_alignment; // explicit requirement, independent of the type
     bool object_reference;
+    bool tuple_binding, tuple_reference, tuple_rvalue; // declared element type, independent of its address slot
     int virtual_slot; // one-based, zero for nonvirtual members
     bool pure, sealed;
 };
