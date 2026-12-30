@@ -5032,15 +5032,6 @@ Type *Parser::base_type(bool *reference, bool *rvalue) {
     return type;
 }
 
-// Empty bases may share storage with an unrelated subobject. Equal
-// subobject types must still have distinct addresses, including indirect bases.
-static bool empty_class(Type *type) {
-    if (type->kind != RECORD) return false;
-    for (Field *f = type->fields; f; f = f->next)
-        if (f->name.length || !empty_class(f->type)) return false;
-    return true;
-}
-
 static bool contains_at(Type *type, Type *target, int offset) {
     if (offset < 0 || offset >= type->size) return false;
     if (type->kind == ARRAY) return contains_at(type->base, target, offset % type->base->size);
@@ -11011,6 +11002,7 @@ bool Parser::parameter_slots(Symbol *sym) {
     sym->registers = sym->indirect_return ? 1 : 0;
     sym->stack_words = 0;
     sym->vector_registers = 0;
+    int ignored = -8;
     // Make the register decision for the whole aggregate before
     // consuming any slots. A later scalar may still use the free bank.
     for (Parameter *p = sym->params; p; p = p->next) {
@@ -11020,6 +11012,12 @@ bool Parser::parameter_slots(Symbol *sym) {
         }
         Type *abi = p->abi_pointer ? p->abi_pointer : p->type;
         int words = (register_bytes(abi) + 7) / 8;
+        if (!words && abi->size) {
+            // Give each evaluated but unpassed argument a unique identity
+            // for constant evaluation, outside the eight XMM register slots.
+            p->abi_slot = --ignored;
+            continue;
+        }
         int mask = vector_mask(abi);
         int vectors = (mask & 1) + ((mask >> 1) & 1);
         if (words <= 2 && sym->registers + words - vectors <= 6 &&

@@ -27,5 +27,8 @@ int main() {
         reinterpret_cast<Address>(&rows[0]) != 16) return 10;
     WithBase item{{}, 3, 42};
     if (reinterpret_cast<Address>(&item.x) - reinterpret_cast<Address>(&item) != 16) return 11;
+    int calls = 0;
+    if (empty_args(Tag{}, 1, make_empty(calls), 4, Flag{}, 11) != 42 || calls != 1) return 12;
+    if (empty_stack(1, 2, 3, 4, 5, 6, Tag{}, 7, Flag{}, 14) != 42) return 13;
     return 0;
 }

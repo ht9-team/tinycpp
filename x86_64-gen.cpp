@@ -309,6 +309,7 @@ void Generator::call(Node *n) {
     if (n->symbol->variadic) {
         for (Node *arg = n->left; arg; arg = arg->next) {
             int slot = arg->abi_slot;
+            if (slot < -8) continue;
             if (slot < 0 && -slot > vectors) vectors = -slot;
             if (slot >= 6 && slot - 5 > stack) stack = slot - 5;
             if (slot >= count && slot < 6) count = slot + 1;
@@ -334,6 +335,7 @@ void Generator::call(Node *n) {
     for (Node *arg = n->left; arg; arg = arg->next) {
         expr(arg);
         int pos = arg->abi_slot;
+        if (pos < -8) continue; // empty argument, still evaluated above
         if (pos < 0) pos = count - 1 - pos;
         else if (pos >= 6) pos += count + vectors - 6;
         if (arg->type->kind == RECORD) {

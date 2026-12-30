@@ -38,7 +38,7 @@ struct Parameter {
     int64_t default_value;
     DefaultExpression *default_expression;
     int local_slot;
-    int abi_slot, abi_tail; // 0..5 GP register, -1..-8 XMM, 6+ stack word
+    int abi_slot, abi_tail; // 0..5 GP register, -1..-8 XMM, 6+ stack word, below -8 empty argument
     Token name;
 };
 

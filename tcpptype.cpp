@@ -83,8 +83,18 @@ static void classify_fields(Type *type, int offset, int *integer, int *sse) {
     }
 }
 
+// Direct and indirect empty bases share storage with unrelated objects.
+// A named field is a real subobject even when its own type is empty.
+bool empty_class(Type *type) {
+    if (type->kind != RECORD) return false;
+    for (Field *f = type->fields; f; f = f->next)
+        if (f->name.length || !empty_class(f->type)) return false;
+    return true;
+}
+
 // SysV NO_CLASS tail padding occupies memory but no argument register.
 int register_bytes(Type *type) {
+    if (type->size <= 16 && empty_class(type)) return 0;
     if (type->kind != RECORD || type->align != 16 || type->size != 16) return type->size;
     int integer = 0, sse = 0;
     classify_fields(type, 0, &integer, &sse);

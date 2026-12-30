@@ -15,3 +15,9 @@ ShortRow shift(ShortRow r, int delta);
 RealRow scale(RealRow r, int factor);
 long stack_row(int, int, int, int, int, int, int, WideRow, int);
 int check_row(Row arg, int expected);
+
+struct Tag {};
+struct alignas(16) Flag : Tag {};
+EmptyRow make_empty(int &calls);
+int empty_args(Tag, int, EmptyRow, int, Flag, int);
+int empty_stack(int, int, int, int, int, int, Tag, int, Flag, int);

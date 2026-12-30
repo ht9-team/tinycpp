@@ -32,3 +32,13 @@ int check_row(Row arg, int expected) {
     return arg.x + arg.y == expected && arg.tag == 7 &&
            reinterpret_cast<unsigned long>(&arg.x) % 16 == 0;
 }
+
+EmptyRow make_empty(int &calls) { ++calls; return EmptyRow{}; }
+int empty_args(Tag, int x, EmptyRow e, int y, Flag f, int z) {
+    if (reinterpret_cast<unsigned long>(&e) % 8 || reinterpret_cast<unsigned long>(&f) % 16)
+        return -1;
+    return x + 2 * y + 3 * z;
+}
+int empty_stack(int a, int b, int c, int d, int e, int f, Tag, int g, Flag, int h) {
+    return a + b + c + d + e + f + g + h;
+}
