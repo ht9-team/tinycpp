@@ -324,6 +324,7 @@ cpp1z/fold2.C
 cpp1z/fold4.C
 cpp1z/fold5.C
 cpp1z/fold7.C
+cpp1z/fold8.C
 cpp1z/fold9.C
 cpp1z/init-statement1.C
 cpp1z/init-statement3.C

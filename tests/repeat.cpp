@@ -237,6 +237,13 @@ static const char new_throw_ok[] = ALLOCATION_THROW_CASE;
 static const char new_throw_error[] = ALLOCATION_THROW_CASE "void bad(){new E[-2];}";
 #undef ALLOCATION_THROW_CASE
 
+#define OP_CASE "struct A{int n;};template<class T> int operator+(A a,T x){return a.n+x.value;}"
+static const char op_ok[] = OP_CASE
+    "struct B{int value;};int test(){A a{20};B b{22};return a+b;}";
+static const char op_error[] = OP_CASE
+    "struct B{int other;};int test(){A a{20};B b{22};return a+b;}";
+#undef OP_CASE
+
 #define METHOD_ROW "struct A{int f(){return 42;}};using P=int(A::*)();struct R{P p;};"
 static const char row_ok[] = METHOD_ROW
     "struct S{static constexpr R r{&A::f};};int test(){A a;return (a.*S::r.p)();}";
@@ -392,5 +399,9 @@ int main() {
                       {row_error, sizeof(row_error)-1}, 99);
     if (status) return status;
     puts("1000 constexpr member table failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {op_ok, sizeof(op_ok)-1},
+                      {op_error, sizeof(op_error)-1}, 102);
+    if (status) return status;
+    puts("1000 operator template failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

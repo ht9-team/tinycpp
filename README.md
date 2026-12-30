@@ -8,6 +8,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[运算符模板](tests/cxx17/operator-templates.cpp) 支持成员和非成员模板、普通重载竞争、按实参命名空间查找、链式引用返回及显式调用。例如 `sink << 20 << 22L` 可分别推导 int 和 long，`operator+<int>(m, 22)` 指定模板实参。还可从 `Pair<A,B>` 或 `Pair<B,A>` 推导两个类型。运行 `tcpp -std=c++17 -run tests/cxx17/operator-templates.cpp`。当前未覆盖分配运算符模板、任意嵌套推导和完整的偏序规则。模板实例采用 TinyCPP 内部符号。
+
 [跨文件异常示例](tests/cxx17/exception-main.cpp) 演示 `throw`、按值或引用捕获、`catch (...)`、重抛、局部对象逆序析构和静态初始化失败后重试。运行 `tcpp -std=c++17 tests/cxx17/exception-lib.cpp -run tests/cxx17/exception-main.cpp`。异常传播使用 TinyCPP 自有的单线程实现。参与传播的所有函数和静态库都要用同版 TinyCPP 重编译，异常不能跨越 GCC 或 Clang 生成的栈帧。暂不支持并发异常。
 
 [运行时类型异常](tests/cxx17/exception-rtti-main.cpp) 可按具体类型或 `const std::exception &` 捕获，支持虚函数 `what()` 和重抛。抛出端使用引用 `dynamic_cast` 无需头文件。使用 `<typeinfo>` 声明两种具体异常，或仅包含 `<exception>` 使用基类。运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/exception-rtti-lib.cpp -run tests/cxx17/exception-rtti-main.cpp`。精简头文件依赖 TinyCPP 内建类型，异常传播只适用于同一套 TinyCPP 调用约定。
@@ -436,9 +438,9 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 304 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 305 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 447 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 448 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 

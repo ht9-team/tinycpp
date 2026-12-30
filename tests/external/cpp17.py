@@ -439,7 +439,7 @@ fold_cases = [f"fold{i}" for i in range(1, 14)] + [
 fold_rows = survey("cpp1z", fold_cases, "folds.json")
 for row in fold_rows:
     name = row["name"]
-    if name in {"fold1.C", "fold4.C", "fold5.C", "fold7.C", "fold11.C", "fold-ice1.C", "fold2.C", "fold-lambda.C", "fold-lambda3.C"} and row["status"] != "accepted":
+    if name in {"fold1.C", "fold4.C", "fold5.C", "fold7.C", "fold8.C", "fold11.C", "fold-ice1.C", "fold2.C", "fold-lambda.C", "fold-lambda3.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost fold coverage for {name}")
     if name in {"fold3.C", "fold6.C"}:
         reason = "empty unary fold" if name == "fold3.C" else "expected cast-expression in fold"
@@ -542,9 +542,18 @@ instantiate.write_text('#include "constexpr-if33.C"\nint main() { d<int>(); }\n'
 # case linkable. Choosing the other declaration must not link.
 fallback = checkout / "instantiate-fallback.cpp"
 fallback.write_text('#include "auto1.C"\ntemplate<class T> void g() {}\n')
-for name in runtime_cases + ["auto1.C", "fold1.C", "fold-lambda.C", "constexpr-if25.C", "constexpr-if33.C"]:
+# The upstream test declares the insertion template but does not define it.
+# Keep its main and fold intact, and check both calls including the array.
+insertion = checkout / "instantiate-insertion.cpp"
+insertion.write_text('#define main fold_entry\n#include "fold8.C"\n#undef main\n'
+                     'int calls; int observe(int n){return n==15?1:0;}\n'
+                     'int observe(const char *p){return p[0]==10 && !p[1]?2:0;}\n'
+                     'template<class T> Sink &operator<<(Sink &out,const T &x){'
+                     'calls=calls*10+observe(x);return out;}\n'
+                     'int main(){return fold_entry()!=0 || calls!=12;}\n')
+for name in runtime_cases + ["auto1.C", "fold1.C", "fold8.C", "fold-lambda.C", "constexpr-if25.C", "constexpr-if33.C"]:
     extra = {"constexpr-if20.C": [conversion_driver], "constexpr-if25.C": [driver], "constexpr-if35.C": [variadic_driver]}.get(name, [])
-    source = {"constexpr-if27.C": compose_driver, "constexpr-if33.C": instantiate, "auto1.C": fallback}.get(name, checkout / name)
+    source = {"constexpr-if27.C": compose_driver, "constexpr-if33.C": instantiate, "auto1.C": fallback, "fold8.C": insertion}.get(name, checkout / name)
     print("GCC cpp1z runtime checking", name, flush=True)
     for i, compiler in enumerate(compilers):
         program = checkout / f"selection-{i}"
@@ -1443,7 +1452,7 @@ if len(syntax) != 744 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 447 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 448 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1496,7 +1505,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 304 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 305 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

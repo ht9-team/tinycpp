@@ -449,7 +449,7 @@ struct ExceptionPattern {
 struct Pattern {
     bool dependent, reference, pointer, read_only, second, forwarding, expansion, has_default;
     bool nested_pack, deduce_head, skip_head, array_bound, exception_bound;
-    bool callback_pack, callback_noexcept;
+    bool callback_pack, callback_noexcept, type_pair;
     Type *fixed;
     Token name;
     Pattern *next;
@@ -482,6 +482,8 @@ struct ClassArguments {
     int64_t value;
     Symbol *address;
     bool value_ref;
+    Type *second;
+    bool second_ref, second_rv;
 };
 
 struct Generic;
@@ -530,7 +532,7 @@ struct Generic {
     // second type binding remains available for U.
     Token trailing_type;
     Token pack, pack_argument, exception_parameter, callback_parameter;
-    bool first_pack, model_pack, literal_template;
+    bool first_pack, model_pack, literal_template, operator_template;
     bool extent, function, value_parameter, automatic_value, forward;
     bool variable, dependent_value, dependent_pointer, dependent_member, alias_template;
     Type *value_type;
@@ -712,6 +714,7 @@ struct Parser {
     bool prepare_function(Parser &child, Generic *g, FunctionBinding *args);
     bool valid_result(Generic *g, FunctionBinding *args);
     Symbol *substitute_function(Generic *g, FunctionBinding *args, bool declare);
+    Symbol *materialize_function(Generic *g, FunctionBinding *args, Instantiation *request = nullptr);
     bool nested_pattern(Generic *g, Pattern *p);
     bool template_pack_head(Generic *g);
     bool nested_specialization(Generic *prior, Generic *g);
@@ -756,13 +759,15 @@ struct Parser {
     Node *indirect_call(Node *callee);
     Node *construct(Symbol *ctor, Node *object, bool copy, bool base = false, Node *input = nullptr);
     bool literal_name(Token *name, Token suffix);
-    Symbol *literal_lookup(Token name, Generic **model = nullptr);
+    Symbol *operator_lookup(Token name, Generic **model = nullptr);
     Node *literal_call(Token suffix, Node *arg);
     Node *number_literal(Node *arg);
     Node *store_string(Token first, ObjectImage *data, Type *element);
     Node *function_use(Symbol *sym);
     bool operator_name(Token *name, bool importing = false);
     bool free_operator_name(Token *name);
+    bool operator_shape(Token name, int count);
+    bool operator_pattern(Generic *g);
     bool operator_parameters(Token name, Type *owner, Parameter *params, int arity,
                              bool variadic, bool defaults, bool c_linkage, bool is_static);
     Node *operator_call(const char *code, Node *lhs, Node *rhs = nullptr, bool assign = false);
@@ -2043,7 +2048,7 @@ bool Parser::function_specialization() {
     Generic *primary = nullptr;
     if (take("operator")) {
         if (!operator_name(&name)) return false;
-        literal_lookup(name, &primary);
+        operator_lookup(name, &primary);
     } else {
         if (!identifier()) return fail("expected function template name");
         primary = generic(name, true);
@@ -2762,13 +2767,23 @@ bool Parser::nested_pattern(Generic *g, Pattern *p) {
     // even if it was made visible through a using-declaration.
     if (!g->value_parameter && !g->pack.length && container &&
         !container->alias_template && !container->value_parameter &&
-        !container->pack.length && !container->second.length) {
+        !container->pack.length && !container->extent) {
         Lexer look = lexer;
         Token angle, param, end;
         if (next_token(&look, &angle, &state->error) && matches(angle, "<") &&
             next_token(&look, &param, &state->error) &&
             (same(param, g->parameter) || (g->has_other_type() && same(param, g->other_type()))) &&
-            next_token(&look, &end, &state->error) && matches(end, ">")) {
+            next_token(&look, &end, &state->error)) {
+            if (container->second.length) {
+                // Pair<T,U> and Pair<U,T> bind both primary arguments.
+                Token other;
+                if (!g->has_other_type() || !matches(end, ",") ||
+                    !next_token(&look, &other, &state->error) ||
+                    !same(other, same(param, g->parameter) ? g->other_type() : g->parameter) ||
+                    !next_token(&look, &end, &state->error)) return false;
+                p->type_pair = true;
+            }
+            if (!matches(end, ">")) return false;
             p->second = same(param, g->other_type());
             if (container->owner && !accessible(container->owner, container->access)) return false;
             p->wrapper = container->imported_type ? container->imported_type : container;
@@ -2860,7 +2875,7 @@ static bool same_template_head(Generic *a, Generic *b) {
 
 static bool matching_pattern(Pattern *a, Pattern *b) {
     while (a && b) {
-        if (a->wrapper != b->wrapper || a->dependent != b->dependent || a->second != b->second ||
+        if (a->type_pair != b->type_pair || a->wrapper != b->wrapper || a->dependent != b->dependent || a->second != b->second ||
             a->reference != b->reference || a->forwarding != b->forwarding ||
             a->pointer != b->pointer || ((a->pointer || a->reference) && a->read_only != b->read_only) ||
             a->expansion != b->expansion || a->nested_pack != b->nested_pack || a->array_bound != b->array_bound ||
@@ -3213,18 +3228,19 @@ bool Parser::function_template(Generic *g) {
     }
     Token function_name = tok;
     g->name_end = lexer.offset;
-    bool call_operator = g->owner && is("operator");
-    if (call_operator) {
-        next();
-        if (g->is_static || !operator_name(&function_name) || !matches(function_name, "@cl"))
-            return fail("expected a non-static call operator template");
-    } else if (take("operator")) {
-        if (!g->first_pack || !g->value_parameter || g->value_reference || !g->value_type ||
-            g->value_type->kind != CHAR_TYPE || tok.kind != TK_QUOTED)
-            return fail("expected a char pack for literal operator template");
-        if (!free_operator_name(&function_name) || !is("("))
-            return fail("expected literal operator template");
-        g->literal_template = true;
+    if (take("operator")) {
+        if (tok.kind == TK_QUOTED) {
+            if (g->owner || !g->first_pack || !g->value_parameter || g->value_reference ||
+                !g->value_type || g->value_type->kind != CHAR_TYPE)
+                return fail("expected a char pack for literal operator template");
+            g->literal_template = true;
+        } else {
+            if (g->is_static || is("new") || is("delete"))
+                return fail("invalid operator template");
+            g->operator_template = true;
+        }
+        if (!(g->owner ? operator_name(&function_name) : free_operator_name(&function_name)) || !is("("))
+            return fail("expected operator template parameter list");
     } else {
         if (!identifier() || (!g->owner && !qualify())) return fail("invalid function template name");
         function_name = tok;
@@ -3242,7 +3258,7 @@ bool Parser::function_template(Generic *g) {
     if (prior && prior->variable) return fail("conflicting variable template declaration");
     g->overload = prior;
     g->name = function_name;
-    if (!g->literal_template && !call_operator) next();
+    if (!g->literal_template && !g->operator_template) next();
     if (is("=") || is("{") || is(";")) {
         if (g->owner || prior || ordinary || g->trailing_type.length) return fail("conflicting variable template declaration");
         if (g->first_default && g->second.length && !g->second_default)
@@ -3264,6 +3280,7 @@ bool Parser::function_template(Generic *g) {
     }
     Lexer start = lexer;
     if (!template_parameters(g)) return false;
+    if (g->operator_template && !operator_pattern(g)) return false;
     if (g->literal_template && (g->parameters || g->ellipsis))
         return fail("literal operator template cannot have function parameters");
     if (g->exception_parameter.length) {
@@ -3924,8 +3941,10 @@ bool Parser::member_instance(Generic *g) {
         if (!expect("::", "expected qualified template name")) return false;
     }
     if (!result) return false;
-    if (matches(g->name, "@cl")) {
-        if (!take("operator") || !take("(") || !close()) return fail("expected operator()");
+    if (g->operator_template) {
+        Token op = tok;
+        if (!take("operator") || !operator_name(&op) || !same(op, g->name))
+            return fail("expected matching operator template");
     } else {
         if (!same(tok, instance_name)) return fail("invalid member template result");
         next();
@@ -3999,6 +4018,32 @@ Symbol *Parser::substitute_function(Generic *g, FunctionBinding *args, bool decl
     }
     if (!g->variable) sym->internal = sym->defined;
     else if (!sym->internal) sym->is_inline = true;
+    return sym;
+}
+
+// Ordinary calls, constructors and operators all share the same instance
+// cache. Keep one deferred definition per specialization of a declaration.
+Symbol *Parser::materialize_function(Generic *g, FunctionBinding *args, Instantiation *request) {
+    Symbol *sym = lookup(args->unique, g->owner);
+    bool declare = request ? request->external : discarded || (sym && (sym->extern_template || sym->specialization));
+    if (g->forward && request && !request->external) {
+        fail("missing function template definition");
+        return nullptr;
+    }
+    if (!sym || (!sym->defined && !declare && !g->forward))
+        sym = substitute_function(g, args, declare || g->forward);
+    if (sym && g->forward && !declare) {
+        for (FunctionBinding *p = g->pending_calls; p; p = p->next)
+            if (same(p->unique, args->unique)) return sym;
+        FunctionBinding *saved = (FunctionBinding *)unit->persistent.alloc(sizeof(FunctionBinding));
+        if (!saved) {
+            fail("out of memory");
+            return nullptr;
+        }
+        *saved = *args;
+        saved->next = g->pending_calls;
+        g->pending_calls = saved;
+    }
     return sym;
 }
 
@@ -4176,7 +4221,7 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
             (tail->auto_pointers && !value_key(key, tail->auto_pointers, nullptr))) return false;
     }
     for (Pattern *p = g->parameters; p; p = p->next) {
-        head[0] = p->fixed ? 'F' : p->nested_pack ? 'N' : p->wrapper ? (p->second ? 'W' : 'C') :
+        head[0] = p->fixed ? 'F' : p->nested_pack ? 'N' : p->type_pair ? (p->second ? 'Y' : 'X') : p->wrapper ? (p->second ? 'W' : 'C') :
                   p->second ? 'U' : 'T';
         head[1] = p->exception_bound ? 'E' : p->array_bound ? 'A' : p->pointer ? 'P' : '_';
         head[2] = p->forwarding ? 'O' : p->reference ? 'R' : '_';
@@ -4350,6 +4395,17 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
             *inner = list->first;
             *inner_ref = list->reference;
             *inner_rv = list->rvalue;
+            if (p->type_pair) {
+                inner = p->second ? &type : &second;
+                inner_ref = p->second ? &ref : &second_ref;
+                inner_rv = p->second ? &rv : &second_rv;
+                if (!list->second || (*inner && (*inner_ref != list->second_ref ||
+                    *inner_rv != list->second_rv || !same_type(*inner, list->second))))
+                    return fail("inconsistent second class template argument");
+                *inner = list->second;
+                *inner_ref = list->second_ref;
+                *inner_rv = list->second_rv;
+            }
             p = p->next;
             continue;
         }
@@ -4564,6 +4620,12 @@ bool Parser::candidate_signature(CallCandidate *choice) {
             inner.type = p->second ? args->second : args->type;
             inner.ref = p->second ? args->second_ref : args->ref;
             inner.rv = p->second ? args->second_rv : args->rv;
+            if (p->type_pair) {
+                inner.second = p->second ? args->type : args->second;
+                inner.second_ref = p->second ? args->ref : args->second_ref;
+                inner.second_rv = p->second ? args->rv : args->second_rv;
+                if (!inner.second) return false;
+            }
             if (!inner.type) return false;
             type = instantiate(p->wrapper, nullptr, nullptr, nullptr, nullptr, &inner);
         } else if (p->expansion) {
@@ -4618,7 +4680,7 @@ static bool covers(Pattern *broad, Pattern *narrow, Node *raw) {
         if (broad->array_bound && !narrow->array_bound) return false;
         if (broad->callback_pack && !narrow->callback_pack) return false;
         if (broad->callback_noexcept && !narrow->callback_noexcept) return false;
-        if (broad->wrapper && broad->wrapper != narrow->wrapper) return false;
+        if (broad->wrapper && (broad->wrapper != narrow->wrapper || broad->type_pair != narrow->type_pair)) return false;
         if (broad->pointer && !narrow->pointer) return false;
         if (broad->pointer && broad->read_only && !narrow->read_only) return false;
         if (broad->reference && narrow->reference) {
@@ -4934,7 +4996,7 @@ Type *Parser::deduce_class(Generic *g, ClassInit *init, Token *name) {
 // leave the lexer's current token (usually a semicolon or ')') untouched.
 Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, int index, Node *argument, Token *spelling) {
     if (template_depth >= 16) return bad("template nesting limit exceeded");
-    if (!g->owner && index < 0 && !g->literal_template) next();
+    if (!g->owner && index < 0 && !g->literal_template && !g->operator_template) next();
     bool written = index >= 0 || spelling || is("<");
     Node *receiver_arg = g->owner && !g->is_static ? object : nullptr;
     Symbol *ordinary = written || request || g->variable ? nullptr : lookup(g->name, g->owner);
@@ -4992,8 +5054,11 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, in
         signature = instance_signature(request, g->owner != nullptr);
         if (!signature) return nullptr;
         declared = signature->signature->params;
-    } else if (!spelling && index < 0 && !taking_address && !g->variable && (!expect("(", "expected template call") ||
-        !arguments(&raw, ")", nullptr, nullptr, &expanded))) return nullptr;
+    } else if (!spelling && index < 0 && !taking_address && !g->variable) {
+        bool subscript = matches(g->name, "@ix") && take("[");
+        if (!subscript && !expect("(", "expected template call")) return nullptr;
+        if (!arguments(&raw, subscript ? "]" : ")", nullptr, nullptr, &expanded)) return nullptr;
+    }
     // Pack expansion makes the call dependent, even when substitution
     // yields zero arguments. A discarded branch never instantiates it.
     if (discarded && expanded && instantiating) return node(NUM);
@@ -5061,22 +5126,8 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, in
         return g->is_static ? sequence_receiver(object, result) : result;
     }
     g = winner->source;
-    FunctionBinding args = winner->binding;
-    Token unique = args.unique;
-    Symbol *sym = lookup(unique, g->owner);
-    bool declare = request ? request->external : discarded || (sym && (sym->extern_template || sym->specialization));
-    if (g->forward && request && !request->external) return bad("missing function template definition");
-    if (!sym || (!sym->defined && !declare)) {
-        sym = substitute_function(g, &args, declare || g->forward);
-        if (!sym) return nullptr;
-        if (g->forward && !declare) {
-            FunctionBinding *saved = (FunctionBinding *)unit->persistent.alloc(sizeof(FunctionBinding));
-            if (!saved) return bad("out of memory");
-            *saved = args;
-            saved->next = g->pending_calls;
-            g->pending_calls = saved;
-        }
-    }
+    Symbol *sym = materialize_function(g, &winner->binding, request);
+    if (!sym) return nullptr;
     if (request) {
         if (!matches_instance(signature, sym))
             return bad("explicit instantiation does not match function type");
@@ -5271,7 +5322,8 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             return nullptr;
         }
         *list = {unique, arg, ref, rv, g->value_parameter || g->extent, items, unit->class_arguments,
-                 g->name, g, g->pack.length != 0, nullptr, value_type, bound, address, value_ref};
+                 g->name, g, g->pack.length != 0, nullptr, value_type, bound, address, value_ref,
+                 second, second_ref, second_rv};
         unit->class_arguments = list;
     }
     // Keep the full argument in the key, but bind T to the type left
@@ -7019,7 +7071,7 @@ bool Parser::literal_name(Token *name, Token suffix) {
     return true;
 }
 
-Symbol *Parser::literal_lookup(Token name, Generic **model) {
+Symbol *Parser::operator_lookup(Token name, Generic **model) {
     ScopeName *nearest = nullptr;
     for (ScopeName *s = names; s; s = s->next) {
         size_t len = s->area.length;
@@ -7032,7 +7084,7 @@ Symbol *Parser::literal_lookup(Token name, Generic **model) {
         bool directive = false;
         ScopeName *imported = imported_name(name, &directive);
         if (directive && (lookup(name) || generic(name, true))) {
-            fail("ambiguous literal operator in namespace import");
+            fail("ambiguous operator in namespace import");
             return nullptr;
         }
         if (imported) name = imported->qualified;
@@ -7073,12 +7125,12 @@ bool Parser::operator_name(Token *name, bool importing) {
         next();
     }
     name->length = 3;
-    return importing || is("(") || (matches(*name, "@cl") && is("<")) || fail("expected operator parameter list");
+    return importing || is("(") || is("<") || fail("expected operator parameter list");
 }
 
 bool Parser::free_operator_name(Token *name) {
     if (!operator_name(name)) return false;
-    if (instantiating && instantiating->literal_template && !fn.symbol) {
+    if (instantiating && (instantiating->literal_template || instantiating->operator_template) && !fn.symbol) {
         *name = instance_name;
         return true;
     }
@@ -7124,12 +7176,42 @@ bool Parser::operator_parameters(Token name, Type *owner, Parameter *params, int
     if (matches(name, "@cl")) return true;
     if (variadic || defaults) return fail("invalid operator parameter list");
     int count = arity + (owner != nullptr);
-    if (count != 1 && count != 2) return fail("invalid operator arity");
-    if (matches(name, "@pp") || matches(name, "@mm")) {
-        if (count == 1) return true;
+    if (!operator_shape(name, count)) return false;
+    if (count == 2 && (matches(name, "@pp") || matches(name, "@mm"))) {
         Parameter *dummy = owner ? params : params->next;
         return dummy->type->kind == INT_TYPE || fail("postfix operator requires an int parameter");
     }
+    return true;
+}
+
+// Reject non-dependent errors even if the template is never instantiated.
+// Concrete specializations are checked again by operator_parameters.
+bool Parser::operator_pattern(Generic *g) {
+    Token op = g->name;
+    op.text += op.length - 3;
+    op.length = 3;
+    if (!g->owner && (matches(op, "@cl") || matches(op, "@ix") || matches(op, "@pt") || matches(op, "@aS")))
+        return fail("operator must be a member");
+    if (matches(op, "@cl")) return true;
+    if (g->ellipsis) return fail("invalid operator parameter list");
+    int count = g->owner ? 1 : 0;
+    bool possible = g->owner != nullptr, pack = false;
+    for (Pattern *p = g->parameters; p; p = p->next) {
+        if (p->has_default) return fail("invalid operator parameter list");
+        if (p->expansion) pack = true;
+        else ++count;
+        if (!p->pointer && (!p->fixed || operator_type(p->fixed))) possible = true;
+        if (count == 2 && (matches(op, "@pp") || matches(op, "@mm")) &&
+            (p->reference || p->pointer || (p->fixed && p->fixed->kind != INT_TYPE)))
+            return fail("postfix operator requires an int parameter");
+    }
+    if (!possible) return fail("non-member operator needs a class or enum operand");
+    return (pack && count <= 1) || operator_shape(op, count);
+}
+
+bool Parser::operator_shape(Token name, int count) {
+    if (count != 1 && count != 2) return fail("invalid operator arity");
+    if (matches(name, "@pp") || matches(name, "@mm")) return true;
     if (matches(name, "@pl") || matches(name, "@mi") || matches(name, "@ml") || matches(name, "@an"))
         return true;
     bool unary_only = matches(name, "@nt") || matches(name, "@co") || matches(name, "@pt");
@@ -8787,10 +8869,29 @@ static Symbol *operator_view(OperatorView *view, Symbol *s, Node *lhs) {
     return &view->signature;
 }
 
-static bool operator_better(Symbol *a, Symbol *b, Node *args) {
-    if (a->owner && b->owner) return better(a, b, args, args->next, nullptr);
+static Pattern *operator_pattern_view(Pattern *self, Generic *g) {
+    if (!g->owner) return g->parameters;
+    self->fixed = g->owner;
+    self->reference = true;
+    self->read_only = g->is_const;
+    self->forwarding = g->ref_qualifier == 'O';
+    self->next = g->parameters;
+    return self;
+}
+
+static bool operator_better(CallCandidate *a, CallCandidate *b, Node *args) {
+    if (a->signature->owner && b->signature->owner) return preferred(a, b, args->next, args);
+    if (!a->signature->owner && !b->signature->owner) return preferred(a, b, args);
     OperatorView x, y;
-    return better(operator_view(&x, a, args), operator_view(&y, b, args), nullptr, args, nullptr);
+    bool tied = true;
+    if (better(operator_view(&x, a->signature, args), operator_view(&y, b->signature, args),
+               nullptr, args, &tied)) return true;
+    if (!tied || !b->source) return false;
+    if (!a->source) return true;
+    Pattern first = {}, second = {};
+    Pattern *left = operator_pattern_view(&first, a->source);
+    Pattern *right = operator_pattern_view(&second, b->source);
+    return covers(right, left, args) && !covers(left, right, args);
 }
 
 static bool associated_friend(Symbol *s, Node *args) {
@@ -8810,40 +8911,92 @@ Node *Parser::operator_call(const char *code, Node *lhs, Node *rhs, bool assign)
     if (!code || (!operator_type(lhs->type) && (!rhs || !operator_type(rhs->type)))) return nullptr;
     Token key = {TK_WORD, tok.at, code, 3};
     Symbol *sets[4] = {};
-    sets[0] = member_symbol(lhs->type, key);
+    Generic *models[4] = {};
+    Type *owner = member_owner(lhs->type, key);
     if (state->error.message) return nullptr;
+    if (owner) {
+        sets[0] = lookup(key, owner);
+        models[0] = member_template(owner, key);
+    }
     if (!matches(key, "@aS") && !matches(key, "@pt")) {
-        Token scopes[3] = {};
-        scopes[0] = area;
-        for (ScopeName *s = names; s; s = s->next) {
-            if (lhs->type->name && same(*lhs->type->name, s->qualified)) scopes[1] = s->area;
-            if (rhs && rhs->type->name && same(*rhs->type->name, s->qualified)) scopes[2] = s->area;
-        }
-        for (int i = 0; i < 3; ++i) {
-            if (!scopes[i].length) continue;
+        sets[1] = operator_lookup(key, &models[1]);
+        if (state->error.message) return nullptr;
+        for (int i = 2; i < 4; ++i) {
+            Node *operand = i == 2 ? lhs : rhs;
+            if (!operand || !operand->type->name) continue;
+            Token type = *operand->type->name;
+            Token scope = {};
+            for (ScopeName *s = names; s; s = s->next)
+                if (same(type, s->qualified)) scope = s->area;
+            if (!scope.length) {
+                for (ClassArguments *c = unit->class_arguments; c; c = c->next)
+                    if (same(type, c->key)) scope = c->source->area;
+            }
+            if (!scope.length) continue;
             for (ScopeName *s = names; s; s = s->next) {
-                if (!same(s->area, scopes[i]) || !same(s->spelling, key)) continue;
-                sets[i + 1] = lookup(s->qualified);
+                if (!same(s->area, scope) || !same(s->spelling, key)) continue;
+                sets[i] = lookup(s->qualified);
+                models[i] = generic(s->qualified, true);
                 break;
             }
         }
-        if (!sets[1]) sets[1] = lookup(key);
     }
     Node args = *lhs;
     args.next = rhs;
-    Symbol *best = nullptr;
-    for (int pass = 0; pass < 2; ++pass) {
-        for (int i = 0; i < 4; ++i) {
-            for (Symbol *s = sets[i]; s; s = s->overload) {
-                if (s == best || !associated_friend(s, &args) ||
-                    !viable(s, s->owner ? lhs : nullptr, s->owner ? rhs : &args)) continue;
-                if (!pass) {
-                    if (!best || operator_better(s, best, &args)) best = s;
-                } else if (!operator_better(best, s, &args)) return bad("ambiguous overloaded operator");
-            }
+    CallCandidate *choices = nullptr;
+    for (int i = 0; i < 4; ++i) {
+        // The same overload set can be found by ordinary lookup and ADL.
+        for (int j = 0; j < i; ++j) {
+            if (sets[i] == sets[j]) sets[i] = nullptr;
+            if (models[i] == models[j]) models[i] = nullptr;
         }
-        if (!best) return nullptr;
+        for (Symbol *s = sets[i]; s; s = s->overload) {
+            if (!associated_friend(s, &args) ||
+                !viable(s, s->owner ? lhs : nullptr, s->owner ? rhs : &args)) continue;
+            CallCandidate *c = (CallCandidate *)temporary.alloc(sizeof(CallCandidate));
+            if (!c) return bad("out of memory");
+            c->signature = s;
+            c->next = choices;
+            choices = c;
+        }
+        for (Generic *g = models[i]; g; g = g->overload) {
+            if (g->replaced || !g->operator_template) continue;
+            if (template_depth >= 16) return bad("template nesting limit exceeded");
+            CallCandidate *c = (CallCandidate *)temporary.alloc(sizeof(CallCandidate));
+            if (!c) return bad("out of memory");
+            c->source = g;
+            Node *raw = g->owner ? rhs : &args;
+            if (!deduce_call(g, &c->binding, raw, nullptr, false) || !candidate_signature(c)) {
+                if (state->error.message && !strcmp(state->error.message, "out of memory")) return nullptr;
+                state->error = {};
+                continue;
+            }
+            Symbol *view = c->signature;
+            if (g->owner) {
+                Parameter *self = (Parameter *)temporary.alloc(sizeof(Parameter));
+                if (!self) return bad("out of memory");
+                self->type = pointer(g->owner);
+                if (!self->type) return nullptr;
+                self->next = view->params;
+                view->params = self;
+                view->owner = g->owner;
+                view->is_const = g->is_const;
+                view->ref_qualifier = g->ref_qualifier;
+                ++view->arity;
+            }
+            if (!viable(view, g->owner ? lhs : nullptr, raw)) continue;
+            c->next = choices;
+            choices = c;
+        }
     }
+    if (!choices) return nullptr;
+    CallCandidate *winner = choices;
+    for (CallCandidate *c = choices->next; c; c = c->next)
+        if (operator_better(c, winner, &args)) winner = c;
+    for (CallCandidate *c = choices; c; c = c->next)
+        if (c != winner && !operator_better(winner, c, &args)) return bad("ambiguous overloaded operator");
+    Symbol *best = winner->source ? materialize_function(winner->source, &winner->binding) : winner->signature;
+    if (!best) return nullptr;
     if (!best->owner) lhs->next = rhs;
     Node *value = finish_call(best, best->owner ? lhs : nullptr, best->owner ? rhs : lhs, false, false, true);
     if (!value || !rhs) return value;
@@ -9031,23 +9184,7 @@ Symbol *Parser::select_constructor(Generic *templates, Symbol *ordinary, Node *o
         }
     }
     if (best->ordinary) return best->ordinary;
-    Generic *g = best->source;
-    Symbol *sym = lookup(best->binding.unique, g->owner);
-    if (!sym || (!sym->defined && !g->forward && !discarded))
-        sym = substitute_function(g, &best->binding, discarded || g->forward);
-    if (sym && g->forward && !discarded) {
-        for (FunctionBinding *p = g->pending_calls; p; p = p->next)
-            if (same(p->unique, best->binding.unique)) return sym;
-        FunctionBinding *saved = (FunctionBinding *)unit->persistent.alloc(sizeof(FunctionBinding));
-        if (!saved) {
-            fail("out of memory");
-            return nullptr;
-        }
-        *saved = best->binding;
-        saved->next = g->pending_calls;
-        g->pending_calls = saved;
-    }
-    return sym;
+    return materialize_function(best->source, &best->binding);
 }
 
 // Copy-initialization from an expression excludes explicit candidates.
@@ -11845,8 +11982,8 @@ Node *Parser::unary(Type *expected) {
         next();
         if (!operator_name(&name)) return nullptr;
         Generic *model = nullptr;
-        Symbol *function = name.length > 3 ? literal_lookup(name, &model) : lookup(name);
-        if (model && (is("<") || !function)) n = template_call(model);
+        Symbol *function = operator_lookup(name, &model);
+        if (model && (model->operator_template || is("<") || !function)) n = template_call(model);
         else if (function) n = function_use(function);
         else return bad("unknown operator function");
     } else if (identifier()) {
@@ -16271,8 +16408,13 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         if (address->kind != POINTER || address->base->kind != VOID_TYPE || address->base->read_only ||
             (allocation ? params->type->kind != ULONG_TYPE : type->kind != VOID_TYPE))
             return fail("invalid placement function signature");
-    } else if (!operator_parameters(name, owner, params, arity, variadic, saw_default, c_linkage, is_static))
-        return false;
+    } else {
+        Token op = name;
+        if (instantiating && instantiating->operator_template && same(name, instance_name))
+            op = instantiating->name;
+        if (!operator_parameters(op, owner, params, arity, variadic, saw_default, c_linkage, is_static))
+            return false;
+    }
     if (owner && !is_static) {
         if ((constructor || destructor) && is_const)
             return fail("invalid const qualifier");
@@ -18633,7 +18775,7 @@ Node *Parser::number_literal(Node *arg) {
     if (!literal_name(&name, suffix)) return nullptr;
     Symbol *integer = nullptr, *raw = nullptr;
     Generic *model = nullptr;
-    for (Symbol *s = literal_lookup(name, &model); s; s = s->overload) {
+    for (Symbol *s = operator_lookup(name, &model); s; s = s->overload) {
         if (s->arity != 1) continue;
         if (s->params->type->kind == ULLONG_TYPE) integer = s;
         if (s->params->type->kind == POINTER) raw = s;
@@ -18665,7 +18807,7 @@ Node *Parser::literal_call(Token suffix, Node *arg) {
     Token name;
     if (!literal_name(&name, suffix)) return nullptr;
     bool string = arg->type->kind == ARRAY;
-    for (Symbol *s = literal_lookup(name); s; s = s->overload) {
+    for (Symbol *s = operator_lookup(name); s; s = s->overload) {
         if (s->arity != (string ? 2 : 1)) continue;
         Type *first = s->params->type;
         if (string) {

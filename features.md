@@ -96,8 +96,9 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
-- **验收进度**　[0.236.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52790879899) 中，744 份 GCC 源码有 442 份共同接受、196 份共同拒绝、38 份参考分歧、68 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 442 份必过项，分别通过 301 份运行样例。297 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **静态常量对象与成员函数表（进行中）**　[类内回调表](tests/cxx17/methods-constant.cpp) 保存符号和接收者位移，复用现有常量求值和 ELF 重定位。[跨文件对照](tests/cxx17/methods-main.cpp) 检查次基类、虚方法及空指针。后续补齐嵌套聚合和联合体成员。
+- **验收进度**　[0.237.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52795413840) 中，744 份 GCC 源码有 445 份共同接受、196 份共同拒绝、38 份参考分歧、65 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 447 份必过项，分别通过 304 份运行样例。300 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **运算符模板（进行中）**　[运行对照](tests/cxx17/operator-templates.cpp) 覆盖成员和非成员运算符、普通重载竞争、依赖返回值和双类型实参推导。复用实例缓存和转换排序。下一步扩展嵌套类型推导和关联查找。
+- **静态常量对象与成员函数表（已验证子集）**　[类内回调表](tests/cxx17/methods-constant.cpp) 保存符号和接收者位移，复用现有常量求值和 ELF 重定位。[跨文件对照](tests/cxx17/methods-main.cpp) 检查次基类、虚方法及空指针。后续补齐嵌套聚合和联合体成员。
 - **依赖返回类型与偏特化（已验证子集）**　[重载示例](tests/libcxx/sfinae.cpp) 在函数体实例化前检查返回类型。[双类型偏特化](tests/cxx17/class-patterns.cpp) 支持固定一端、另一端保留类型和引用。仍需扩展表达式替换及偏序。
 - **动态分配异常（已验证子集）**　[跨文件构造失败](tests/cxx17/exception-allocation-main.cpp) 验证已构造前缀的逆序清理、嵌套分配和定位释放。[分配计数](tests/cxx17/allocation-failure.cpp) 区分资源耗尽与长度错误。后续补齐定位数组、替换分配以及异常存储耗尽时的处理。
 - **运行时类型异常（已验证子集）**　[跨文件捕获](tests/cxx17/exception-rtti-main.cpp) 验证无头文件的引用转换、空多态解引用、基类捕获、重抛与虚函数调用。加入 GCC typeid10.C，复用现有单线程异常实现。
@@ -182,8 +183,9 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-31　运算符模板与双类型推导（in progress）。增加第 34 类错误恢复、九个拒绝用例、开发包运行对照和 GCC fold8.C 的补充驱动。语法清单增至 448 份，运行门槛增至 305 份。
 - 2026-12-31　修正 constexpr 构造函数对遗漏成员指针的诊断。[首轮对照](https://github.com/ht9-team/tinycpp/actions/runs/52794440760) 的混合链接和三份 GCC 语法探针通过，反例发现生成的空值掩盖了源码遗漏。保留原反例，补充数据成员指针、类内默认值和显式空初始化。
-- 2026-12-31　静态常量记录、类外冗余声明和成员函数指针字段（in progress）。新增第 33 类恢复测试、九个拒绝用例和跨编译器调用。加入上轮通过的 alignas3.C 和 constexpr-initlist.C，以及 constexpr-ptrmem2.C 至 4.C。验收要求 447 份语法输入和 304 份运行样例。
+- 2026-12-31　静态常量记录、类外冗余声明和成员函数指针字段（implemented，CI 52795413840）。新增第 33 类恢复测试、九个拒绝用例和跨编译器调用。加入上轮通过的 alignas3.C 和 constexpr-initlist.C，以及 constexpr-ptrmem2.C 至 4.C。验收要求 447 份语法输入和 304 份运行样例。
 - 2026-12-31　依赖返回类型、条件重载和双类型偏特化（implemented，CI 52790879899）。加入第 32 类错误恢复。将 GCC nullptr14、16、18、39 加入语法和运行门槛，分别要求 442 和 301 份。
 - 2026-12-31　模板定义时的类型别名可见性（implemented，CI 52786714574）。[首次分配异常验证](https://github.com/ht9-team/tinycpp/actions/runs/52785622387) 通过新增分配用例，随后在 nested.cpp 中发现较晚声明的 std::size_t 遮蔽了 array 定义时的全局类型。保留原包含顺序，增加不同宽度类型的[独立对照](tests/cxx17/using-list.cpp)。
 - 2026-12-30　动态分配和定位构造异常清理（implemented，CI 52786714574）。复用回退链和逆序析构循环，加入第 31 类失败恢复。将 typeid10.C 纳入 438 份语法必过清单。

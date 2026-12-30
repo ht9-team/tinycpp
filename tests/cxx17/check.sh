@@ -96,7 +96,7 @@ cmp actual reference
 cp "$root/tests/cxx17/unnamed-main.cpp" "$root/tests/cxx17/unnamed-lib.cpp" .
 cp "$root/tests/cxx17/tuple-global.cpp" "$root/tests/cxx17/indexed-specialization.cpp" "$root/tests/cxx17/tuple-custom.cpp" .
 cp "$root/tests/cxx17/global-bindings.cpp" "$root/tests/cxx17/using-list.cpp" .
-cp "$root/tests/cxx17/constructor-templates.cpp" "$root/tests/cxx17/default-expressions.cpp" .
+cp "$root/tests/cxx17/operator-templates.cpp" "$root/tests/cxx17/constructor-templates.cpp" "$root/tests/cxx17/default-expressions.cpp" .
 cp "$root/tests/cxx17/local-classes.cpp" "$root/tests/cxx17/class-deduction.cpp" "$root/tests/cxx17/tuple.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     set -- -pedantic-errors
@@ -148,6 +148,8 @@ for compiler in "$tcpp" g++ clang++; do
         exit 1
     fi
     timeout 5 ./constructor-templates
+    "$compiler" -std=c++17 "$@" operator-templates.cpp -o operator-templates
+    timeout 5 ./operator-templates
     "$compiler" -std=c++17 "$@" default-expressions.cpp -o default-expressions
     timeout 5 ./default-expressions
     "$compiler" -std=c++17 "$@" global-bindings.cpp -o global-bindings
@@ -177,6 +179,23 @@ template<unsigned long I> struct std::tuple_element<I, A> {using type = int;};
 void test(A &a) { auto &[x] = a; }
 EOF
 reject_source 'tuple_size overrides field count'
+
+for code in \
+    'struct A{}; template<class T> int operator+(A,T,int);' \
+    'struct A{}; template<class T> int operator+(A,T=0);' \
+    'template<class T> int operator+(int,int);' \
+    'struct A{template<class T> static int operator+(T);};' \
+    'struct A{template<class T> int operator[](T,T);};' \
+    'struct A{}; template<class T> int operator++(A&,long);' \
+    'struct A{}; template<class T> int operator+(A,T);template<class T> int operator+(T,A);int f(A a){return a+a;}' \
+    'struct A{}; template<class T> int operator+(A,T t){return t.missing;} int f(A a){return a+1;}' \
+    'template<class T,class U> struct A{};template<class T,class U> bool operator!=(A<T,U>,A<T,U>);bool f(A<int,int>a,A<int,long>b){return a!=b;}'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'C++17 operator template deduction, ordering, lookup and diagnostics OK'
+
 echo 'C++17 custom tuple member, ADL, range, alias and size checks OK'
 
 for code in \
