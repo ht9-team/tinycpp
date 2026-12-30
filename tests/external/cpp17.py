@@ -48,7 +48,7 @@ runtime_path = root / "build/comparison/gcc-runtime.json"
 
 
 def exercise(index, name, program, source, extra=(), skip=False):
-    case = f"{source.parent.name}/{name}"
+    case = f"{source.parent.relative_to(sources).as_posix()}/{name}"
     row = runtime.setdefault(case, {})
     label = labels[index]
     if label in row:
@@ -88,7 +88,7 @@ def inspect(checkout, name):
     try:
         for i in range(4):
             try:
-                with urllib.request.urlopen(base + checkout.name + "/" + src.name, timeout=15) as response:
+                with urllib.request.urlopen(base + src.relative_to(sources).as_posix(), timeout=15) as response:
                     data = response.read()
                 if not data.strip() or b"<html" in data[:100].lower():
                     raise ValueError("unexpected response")
@@ -563,6 +563,35 @@ for name in capture_runtime + ["lambda-init20.C"]:
         exercise(i, name, program, source, extra)
     print("GCC cpp1y runtime OK", name)
 
+# Keep the original nested directory in both reports. lambda-conv.C's
+# C++11-only assembly directive does not apply in the C++17 language mode.
+conversion_cases = ["lambda-conv"] + [f"lambda-conv{i}" for i in range(2, 16)]
+conversion_rows = survey("cpp0x/lambda", conversion_cases, "lambda-conv.json")
+conversion_drivers = {
+    "lambda-conv.C": None,
+    "lambda-conv2.C": None,
+    "lambda-conv4.C": "func();",
+    "lambda-conv6.C": None,
+    "lambda-conv14.C": "foo();",
+}
+checkout = sources / "cpp0x/lambda"
+for row in conversion_rows:
+    name = row["name"]
+    if name in {"lambda-conv8.C", "lambda-conv11.C", "lambda-conv15.C"} and row["status"] != "all-rejected":
+        raise SystemExit(f"invalid lambda conversion accepted: {row}")
+    if name not in conversion_drivers:
+        continue
+    if row["status"] != "accepted":
+        raise SystemExit(f"lost lambda conversion coverage: {row}")
+    body = conversion_drivers[name]
+    source = checkout / name
+    if body:
+        source = checkout / f"execute-{name}"
+        source.write_text(f'#include "{name}"\nint main() {{ {body} }}\n')
+    for i in range(len(compilers)):
+        exercise(i, name, checkout / f"conversion-{i}", source)
+    print("GCC lambda conversion runtime OK", name, flush=True)
+
 receiver_cases = [f"lambda-this{i}" for i in range(1, 9)]
 receiver_rows = survey("cpp1z", receiver_cases, "lambda-this.json")
 for row in receiver_rows:
@@ -859,13 +888,13 @@ for row in union_rows:
         exercise(i, name, checkout / f"union-{name}-{i}", source)
     print("GCC constexpr union runtime OK", name, flush=True)
 
-if len(syntax) != 503 or not runtime.keys() <= syntax.keys():
+if len(syntax) != 518 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 252 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 257 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -886,7 +915,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 157 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 162 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

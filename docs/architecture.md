@@ -8,6 +8,10 @@
 
 tests/cxx17/lambda-pointer.cpp 和 lambda-pointer-lib.cpp 三种编译器交叉链接九种组合，检查调用约定、泛型特化、静态存储共享、引用返回和字面量地址重定位。另用内置链接器执行纯 TinyCPP 版本，并运行 GCC noexcept-type27.C。
 
+static_cast 与 C 风格转换使用 type_id 读取完整函数指针类型，区分 `(int (*)(int))f` 和 `int(*p)`。一元解引用先查重载，再把无捕获闭包转换为函数地址并保留函数左值。C 式变参保存在函数签名中，由普通变参调用路径处理。具名参数仍限标量或引用。宿主编译器对变参 Lambda 转指针的代码生成支持不一致，VARIADIC_CALLBACK 只在 TinyCPP 额外调用该指针，直接调用在三方均运行。
+
+GCC 调查以相对 testsuite/g++.dg 的完整路径标识语法与执行记录，保留 cpp0x/lambda 这一层目录。lambda-conv.C 在 C++17 下运行 main，不套用其 C++11 专用的弱符号扫描。
+
 ## 嵌套 Lambda 的参数包
 
 Closure 持久保存定义处的参数包和外层闭包。read_pack 以当前名字为先，再沿词法作用域寻找外层包。每段展开结束后恢复名字，允许空包和不同长度的连续展开。sizeof... 使用选中包的元素数。未捕获形参的展开项只在不求值上下文提供声明类型及引用类别，不分配运行时变量。不同作用域的包在一个模式中同时展开仍待实现。
@@ -332,7 +336,7 @@ examples/cxx17 的 Makefile 引入生成的 .d，CMake 对未知编译器显式�
 
 ### GCC C++17 专项语法调查
 
-整个调查按上游子目录和文件名构造唯一键。tests/external/gcc-required.txt 保存普通版和自举独立版必须同时接受的 252 个键。清单缺项、重复、条目少于 252 或必需源码在任一代编译器中退步都会令验证失败。参考编译器更换版本后即使对某个文件产生分歧，也不能隐去 TinyCPP 的退步。新增的四方共同接受文件写入 gcc-summary.json 的 gained 数组，复核后可加入清单。
+整个调查按上游子目录和文件名构造唯一键。tests/external/gcc-required.txt 保存普通版和自举独立版必须同时接受的 257 个键。清单缺项、重复、条目少于 257 或必需源码在任一代编译器中退步都会令验证失败。参考编译器更换版本后即使对某个文件产生分歧，也不能隐去 TinyCPP 的退步。新增的四方共同接受文件写入 gcc-summary.json 的 gained 数组，复核后可加入清单。
 
 tests/external/cpp17.py 固定 GCC 14.2 的 cpp1z 目录中 125 个原始文件，覆盖结构化绑定、常量条件、选择初始化、求值顺序等。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。只比较整份文件的接受情况。未处理 DejaGNU 的预期警告、平台限制或特殊编译选项，因此单独列出参考分歧、共同拒绝、意外接受和未支持输入。下载失败、异常退出、超时或两代 TinyCPP 不一致会导致作业失败，结果与 539 组原有运行和诊断对照分开。cpp17.json 逐文件记录四个布尔值和首条诊断。
 
@@ -970,7 +974,7 @@ tests/cxx17/global-bindings.cpp 检查嵌套字段偏移、数组副本、初始
 
 ### GCC 语法调查汇总
 
-tests/external/cpp17.py 按上游目录与文件名去重，将 503 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。members.json 保留 nsdmi1 至 17、nsdmi-defer1 至 6 和五份专项输入。对递归初值要求四方拒绝。nsdmi10.C 要求两代编译器明确诊断外层类尚未完成。只有实际需要缺省字段的构造才触发该检查。base_type 在解析限定类型后合并前后 const，重复限定报错，指针自身的 const 仍由 stars 处理。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
+tests/external/cpp17.py 按上游目录与文件名去重，将 518 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。members.json 保留 nsdmi1 至 17、nsdmi-defer1 至 6 和五份专项输入。对递归初值要求四方拒绝。nsdmi10.C 要求两代编译器明确诊断外层类尚未完成。只有实际需要缺省字段的构造才触发该检查。base_type 在解析限定类型后合并前后 const，重复限定报错，指针自身的 const 仍由 stars 处理。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
 
 ## 未求值操作数与函数原型
 

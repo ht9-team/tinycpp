@@ -17,6 +17,11 @@ cpp0x/constexpr-union7.C
 cpp0x/constexpr-union7a.C
 cpp0x/constexpr-variadic.C
 cpp0x/constexpr-virtual4.C
+cpp0x/lambda/lambda-conv.C
+cpp0x/lambda/lambda-conv14.C
+cpp0x/lambda/lambda-conv2.C
+cpp0x/lambda/lambda-conv4.C
+cpp0x/lambda/lambda-conv6.C
 cpp0x/nsdmi-aggr1.C
 cpp0x/nsdmi-array1.C
 cpp0x/nsdmi-array2.C

@@ -33,5 +33,23 @@ int main() {
     Callback converted = factory();
     if (effects != 1 || converted(40) != 42) return 6;
     converted = [](int v) { return v - 1; };
-    return converted(43) != 42;
+    if (converted(43) != 42) return 7;
+    auto increment = [](int x) { return x + 1; };
+    static_assert(noexcept((int (*)(int))(increment)));
+    Callback cast = (int (*)(int))increment;
+    if (cast(41) != 42 || (*factory())(40) != 42 || effects != 2) return 8;
+    Safe exact = static_cast<int (*)(int) noexcept>(identity);
+    if (exact(42) != 42 || static_cast<int (*)(int)>(increment)(41) != 42) return 9;
+    int *ptr = &n;
+    if ((int(*ptr)) != 42) return 10;
+    auto ignore = [](int i, ...) { return i + 1; };
+    if (ignore(41, 3.5, ++effects) != 42 || effects != 3) return 11;
+#ifdef VARIADIC_CALLBACK
+    // Some hosts lack code generation for variadic lambda conversions.
+    int (*var)(int, ...) = ignore;
+    int (*any)(...) = [](...) { return 42; };
+    int (*generic)(int, ...) = [](auto first, ...) { return first; };
+    if (var(41, 2.5, 7) != 42 || any(1, 2) != 42 || generic(42, 1) != 42) return 12;
+#endif
+    return 0;
 }

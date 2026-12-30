@@ -447,7 +447,7 @@ struct Closure {
     Alias *aliases;
     Local *statics;
     LambdaParameter *params;
-    bool mutable_body, generic, captureless;
+    bool mutable_body, generic, captureless, variadic;
     Symbol *method;
     Closure *next, *parent;
 };
@@ -4557,6 +4557,14 @@ bool Parser::type_expression(bool expression_only) {
                (matches(marker, "::") ? qualified_expression() : matches(marker, "{") || matches(marker, "("));
     }
     if (!matches(marker, "(") || !next_token(&look, &marker, &state->error)) return false;
+    // T(*)(Args...) can be a cast type-id, while T(*p) is a value.
+    if (expression_only && matches(marker, "*")) {
+        Token after;
+        if (!next_token(&look, &after, &state->error)) return false;
+        if (matches(after, "const") && !next_token(&look, &after, &state->error)) return false;
+        if (matches(after, ")") && next_token(&look, &after, &state->error) && matches(after, "("))
+            return false;
+    }
     // After an operator, T(*p) and T(&x) cannot declare a pointer or reference.
     return expression_only || (!matches(marker, "*") && !matches(marker, "&") && !matches(marker, "&&"));
 }
@@ -8078,6 +8086,7 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
     method->infer_return = true;
     method->internal = method->defined = true;
     method->is_const = !closure->mutable_body;
+    method->variadic = closure->variadic;
     self->type = pointer(closure->type);
     if (!self->type) return nullptr;
     self->name = {TK_WORD, closure->name.at, "this", 4};
@@ -8116,6 +8125,10 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
         last = last->next;
         last->type = p->reference ? pointer(type) : type;
         if (!last->type) return nullptr;
+        if (method->variadic && last->type->kind == RECORD) {
+            fail("variadic functions require scalar named parameters");
+            return nullptr;
+        }
         last->reference = p->reference;
         last->rvalue = rvalue;
         last->name = p->name;
@@ -8238,7 +8251,7 @@ Node *Parser::lambda_pointer(Node *input, Closure *closure, Type *target) {
     Node *args = nullptr;
     Node **tail = &args;
     if (closure->generic) {
-        if (!target || !target->signature || target->signature->variadic)
+        if (!target || !target->signature || target->signature->variadic != closure->variadic)
             return bad("generic lambda requires a target function signature");
         // Supply only parameter types and value categories for deduction.
         // There is no call and no evaluation of these placeholders.
@@ -8358,6 +8371,10 @@ Node *Parser::lambda() {
         int count = 0;
         if (!take(")")) {
             do {
+                if (take("...")) {
+                    c->variadic = true;
+                    break;
+                }
                 LambdaParameter *p = (LambdaParameter *)arena->alloc(sizeof(LambdaParameter));
                 if (!p || ++count > 1023) return bad("too many lambda parameters");
                 if (placeholder(&p->read_only)) c->generic = true;
@@ -8377,11 +8394,15 @@ Node *Parser::lambda() {
                     for (LambdaParameter *prior = c->params; prior; prior = prior->next)
                         if (same(prior->name, p->name)) return bad("duplicate lambda parameter");
                     next();
-                } else if (!is(",") && !is(")")) return bad("invalid lambda parameter");
+                } else if (!is(",") && !is(")") && !is("...")) return bad("invalid lambda parameter");
                 else if (p->expansion) p->name = {TK_WORD, tok.at, "$unused", 7};
                 if (p->expansion && !is(")")) return bad("expected trailing lambda parameter pack");
                 *tail = p;
                 tail = &p->next;
+                if (take("...")) {
+                    c->variadic = true;
+                    break;
+                }
             } while (take(","));
             if (!close()) return nullptr;
         }
@@ -9126,7 +9147,7 @@ Node *Parser::unary() {
     if (take("static_cast")) {
         if (!expect("<", "expected '<' after static_cast")) return nullptr;
         bool ref = false, rv = false;
-        Type *target = declaration_type(&ref, &rv);
+        Type *target = type_id(&ref, &rv);
         if (!target || !expect(">", "expected '>'") || !expect("(", "expected '('"))
             return nullptr;
         if (ref) {
@@ -9260,6 +9281,13 @@ Node *Parser::unary() {
             Node *result = operator_call(address ? "@an" : "@ml", operand);
             if (result || state->error.message) return result;
         }
+        if (!address && operand->type->kind == RECORD) {
+            Closure *c = lambda_type(operand->type);
+            if (c) {
+                operand = lambda_pointer(operand, c, nullptr);
+                if (!operand) return nullptr;
+            }
+        }
         if (address && operand->function_designator) {
             if (operand->kind == VAR) {
                 Node *address_value = node(CONVERT, operand);
@@ -9342,11 +9370,14 @@ Node *Parser::unary() {
     Node *n = nullptr;
     if (take("(")) {
         if (starts_type() && !type_expression(true)) {
-            Type *target = stars(base_type());
-            bool ref = take("&");
-            if (!target || !close())
-                return nullptr;
+            bool ref = false, rv = false;
+            Type *target = type_id(&ref, &rv);
+            if (!target || !close()) return nullptr;
+            if (target->kind == FUNCTION_TYPE || target->kind == ARRAY || rv)
+                return bad("unsupported cast type");
             Node *operand = expr(14);
+            if (!ref && target->signature && operand && operand->type->kind == RECORD)
+                operand = scalar(operand, target, true);
             if (!operand)
                 return nullptr;
             if (ref) {

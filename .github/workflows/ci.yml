@@ -89,7 +89,7 @@ jobs:
           for example in tuple tuple-custom tuple-global indexed-specialization; do
             timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -run "tests/cxx17/$example.cpp"
           done
-          timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/lambda-pointer-lib.cpp -run tests/cxx17/lambda-pointer.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -DVARIADIC_CALLBACK tests/cxx17/lambda-pointer-lib.cpp -run tests/cxx17/lambda-pointer.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/value-abi-lib.cpp -run tests/cxx17/value-abi-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/result-abi-lib.cpp -run tests/cxx17/result-abi-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/alignment-lib.cpp -run tests/cxx17/alignment-main.cpp

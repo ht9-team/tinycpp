@@ -1138,7 +1138,7 @@ echo 'Reference returns, expression sequencing, indirect calls and unnamed param
 cp "$root/tests/cxx17/lambda-pointer.cpp" "$root/tests/cxx17/lambda-pointer-lib.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     set -- -pedantic-errors
-    if test "$compiler" = "$tcpp"; then set -- -I "$root/libcxx/include"; fi
+    if test "$compiler" = "$tcpp"; then set -- -I "$root/libcxx/include" -DVARIADIC_CALLBACK; fi
     if ! "$compiler" -std=c++17 "$@" -c lambda-pointer.cpp -o lambda-user.o; then
         if test "$compiler" = "$tcpp"; then "$compiler" "$@" -E lambda-pointer.cpp | nl -ba | tail -55; fi
         exit 1
@@ -1160,6 +1160,10 @@ for code in \
     'int (*p)(int) noexcept=[](auto x){return x;};' \
     'long (*p)(int)=[](int x){return x;};' \
     'int (*p)(long)=[](int x){return x;};' \
+    'int i=1; auto p=static_cast<int (*)()>([i]{return i;});' \
+    'auto p=(int (*)(int))[](long x){return 42;};' \
+    'int i=1; auto p=*[i]{return i;};' \
+    'int (*p)(int)=[](int x,...){return x;};' \
     'auto p=+[](auto x){return x;};'
 do
     echo "void test(){ $code }" >bad.cpp
