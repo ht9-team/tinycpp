@@ -1,6 +1,8 @@
 struct Packet {
     enum class Code : unsigned char;
+#ifdef REPEAT_ENUM_DECLARATIONS
     enum class Code : unsigned char;
+#endif
     enum Status : short { start = -2, done = start + 44 };
     static int answer() { return done; }
     struct Header {
@@ -22,7 +24,9 @@ static_assert(Derived::done == 42 && Derived::Code::active == Packet::Code{42});
 
 template<class T> struct Flags {
     enum class Key : T { first = 1, last = first + 1 };
+#ifdef REPEAT_ENUM_DECLARATIONS
     enum Number : T;
+#endif
     enum Number : T { low = 40, high = low + 2 };
 };
 using Small = Flags<short>;

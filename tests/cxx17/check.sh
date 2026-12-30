@@ -989,6 +989,12 @@ for compiler in "$tcpp" g++ clang++; do
         echo "Checked $src with $compiler"
     done
 done
+# Strict Clang rejects repeated member declarations and duplicates the
+# dependent enumerator candidates. Keep both cases on TinyCPP and G++.
+for compiler in "$tcpp" g++; do
+    "$compiler" -std=c++17 -DREPEAT_ENUM_DECLARATIONS enum-member.cpp -o member-repeated
+    timeout 5 ./member-repeated
+done
 for code in 'int f(){enum class E{a}; enum class E{b}; return 0;}' \
     'void f(){enum class E:short; enum class E:int{a};}' \
     'void f(){enum class E; enum E:int{a};}' \
