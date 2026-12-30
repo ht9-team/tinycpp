@@ -9,6 +9,19 @@ template<auto N> auto dimension(int (&)[N]) { return N; }
 template<class T> int pick(T &) { return -1; }
 template<class T, unsigned long N> int pick(T (&)[N]) { return N; }
 
+constexpr int digits[] = {4, 2, 7};
+static_assert(std::end(digits) - std::begin(digits) == 3);
+static_assert(std::cbegin(digits)[0] * 10 + std::data(digits)[1] == 42);
+static_assert(std::cend(digits)[-1] == 7);
+constexpr int local_sum() {
+    constexpr int items[] = {10, 12, 20};
+    int total = 0;
+    auto current = std::begin(items);
+    while (current != std::end(items)) total += *current++;
+    return total;
+}
+static_assert(local_sum() == 42);
+
 int numbers[] = {1, 2, 3};
 static_assert(std::size(numbers) == 3 && !std::empty(numbers));
 static_assert(noexcept(std::size(numbers)));
@@ -28,6 +41,7 @@ int main() {
 }
 #else
 int main() {
+    if (local_sum() != 42 || std::data(digits)[2] != 7) return 6;
     int values[] = {10, 20, 38};
     const int other[] = {5, 9};
     static_assert(std::size(values) == 3);

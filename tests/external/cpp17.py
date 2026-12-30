@@ -149,7 +149,8 @@ def survey(suite, cases, report, includes=()):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = {"enum-forward.json": "cpp0x enum forward declarations",
+    label = {"constexpr-arrays.json": "cpp0x constexpr arrays and pointers",
+             "enum-forward.json": "cpp0x enum forward declarations",
              "enum-init.json": "cpp1z enum initialization", "scoped-enums.json": "cpp0x enumerations",
              "unions.json": "cpp0x constexpr unions", "members.json": "cpp0x default member initializers", "typeid.json": "rtti typeid", "dynamic.json": "rtti dynamic_cast",
              "overrides.json": "cpp0x override and virtual", "virtual.json": "inherit virtual",
@@ -1028,13 +1029,34 @@ for row in forward_rows:
         exercise(i, name, checkout / f"forward-{name}-{i}", source)
     print("GCC forward enum runtime OK", name, flush=True)
 
-if len(syntax) != 573 or not runtime.keys() <= syntax.keys():
+# GCC 14.2 has no constexpr-array16.C. Test the numbered families as
+# C++17 sources without applying dialect-specific DejaGNU warning options.
+array_cases = ["constexpr-array"] + [f"constexpr-array{i}" for i in range(2, 29) if i != 16]
+array_cases += ["constexpr-array-ptr"] + [f"constexpr-array-ptr{i}" for i in range(2, 11)]
+array_cases += ["constexpr-ptrsub", "constexpr-ptrsub2"]
+array_rows = survey("cpp0x", array_cases, "constexpr-arrays.json")
+for row in array_rows:
+    if row["name"] in {"constexpr-array5.C", "constexpr-ptrsub2.C"} and row["status"] != "all-rejected":
+        raise SystemExit(f"expected rejection of an invalid array position: {row}")
+    if row["name"] == "constexpr-array-ptr3.C" and row["status"] != "accepted":
+        raise SystemExit(f"lost array reference and callback coverage: {row}")
+checkout = sources / "cpp0x"
+name = "constexpr-array-ptr3.C"
+driver = checkout / "exercise-constexpr-array-ptr3.cpp"
+driver.write_text(f'#include "{name}"\nint main(){{int b[2]={{1,2}}; '
+                  'if (!answer || !has_neg(a,is_negative) || has_neg(b,is_negative)) return 1; '
+                  'b[0]=-1; return !has_neg(b,is_negative);}\n')
+for i in range(len(compilers)):
+    exercise(i, name, checkout / f"array-pointer-{i}", driver)
+print("GCC constexpr array runtime OK", name, flush=True)
+
+if len(syntax) != 612 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 298 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 299 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1055,7 +1077,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 199 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 200 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())
