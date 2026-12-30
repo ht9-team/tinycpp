@@ -1161,6 +1161,28 @@ for name, body in {
         exercise(i, name, checkout / f"array-{name}-{i}", driver)
     print("GCC constexpr array runtime OK", name, flush=True)
 
+# Each e is a bool followed by an 8-byte self pointer at offset 8.
+# Inspect the object before linking, independently of the execution driver.
+for i in (2, 3):
+    obj = checkout / f"receiver-{i}.o"
+    subprocess.run([compilers[i], "-std=c++17", "-c", checkout / "constexpr-array27.C", "-o", obj],
+                   timeout=10, check=True)
+    relocations = subprocess.check_output(["readelf", "-rW", obj], text=True, timeout=10)
+    offsets = {}
+    for line in relocations.splitlines():
+        fields = line.split()
+        if len(fields) < 3 or fields[2] != "R_X86_64_64":
+            continue
+        if len(fields) != 7 or fields[5] != "+":
+            raise SystemExit(f"unexpected receiver relocation: {line}")
+        position, base, addend = (int(fields[j], 16) for j in (0, 3, 6))
+        if position != base + addend + 8:
+            raise SystemExit(f"incorrect receiver destination: {line}")
+        offsets.setdefault(fields[4], []).append(addend)
+    if sorted(sorted(v) for v in offsets.values()) != [[0], list(range(0, 42 * 42 * 16, 16))]:
+        raise SystemExit(f"missing or duplicate receiver relocation in {obj}")
+    print("GCC constexpr-array27.C", labels[i], "1765 receiver relocations OK", flush=True)
+
 delegating = survey("cpp0x", ["constexpr-delegating", "constexpr-delegating2", "constexpr-delegating3"],
                     "delegating.json")
 for row in delegating:

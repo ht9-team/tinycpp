@@ -160,6 +160,25 @@ static const char specialized_error[] =
     "template<class T> int add(T n){return n+1;}"
     "int f(){return add(41);} template<> int add<int>(int n){return n;}";
 
+// The failed expression has already installed static relocations. A retry
+// must rebuild each element's row view without reusing old evaluator storage.
+#define RECEIVER_CASE "struct Item{int n=42; Item *p=this;};" \
+    "struct Row{int prefix=7; Item cells[2][3];};" \
+    "struct Record:Row{constexpr Record():Row(){}}; constexpr Record r;"
+static const char receiver_ok[] = RECEIVER_CASE
+    "static_assert(r.cells[1][2].p==&r.cells[1][2]); int f(){return r.cells[1][2].p->n;}";
+static const char receiver_error[] = RECEIVER_CASE
+    "static_assert(r.cells[0][2].p[1].n==42);";
+#undef RECEIVER_CASE
+
+// Trigger a diagnostic after materializing the allocation helpers and
+// several stores. No stale helper or partial expression may survive.
+static const char allocation_ok[] =
+    "int f(int n){int *p=new int[n]{19,23}; if(!p)return 0;"
+    "int v=p[0]+p[1]; delete[] p; return v;}";
+static const char allocation_error[] =
+    "int f(int n){int *p=new int[n]{19,23,0.5}; delete[] p; return 0;}";
+
 static int recovery(TCPPState &plain, TCPPState &enabled, ObjectImage &a, ObjectImage &b,
                     Source valid, Source invalid, int code) {
     if (!tcpp_compile(&plain, valid, &b) || !b.size || plain.error.message) return code;
@@ -252,5 +271,11 @@ int main() {
     status = recovery(plain, enabled, a, b, {reference_ok, sizeof(reference_ok)-1}, {reference_error, sizeof(reference_error)-1}, 60);
     if (status) return status;
     puts("1000 function reference failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {receiver_ok, sizeof(receiver_ok)-1}, {receiver_error, sizeof(receiver_error)-1}, 63);
+    if (status) return status;
+    puts("1000 receiver relocation failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {allocation_ok, sizeof(allocation_ok)-1}, {allocation_error, sizeof(allocation_error)-1}, 66);
+    if (status) return status;
+    puts("1000 array allocation failure/recovery cycles, identical ELF objects OK");
     return 0;
 }
