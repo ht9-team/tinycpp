@@ -219,6 +219,7 @@ cpp1y/lambda-init8.C
 cpp1z/attributes-enum-1.C
 cpp1z/auto1.C
 cpp1z/class-deduction1.C
+cpp1z/class-deduction12.C
 cpp1z/class-deduction13.C
 cpp1z/class-deduction15.C
 cpp1z/class-deduction16.C
@@ -231,7 +232,9 @@ cpp1z/class-deduction24.C
 cpp1z/class-deduction25.C
 cpp1z/class-deduction27.C
 cpp1z/class-deduction29.C
+cpp1z/class-deduction3.C
 cpp1z/class-deduction30.C
+cpp1z/class-deduction4.C
 cpp1z/class-deduction5.C
 cpp1z/class-deduction6.C
 cpp1z/constexpr-if1.C

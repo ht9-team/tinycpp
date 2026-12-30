@@ -1272,9 +1272,13 @@ using_item 和 base_list 共用 base_pattern 定位最外层省略号，逐项�
 
 ## C++17 类模板实参推导
 
+构造函数模板的隐式指引保留嵌套模板头的词法位置。形成候选时，template_head 复用声明解析器，constructor_head 将构造函数专有参数加入主模板的临时副本。胜出后只将主模板的参数用于类实例化。显式指引通过 prepare_function 恢复声明时的类型、整数、模板与参数包绑定，再解析返回类型。
+
+IntegralPattern 将 Shape<R,C> 或 Slice<T,N> 中的整数按参数位置记录，零号位置表示固定值。推导从 ClassArguments 读取已经转换的实际类型和值，拒绝冲突的重复位置。对 Model<N> 还会核对模板身份与形参类型，具体模板名进入函数实例键。候选排序后，函数体重放通过 bound_model 使用选定的模板。tests/cxx17/deduction-models.cpp 用相同数值和不同模板区分实例缓存。当前只覆盖直接整型实参、两个值或一个类型加一个值，以及单个一元整型模板形参。
+
 class_placeholder 区分没有显式实参的类模板与已有的 template-id。主模板保留构造函数头的词法位置，用户编写的推导指引另外记录参数模式和结果类型位置。deduce_class 将初始化表达式解析到 ClassInit，复用函数模板参数推导、候选签名和转换排序。类模板自身的 T&& 不作转发引用。guide_result 将胜出的绑定交给 instantiate，用户指引则在声明环境内重放目标类型。复制候选查找原始模板身份以及唯一的基类实例，复制前检查访问并调整地址。
 
-init_class 将同一组表达式交给构造函数、复制或聚合初始化，保留列表顺序和全局对象生存期。tests/cxx17/class-deduction.cpp 检查全局和局部对象、constexpr、不同类型参数、显式构造、临时对象、复制切片及 std::pair。tests/external/cpp17.py 使用固定 GCC 版本的 20 份原例，将语法与运行证据分开。暂未支持一般非类型推导指引、完整的列表候选选择及复杂偏序。
+init_class 将同一组表达式交给构造函数、复制或聚合初始化，保留列表顺序和全局对象生存期。tests/cxx17/class-deduction.cpp 检查全局和局部对象、constexpr、不同类型参数、显式构造、临时对象、复制切片及 std::pair。tests/external/cpp17.py 使用固定 GCC 版本的 30 份类模板推导原例，将语法与运行证据分开。暂未支持任意嵌套的非类型表达式推导、完整的列表候选选择及复杂偏序。
 
 对非空同型花括号列表，deduce_class 用一个仅带列表类型的节点匹配 std::initializer_list<T> 形参。列表候选可行时优先选择，构造时由 constructor_args 调用 list_values 为原始表达式分配一次后备存储，逐项检查缩窄并按源码顺序求值。圆括号仍按普通实参处理。无显式构造函数又没有实参时，从主模板的默认类型或空包生成候选。ClassInit 保留无初始化器和空花括号的区别。当前仅支持唯一可行的按值列表构造重载和平凡列表元素。GCC class-deduction17.C 只有构造声明，检查语法，自研 Series 另行验证全局与局部对象执行结果。
 

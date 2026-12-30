@@ -86,7 +86,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **结果**　[工作流](.github/workflows/ci.yml) 交付纯静态 Linux CLI 和三个宿主平台的静态内核包。支持 `--version`、`--verison`、`-h`、`-d` 和 `-color`。
 - **实现**　普通版和扩展版独立构建。Linux 发布型 CLI 超过 20 MiB 时才使用 UPX，随后执行校验和回归。检测构建独立启用 ASan、LeakSanitizer、UBSan。
-- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 46 类各 1,000 轮失败恢复测试及 ELF 重定位检查。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
+- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 47 类各 1,000 轮失败恢复测试及 ELF 重定位检查。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
 
 ### F12 外部测试集与差分验证 · implemented
 
@@ -97,6 +97,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 ### F13 自研 C++17 语法与构建 · in progress
 
 - **验收进度**　[0.250.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52857360667) 中，767 份 GCC 源码有 485 份共同接受、202 份共同拒绝、38 份参考分歧、42 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 487 份必过项，分别通过 334 份运行样例。329 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **非类型实参和模板形参推导（进行中）**　[数组和嵌套类](tests/cxx17/deduction-values.cpp)、[双整数模板](tests/cxx17/deduction-pairs.cpp) 与[构造函数模板](tests/cxx17/deduction-models.cpp) 覆盖隐式和显式指引，后续扩展多个模板形参与复杂表达式。
 - **有序映射和输入（精简版已验收）**　[AVL 树](libcxx/include/map) 提供有序查询、插入、删除和双向迭代。[集成示例](tests/libcxx/selection.cpp) 覆盖标准输入、字符串和捕获 Lambda 的短路查询。后续补充分配器与异构查询。
 - **基类运算符导入（已验证子集）**　[使用示例](tests/cxx17/using-operators.cpp) 覆盖转换函数包、受保护成员、多个重载集和成员指针。后续扩展成员函数模板导入及嵌套包。
 - **数组参数包（已验证子集）**　[聚合与指针数组](tests/cxx17/array-packs.cpp) 用整数序列构造常量表并对照求值顺序。后续扩展多维数组行及零长度 std::array。
@@ -195,6 +196,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+
+- 2026-12-31　非类型实参与模板形参推导（in progress，0.252.0）。新增三个运行程序、七个编译反例及 1,000 轮模板身份失败恢复。GCC 必过语法门槛提升至 491 份，运行门槛保持 334 份。
 
 - 2026-12-31　[0.251.0 精简 map、谓词和行输入验收](https://github.com/ht9-team/tinycpp/actions/runs/52862541535) 七项通过。提交 `1cd8f25` 的静态 CLI 为 1,429,672 字节，独立版为 1,921,024 字节，独立种子和两代重建结果逐字节一致。普通版和独立版各通过 488 份必过语法样例及 334 份运行样例。767 份 GCC 调查中四方共同接受 486 份、共同拒绝 202 份，参考编译器存在分歧 38 份，尚不支持 41 份。宿主容器内存检测和 30 万次编译通过。
   - 增加五个运行程序、四个编译反例、宿主内存检测以及独立版检查。将 init-statement6.C 加入必过语法清单，门槛提高至 488。[首轮检查](https://github.com/ht9-team/tinycpp/actions/runs/52860581252) 的谓词和行输入通过，三个容器程序均在 std::swap 处失败。修正直接成员与命名空间同名时的解析，增加独立的名字查找用例和交换非空树与空树的回归。[第二轮检查](https://github.com/ht9-team/tinycpp/actions/runs/52861820570) 通过成员查找、树顺序、综合输入和宿主容器内存检测。补充 constexpr 引用与指针参数、命名空间混合声明列表和四个拒绝用例。

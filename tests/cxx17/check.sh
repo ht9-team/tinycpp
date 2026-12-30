@@ -51,6 +51,32 @@ reject_source() {
         fi
     done
 }
+# Report all deduction paths in one batch, including reference compilers.
+failed=0
+for sample in deduction-values deduction-pairs deduction-models; do
+    for compiler in "$tcpp" g++ clang++; do
+        status=0
+        set -- -std=c++17
+        if test "$compiler" != "$tcpp"; then set -- "$@" -pedantic-errors; fi
+        timeout 15 "$compiler" "$@" "$root/tests/cxx17/$sample.cpp" -o deduction || status=$?
+        if test "$status" = 0; then timeout 5 ./deduction || status=$?; fi
+        echo "CTAD $sample $compiler exit $status"
+        if test "$status" != 0; then failed=1; fi
+    done
+done
+test "$failed" = 0
+for code in \
+    'template<int I,int J> struct A{};template<int N> int f(A<N,N>);int g(A<3,4> a){return f(a);}' \
+    'template<int I,int J> struct A{};template<int N> int f(A<N,1>);int g(A<3,4> a){return f(a);}' \
+    'template<int I,int J> struct A{};template<int I> struct B{template<int J>B(A<I,J>);};A<1,2> a;B<2> b(a);' \
+    'template<int> struct A{};template<int> struct B{};template<template<int> class F> int f(F<3>,F<4>);int g(A<3> a,B<4> b){return f(a,b);}' \
+    'template<int> struct A{};template<template<int> class F> int f(F<3>);int g(A<4> a){return f(a);}' \
+    'template<class T,int N> struct A{};template<class T,int N> int f(A<T,N>,T);int g(A<long,7> a){return f(a,1);}' \
+    'template<int N> struct S{S(int (&a)[N],int (&b)[N]);};int a[2],b[3];S s(a,b);'; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Integral and template template deduction diagnostics OK'
 cp "$root"/examples/cxx17/* .
 "$tcpp" -h >help
 grep -Fq -- '-std=c++17' help

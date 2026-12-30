@@ -8,6 +8,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[从数组和类模板推导整数](tests/cxx17/deduction-values.cpp) 支持 `Slice(T (&data)[N])` 和非类型推导指引。[两个整数实参](tests/cxx17/deduction-pairs.cpp) 可按位置交换、重复或固定其中一个值。[模板作为参数](tests/cxx17/deduction-models.cpp) 支持 `template<template<int> class Model>` 及形如 `template<class U, template<U> class Key>` 的函数与构造函数。运行 `tcpp -std=c++17 -run tests/cxx17/deduction-models.cpp`。当前只支持一个带单个整型参数的模板形参。
+
 [同一条声明中的多个函数](tests/cxx17/prototypes.cpp) 支持在命名空间中写 `extern int total, *address(), &current(), read(int);`。每个函数保留自己的返回方式和参数列表。C++17 的 constexpr 函数可以通过指针或引用接收具有非平凡析构函数的对象。运行 `tcpp -std=c++17 -run tests/cxx17/prototypes.cpp`。
 
 [类成员与同名自由函数](tests/cxx17/member-spelling.cpp) 可以共存。例如类内的 `swap(other)` 调用成员，`std::swap(a, b)` 调用命名空间函数。运行 `tcpp -std=c++17 -run tests/cxx17/member-spelling.cpp`。
@@ -137,7 +139,7 @@ tcpp -std=c++17 -run tests/cxx17/methods-address.cpp
 
 [精简 tuple 示例](tests/cxx17/tuple.cpp) 使用 `std::tuple row{19, 20L, 3.0};`、`auto &[x,y,z] = row;` 和 `std::get<1>(row)`。提供 tuple_size、tuple_element、make_tuple 与按下标访问可写左值。自研库使用递归存储，暂不支持与其他标准库的 tuple 二进制混用、任意用户定义类的 tuple 协议或全部 get 重载。
 
-[类模板实参推导](tests/cxx17/class-deduction.cpp) 支持从普通构造函数、复制候选和用户声明的推导指引选择类模板实例，例如 `Box b(42);` 和 `std::pair p{20, 22L};`。支持局部与全局对象和临时表达式。无实参时可以使用模板默认类型。对同类型元素的花括号列表，优先考虑形如 `Series(std::initializer_list<T>)` 的构造函数。C++17 聚合类不能直接从字段推导。暂不支持多个可行列表构造函数之间的排序、一般非类型推导指引及别名模板推导。
+[类模板实参推导](tests/cxx17/class-deduction.cpp) 支持从普通构造函数、复制候选和用户声明的推导指引选择类模板实例，例如 `Box b(42);` 和 `std::pair p{20, 22L};`。支持局部与全局对象和临时表达式。无实参时可以使用模板默认类型。对同类型元素的花括号列表，优先考虑形如 `Series(std::initializer_list<T>)` 的构造函数。C++17 聚合类不能直接从字段推导。暂不支持多个可行列表构造函数之间的排序、任意嵌套的非类型表达式推导及别名模板推导。
 
 [可变参数模板示例](tests/cxx17/packs.cpp) 展示了类型参数包、整数参数包、`sizeof...`、调用参数展开及四种 C++17 折叠形式。例如 `template<class... T> constexpr auto sum(T... xs) { return (0 + ... + xs); }` 对空包返回 0。当前支持单个尾部包，函数参数包前可有固定参数。泛型 Lambda 支持尾部 `auto... xs`、`auto &... xs`、`auto &&... xs`，可以用 `[xs...]` 或 `[&xs...]` 捕获已有的函数参数包。
 
@@ -381,7 +383,7 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 
 各平台内核包包含 `libtcpp.h` 和 `libtcpp.a`。使用 `tcpp_compile_buffer` 从内存编译，调用方负责输入与输出缓冲区。详见 [C 调用示例](tests/embed.c) 和 [架构与接口](docs/architecture.md)。各平台使用相同的编译目标与配置模型。
 
-详见 [功能进度](features.md) 和 [CI 工作流](.github/workflows/ci.yml)。[0.7.0 验收记录](https://github.com/ht9-team/tinycpp/actions/runs/52480469036) 包括自举、30 万次同进程编译、跨平台静态库、Windows 窗口、Android 模拟器与 HTTPS WebDAV。[内存回归](tests/repeat.cpp) 另对构造模板特化、联合体非活动成员读取、常量对象自引用、动态数组初值、成员函数指针、次表、RTTI、虚基类构造、显式析构、类模板静态回调、分配函数替换、数组参数包和运算符导入等 46 类输入各做 1,000 轮失败与恢复，每次核对错误状态、空输出和成功后生成的 ELF 字节。ASan、LeakSanitizer 和 UBSan 只能覆盖实际执行的路径。
+详见 [功能进度](features.md) 和 [CI 工作流](.github/workflows/ci.yml)。[0.7.0 验收记录](https://github.com/ht9-team/tinycpp/actions/runs/52480469036) 包括自举、30 万次同进程编译、跨平台静态库、Windows 窗口、Android 模拟器与 HTTPS WebDAV。[内存回归](tests/repeat.cpp) 另对构造模板特化、联合体非活动成员读取、常量对象自引用、动态数组初值、成员函数指针、次表、RTTI、虚基类构造、显式析构、类模板静态回调、分配函数替换、数组参数包、运算符导入和模板身份等 47 类输入各做 1,000 轮失败与恢复，每次核对错误状态、空输出和成功后生成的 ELF 字节。ASan、LeakSanitizer 和 UBSan 只能覆盖实际执行的路径。
 
 自举探针还检查生成的 ELF 未定义符号，并用静态宿主单独运行内存模块的分配、扩容与析构用例。
 
@@ -483,7 +485,7 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 334 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 488 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 491 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 

@@ -312,6 +312,13 @@ static const char using_op_ok[] = USING_OP_CASE "T...;};int test(){D<int,long> d
 static const char using_op_error[] = USING_OP_CASE "int...;};int test(){D<int,long> d;return d;}";
 #undef USING_OP_CASE
 
+#define DEDUCTION_CASE "template<int> struct A{};template<int> struct B{};" \
+    "template<template<int>class F> int select(F<3>,F<4>){return 42;}" \
+    "int test(){A<3> a;"
+static const char deduction_ok[] = DEDUCTION_CASE "A<4> b;return select(a,b);}";
+static const char deduction_error[] = DEDUCTION_CASE "B<4> b;return select(a,b);}";
+#undef DEDUCTION_CASE
+
 #define OP_CASE "struct A{int n;};template<class T> int operator+(A a,T x){return a.n+x.value;}"
 static const char op_ok[] = OP_CASE
     "struct B{int value;};int test(){A a{20};B b{22};return a+b;}";
@@ -526,5 +533,9 @@ int main() {
                       {using_op_error, sizeof(using_op_error)-1}, 138);
     if (status) return status;
     puts("1000 using operator failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {deduction_ok, sizeof(deduction_ok)-1},
+                      {deduction_error, sizeof(deduction_error)-1}, 141);
+    if (status) return status;
+    puts("1000 template identity failure/recovery cycles, identical ELF objects OK");
     return 0;
 }
