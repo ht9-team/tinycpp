@@ -1901,13 +1901,21 @@ done
 echo 'Template addresses, pointer packs, function identity and invalid arguments OK'
 
 cp "$root/tests/cxx17/nontype-auto.cpp" .
-"$tcpp" -std=c++17 -I "$root/libcxx/include" nontype-auto.cpp -o nontype-auto
+if ! "$tcpp" -std=c++17 -I "$root/libcxx/include" nontype-auto.cpp -o nontype-auto; then
+    nl -ba nontype-auto.cpp
+    exit 1
+fi
 timeout 5 ./nontype-auto
 for compiler in g++ clang++; do
     "$compiler" -std=c++17 -pedantic-errors nontype-auto.cpp -o nontype-auto
     timeout 5 ./nontype-auto
 done
 for code in \
+    'template<auto> struct V{}; template<auto N> int f(V<N>,V<N>); int i=f(V<1>{},V<2>{});' \
+    'template<auto> struct V{}; template<auto N> int f(V<N>,V<N>); int i=f(V<1>{},V<1L>{});' \
+    'template<int> struct A{}; template<int> struct B{}; template<int N> int f(A<N>); int i=f(B<1>{});' \
+    'template<auto> struct V{}; template<auto I, decltype(I) N> int f(V<N>); int i=f<1>(V<2L>{});' \
+    'template<int> struct V{}; struct S{}; template<class T=S, typename T::type N> int f(V<N>); int i=f(V<2>{});' \
     'template<class> struct E; template<class T,T N> struct E<int[N]>{}; template<class U,U M> struct E<int[M]>{};' \
     'template<int> struct A{}; template<int> struct B{}; template<class> struct E; template<class T,T N> struct E<A<N>>{}; E<B<1>> e;' \
     'template<auto...> struct E; template<auto V> struct E<V>{}; E<> e;' \

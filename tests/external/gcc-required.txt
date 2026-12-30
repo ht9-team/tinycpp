@@ -310,8 +310,10 @@ cpp1z/nontype-auto10.C
 cpp1z/nontype-auto11.C
 cpp1z/nontype-auto12.C
 cpp1z/nontype-auto13.C
+cpp1z/nontype-auto14.C
 cpp1z/nontype-auto15.C
 cpp1z/nontype-auto16.C
+cpp1z/nontype-auto18.C
 cpp1z/nontype-auto19.C
 cpp1z/nontype-auto2.C
 cpp1z/nontype-auto20.C
