@@ -2,7 +2,7 @@
 
 TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重建自身，内置 x86-64 代码生成器、ELF 静态链接器和最小 Linux 运行时。所有宿主目前都生成 **Linux x86-64 ELF**。仅 Linux CLI 支持链接和直接运行。
 
-[虚函数示例](tests/cxx17/virtual-main.cpp) 覆盖非虚单继承、纯虚函数、隐式覆盖、`override`、`final` 和显式基类调用。在仓库或 Linux 开发包根目录运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/virtual-lib.cpp -run tests/cxx17/virtual-main.cpp`。[虚析构示例](tests/cxx17/virtual-delete.cpp) 验证经基类指针释放、纯虚析构的类外定义、隐式派生析构及数组清理。用 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/virtual-delete.cpp` 运行。分配与释放须使用同一套 TinyCPP 运行时。暂不支持带虚函数的多重继承、虚基类、协变返回或 RTTI。
+[虚函数示例](tests/cxx17/virtual-main.cpp) 覆盖非虚单继承、纯虚函数、隐式覆盖、`override`、`final` 和显式基类调用。在仓库或 Linux 开发包根目录运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/virtual-lib.cpp -run tests/cxx17/virtual-main.cpp`。[虚析构示例](tests/cxx17/virtual-delete.cpp) 验证经基类指针释放、纯虚析构的类外定义、隐式派生析构、数组逆序清理和空指针删除。用 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/virtual-delete.cpp` 运行。分配与释放须使用同一套 TinyCPP 运行时。暂不支持带虚函数的多重继承、虚基类、协变返回或 RTTI。
 
 [异常说明推导](tests/cxx17/exception-deduction.cpp) 支持从 `int (*fn)(int) noexcept(B)` 推导布尔模板参数 B，并按函数类型或函数指针类型选择类模板偏特化。常量求值可传递、比较、改写并调用普通函数指针。异常说明可直接使用布尔模板参数。
 

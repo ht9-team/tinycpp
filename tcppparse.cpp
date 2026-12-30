@@ -7305,7 +7305,8 @@ Node *Parser::storage(bool create) {
         value = runtime_call("__tcpp_allocate", length, width);
         if (value) value->type = result_type->base->kind == ARRAY ? result_type : pointer(element);
     } else {
-        if (take("[") && !expect("]", "expected ']'")) return nullptr;
+        array = take("[");
+        if (array && !expect("]", "expected ']'")) return nullptr;
         value = expr(14);
         if (!value || value->type->kind != POINTER || !value->type->base->size)
             return bad("delete requires a typed pointer");

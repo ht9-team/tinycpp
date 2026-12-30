@@ -6,7 +6,8 @@ struct Root {
     virtual int value() const { return 1; }
 };
 struct Middle : Root {
-    int value() const override { return 2; }
+    int id = 2;
+    int value() const override { return id; }
     ~Middle() override { events = events * 10 + value(); }
 };
 struct End : Middle {
@@ -40,8 +41,13 @@ int main() {
     events = 0;
     Middle *rows = new Middle[2];
     if (rows[1].value() != 2) return 6;
+    rows[0].id = 5;
+    rows[1].id = 4;
     delete[] rows;
-    if (events != 2121) return 7;
+    if (events != 4151) return 7;
+    rows = nullptr;
+    delete[] rows;
+    if (events != 4151) return 8;
     Pure *p = new Concrete;
     delete p;
     return calls != 3;
