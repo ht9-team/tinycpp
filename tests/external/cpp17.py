@@ -358,7 +358,7 @@ exception_drivers = {
     22: 'int calls; void t() noexcept { ++calls; } '
         'int main(){static_assert(noexcept(t())); t(); return calls!=1;}',
 }
-for number in (2, 5, 12, 13, 15, 16, 17, 18, 22, 25, 27):
+for number in (2, 5, 8, 12, 13, 15, 16, 17, 18, 22, 25, 27):
     name = f"noexcept-type{number}.C"
     source = checkout / name
     if number in exception_drivers:
@@ -815,7 +815,7 @@ for j, compiler in enumerate(compilers):
 print("GCC cpp1z runtime OK nontype-auto4.C", flush=True)
 
 elision_rows = survey("cpp1z", [f"elide{i}" for i in range(1, 9)], "elision.json")
-# Keep the regression sources intact. Supply observers for the three
+# Keep the regression sources intact. Supply observers for the four
 # compile-only cases, including a constant instance with a noncopyable field.
 constructed = checkout / "exercise-nested.cpp"
 constructed.write_text('#include "elide6.C"\nconstexpr C original{};\n'
@@ -836,7 +836,21 @@ int main() {
     return calls != 4 || arrows != 2;
 }
 """)
-for number, source in [(2, checkout / "elide2.C"), (5, bases), (6, constructed), (8, immovable)]:
+thrown = checkout / "exercise-throw-elision.cpp"
+thrown.write_text("""#include "elide1.C"
+int visits;
+A::A() {}
+void g(A) { ++visits; }
+int main() {
+    delete ap;
+    b = true;
+    int initial = visits;
+    try { f(); }
+    catch (const A &) { return visits != initial + 1; }
+    return 1;
+}
+""")
+for number, source in [(1, thrown), (2, checkout / "elide2.C"), (5, bases), (6, constructed), (8, immovable)]:
     row = elision_rows[number - 1]
     gcc_rejects = number == 8 and row["accepted"] == [False, True, True, True]
     if row["status"] != "accepted" and not gcc_rejects:
@@ -1410,7 +1424,7 @@ if len(syntax) != 744 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 429 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 436 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1463,7 +1477,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 294 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 296 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

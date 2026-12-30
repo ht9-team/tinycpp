@@ -219,6 +219,12 @@ static const char exception_ok[] = EXCEPTION_CASE "}";
 static const char exception_error[] = EXCEPTION_CASE "catch(double){return 1;}}";
 #undef EXCEPTION_CASE
 
+#define THROWN_CASE "struct E{int n; E(int v):n(v){} E(const E&)=delete; ~E(){}};" \
+    "int f() try {throw E(42);} catch(const E& e){return e.n;}"
+static const char thrown_ok[] = THROWN_CASE;
+static const char thrown_error[] = THROWN_CASE "void bad(){try{}catch(E e){}}";
+#undef THROWN_CASE
+
 static const char null_ok[] =
     "using N=decltype(nullptr); int pick(int*){return 1;} int pick(N){return 42;}"
     "int test(){auto n=nullptr; return pick(n);}";
@@ -341,5 +347,8 @@ int main() {
     status = recovery(plain, enabled, a, b, {exception_ok, sizeof(exception_ok)-1}, {exception_error, sizeof(exception_error)-1}, 84);
     if (status) return status;
     puts("1000 exception handler failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {thrown_ok, sizeof(thrown_ok)-1}, {thrown_error, sizeof(thrown_error)-1}, 87);
+    if (status) return status;
+    puts("1000 exception object failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

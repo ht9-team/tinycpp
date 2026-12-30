@@ -21,9 +21,15 @@ struct Placement {
 
 // A call can abandon a partially evaluated expression. Transfer to a
 // shared out-of-line cleanup path for this lexical state and handler.
+struct Rollback {
+    Node *release;
+    Rollback *previous;
+};
+
 struct Landing {
     Label label;
-    Node *cleanups, *handler, *parameters, *guard;
+    Node *cleanups, *handler, *parameters, *guard, *completed;
+    Rollback *rollback;
     Landing *next;
 };
 
@@ -34,8 +40,9 @@ struct Generator {
     int depth, result_pointer, incoming_frame;
     bool failed;
     Placement *placement;
-    Node *handler, *guard;
+    Node *handler, *guard, *completed;
     Landing *landings;
+    Rollback *rollback;
     int exception_slot, frame_bytes;
     bool unwinding;
     Label terminate;
@@ -483,8 +490,11 @@ void Generator::transfer(Node *n, int condition) {
         return;
     }
     Node *params = n->kind == CALL ? n->third : nullptr;
+    // A handler inside the body keeps the constructed subobjects alive.
+    Node *members = !handler || handler->value ? completed : nullptr;
     for (Landing *p = landings; p; p = p->next) {
-        if (p->guard == guard && p->handler == handler && p->cleanups == n->unwind && p->parameters == params) {
+        if (p->guard == guard && p->rollback == rollback && p->handler == handler &&
+            p->completed == members && p->cleanups == n->unwind && p->parameters == params) {
             jump(&p->label, condition);
             return;
         }
@@ -495,8 +505,10 @@ void Generator::transfer(Node *n, int condition) {
         return;
     }
     path->cleanups = n->unwind;
+    path->completed = members;
     path->handler = handler;
     path->guard = guard;
+    path->rollback = rollback;
     path->parameters = params;
     path->next = landings;
     landings = path;
@@ -509,7 +521,7 @@ void Generator::emit_landings(Symbol *symbol) {
                    (symbol->link_name && !strcmp(symbol->link_name, "main"));
     for (Landing *p = landings; p && !failed; p = p->next) {
         bind(&p->label);
-        if (!p->handler && !p->parameters && !p->cleanups && !p->guard) {
+        if (!p->handler && !p->parameters && !p->cleanups && !p->guard && !p->rollback && !p->completed) {
             if (barrier) jump(&terminate);
             else {
                 exception_word(true);
@@ -535,8 +547,10 @@ void Generator::emit_landings(Symbol *symbol) {
             word(0); // release a failed local static for another attempt
         }
         statement(p->parameters);
+        for (Rollback *r = p->rollback; r; r = r->previous) statement(r->release);
         Node *stop = p->handler ? p->handler->unwind : nullptr;
         for (Node *c = p->cleanups; c && c != stop; c = c->next) statement(c);
+        for (Node *c = p->completed; c; c = c->next) statement(c);
         if (p->handler) {
             jump(&p->handler->target);
         } else if (barrier) {
@@ -878,6 +892,19 @@ void Generator::expr(Node *n) {
         }
         return;
     case RAISE:
+        if (n->right) {
+            expr(n->right); // reserve the exception object
+            Rollback *r = (Rollback *)unit->persistent.alloc(sizeof(Rollback));
+            if (!r) {
+                failed = true;
+                return;
+            }
+            r->release = n->fourth;
+            r->previous = rollback;
+            rollback = r;
+            statement(n->third); // construct directly in that allocation
+            rollback = r->previous;
+        }
         expr(n->left);
         pair(0x49, 0x89);
         emit(0xc3); // mov r11, rax
@@ -1168,6 +1195,7 @@ void Generator::statement(Node *n) {
         Node *outer = handler;
         handler = n;
         statement(n->left);
+        if (n->value) completed = nullptr; // constructor handler sees a destroyed object
         handler = outer;
         Label done = {};
         jump(&done);
@@ -1180,6 +1208,13 @@ void Generator::statement(Node *n) {
                 test(entry->left->type);
                 jump(&next, 0x84);
             } else fallback = true;
+            if (entry->third) {
+                // A throwing copy into a catch parameter calls terminate.
+                bool prior = unwinding;
+                unwinding = true;
+                statement(entry->third);
+                unwinding = prior;
+            }
             statement(entry->right);
             jump(&done);
             bind(&next);
@@ -1201,8 +1236,11 @@ void Generator::statement(Node *n) {
         break;
     }
     case BLOCK:
-        for (Node *s = n->left; s && s != n->right; s = s->next)
+        for (Node *s = n->left; s && s != n->right; s = s->next) {
             statement(s);
+            if (s->unwind && (s->kind == EXPR || s->kind == BLOCK || s->kind == IF))
+                completed = s->unwind;
+        }
         break;
     case RETURN: {
         statement(n->third);

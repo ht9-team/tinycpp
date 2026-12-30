@@ -8,7 +8,9 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
-[跨文件异常示例](tests/cxx17/exception-main.cpp) 演示 `throw`、按值或引用捕获、`catch (...)`、重抛、局部对象逆序析构和静态初始化失败后重试。运行 `tcpp -std=c++17 tests/cxx17/exception-lib.cpp -run tests/cxx17/exception-main.cpp`。0.232.0 使用 TinyCPP 自有的单线程异常实现。参与传播的所有函数和静态库都要用同版 TinyCPP 重编译，异常不能跨越 GCC 或 Clang 生成的栈帧。当前可抛出标量、指针和部分平凡类，暂不支持并发异常、非平凡异常对象、函数 try 块和完整的部分构造清理。
+[跨文件异常示例](tests/cxx17/exception-main.cpp) 演示 `throw`、按值或引用捕获、`catch (...)`、重抛、局部对象逆序析构和静态初始化失败后重试。运行 `tcpp -std=c++17 tests/cxx17/exception-lib.cpp -run tests/cxx17/exception-main.cpp`。异常传播使用 TinyCPP 自有的单线程实现。参与传播的所有函数和静态库都要用同版 TinyCPP 重编译，异常不能跨越 GCC 或 Clang 生成的栈帧。暂不支持并发异常。
+
+[类异常对象](tests/cxx17/exception-objects-main.cpp) 支持直接构造不可复制的异常、按值复制和通过基类捕获。普通函数、成员函数和构造函数可以使用函数 try 块。用 `tcpp -std=c++17 tests/cxx17/exception-objects-lib.cpp -run tests/cxx17/exception-objects-main.cpp` 观察构造失败时的成员析构顺序及构造函数处理器的隐式重抛。0.233.0 扩展了异常对象的内部布局，请重编译相关目标文件。析构函数 try 块、超出 16 字节对齐的异常、数组部分初始化和复杂临时对象清理仍有缺口。
 
 [虚继承示例](tests/cxx17/virtual-base-main.cpp) 让两个分支共享一个 Root。最派生类决定 Root 的初值，每个构造和析构阶段都通过 Root 指针核对当前覆盖函数。还检查共享地址、协变返回、横向转换、复制和非多态虚基类。运行命令为 `tcpp -std=c++17 -I libcxx/include tests/cxx17/virtual-base-lib.cpp -run tests/cxx17/virtual-base-main.cpp`。0.230.0 的虚基类布局和构造入口为 TinyCPP 专用。含虚继承的所有翻译单元和静态库须用同版 TinyCPP 重编译，不能与宿主编译器生成的这类对象混链。
 
@@ -424,9 +426,9 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 294 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 296 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 429 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 436 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 

@@ -116,12 +116,14 @@ cpp0x/nullptr11.C
 cpp0x/nullptr12.C
 cpp0x/nullptr13.C
 cpp0x/nullptr20.C
+cpp0x/nullptr21.C
 cpp0x/nullptr24.C
 cpp0x/nullptr25.C
 cpp0x/nullptr26.C
 cpp0x/nullptr27.C
 cpp0x/nullptr28.C
 cpp0x/nullptr32.C
+cpp0x/nullptr35.C
 cpp0x/nullptr38.C
 cpp0x/nullptr42.C
 cpp0x/nullptr43.C
@@ -338,6 +340,7 @@ cpp1z/noexcept-type22.C
 cpp1z/noexcept-type25.C
 cpp1z/noexcept-type27.C
 cpp1z/noexcept-type5.C
+cpp1z/noexcept-type8.C
 cpp1z/nontype-auto1.C
 cpp1z/nontype-auto10.C
 cpp1z/nontype-auto11.C
@@ -368,6 +371,7 @@ inherit/access7.C
 inherit/access9.C
 inherit/covariant1.C
 inherit/covariant10.C
+inherit/covariant11.C
 inherit/covariant13.C
 inherit/covariant17.C
 inherit/covariant18.C
@@ -376,6 +380,9 @@ inherit/covariant2.C
 inherit/covariant20.C
 inherit/covariant3.C
 inherit/covariant4.C
+inherit/covariant5.C
+inherit/covariant6.C
+inherit/covariant8.C
 inherit/override1.C
 inherit/thunk1.C
 inherit/thunk2.C

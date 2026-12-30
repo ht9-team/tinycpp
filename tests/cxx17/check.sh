@@ -1674,31 +1674,40 @@ do
 done
 echo 'Captureless lambda callback conversion and nine cross-compiler combinations OK'
 
-cp "$root"/tests/cxx17/exception-main.cpp "$root"/tests/cxx17/exception-lib.cpp "$root"/tests/cxx17/exception.h .
-for compiler in "$tcpp" g++ clang++; do
-    "$compiler" -std=c++17 exception-lib.cpp exception-main.cpp -o exceptions
-    timeout 5 ./exceptions || { echo "$compiler exception program exited $?"; exit 1; }
+for sample in exception exception-objects; do
+    cp "$root/tests/cxx17/$sample-main.cpp" "$root/tests/cxx17/$sample-lib.cpp" "$root/tests/cxx17/$sample.h" .
+    for compiler in "$tcpp" g++ clang++; do
+        "$compiler" -std=c++17 "$sample-lib.cpp" "$sample-main.cpp" -o exceptions
+        timeout 5 ./exceptions || { echo "$compiler $sample program exited $?"; exit 1; }
+    done
+    "$tcpp" -std=c++17 -c "$sample-lib.cpp" -o thrown.o
+    "$tcpp" -std=c++17 -c "$sample-main.cpp" -o caught.o
+    ar rcs libthrown.a thrown.o
+    "$tcpp" caught.o libthrown.a -o exceptions
+    timeout 5 ./exceptions
+    # Only the allocator and the process entry come from the host here.
+    # Both sides of exception propagation use the TinyCPP calling convention.
+    g++ -no-pie -fsanitize=address caught.o libthrown.a -o exceptions-asan
+    ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 timeout 10 ./exceptions-asan
+    echo "$sample cross-unit and allocation lifetime OK"
 done
-"$tcpp" -std=c++17 -c exception-lib.cpp -o thrown.o
-"$tcpp" -std=c++17 -c exception-main.cpp -o caught.o
-ar rcs libthrown.a thrown.o
-"$tcpp" caught.o libthrown.a -o exceptions
-timeout 5 ./exceptions
-# Only the allocator and the process entry come from the host here.
-# Both sides of exception propagation use the TinyCPP calling convention.
-g++ -no-pie -fsanitize=address caught.o libthrown.a -o exceptions-asan
-ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 timeout 10 ./exceptions-asan
 for code in 'void f(){try{}}' 'void f(){try{}catch(...){}catch(int){}}' \
     'void f(){try{}catch(void){}}' 'void f(){try{}catch(int&&){}}' \
     'void f(){try{}catch(int n){int n;}}' 'void f(){goto l;try{l:;}catch(...){}}' \
     'void f(){goto l;try{}catch(...){l:;}}' 'void f(int a){switch(a){try{case 1:;}catch(...){}}}' \
     'void g(); void f(){throw g();}' 'struct T; void f(T *p){throw p;}' \
-    'struct T; void f(){try{}catch(T&){}}'; do
+    'struct T; void f(){try{}catch(T&){}}' 'void f() try {}' \
+    'struct X{X() try {} catch(...){return;}};' \
+    'struct X{X(const X&)=delete;}; void f(const X &x){throw x;}' \
+    'struct X{X(const X&)=delete;}; void f(){try{}catch(X x){}}' \
+    'struct X{virtual void f()=0;}; void f(){try{}catch(X x){}}' \
+    'struct X{virtual void f()=0;}; void f(X& x){throw x;}'; do
     echo "$code" >bad.cpp
     reject_source "$code"
 done
 for code in 'int main(){throw 42;}' 'int main(){throw;}' \
     'void f() noexcept {throw 42;} int main(){try{f();}catch(...){return 9;}}' \
+    'struct T{T(){} T(const T&){throw 2;}}; int main(){try{try{throw T();}catch(T t){return 1;}}catch(...){return 2;}}' \
     'struct T{~T() noexcept(false){throw 2;}}; int main(){try{T t;throw 1;}catch(...){return 9;}}'; do
     echo "$code" >terminate.cpp
     "$tcpp" -std=c++17 terminate.cpp -o terminate

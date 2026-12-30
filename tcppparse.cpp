@@ -639,7 +639,7 @@ struct Parser {
     Type *class_scope, *signature_object, *checking_defaults;
     bool unevaluated;
     Closure *active_lambda;
-    bool implicit_constexpr;
+    bool implicit_constexpr, constructor_handler;
     Symbol *initializing_record;
     Node *cleanups, *loop_base, *break_base;
     Node *current_switch, *member_receiver;
@@ -1065,9 +1065,12 @@ struct Parser {
     Node *runtime_call(const char *name, Node *a, Node *b = nullptr, Node *c = nullptr);
     Node *statement();
     Node *raise_expression();
-    Node *try_block();
+    Node *try_block(bool function_body = false);
+    bool skip_handlers();
+    bool constructor_unwind(Node *initial);
     Node *exception_address();
     Node *exception_types(Type *type);
+    Node *exception_destructor(Type *type);
     Type *catch_declaration(bool *reference, Token *name);
     Node *selection();
     Node *case_label();
@@ -3199,6 +3202,7 @@ bool Parser::function_template(Generic *g) {
         if (g->placeholder_result) return fail("forward declaration requires explicit result");
         g->forward = true;
     } else {
+        bool handlers = !g->constructor && take("try");
         if (!expect("{", "expected function template definition")) return false;
         int nesting = 1;
         while (nesting) {
@@ -3212,6 +3216,7 @@ bool Parser::function_template(Generic *g) {
             if (is("}")) --nesting;
             next();
         }
+        if (handlers && !skip_handlers()) return false;
     }
     if (g->outside) {
         // Keep the declaration's position in the cv/ref overload set.
@@ -9346,10 +9351,10 @@ static const char typeid_source[] =
 static const char exception_source[] =
     "extern \"C\" void *calloc(unsigned long, unsigned long);\n"
     "extern \"C\" void free(void *);\n"
-    "static unsigned long *__tcpp_eh_new(void *types, unsigned long bytes) noexcept {\n"
+    "static unsigned long *__tcpp_eh_new(void *types, unsigned long bytes, unsigned long destroy) noexcept {\n"
     "  unsigned long *p = (unsigned long *)calloc(1, bytes + 32);\n"
     "  if (!p) __builtin_abort();\n"
-    "  p[0] = (unsigned long)types; p[1] = 1; return p;\n"
+    "  p[0] = (unsigned long)types; p[1] = 1; p[3] = destroy; return p;\n"
     "}\n"
     "static void *__tcpp_eh_match(unsigned long *p, unsigned long key, int mode) noexcept {\n"
     "  long *types = (long *)p[0];\n"
@@ -9363,6 +9368,7 @@ static const char exception_source[] =
     "      if (!mode) return nullptr;\n"
     "      p[2] = p[4] ? p[4] + (unsigned long)(-2-offset) : 0UL; return p+2;\n"
     "    }\n"
+    "    if (offset == -1 && i && !mode) return nullptr;\n"
     "    if (offset < 0) offset = 0;\n"
     "    return (char *)(p+4) + offset;\n"
     "  }\n"
@@ -9373,7 +9379,14 @@ static const char exception_source[] =
     "}\n"
     "static void __tcpp_eh_end(void **state, void *previous) noexcept {\n"
     "  unsigned long *p = (unsigned long *)state[1]; state[1] = previous;\n"
-    "  if (!--p[1]) free(p);\n"
+    "  if (--p[1]) return;\n"
+    "  typedef void (*__tcpp_eh_drop)(void *);\n"
+    "  __tcpp_eh_drop destroy = (__tcpp_eh_drop)p[3];\n"
+    "  if (destroy) destroy(p+4);\n"
+    "  free(p);\n"
+    "}\n"
+    "static void __tcpp_eh_cancel(void *p) noexcept {\n"
+    "  free(p);\n"
     "}\n"
     "static void *__tcpp_eh_rethrow(void **state) noexcept {\n"
     "  unsigned long *p = (unsigned long *)state[1];\n"
@@ -10291,7 +10304,7 @@ bool Parser::skip_exception_spec() {
 bool Parser::skip_trailing_result() {
     if (!take("->")) return true;
     int parens = 0;
-    while (parens || !is("{")) {
+    while (parens || (!is("{") && !is("try"))) {
         if (tok.kind == TK_END || state->error.message || is(";") || is("}"))
             return fail("unterminated trailing result");
         if (is("(")) ++parens;
@@ -14262,6 +14275,44 @@ Node *Parser::exception_address() {
     return address;
 }
 
+// The last handler can run in a translation unit that knows only a
+// base class. Emit the complete-object destructor in the throwing unit.
+Node *Parser::exception_destructor(Type *type) {
+    if (type->kind != RECORD || !nontrivial(type, 0)) return node(NUM);
+    Type *pointer_type = pointer(type);
+    if (!pointer_type) return nullptr;
+    Node *object = node(DEREF, stored_part(pointer_type, 8, nullptr, 0));
+    if (!object || !object->left) return nullptr;
+    object->type = type;
+    Node *saved = cleanups;
+    cleanups = nullptr;
+    bool ok = schedule(object, 0);
+    Node *actions = cleanups;
+    cleanups = saved;
+    if (!ok) return nullptr;
+    if (!actions) return node(NUM);
+    Symbol *entry = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+    Parameter *param = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
+    if (!entry || !param) return bad("out of memory");
+    param->type = pointer_type;
+    param->local_slot = 8;
+    entry->name = {TK_WORD, tok.at, "$drop", 5};
+    entry->link_name = entry->name.text;
+    entry->internal = entry->defined = entry->nonthrowing = true;
+    entry->arity = entry->registers = 1;
+    entry->type = &void_type;
+    entry->params = param;
+    Function wrapper = {entry, node(BLOCK, actions), 8, 0, 0};
+    if (!wrapper.body || !emit_function(&wrapper)) return nullptr;
+    entry->next = unit->symbols;
+    unit->symbols = entry;
+    Node *target = node(VAR);
+    Node *address = node(ADDR, target);
+    if (!target || !address || !(address->type = pointer(function_type(entry)))) return nullptr;
+    target->symbol = entry;
+    return address;
+}
+
 Node *Parser::raise_expression() {
     Node *value = nullptr;
     if (is(";") || is(")") || is(",") || is(":") || is("}") || is("]")) {
@@ -14273,18 +14324,49 @@ Node *Parser::raise_expression() {
         if (!type || !type->size || type->align > 16 || type->kind == FUNCTION_TYPE ||
             (type->kind == POINTER && type->base->kind == RECORD && !type->base->size))
             return bad("invalid or incomplete exception type");
-        if (type->kind == RECORD && indirect_parameter(type, 0))
-            return bad("nontrivial exception object is unsupported");
+        if (abstract_object(type)) return bad("abstract exception type");
+        Node *destroy = exception_destructor(type);
+        if (!destroy) return nullptr;
         Node *types = exception_types(type);
         Node *width = node(NUM);
         if (!width || !types) return nullptr;
         width->value = type->size;
-        Node *allocate = runtime_call("__tcpp_eh_new", types, width);
+        Node *allocate = runtime_call("__tcpp_eh_new", types, width, destroy);
         if (!allocate) return nullptr;
         Node *saved = hidden(allocate->type);
         Node *init = node(ASSIGN, saved, allocate);
         if (!saved || !init) return nullptr;
         init->type = saved->type;
+        if (type->kind == RECORD && indirect_parameter(type, 0)) {
+            Node *dest = context_word(saved, 4);
+            if (!dest) return nullptr;
+            dest->type = type;
+            // A local declared inside the innermost try may be moved
+            // into the exception. A caller-visible object must be copied.
+            if (operand->kind == VAR && !operand->symbol && !operand->type->read_only) {
+                for (Local *l = locals; l; l = l->next) {
+                    if (!l->name.length && l->barrier && l->type) break;
+                    if (l->slot != operand->value) continue;
+                    bool parameter = false;
+                    if (fn.symbol)
+                        for (Parameter *p = fn.symbol->params; p; p = p->next)
+                            if (p->local_slot == l->slot) parameter = true;
+                    if (!parameter)
+                        for (Symbol *ctor = special(type, true); ctor; ctor = ctor->overload)
+                            if (transfer_parameter(ctor) && ctor->params->next->rvalue) operand->xvalue = true;
+                    break;
+                }
+            }
+            // Redirect a prvalue's result buffer to the final heap object.
+            // If the initialization fails only the storage can be released.
+            Node *raise = node(RAISE, saved, init);
+            if (!raise) return nullptr;
+            raise->type = &void_type;
+            raise->third = copy_part(dest, operand, false, false, 0, true);
+            if (!raise->third) return nullptr;
+            raise->fourth = node(EXPR, runtime_call("__tcpp_eh_cancel", saved));
+            return raise->fourth && raise->fourth->left ? raise : nullptr;
+        }
         // ASSIGN evaluates its source first. An exception thrown while
         // computing the operand must leave no newly allocated object.
         Node *dest = context_word(init, 4);
@@ -14327,21 +14409,44 @@ Type *Parser::catch_declaration(bool *reference, Token *name) {
     }
     if (!type || !type->size || type->kind == FUNCTION_TYPE || (!*reference && type->align > 16) ||
         (type->kind == POINTER && type->base->kind == RECORD && !type->base->size) ||
-        (type->kind == RECORD && !*reference && indirect_parameter(type, 0))) {
+        (!*reference && abstract_object(type))) {
         fail("invalid or unsupported catch parameter");
         return nullptr;
     }
     return type;
 }
 
-Node *Parser::try_block() {
+// A deferred method or template must retain its handlers for the
+// definition pass. Consume balanced groups only, without binding names.
+bool Parser::skip_handlers() {
+    if (!is("catch")) return fail("expected function handler");
+    while (take("catch")) {
+        for (int part = 0; part < 2; ++part) {
+            const char *open = part ? "{" : "(";
+            const char *end = part ? "}" : ")";
+            if (!take(open)) return fail("expected catch declaration and body");
+            int nesting = 1;
+            while (nesting) {
+                if (tok.kind == TK_END || state->error.message) return fail("unterminated function handler");
+                if (is(open)) ++nesting;
+                if (is(end)) --nesting;
+                next();
+            }
+        }
+    }
+    return true;
+}
+
+Node *Parser::try_block(bool function_body) {
     if (fn.symbol && fn.symbol->is_constexpr) return bad("try block in constexpr function requires C++20");
     implicit_constexpr = false;
     if (!expect("{", "expected try body")) return nullptr;
     Node *region = node(PROTECTED_BLOCK);
+    bool ctor = function_body && fn.symbol->constructor;
     Node *object = hidden(pointer(&ulong_type));
     if (!region || !object) return nullptr;
     region->result_slot = object->value;
+    region->value = ctor;
     Local *saved = locals;
     Token marker = {};
     ++scope;
@@ -14363,7 +14468,7 @@ Node *Parser::try_block() {
         if (!handler) return nullptr;
         *tail = handler;
         tail = &handler->next;
-        Node *binding = nullptr;
+        Node *binding = nullptr, *parameter_object = nullptr;
         fallback = take("...");
         if (!fallback) {
             Token name = {};
@@ -14383,7 +14488,8 @@ Node *Parser::try_block() {
             handler->left = node(ASSIGN, slot, match);
             if (!slot || !handler->left) return nullptr;
             handler->left->type = ptr;
-            if (name.length) {
+            bool construct = !ref && type->kind == RECORD && indirect_parameter(type, 0);
+            if (name.length || construct) {
                 Type *storage = ref ? ptr : type;
                 if (!add_local(name, storage)) return nullptr;
                 locals->reference = ref;
@@ -14392,11 +14498,17 @@ Node *Parser::try_block() {
                 Node *source = ref ? slot : node(DEREF, slot);
                 if (!source || !dest) return nullptr;
                 source->type = storage;
-                Node *copy = node(ASSIGN, dest, source);
-                if (!copy) return nullptr;
-                copy->type = storage;
-                binding = node(EXPR, copy);
-                if (!binding) return nullptr;
+                if (construct) {
+                    parameter_object = dest;
+                    handler->third = copy_part(dest, source, false, false, 0, true);
+                    if (!handler->third) return nullptr;
+                } else {
+                    Node *copy = node(ASSIGN, dest, source);
+                    if (!copy) return nullptr;
+                    copy->type = storage;
+                    binding = node(EXPR, copy);
+                    if (!binding) return nullptr;
+                }
             }
         }
         if (!close() || !expect("{", "expected catch body")) return nullptr;
@@ -14412,8 +14524,21 @@ Node *Parser::try_block() {
         Node *outer = cleanups;
         end->next = outer;
         cleanups = end;
+        if (parameter_object && !schedule(parameter_object, 0)) return nullptr;
+        bool prior_handler = constructor_handler;
+        if (ctor) constructor_handler = true;
         Node *body = block();
+        constructor_handler = prior_handler;
         if (!body) return nullptr;
+        if (ctor) {
+            // Reaching the end of a constructor handler rethrows the
+            // current exception after its block locals have been destroyed.
+            Node *propagate = node(RAISE, runtime_call("__tcpp_eh_rethrow", exception_address()));
+            if (!propagate || !propagate->left) return nullptr;
+            propagate->type = &void_type;
+            body->next = node(EXPR, propagate);
+            if (!body->next) return nullptr;
+        }
         start->next = binding ? binding : body;
         if (binding) binding->next = body;
         handler->right = leave_scope(node(BLOCK, start), outer);
@@ -14481,6 +14606,7 @@ Node *Parser::statement() {
     } else if (is("static") || is("alignas") || (starts_type() && !type_expression())) {
         n = declaration();
     } else if (take("return")) {
+        if (constructor_handler) return bad("return in constructor handler");
         if (discarded && fn.symbol->infer_return) {
             if (!is(";") && !expr(0)) return nullptr;
             if (!semi()) return nullptr;
@@ -16071,6 +16197,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     pending = body;
     sym->is_inline = true;
     if (sym->defaulted) return true;
+    bool handlers = !destructor && take("try");
     if (constructor && !skip_member_initializers()) return false;
     if (!expect("{", "expected member body"))
         return false;
@@ -16084,7 +16211,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             --braces;
         next();
     }
-    return true;
+    return !handlers || skip_handlers();
 }
 
 // Compile only the bodies collected by this class. The outer function
@@ -16319,6 +16446,52 @@ Node *Parser::member_initializers() {
     return group;
 }
 
+// Save the completed prefix after each member initializer. Unlike normal
+// automatic cleanups these actions run only when construction escapes.
+bool Parser::constructor_unwind(Node *initial) {
+    Type *owner = fn.symbol->owner;
+    if (union_type(owner)) return true;
+    Node *self = receiver();
+    if (!self) return false;
+    Node *outer = cleanups;
+    cleanups = nullptr;
+    if (fn.symbol->delegates_to) {
+        if (!schedule(self, 0)) return false;
+        initial->unwind = cleanups;
+    } else {
+        Node **cursor = &initial->left;
+        int index = 0;
+        for (Field *f = lifetime_fields(owner); f; f = f->next) {
+            ++index;
+            if (f->sharing < 0 || (f->sharing > 0 && abstract_object(owner)) ||
+                !nontrivial(f->type, 0)) continue;
+            Node *stop = cleanups;
+            Node *part = direct_base(self, f);
+            if (!part || !schedule(part, 0, !f->name.length)) return false;
+            if (cleanups == stop) continue;
+            if (f->sharing > 0) {
+                Node *conditional = complete_action(self, cleanup(stop));
+                if (!conditional) return false;
+                conditional->next = stop;
+                cleanups = conditional;
+            }
+            while (*cursor && (*cursor)->value < index) cursor = &(*cursor)->next;
+            if (!*cursor || (*cursor)->value != index) {
+                // Trivial default initialization can still require destruction.
+                Node *ready = node(BLOCK);
+                if (!ready) return false;
+                ready->value = index;
+                ready->next = *cursor;
+                *cursor = ready;
+            }
+            (*cursor)->unwind = cleanups;
+            cursor = &(*cursor)->next;
+        }
+    }
+    cleanups = outer;
+    return true;
+}
+
 bool Parser::definition(Symbol *sym) {
     if (abstract_object(sym->type)) return fail("abstract result type");
     for (Parameter *p = sym->params; p; p = p->next)
@@ -16351,6 +16524,7 @@ bool Parser::definition(Symbol *sym) {
         fn.frame = align_to(fn.frame, 16) + 176;
         fn.save_area = fn.frame;
     }
+    bool handlers = !sym->defaulted && !sym->destructor && take("try");
     Node *initial = nullptr;
     bool transfer = sym->defaulted && sym->arity == 2;
     if (transfer) {
@@ -16391,7 +16565,8 @@ bool Parser::definition(Symbol *sym) {
             if (!entry) return fail(required ? "uninitialized constexpr member" : "uninitialized reference member");
         }
     }
-    if (!sym->defaulted && !expect("{", "expected '{' or ';'"))
+    if (sym->constructor && !transfer && !constructor_unwind(initial)) return false;
+    if (!handlers && !sym->defaulted && !expect("{", "expected '{' or ';'"))
         return false;
     if (sym->destructor) {
         if (has_vptr(sym->owner)) {
@@ -16413,7 +16588,16 @@ bool Parser::definition(Symbol *sym) {
             }
         }
     }
-    fn.body = sym->defaulted ? node(BLOCK) : block();
+    if (handlers) {
+        Node *region = try_block(true);
+        if (!region) return false;
+        if (initial) {
+            initial->next = region->left->left;
+            region->left->left = initial;
+            initial = nullptr;
+        }
+        fn.body = node(BLOCK, region);
+    } else fn.body = sym->defaulted ? node(BLOCK) : block();
     if (fn.body && transfer && !sym->constructor) {
         Node *self = receiver();
         if (!self) return false;
@@ -18366,6 +18550,19 @@ Node *Parser::exception_types(Type *type) {
                 pos += 16;
             }
         }
+    }
+    // C++17 allows discarding noexcept on a function or member function
+    // pointer. This changes its identity but preserves both ABI words.
+    if (((type->kind == POINTER && type->signature) || method_pointer(type)) && type->base->signature->nonthrowing) {
+        Type view = *type, function = *type->base;
+        Symbol sig = *function.signature;
+        sig.nonthrowing = false;
+        function.signature = &sig;
+        view.base = &function;
+        if (view.kind == POINTER) view.signature = &sig;
+        Symbol *key = type_descriptor(&view);
+        if (!key || !data_address(table, pos, key, 0)) return nullptr;
+        data_word(unit, table->offset + pos + 8, (uint64_t)-1);
     }
     Node *address = node(ADDR, stored_part(&ulong_type, 0, table, 0));
     if (!address || !address->left || !(address->type = pointer(&ulong_type))) return nullptr;
