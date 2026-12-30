@@ -6,6 +6,18 @@ struct Field;
 struct Symbol;
 enum TypeKind { INT_TYPE, UINT_TYPE, CHAR_TYPE, SCHAR_TYPE, UCHAR_TYPE, SHORT_TYPE, USHORT_TYPE, BOOL_TYPE, LONG_TYPE, ULONG_TYPE, LLONG_TYPE, ULLONG_TYPE, FLOAT_TYPE, DOUBLE_TYPE, SCOPED_ENUM, VOID_TYPE, POINTER, ARRAY, RECORD, FUNCTION_TYPE, MEMBER_POINTER };
 
+struct VirtualSlot {
+    Symbol *method;
+    VirtualSlot *next;
+};
+
+struct ClassInfo {
+    VirtualSlot *slots;
+    Symbol *table;
+    int count;
+    bool sealed;
+};
+
 struct Type;
 struct Type {
     TypeKind kind;
@@ -17,6 +29,7 @@ struct Type {
     bool read_only;
     Symbol *signature;
     Type *member_of;
+    ClassInfo *info;
 };
 
 extern Type int_type;
@@ -42,6 +55,7 @@ bool unsigned_integer(Type *t);
 bool same_type(Type *a, Type *b);
 bool indirect_result(Type *type);
 int vector_mask(Type *type);
+bool polymorphic(Type *type);
 bool empty_class(Type *type);
 int register_bytes(Type *type);
 bool pointer_like(Type *type);

@@ -23,7 +23,7 @@ struct Node {
     Node *left, *right, *third, *fourth, *next;
     Node *after_call; // caller-owned parameter or receiver cleanup
     unsigned height;
-    int abi_slot, abi_tail, result_slot;
+    int abi_slot, abi_tail, result_slot, virtual_slot;
     Label target;
     int64_t *constant_value;
     FunctionAddress *constant_function;

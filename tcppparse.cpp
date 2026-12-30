@@ -119,8 +119,16 @@ struct ConstantObject {
     }
 };
 
+static bool abstract_object(Type *type) {
+    while (type->kind == ARRAY) type = type->base;
+    if (!type->info) return false;
+    for (VirtualSlot *v = type->info->slots; v; v = v->next)
+        if (v->method->pure) return true;
+    return false;
+}
+
 static bool integer_record(Type *type, int depth = 0) {
-    if (!type || type->kind != RECORD || !type->size || depth > 64) return false;
+    if (!type || type->kind != RECORD || !type->size || polymorphic(type) || depth > 64) return false;
     for (Field *f = type->fields; f; f = f->next)
         if (f->type->kind >= VOID_TYPE && (f->type->kind != POINTER || f->reference) &&
             !integer_record(f->type, depth + 1)) return false;
@@ -163,7 +171,7 @@ static const Keyword reserved[] = {
     {"int"}, {"return"}, {"if"}, {"else"}, {"while"}, {"for"}, {"break"}, {"continue"},
     {"extern"}, {"void"}, {"true"}, {"false"}, {"class"}, {"struct"}, {"switch"}, {"do"},
     {"goto"}, {"case"}, {"default"}, {"char"}, {"long"}, {"short"}, {"signed"}, {"unsigned"}, {"const"},
-    {"decltype"}, {"noexcept"}, {"inline"}, {"auto"}, {"constexpr"}, {"static_cast"}, {"bool"}, {"static_assert"}, {"static"}, {"double"}, {"float"}, {"enum"}, {"sizeof"}, {"nullptr"}
+    {"virtual"}, {"decltype"}, {"noexcept"}, {"inline"}, {"auto"}, {"constexpr"}, {"static_cast"}, {"bool"}, {"static_assert"}, {"static"}, {"double"}, {"float"}, {"enum"}, {"sizeof"}, {"nullptr"}
 };
 
 struct PendingBody {
@@ -762,7 +770,10 @@ struct Parser {
                     bool compile_time = false, bool shared = false, bool infer = false,
                     bool returns_reference = false, bool exact_return = false, bool is_static = false,
                     bool direct_only = false, bool returns_rvalue = false, Node *deduced_init = nullptr, ClassInit *parsed = nullptr,
-                    int alignment = 0);
+                    int alignment = 0, bool declared_virtual = false);
+    bool prepare_dispatch(Type *type, bool sealed, int *size, int *extent);
+    bool virtual_member(Symbol *method, bool declared_virtual, bool overrides, bool sealed);
+    Node *install_table(Type *type, Node *object);
     bool parameter_slots(Symbol *sym);
     bool indirect_parameter(Type *type, int level);
     Node *argument_object(Parameter *param, Node *source);
@@ -4177,7 +4188,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             fail("out of memory");
             return nullptr;
         }
-        *pending = {RECORD, 0, 1, nullptr, &list->key, nullptr, unit->records, false, nullptr, nullptr};
+        *pending = {RECORD, 0, 1, nullptr, &list->key, nullptr, unit->records, false, nullptr, nullptr, nullptr};
         unit->records = list->pending_type = pending;
         return pending;
     }
@@ -4321,7 +4332,7 @@ Type *Parser::pointer(Type *base) {
         fail("out of memory");
         return nullptr;
     }
-    *type = {POINTER, 8, 8, base, {}, nullptr, nullptr, false, nullptr, nullptr};
+    *type = {POINTER, 8, 8, base, {}, nullptr, nullptr, false, nullptr, nullptr, nullptr};
     if (base->kind == FUNCTION_TYPE) type->signature = base->signature;
     return type;
 }
@@ -4336,7 +4347,7 @@ Type *Parser::member_pointer(Type *owner, Type *field) {
         fail("out of memory");
         return nullptr;
     }
-    *type = {MEMBER_POINTER, 8, 8, field, owner->name, nullptr, nullptr, false, nullptr, owner};
+    *type = {MEMBER_POINTER, 8, 8, field, owner->name, nullptr, nullptr, false, nullptr, owner, nullptr};
     return type;
 }
 
@@ -4459,7 +4470,7 @@ Type *Parser::bounded_array(Type *base, int count) {
         fail("out of memory");
         return nullptr;
     }
-    *type = {ARRAY, count * base->size, base->align, base, {}, nullptr, nullptr, false, nullptr, nullptr};
+    *type = {ARRAY, count * base->size, base->align, base, {}, nullptr, nullptr, false, nullptr, nullptr, nullptr};
     return type;
 }
 
@@ -4544,7 +4555,7 @@ Type *Parser::function_type(Symbol *signature) {
         fail("out of memory");
         return nullptr;
     }
-    *t = {FUNCTION_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false, signature, nullptr};
+    *t = {FUNCTION_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false, signature, nullptr, nullptr};
     return t;
 }
 
@@ -5112,8 +5123,8 @@ static int class_offset(Type *owner, Type *part, int start, int alignment) {
 // subobject may start immediately after the last data-bearing member.
 int Parser::base_bytes(Type *type) {
     if (empty_class(type)) return 0;
-    if (type->fields->name.length && !nontrivial(type, 0)) return type->size;
-    int end = 0;
+    if (type->fields && type->fields->name.length && !nontrivial(type, 0)) return type->size;
+    int end = polymorphic(type) ? 8 : 0;
     for (Field *f = type->fields; f; f = f->next) {
         int n = f->name.length ? f->type->size : base_bytes(f->type);
         if (n && f->offset + n > end) end = f->offset + n;
@@ -5164,6 +5175,7 @@ bool Parser::add_base(Type *type, int access, int *size, int *extent) {
     Type *base = base_type();
     if (!base || base->kind != RECORD || !base->size || base->read_only)
         return fail("expected a complete base class");
+    if (base->info && base->info->sealed) return fail("cannot derive from a final class");
     for (Field *f = type->fields; f; f = f->next)
         if (base->name == f->type->name) return fail("duplicate direct base class");
     int bytes = base_bytes(base);
@@ -5176,6 +5188,57 @@ bool Parser::add_base(Type *type, int access, int *size, int *extent) {
     if (base->align > type->align) type->align = base->align;
     if (bytes) *size = offset + bytes;
     if (offset + base->size > *extent) *extent = offset + base->size;
+    return true;
+}
+
+// Reserve the primary vptr before laying out fields, even when the first
+// virtual declaration follows data. Nested class and function bodies have
+// independent scopes. The real declarator pass validates each specifier.
+bool Parser::prepare_dispatch(Type *type, bool sealed, int *size, int *extent) {
+    Field *base = type->fields;
+    ClassInfo *inherited = nullptr;
+    for (Field *f = base; f; f = f->next)
+        if (polymorphic(f->type)) inherited = f->type->info;
+    bool dynamic = inherited != nullptr;
+    if (!dynamic) {
+        Lexer scan = lexer;
+        Token part = tok;
+        int nesting = 0;
+        while (part.kind != TK_END) {
+            if (!nesting && matches(part, "virtual")) {
+                dynamic = true;
+                break;
+            }
+            if (matches(part, "{")) ++nesting;
+            if (matches(part, "}") && --nesting < 0) break;
+            if (!next_token(&scan, &part, &state->error)) return false;
+        }
+    }
+    if (!dynamic && !sealed) return true;
+    if (dynamic && base && base->next) return fail("multiple inheritance with virtual functions is unsupported");
+    ClassInfo *info = (ClassInfo *)unit->persistent.alloc(sizeof(ClassInfo));
+    if (!info) return fail("out of memory");
+    type->info = info;
+    info->sealed = sealed;
+    if (!dynamic) return true;
+    if (type->align < 8) type->align = 8;
+    if (!inherited) {
+        *size = 8;
+        if (base && !empty_class(base->type)) {
+            base->offset = align_to(8, base->type->align);
+            *size = base->offset + base_bytes(base->type);
+            *extent = base->offset + base->type->size;
+        }
+        return true;
+    }
+    VirtualSlot **tail = &info->slots;
+    for (VirtualSlot *v = inherited->slots; v; v = v->next) {
+        *tail = (VirtualSlot *)unit->persistent.alloc(sizeof(VirtualSlot));
+        if (!*tail) return fail("out of memory");
+        (*tail)->method = v->method;
+        tail = &(*tail)->next;
+    }
+    info->count = inherited->count;
     return true;
 }
 
@@ -5454,7 +5517,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             return nullptr;
         }
         *name = tok;
-        *t = {RECORD, 0, 1, nullptr, name, nullptr, unit->records, false, nullptr, nullptr};
+        *t = {RECORD, 0, 1, nullptr, name, nullptr, unit->records, false, nullptr, nullptr, nullptr};
         if (unnamed) {
             // Unnamed classes have identity but introduce no tag for lookup.
             char digits[16];
@@ -5494,6 +5557,16 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         unit->member_aliases = entry;
     }
     if (!unnamed) next();
+    bool sealed = false;
+    if (tag && is("final")) {
+        Lexer look = lexer;
+        Token marker;
+        if (!next_token(&look, &marker, &state->error)) return nullptr;
+        if (matches(marker, "{") || matches(marker, ":")) {
+            sealed = true;
+            next();
+        }
+    }
     if (tag && (requested || (!t->size && t->align > 1))) {
         if (requested && (t->size || t->align > 1) && requested != t->align) {
             fail("conflicting class alignment");
@@ -5512,7 +5585,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         }
         int size = 0, extent = 0;
         if (take(":") && !base_list(t, access, &size, &extent)) return nullptr;
-        if (!expect("{", "expected class definition")) return nullptr;
+        if (!expect("{", "expected class definition") || !prepare_dispatch(t, sealed, &size, &extent)) return nullptr;
         Type *enclosing = class_scope;
         PendingBody *outer_bodies = pending;
         class_scope = t;
@@ -5538,7 +5611,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 Token id, marker;
                 if (!next_token(&look, &id, &state->error) || !next_token(&look, &marker, &state->error))
                     return nullptr;
-                if (id.kind == TK_WORD && (matches(marker, "{") || matches(marker, ":"))) {
+                if (id.kind == TK_WORD && (matches(marker, "{") || matches(marker, ":") || matches(marker, "final"))) {
                     if (!unqualified_name(nullptr, nullptr, t, access) || !semi()) return nullptr;
                     continue;
                 }
@@ -5563,13 +5636,14 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 return nullptr;
             }
             bool is_static = false, required = false, shared = false, direct_only = false;
-            bool mutable_field = false;
-            while (is("static") || is("constexpr") || is("inline") || is("explicit") || is("mutable")) {
+            bool mutable_field = false, declared_virtual = false;
+            while (is("virtual") || is("static") || is("constexpr") || is("inline") || is("explicit") || is("mutable")) {
                 if (!mutable_field && take("mutable")) {
                     mutable_field = true;
                     continue;
                 }
-                if (!is_static && take("static")) is_static = true;
+                if (!declared_virtual && take("virtual")) declared_virtual = true;
+                else if (!is_static && take("static")) is_static = true;
                 else if (!required && take("constexpr")) required = true;
                 else if (!shared && take("inline")) shared = true;
                 else if (!direct_only && take("explicit")) direct_only = true;
@@ -5577,6 +5651,10 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     fail("duplicate member specifier");
                     return nullptr;
                 }
+            }
+            if (declared_virtual && (is_static || required || mutable_field)) {
+                fail("invalid virtual member specifier");
+                return nullptr;
             }
             if (aligned_member && (is_static || is("operator") || is("~"))) {
                 fail("alignment requires a non-static data member");
@@ -5595,7 +5673,8 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 }
                 Token key = {TK_WORD, tok.at, target == &bool_type ? "$cvb" : "$cvi", 4};
                 if (!declarator(target, key, t, true, access, local_tag, false, false,
-                                false, required, shared || required, false, false, false, false, direct_only))
+                                false, required, shared || required, false, false, false, false, direct_only,
+                                false, nullptr, nullptr, 0, declared_virtual))
                     return nullptr;
                 continue;
             }
@@ -5613,7 +5692,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     next();
                 }
                 if (dtor || is("(")) {
-                    if (aligned_member || is_static || (dtor && (direct_only || required))) {
+                    if (declared_virtual || aligned_member || is_static || (dtor && (direct_only || required))) {
                         fail("invalid or unsupported special member specifier");
                         return nullptr;
                     }
@@ -5691,10 +5770,15 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 }
                 if (is("(")) {
                     if (!declarator(field, name, t, true, access, local_tag, false, false,
-                                    false, required, shared || required, infer, reference, false, is_static, false, rvalue))
+                                    false, required, shared || required, infer, reference, false, is_static, false, rvalue,
+                                    nullptr, nullptr, 0, declared_virtual))
                         return nullptr;
                     method = true;
                     break;
+                }
+                if (declared_virtual) {
+                    fail("virtual requires a member function");
+                    return nullptr;
                 }
                 if (infer) {
                     if (!is_static || (!required && !shared) || field != &void_type || !is("=")) {
@@ -5740,7 +5824,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     fail("inline or constexpr data member must be static");
                     return nullptr;
                 }
-                if (!field || !field->size || field->size > 16777216 - size) {
+                if (!field || !field->size || abstract_object(field) || field->size > 16777216 - size) {
                     fail("invalid or incomplete field");
                     return nullptr;
                 }
@@ -5848,7 +5932,7 @@ static bool copies_reference(Type *type, Node *value) {
 
 // A null member pointer needs nonzero storage, but remains a trivial scalar.
 static bool has_defaults(Type *t, bool storage = true) {
-    if (t->kind == MEMBER_POINTER) return storage;
+    if (t->kind == MEMBER_POINTER || polymorphic(t)) return storage;
     if (t->kind == ARRAY) return has_defaults(t->base, storage);
     if (t->kind != RECORD) return false;
     for (Field *f = t->fields; f; f = f->next)
@@ -6014,6 +6098,31 @@ Node *Parser::binary(Kind kind, Node *a, Node *b) {
     if (kind == ASSIGN) {
         if (a->type->kind == RECORD && reference_fields(a->type))
             return bad("assignment deleted for reference member");
+        if (polymorphic(a->type)) {
+            if (!writable(a) || !accepts(a->type, b)) return bad("incompatible class assignment");
+            b = base_object(b, a->type);
+            if (!b) return nullptr;
+            // Evaluate the right operand before the left and reuse both
+            // addresses when assigning fields. Never copy the source vptr.
+            Node *src = hidden(pointer(b->type)), *dst = hidden(pointer(a->type));
+            Node *from = node(ADDR, b), *to = node(ADDR, a);
+            if (!src || !dst || !from || !to) return nullptr;
+            from->type = src->type;
+            to->type = dst->type;
+            Node *first = node(EXPR, binary(ASSIGN, src, from));
+            Node *second = node(EXPR, binary(ASSIGN, dst, to));
+            Node *value = node(DEREF, src), *object = node(DEREF, dst);
+            if (!first || !second || !value || !object) return nullptr;
+            value->type = b->type;
+            value->xvalue = !lvalue(b);
+            object->type = a->type;
+            first->next = second;
+            second->next = copy_fields(object, value, true, 0);
+            if (!second->next) return nullptr;
+            Node *seq = node(SEQUENCE, node(BLOCK, first), object);
+            if (seq) seq->type = a->type;
+            return seq;
+        }
         if (a->type->kind == RECORD && !trivial_assignment(a->type, 0))
             return bad("nontrivial assignment requires explicit copy or move");
         if (!writable(a) || !accepts(a->type, b))
@@ -7062,6 +7171,7 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
             n->third->left = action;
         }
         n->symbol = sym;
+        if (object) n->virtual_slot = sym->virtual_slot;
         n->value = count + sym->indirect_return;
         n->type = sym->type;
         if (n->type->kind == RECORD) {
@@ -7160,7 +7270,7 @@ Node *Parser::storage(bool create) {
                 return bad("negative array element count");
             element = this->array(element, 1);
         }
-        if (!element || !element->size || element->kind == FUNCTION_TYPE)
+        if (!element || !element->size || element->kind == FUNCTION_TYPE || abstract_object(element))
             return bad("expected complete object type after new");
         // The public result and allocation cookie describe rows. Only the
         // lifetime loop walks the individual objects in contiguous storage.
@@ -7198,7 +7308,9 @@ Node *Parser::storage(bool create) {
     }
     if (!value || !value->type || fn.frame > 16777184) return nullptr;
     for (Field *f = element->fields; f; f = f->next)
-        if (nontrivial(f->type, 0)) return bad("unsupported nested dynamic object");
+        if (nontrivial(f->type, 0) && (f->name.length || !polymorphic(element) ||
+            (!create && !special(element, false) && special(f->type, false))))
+            return bad("unsupported nested dynamic object");
     Node *ptr = node(VAR), *idx = node(VAR), *body = node(BLOCK);
     if (!ptr || !idx || !body) return nullptr;
     fn.frame = align_to(fn.frame, 8) + 16;
@@ -7510,7 +7622,7 @@ Node *Parser::lambda() {
         serial /= 10;
     } while (serial);
     c->name = {TK_WORD, tok.at, id, (size_t)length};
-    *type = {RECORD, 0, 1, nullptr, &c->name, nullptr, nullptr, false, nullptr, nullptr};
+    *type = {RECORD, 0, 1, nullptr, &c->name, nullptr, nullptr, false, nullptr, nullptr, nullptr};
     c->type = type;
     c->aliases = aliases;
     c->context = active_lambda ? active_lambda->context : fn.symbol ? fn.symbol->owner : nullptr;
@@ -8124,7 +8236,9 @@ Node *Parser::unary() {
     }
     bool member_test = is("__is_member_pointer") || is("__is_member_object_pointer");
     bool integral_test = is("__is_integral"), real_test = is("__is_floating_point");
-    if (member_test || integral_test || real_test || is("__is_trivial") || is("__is_class")) {
+    bool poly_test = is("__is_polymorphic"), abstract_test = is("__is_abstract"), final_test = is("__is_final");
+    if (member_test || integral_test || real_test || poly_test || abstract_test || final_test ||
+        is("__is_trivial") || is("__is_class")) {
         bool record_test = is("__is_class");
         next();
         if (!expect("(", "expected '(' after type trait")) return nullptr;
@@ -8140,6 +8254,9 @@ Node *Parser::unary() {
                                     integral_test ? type->kind < FLOAT_TYPE :
                                     real_test ? floating(type) :
                                     record_test ? type->kind == RECORD :
+                                    poly_test ? polymorphic(type) :
+                                    abstract_test ? type->kind == RECORD && abstract_object(type) :
+                                    final_test ? type->info && type->info->sealed :
                                     type->kind != VOID_TYPE && type->kind != FUNCTION_TYPE && !has_defaults(type, false) && !nontrivial(type, 0, true));
         }
         return value;
@@ -8439,7 +8556,10 @@ Node *Parser::unary() {
             if (entry && entry->functions && entry->functions->is_static) n = introduced_call(entry, nullptr);
             else if (g) n = member_template_call(g, nullptr);
             else if (member_sym && member_sym->is_static) n = static_member(member_sym);
-            else n = implicit_member(type, member_name);
+            else {
+                n = implicit_member(type, member_name);
+                if (n) call_target(n)->virtual_slot = 0;
+            }
         } else {
             n = functional(type);
         }
@@ -8691,7 +8811,8 @@ Node *Parser::postfix(Node *n) {
             if (!operator_name(&name)) return nullptr;
             if (disambiguator && (!is("<") || !member_template(member_owner(n->type, name), name)))
                 return bad("expected member template-id");
-            if (take("::")) {
+            bool qualified = take("::");
+            if (qualified) {
                 Type *base = record(name);
                 if (!base || !identifier()) return bad("expected qualified base member");
                 n = base_object(n, base);
@@ -8699,8 +8820,8 @@ Node *Parser::postfix(Node *n) {
                 next();
             }
             n = member(n, name);
-            if (!n)
-                return nullptr;
+            if (!n) return nullptr;
+            if (qualified) call_target(n)->virtual_slot = 0;
         }
     }
     if (is("++") || is("--")) {
@@ -8734,6 +8855,7 @@ Node *Parser::record_operand(Node *object) {
 }
 
 Node *Parser::temporary_record(Type *t, bool copy_list) {
+    if (abstract_object(t)) return bad("cannot instantiate an abstract class");
     if (is("{") && initializer_list_type(t)) return list_literal(t);
     Node *object = hidden(t);
     if (!object) return nullptr;
@@ -8878,7 +9000,7 @@ bool Parser::nontrivial(Type *type, int level, bool trait) {
         return nontrivial(type->base, level + 1, trait);
     if (type->kind != RECORD)
         return false;
-    if (constructor_template(type)) return true;
+    if (polymorphic(type) || constructor_template(type)) return true;
     for (Symbol *s = special(type, true); s; s = s->overload)
         if (!trait || (!s->defaulted && !s->deleted) || s->defaulted_late) return true;
     Symbol *dtor = special(type, false);
@@ -8903,7 +9025,7 @@ bool Parser::needs_constructor(Type *type, int level) {
     if (level > 64) return true;
     if (type->kind == ARRAY) return needs_constructor(type->base, level + 1);
     if (type->kind != RECORD) return false;
-    if (special(type, true) || constructor_template(type)) return true;
+    if (polymorphic(type) || special(type, true) || constructor_template(type)) return true;
     for (Field *f = type->fields; f; f = f->next)
         if (needs_constructor(f->type, level + 1)) return true;
     return false;
@@ -8959,7 +9081,7 @@ bool Parser::trivial_assignment(Type *type, int level) {
     if (type->kind == ARRAY) return trivial_assignment(type->base, level + 1);
     if (type->kind != RECORD) return true;
     Token key = {TK_WORD, tok.at, "@aS", 3};
-    if (lookup(key, type) || special(type, false)) return false;
+    if (polymorphic(type) || lookup(key, type) || special(type, false)) return false;
     for (Symbol *s = special(type, true); s; s = s->overload)
         if (transfer_parameter(s) && s->params->next->rvalue) return false;
     for (Field *f = type->fields; f; f = f->next)
@@ -8979,7 +9101,15 @@ Node *Parser::copy_fields(Node *dest, Node *source, bool assign, int level) {
     int count = array ? type->size / type->base->size : 0;
     if (count > 1024) return bad("too many array elements in member copy");
     Field *field = type->fields;
-    for (int i = 0; array ? i < count : field != nullptr; ++i) {
+    bool install = !assign && polymorphic(type);
+    for (int i = 0; array ? i < count : field || install; ++i) {
+        if (install && (!field || field->name.length)) {
+            *tail = install_table(type, dest);
+            if (!*tail) return nullptr;
+            tail = &(*tail)->next;
+            install = false;
+            if (!field) break;
+        }
         Field item = {};
         if (array) {
             item.type = type->base;
@@ -9131,7 +9261,19 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
     Node **link = &group->left;
     if (!object) while (*link) link = &(*link)->next;
     Field *field = type->fields;
-    for (int i = 0; array ? i < count : field != nullptr; ++i) {
+    bool install = polymorphic(type);
+    for (int i = 0; array ? i < count : field || install; ++i) {
+        // During the base constructor the base table is active. Switch
+        // before evaluating even the first member initializer.
+        if (install && (!field || field->name.length)) {
+            Node *set = install_table(type, object ? object : stored_part(type, slot, global, offset));
+            if (!set) return nullptr;
+            set->next = *link;
+            *link = set;
+            link = &set->next;
+            install = false;
+            if (!field) break;
+        }
         Field *f = field;
         if (field) field = field->next;
         if (i < skip) continue;
@@ -9479,7 +9621,7 @@ Node *Parser::store_list(Node *literal, Symbol *storage, int offset) {
         Symbol *array = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
         Type *type = (Type *)unit->persistent.alloc(sizeof(Type));
         if (!array || !type) return bad("out of memory");
-        *type = {ARRAY, count * element->size, element->align, element, nullptr, nullptr, nullptr, true, nullptr, nullptr};
+        *type = {ARRAY, count * element->size, element->align, element, nullptr, nullptr, nullptr, true, nullptr, nullptr, nullptr};
         array->name = {TK_WORD, tok.at, "$list", 5};
         array->link_name = ".Llist";
         array->type = type;
@@ -10186,6 +10328,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
             }
         }
         type = array(type);
+        if (type && abstract_object(type)) return bad("cannot instantiate an abstract class");
         if (!type || !add_local(name, type, false, 0, alignment))
             return nullptr;
         Node *object = node(VAR);
@@ -10753,7 +10896,7 @@ bool Parser::scoped_enum() {
     Type *base = take(":") ? base_type() : &int_type;
     if (!base || base->kind >= FLOAT_TYPE || base->kind == BOOL_TYPE)
         return fail("expected integer enum base");
-    *type = {SCOPED_ENUM, base->size, base->align, base, name, nullptr, nullptr, false, nullptr, nullptr};
+    *type = {SCOPED_ENUM, base->size, base->align, base, name, nullptr, nullptr, false, nullptr, nullptr, nullptr};
     if (!type_alias(*name, type)) return false;
     Token saved = area;
     area = *name;
@@ -11079,6 +11222,7 @@ bool Parser::indirect_parameter(Type *type, int level) {
     if (level > 64) return true;
     if (type->kind == ARRAY) return indirect_parameter(type->base, level + 1);
     if (type->kind != RECORD) return false;
+    if (polymorphic(type)) return true;
     Symbol *dtor = special(type, false);
     if (dtor && (!dtor->defaulted || dtor->defaulted_late)) return true;
     bool declared = false, available = false;
@@ -11136,9 +11280,53 @@ bool Parser::parameter_slots(Symbol *sym) {
     return true;
 }
 
+bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool overrides, bool sealed) {
+    ClassInfo *info = method->owner->info;
+    VirtualSlot **slot = info ? &info->slots : nullptr;
+    while (slot && *slot) {
+        Symbol *prior = (*slot)->method;
+        if (same(method->name, prior->name) && prior->owner != method->owner &&
+            method->variadic == prior->variadic) {
+            Parameter *a = method->is_static ? method->params : method->params->next;
+            Parameter *b = prior->params->next;
+            while (a && b && a->reference == b->reference && a->rvalue == b->rvalue &&
+                   same_unqualified_type(a->type, b->type)) {
+                a = a->next;
+                b = b->next;
+            }
+            if (!a && !b) {
+                if (method->is_static) return fail("static member conflicts with virtual function");
+                if (method->is_const == prior->is_const && method->ref_qualifier == prior->ref_qualifier) break;
+            }
+        }
+        slot = &(*slot)->next;
+    }
+    if (!slot || !*slot) {
+        if (overrides || (sealed && !declared_virtual)) return fail("member does not override a virtual function");
+        if (!declared_virtual) return true;
+    }
+    if (!info || method->is_static || method->is_constexpr || method->infer_return ||
+        method->constructor || method->destructor) return fail("invalid virtual member function");
+    if (*slot) {
+        Symbol *prior = (*slot)->method;
+        if (prior->sealed) return fail("cannot override a final function");
+        if (prior->nonthrowing && !method->nonthrowing) return fail("looser virtual exception specification");
+        if (prior->returns_reference != method->returns_reference || prior->returns_rvalue != method->returns_rvalue ||
+            !same_type(prior->type, method->type)) return fail("incompatible virtual return type");
+        method->virtual_slot = prior->virtual_slot;
+    } else {
+        *slot = (VirtualSlot *)unit->persistent.alloc(sizeof(VirtualSlot));
+        if (!*slot) return fail("out of memory");
+        method->virtual_slot = ++info->count;
+    }
+    method->sealed = sealed;
+    (*slot)->method = method;
+    return true;
+}
+
 bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         int access, bool internal, bool external, bool c_linkage, bool local_decl,
-                        bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static, bool direct_only, bool returns_rvalue, Node *deduced_init, ClassInit *parsed, int alignment) {
+                        bool compile_time, bool shared, bool infer, bool returns_reference, bool exact_return, bool is_static, bool direct_only, bool returns_rvalue, Node *deduced_init, ClassInit *parsed, int alignment, bool declared_virtual) {
     Type *grantor = in_class && !owner ? class_scope : nullptr;
     bool conversion = owner && (matches(name, "$cvb") || matches(name, "$cvi"));
     bool template_ctor = owner && instantiating && instantiating->constructor && same(name, instance_name);
@@ -11313,6 +11501,14 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         class_scope = prior_scope;
     }
     locals = outer_params;
+    bool overrides = false, sealed = false;
+    if (owner && in_class && arity >= 0) {
+        while (is("override") || is("final")) {
+            if (!overrides && take("override")) overrides = true;
+            else if (!sealed && take("final")) sealed = true;
+            else return fail("duplicate virtual specifier");
+        }
+    }
     if (arity >= 0 && type->kind == RECORD && type != owner && type != grantor && !type->size)
         return fail("expected complete record result");
     if (conversion && (arity || variadic)) return fail("conversion function cannot take arguments");
@@ -11460,6 +11656,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     } else if (!local_decl) sym->hidden_friend = false;
     if (shared) sym->is_inline = true;
     if (!local_decl) sym->block_only = false;
+    if (owner && in_class && arity >= 0 && !redeclared &&
+        !virtual_member(sym, declared_virtual, overrides, sealed)) return false;
     if (arity >= 0 && take(";")) return true;
     // Discarded calls still require a valid substituted signature. Only
     // placeholder returns require a body to determine the call's type.
@@ -11492,6 +11690,12 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         return fail("duplicate definition");
     sym->defined = true;
     if (arity >= 0 && take("=")) {
+        if (take("0")) {
+            if (!sym->virtual_slot || !in_class) return fail("pure specifier requires a virtual function");
+            sym->pure = true;
+            sym->defined = false;
+            return semi();
+        }
         if (take("delete")) {
             if (redeclared || local_decl || (!owner && matches(name, "main")))
                 return fail("deleted definition must be the first declaration of a non-main function");
@@ -11513,6 +11717,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->defaulted_late = redeclared;
     }
     if (arity < 0) {
+        if (abstract_object(type)) return fail("cannot instantiate an abstract class");
         bool lifetime = nontrivial(type, 0);
         bool constant_class = compile_time && literal_record(type) && !initializer_list_type(type);
         if (lifetime && (owner || shared || (compile_time && !constant_class) || (deduced_init && !constant_class)))
@@ -11794,6 +11999,9 @@ Node *Parser::member_initializers() {
 }
 
 bool Parser::definition(Symbol *sym) {
+    if (abstract_object(sym->type)) return fail("abstract result type");
+    for (Parameter *p = sym->params; p; p = p->next)
+        if (abstract_object(p->type)) return fail("abstract parameter type");
     if (sym->type->kind == RECORD && !sym->type->size)
         return fail("expected complete record result");
     fn = {};
@@ -11846,6 +12054,10 @@ bool Parser::definition(Symbol *sym) {
     if (!sym->defaulted && !expect("{", "expected '{' or ';'"))
         return false;
     if (sym->destructor) {
+        if (polymorphic(sym->owner)) {
+            initial = install_table(sym->owner, receiver());
+            if (!initial) return false;
+        }
         for (Field *f = sym->owner->fields; f; f = f->next) {
             if (!nontrivial(f->type, 0))
                 continue;
@@ -12676,7 +12888,7 @@ Node *Parser::quoted() {
     if (!s || !type || !unit->rodata.resize(offset + bytes.size))
         return bad("cannot store string literal");
     memcpy(unit->rodata.data + offset, bytes.data, bytes.size);
-    *type = {ARRAY, (int)bytes.size, 1, &const_char_type, {}, nullptr, nullptr, true, nullptr, nullptr};
+    *type = {ARRAY, (int)bytes.size, 1, &const_char_type, {}, nullptr, nullptr, true, nullptr, nullptr, nullptr};
     s->name = first;
     s->link_name = ".Lstring";
     s->arity = -1;
@@ -12693,6 +12905,46 @@ Node *Parser::quoted() {
         n->type = type;
     }
     return n;
+}
+
+// Keep tables local to the translation unit. Reserve the two header
+// words preceding the address point (zero adjustment, no RTTI).
+Node *Parser::install_table(Type *type, Node *object) {
+    if (!object) return nullptr;
+    ClassInfo *info = type->info;
+    if (!info->table) {
+        Symbol *table = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+        if (!table) return bad("out of memory");
+        Token prefix = {TK_WORD, tok.at, "$vtable", 7};
+        if (!combine(&table->name, prefix, *type->name)) return nullptr;
+        table->link_name = table->name.text;
+        table->defined = true;
+        table->internal = true;
+        table->arity = -1;
+        table->type = &ulong_type;
+        table->offset = data_offset(unit, table->type, 8);
+        table->size = 16 + 8 * info->count;
+        if (!unit->data.resize(table->offset + table->size)) return bad("virtual table too large");
+        for (VirtualSlot *v = info->slots; v; v = v->next) {
+            Symbol *target = v->method;
+            if (!target->pure && !target->deleted &&
+                !data_address(table, 8 + 8 * target->virtual_slot, target, 0)) return nullptr;
+        }
+        table->next = unit->symbols;
+        unit->symbols = table;
+        info->table = table;
+    }
+    Node *entry = stored_part(&ulong_type, 0, info->table, 16);
+    Node *address = node(ADDR, entry);
+    Node *header = node(MEMBER, object);
+    if (!entry || !address || !header) return nullptr;
+    address->type = pointer(&ulong_type);
+    if (!address->type) return nullptr;
+    header->type = address->type;
+    Node *store = node(ASSIGN, header, address);
+    if (!store) return nullptr;
+    store->type = address->type;
+    return node(EXPR, store);
 }
 
 bool Parser::data_address(Symbol *global, int offset, Symbol *target, int addend) {
@@ -12757,6 +13009,8 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
         return bad("invalid initializer type");
     if (type->kind == RECORD && nontrivial(type, 0)) {
         if (global) return bad("unsupported static memberwise copy");
+        if (n->type->kind == RECORD) n = base_object(n, type);
+        if (!n) return nullptr;
         return copy_part(stored_part(type, slot, nullptr, offset), n, false, false, 0);
     }
     if (type->kind == RECORD && copies_reference(type, n))
@@ -12930,6 +13184,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
                 return init_value(type, slot, global, offset, input);
             }
         }
+        if (polymorphic(type)) return bad("polymorphic class is not an aggregate");
         Type *element = type;
         bool bind_reference = field && field->reference;
         bool rvalue = bind_reference && field->rvalue;

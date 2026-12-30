@@ -131,6 +131,50 @@ do
 done
 echo 'Namespace structured bindings, subobject relocations and static references OK'
 
+cp "$root"/tests/cxx17/virtual* .
+for unit in virtual-main virtual-lib; do
+    if ! "$tcpp" -std=c++17 -I "$root/libcxx/include" -c "$unit.cpp" -o "$unit.o"; then
+        nl -ba "$unit.cpp"
+        nl -ba virtual.h
+        exit 1
+    fi
+    g++ -std=c++17 -pedantic-errors -fno-rtti -fno-exceptions -c "$unit.cpp" -o "gcc-$unit.o"
+    clang++ -std=c++17 -pedantic-errors -fno-rtti -fno-exceptions -c "$unit.cpp" -o "clang-$unit.o"
+done
+for main in virtual-main.o gcc-virtual-main.o clang-virtual-main.o; do
+    for lib in virtual-lib.o gcc-virtual-lib.o clang-virtual-lib.o; do
+        echo "Checking virtual dispatch $main $lib"
+        g++ "$main" "$lib" -o dispatch
+        timeout 5 ./dispatch || { status=$?; echo "dispatch returned $status"; exit "$status"; }
+    done
+done
+"$tcpp" virtual-main.o virtual-lib.o -o dispatch
+timeout 5 ./dispatch
+while IFS= read -r code; do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done <<'INVALID'
+struct A { virtual int f() = 0; }; A a;
+struct A { virtual int f() = 0; }; struct B : A {}; void g(){B b;}
+struct A { virtual void f() = 0; }; void g(){new A;}
+struct A { virtual void f() = 0; }; struct B { A a; };
+struct A { virtual void f() = 0; }; void g(A a){}
+struct A { virtual int f() const; }; struct B : A { int f() override; };
+struct A { virtual int f(int); }; struct B : A { int f(long) override; };
+struct A { virtual int f() final; }; struct B : A { int f(); };
+struct A final {}; struct B : A {};
+struct A { int f() final; };
+struct A { int f() = 0; };
+struct A { virtual int f() noexcept; }; struct B : A { int f(); };
+struct A { virtual int f(); }; struct B : A { long f(); };
+struct A { virtual int f(); }; struct B : A { static int f(); };
+struct A { virtual int n; };
+struct A { virtual A(); };
+struct A { static virtual void f(); };
+struct A { virtual int f(); int n; }; A a{42};
+INVALID
+echo 'Single inheritance dispatch, lifetime, virtual tables and invalid overrides OK'
+
 cp "$root"/tests/cxx17/alignment-*.cpp "$root"/tests/cxx17/alignment.h .
 "$tcpp" -std=c++17 -c alignment-lib.cpp -o aligned.o
 "$tcpp" -std=c++17 -c alignment-main.cpp -o observe.o

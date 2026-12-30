@@ -1,28 +1,28 @@
 #include "tcppunit.h"
 
-Type int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
-Type uint_type = {UINT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
-Type schar_type = {SCHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
-Type short_type = {SHORT_TYPE, 2, 2, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
-Type uchar_type = {UCHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
-Type ushort_type = {USHORT_TYPE, 2, 2, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
-Type bool_type = {BOOL_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
-Type long_type = {LONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
-Type ulong_type = {ULONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
-Type llong_type = {LLONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
-Type ullong_type = {ULLONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
-Type float_type = {FLOAT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
-Type double_type = {DOUBLE_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
+Type int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr};
+Type uint_type = {UINT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr};
+Type schar_type = {SCHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr};
+Type short_type = {SHORT_TYPE, 2, 2, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr};
+Type uchar_type = {UCHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr};
+Type ushort_type = {USHORT_TYPE, 2, 2, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr};
+Type bool_type = {BOOL_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr};
+Type long_type = {LONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr};
+Type ulong_type = {ULONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr};
+Type llong_type = {LLONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr};
+Type ullong_type = {ULLONG_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr};
+Type float_type = {FLOAT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr};
+Type double_type = {DOUBLE_TYPE, 8, 8, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr};
 
 bool floating(Type *type) {
     return type->kind == FLOAT_TYPE || type->kind == DOUBLE_TYPE;
 }
 
-Type void_type = {VOID_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
-Type char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr};
+Type void_type = {VOID_TYPE, 0, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr};
+Type char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, false, nullptr, nullptr, nullptr};
 
-Type const_int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, true, nullptr, nullptr};
-Type const_char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, true, nullptr, nullptr};
+Type const_int_type = {INT_TYPE, 4, 4, nullptr, nullptr, nullptr, nullptr, true, nullptr, nullptr, nullptr};
+Type const_char_type = {CHAR_TYPE, 1, 1, nullptr, nullptr, nullptr, nullptr, true, nullptr, nullptr, nullptr};
 
 Type *representation(Type *t) {
     return t->kind == SCOPED_ENUM ? t->base : t;
@@ -83,10 +83,14 @@ static void classify_fields(Type *type, int offset, int *integer, int *sse) {
     }
 }
 
+bool polymorphic(Type *type) {
+    return type->info && type->info->count;
+}
+
 // Direct and indirect empty bases share storage with unrelated objects.
 // A named field is a real subobject even when its own type is empty.
 bool empty_class(Type *type) {
-    if (type->kind != RECORD) return false;
+    if (type->kind != RECORD || polymorphic(type)) return false;
     for (Field *f = type->fields; f; f = f->next)
         if (f->name.length || !empty_class(f->type)) return false;
     return true;

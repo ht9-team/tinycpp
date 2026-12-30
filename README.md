@@ -2,6 +2,8 @@
 
 TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重建自身，内置 x86-64 代码生成器、ELF 静态链接器和最小 Linux 运行时。所有宿主目前都生成 **Linux x86-64 ELF**。仅 Linux CLI 支持链接和直接运行。
 
+[虚函数示例](tests/cxx17/virtual-main.cpp) 覆盖非虚单继承、纯虚函数、隐式覆盖、`override`、`final` 和显式基类调用。在仓库或 Linux 开发包根目录运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/virtual-lib.cpp -run tests/cxx17/virtual-main.cpp`。暂不支持虚析构、带虚函数的多重继承、虚基类、协变返回或 RTTI。
+
 [异常说明推导](tests/cxx17/exception-deduction.cpp) 支持从 `int (*fn)(int) noexcept(B)` 推导布尔模板参数 B，并按函数类型或函数指针类型选择类模板偏特化。常量求值可传递、比较、改写并调用普通函数指针。异常说明可直接使用布尔模板参数。
 
 [函数类型偏特化](tests/cxx17/callback-packs.cpp) 可从 `R(A...) const &`、`R(A...) const && noexcept`、函数指针和函数引用中提取结果与参数包。函数自身的引用限定和指向函数的引用分别匹配。支持固定异常说明、直接推导的 `noexcept(B)` 及末尾 C 风格变参。可用 `using signature = R(A...) noexcept(B);` 重建签名。尚不支持此处的任意嵌套模式或 `volatile` 限定。
@@ -173,7 +175,7 @@ echo "$?"
 
 ## C++ 成员函数
 
-支持简单 class 和 struct、public/protected/private、this、类内定义、类外定义及 const 方法。[Counter 示例](tests/cpp/counter.h) 展示了如何声明成员与默认参数。支持跨文件传递重复的 const 结构体指针，支持非虚继承，暂不支持虚函数。
+支持简单 class 和 struct、public/protected/private、this、类内定义、类外定义及 const 方法。[Counter 示例](tests/cpp/counter.h) 展示了如何声明成员与默认参数。支持跨文件传递重复的 const 结构体指针，支持非虚继承和单继承虚函数。
 
 ## 最小目标头文件
 

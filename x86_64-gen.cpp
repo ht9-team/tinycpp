@@ -388,7 +388,15 @@ void Generator::call(Node *n) {
         depth -= vectors;
     }
     if (n->symbol->variadic) pair(0xb0, vectors); // SysV vector argument count
-    if (n->right) {
+    if (n->virtual_slot) {
+        // This has already been evaluated exactly once. A hidden result
+        // buffer shifts it from RDI to RSI without changing the slot.
+        pair(0x4c, 0x8b);
+        emit(n->symbol->indirect_return ? 0x1e : 0x1f); // mov r11, [this]
+        pair(0x41, 0xff);
+        emit(0x93);
+        word(8 * (n->virtual_slot - 1)); // call [r11 + displacement]
+    } else if (n->right) {
         pair(0x41, 0xff);
         emit(0xd3); // call r11
     } else {
