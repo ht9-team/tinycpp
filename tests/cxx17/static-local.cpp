@@ -38,6 +38,31 @@ const Packet *packet() {
     static_assert(code == -17 && enabled == 1);
     return code == -17 && enabled ? &data : nullptr;
 }
+struct Tracker {
+    int first;
+    int last;
+    Tracker *self;
+    Tracker(int n) : first(prepare(n)), last(n + 1), self(this) {}
+};
+Tracker &once(int n) {
+    static Tracker value(n);
+    return value;
+}
+Dimensions &shape(int n) {
+    static Dimensions result{prepare(n), n + 1};
+    return result;
+}
+struct Base {
+    virtual int read() { return 0; }
+};
+struct Derived : Base {
+    int n = 42;
+    int read() override { return n; }
+};
+Base &instance() {
+    static Derived object;
+    return object;
+}
 int main() {
     static constexpr Dimensions size{6, 7};
     const auto &[width, height] = size;
@@ -58,6 +83,12 @@ int main() {
     static auto *p = a;
     if ([&] { return *p; }() != 42 || [p = 5] { return p; }() != 5) return 6;
     if (per_type(10) != 11 || per_type(20L) != 21 || per_type(3) != 12) return 7;
+    Tracker &t = once(20);
+    if (calls != 2 || t.self != &t || t.first != 20 || t.last != 21) return 10;
+    ++t.last;
+    if (&once(5) != &t || once(0).last != 22 || calls != 2) return 11;
+    if (shape(6).x != 6 || shape(1).y != 7 || calls != 3) return 12;
+    if (&instance() != &instance() || instance().read() != 42) return 13;
     static double real = 20.5;
     static int *empty{};
     return real + 21.5 != 42.0 || empty != nullptr;

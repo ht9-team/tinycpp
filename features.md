@@ -168,8 +168,9 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　局部静态类的线程安全初始化（in progress）。直接构造、平凡聚合和默认虚表共用首次进入守卫。tests/cxx17/static-local.cpp、static-thread.cpp 和 GCC eval-order9.C 验证对象地址、16 线程发布和赋值顺序。
 - 2026-12-30　结构化绑定的 Itanium 名称及匿名命名空间（in progress）。GCC decomp13.C 逐项检查 16 个目标文件符号和附加驱动，tests/cxx17/unnamed-main.cpp、unnamed-lib.cpp 核对跨文件隔离与重开。
-- 2026-12-30　命名空间自定义结构化绑定（in progress）。以有序初始化保存元素地址或算术临时值，保留声明类型，覆盖后续引用、指针与静态变量。验收见 tests/cxx17/tuple-global.cpp、符号检查和 GCC decomp58.C。
+- 2026-12-30　命名空间自定义结构化绑定（implemented，CI 52669760726）。以有序初始化保存元素地址或算术临时值，保留声明类型，覆盖后续引用、指针与静态变量。验收见 tests/cxx17/tuple-global.cpp、符号检查和 GCC decomp58.C。
 - 2026-12-30　自定义结构化绑定（implemented，CI 52669297365）。局部和范围声明按 tuple_size 和 tuple_element 实例化，调用成员或关联命名空间的 get。tests/cxx17/tuple-custom.cpp 核对引用、访问顺序和副本，GCC decomp9.C 加入语法与运行门槛。
 - 2026-12-30　固定第二个类型参数的偏特化（implemented，CI 52668171059）。支持整数下标和固定类型、引用的匹配，允许为自定义类型特化 tuple_element。tests/cxx17/indexed-specialization.cpp 和 check.sh 核对优先级及冲突诊断。
 - 2026-12-30　静态库数据符号与增量构建（implemented，CI 52666687771）。examples/records 的 Policy::limit 引用库私有字段。tests/cxx17/toolchain.sh 用 Ninja 和 Unix Makefiles 修改阈值并验证只重编译 limits.cpp，检查静态链接程序的新输出。

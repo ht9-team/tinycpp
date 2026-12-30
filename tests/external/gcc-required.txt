@@ -167,6 +167,7 @@ cpp1z/eval-order5.C
 cpp1z/eval-order6.C
 cpp1z/eval-order7.C
 cpp1z/eval-order8.C
+cpp1z/eval-order9.C
 cpp1z/fallthrough1.C
 cpp1z/fallthrough2.C
 cpp1z/fold-ice1.C

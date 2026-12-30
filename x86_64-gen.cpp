@@ -978,7 +978,7 @@ void Generator::statement(Node *n) {
         jump(&wait, 0x85);
         jump(&done);
         bind(&initialize);
-        expr(n->right);
+        statement(n->right);
         address(n->left);
         pair(0xc7, 0x00);
         word(1); // mov dword [rax], 1

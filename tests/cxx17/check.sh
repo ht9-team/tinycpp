@@ -1061,6 +1061,9 @@ for code in 'void f(){static const int n;}' \
     'struct A { int x; }; void f(){static constexpr A a;}' \
     'struct A { mutable int x; }; void f(){static constexpr A a{1}; const auto &[x]=a; static_assert(x==1);}' \
     'struct A { int x; }; void f(){static A a{1}; const auto &[x]=a; static_assert(x==1);}' \
+    'struct A { A() = delete; }; void f(){static A a;}' \
+    'struct A { A(int); }; void f(){static A a;}' \
+    'struct A { virtual int f()=0; }; void f(){static A a;}' \
     'void f(){static unsigned char n{300};}' \
     'constexpr int f(){static int n=1;return n;}' \
     'int f(){ {static int n=1;} return n;}'; do
@@ -1070,6 +1073,16 @@ done
 for side in left right; do
     cat >"$side.cpp" <<EOF
 int initialize_once();
+int build_shared();
+struct Shared {
+    int first, last;
+    Shared() : first(build_shared()), last(first + 2) {}
+};
+inline Shared *shared_record() { static Shared record; return &record; }
+int *record_$side() {
+    Shared *p = shared_record();
+    return p->first == 40 && p->last == 42 ? &p->last : nullptr;
+}
 inline int *shared_value() { static int value = initialize_once(); return &value; }
 int *from_$side() { return shared_value(); }
 EOF
@@ -1077,7 +1090,7 @@ EOF
 done
 g++ -std=c++17 -pthread -no-pie "$root/tests/cxx17/static-thread.cpp" left.o right.o -o concurrent
 timeout 15 ./concurrent
-echo 'Local static storage, lexical lookup, specialization and 16-thread initialization OK'
+echo 'Local static storage, lexical lookup, specialization and 16-thread scalar and class initialization OK'
 
 cp "$root/tests/cxx17/lambda-this.cpp" .
 for compiler in "$tcpp" g++ clang++; do

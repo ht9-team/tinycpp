@@ -851,6 +851,9 @@ struct Parser {
     bool global_reference(Type *target, Token name, Node *value, bool internal,
                           Type *owner = nullptr, int access = 0, bool shared = false, bool required = false);
     Node *reference_initializer();
+    bool static_destructor(Type *type, int depth);
+    Node *guarded_static(Node *action);
+    Node *static_record(Symbol *storage, Node *value);
     Node *static_local(Token name, Type *type, Node *value, bool required, int alignment);
     Node *declaration(Node *loop = nullptr, Node **decision = nullptr, Node **iteration_stop = nullptr);
     Node *selection_head(Node **init);
@@ -11058,11 +11061,71 @@ bool Parser::constant_definition(Symbol *storage, Node *value, ClassInit *parsed
     return true;
 }
 
+// A guard only controls construction. A type with a nontrivial destructor
+// also needs registration in the dynamic order of completed initializers.
+bool Parser::static_destructor(Type *type, int depth) {
+    if (depth > 64) return true;
+    if (type->kind == ARRAY) return static_destructor(type->base, depth + 1);
+    if (type->kind != RECORD) return false;
+    Symbol *dtor = special(type, false);
+    if (dtor && (!dtor->defaulted || dtor->deleted || dtor->defaulted_late || dtor->virtual_slot)) return true;
+    for (Field *f = type->fields; f; f = f->next)
+        if (static_destructor(f->type, depth + 1)) return true;
+    return false;
+}
+
+Node *Parser::guarded_static(Node *action) {
+    if (!action) return nullptr;
+    Node *guard = node(VAR);
+    if (!guard) return nullptr;
+    guard->type = &int_type;
+    guard->symbol = static_storage(&int_type, true);
+    return guard->symbol ? node(STATIC_INIT, guard, action) : nullptr;
+}
+
+Node *Parser::static_record(Symbol *storage, Node *value) {
+    Type *type = storage->type;
+    if (abstract_object(type)) return bad("cannot instantiate an abstract class");
+    if (static_destructor(type, 0)) return bad("unsupported static local destructor");
+    Node *object = node(VAR);
+    if (!object) return nullptr;
+    object->type = type;
+    object->symbol = storage;
+    Node *stop = cleanups;
+    Node *action = nullptr;
+    Symbol *ctor = special(type, true);
+    if (value) {
+        if (!same_unqualified_type(type, value->type)) return bad("invalid static copy");
+        action = copy_part(object, value, false, false, 0);
+    } else if (ctor || constructor_template(type)) {
+        action = construct(ctor, object, take("="));
+    } else if (take("=") || is("{")) {
+        // A trivial aggregate can be assembled in a frame slot. A direct
+        // constructor above must instead observe the final value of this.
+        if (nontrivial(type, 0) || reference_fields(type)) return bad("unsupported static aggregate initializer");
+        Node *scratch = hidden(type);
+        if (!scratch) return nullptr;
+        Node *init = initializer(type, scratch->value, nullptr, 0, 0);
+        Node *store = node(ASSIGN, object, scratch);
+        if (!init || !store) return nullptr;
+        store->type = type;
+        init->next = node(EXPR, store);
+        if (!init->next) return nullptr;
+        action = node(BLOCK, init);
+    } else {
+        if (is("(") || (type->read_only && !has_defaults(type)))
+            return bad("expected static class initializer");
+        if (!needs_constructor(type, 0) && !has_defaults(type) && !reference_fields(type))
+            return node(BLOCK);
+        action = fill_defaults(type, object, node(BLOCK));
+    }
+    return guarded_static(leave_scope(action, stop));
+}
+
 Node *Parser::static_local(Token name, Type *type, Node *value, bool required, int alignment) {
-    bool record = required && literal_record(type) && !initializer_list_type(type);
-    if (!type || !type->size || (type->kind == RECORD && !initializer_list_type(type) && !record) ||
-        type->kind == ARRAY || type->kind == FUNCTION_TYPE)
-        return bad("expected static scalar, pointer, initializer list or constexpr record");
+    if (!type || !type->size || type->kind == ARRAY || type->kind == FUNCTION_TYPE)
+        return bad("expected static scalar, pointer, initializer list or class");
+    bool record = type->kind == RECORD && !initializer_list_type(type);
     for (Local *l = locals; l && l->scope == scope; l = l->next)
         if (same(l->name, name)) return bad("duplicate local declaration");
     ++static_index;
@@ -11073,6 +11136,8 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required, i
     *entry = {name, type, 0, scope, locals, false, false, false, false, false, false, storage, nullptr, nullptr, nullptr, nullptr};
     locals = entry;
     if (record) {
+        if (!required) return static_record(storage, value);
+        if (!literal_record(type)) return bad("expected literal class for static constexpr");
         if (!constant_definition(storage, value, nullptr)) return nullptr;
         entry->constant_object = storage->constant_object;
         return node(BLOCK);
@@ -11129,16 +11194,13 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required, i
     }
     if (required) return bad("expected constant initializer");
     Node *dest = node(VAR);
-    Node *guard = node(VAR);
-    if (!dest || !guard) return nullptr;
+    if (!dest) return nullptr;
     dest->symbol = storage;
     dest->type = type;
-    guard->type = &int_type;
-    guard->symbol = static_storage(&int_type, true);
     Node *assign = node(ASSIGN, dest, convert(type, value));
-    if (!guard->symbol || !assign || !assign->right) return nullptr;
+    if (!assign || !assign->right) return nullptr;
     assign->type = type;
-    return node(STATIC_INIT, guard, assign);
+    return guarded_static(node(EXPR, assign));
 }
 
 // Scan to the outer closing parenthesis. A trailing ellipsis expands

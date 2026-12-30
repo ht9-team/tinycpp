@@ -4,7 +4,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [具名联合体示例](tests/cxx17/unions-main.cpp) 覆盖共享存储、初始化、平凡复制、构造函数、位域和跨文件参数返回。运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/unions-lib.cpp -run tests/cxx17/unions-main.cpp`。支持 `std::is_union_v`，常量求值跟踪活动标量和类成员，允许其他成员是标量数组。`Pair` 与 `Envelope` 展示如何在具名和匿名联合体中构造类成员并读取常量。支持联合体模板、指针偏特化、显式特化和类内嵌套匿名联合体。[单独的扩展用例](tests/cxx17/unions-nested.cpp) 中的 `Nested` 检查三层匿名联合体的常量构造、位域与成员指针。类和联合体可在定义内用 `static constexpr const int &ref = Source::value;` 或 `inline static int &ref = counter;` 绑定静态对象及固定偏移子对象。还支持 `struct Shared { static long &left; };` 配合类外定义 `long &Shared::left = data.x;`，以及命名空间作用域的 `extern`、`constexpr` 和 `inline` 左值引用。普通命名空间引用可读取先前初始化的引用地址。暂不支持静态引用绑定临时对象、任意运行时计算地址，以及块作用域匿名联合体、需要非平凡复制或析构的联合体成员。
 
-[局部静态常量示例](tests/cxx17/static-local.cpp) 展示函数内 `static constexpr` 聚合和常量构造，支持用静态常量对象的结构化引用绑定做整数断言。只含匿名位域的基类不占绑定名。GCC 原例 `decomp36.C` 同时覆盖这三项。当前不支持需要动态构造或析构的局部静态类对象。
+[局部静态常量示例](tests/cxx17/static-local.cpp) 展示函数内 `static constexpr` 聚合和常量构造，支持用静态常量对象的结构化引用绑定做整数断言。只含匿名位域的基类不占绑定名。GCC 原例 `decomp36.C` 同时覆盖这三项。需要运行时构造的局部静态对象见下方示例。
 
 [位域示例](tests/cxx17/bitfields-main.cpp) 覆盖有符号和无符号整数、布尔值、匿名填充、零宽分隔、结构化绑定和常量构造。用 `tcpp -std=c++17 tests/cxx17/bitfields-lib.cpp -run tests/cxx17/bitfields-main.cpp` 运行。布局以 Linux x86-64 SysV 为准。宽于底层类型的位域保留填充位，声明宽度上限为 127 位，有效数据最多 64 位。[条件位域](tests/cxx17/bitfields-conditional.cpp) 可在不同宽度的字段或普通变量中选择写入目标。
 
@@ -62,7 +62,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [无名类与成员模板](tests/cxx17/member-templates.cpp) 支持 `struct { int n; } a, b;` 和 `typedef struct { int n; } Number;`。在函数模板的 `if constexpr` 舍弃分支中，可跳过依赖形参类型的字段查找和成员调用，例如 `if constexpr (sizeof(T) == 8) return p; else return p.clone();`。该能力限于依赖形参及其解引用上的普通成员访问和直接返回。
 
-[局部静态变量](tests/cxx17/static-local.cpp) 支持标量和指针，例如 `static int value = prepare(n);`。动态初值只在控制流首次到达时执行，其他线程等待初始化完成。Lambda 可直接访问这些变量。暂不支持一般局部静态类对象、数组、引用和异常重试。
+[局部静态变量](tests/cxx17/static-local.cpp) 支持标量、指针、左值引用和部分可平凡析构的类，例如 `static Tracker value(n);`。动态初值只在控制流首次到达时执行，其他线程等待初始化完成。Lambda 可直接访问这些变量。支持直接构造、平凡聚合的列表初始化和默认构造时设置虚表。暂不支持非平凡析构、局部静态数组和异常重试。
 
 [初始化列表示例](tests/libcxx/initializer-list.cpp) 使用精简 `<initializer_list>`，支持函数内的 `std::initializer_list<int> a{20,22};`、`auto b = {20,22};`、`for (int x : {20,22})` 和按值传参。副本共享只读元素数组，不能将局部数组的地址带出其生命周期。[静态列表示例](tests/libcxx/static-list.cpp) 支持全局和函数内 static 列表，元素限常量标量及可重定位地址。对 `constexpr auto xs = {20, 22};` 可在编译期读取 `xs.size()`、`xs.begin()[0]` 和 `xs.end()[-1]`。函数内的空列表可声明为 `constexpr`。函数模板定义时会诊断直接以固定类型标量形参初始化外层 constexpr 标量或数组的常见写法。暂不支持静态列表的动态初值、通用 constexpr 迭代器、非平凡元素和列表构造函数的重载优先级。
 
@@ -301,9 +301,9 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 ## 外部测试
 
-下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 152 份，部分需要附加驱动。
+下载 `tinycpp-comparison` 中的 `gcc-runtime.json` 查看 GCC 原例的实际执行结果。报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 153 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 247 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 248 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
