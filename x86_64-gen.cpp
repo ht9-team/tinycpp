@@ -1208,19 +1208,58 @@ void Generator::statement(Node *n) {
     }
 }
 
+// A receiver-only thunk can tail jump. Covariant returns require a real
+// call with the same stack arguments and an adjustment to a non-null RAX.
+// Each push moves the next source word to the same displacement from RSP.
+static void virtual_thunk(Generator *g, Node *entry) {
+    Symbol *target = entry->symbol;
+    if (entry->value) {
+        g->pair(0x48, 0x81);
+        g->emit(target->indirect_return ? 0xc6 : 0xc7); // add rsi/rdi, imm32
+        g->word((uint32_t)entry->value);
+    }
+    if (!entry->left->value) {
+        g->emit(0xe9);
+        g->relocate(target, 4);
+        return;
+    }
+    int words = target->stack_words;
+    int bytes = (words | 1) * 8;
+    if (!(words & 1)) g->emit(0x50); // 16-byte alignment before call
+    if (words) {
+        g->pair(0x41, 0xbb); // mov r11d, words
+        g->word(words);
+        Label copy = {};
+        g->bind(&copy);
+        g->pair(0xff, 0xb4);
+        g->emit(0x24);
+        g->word(bytes); // push [rsp + bytes]
+        g->pair(0x41, 0xff);
+        g->emit(0xcb); // dec r11d
+        g->jump(&copy, 0x85);
+    }
+    g->emit(0xe8);
+    g->relocate(target, 4);
+    g->pair(0x48, 0x81);
+    g->emit(0xc4);
+    g->word(bytes);
+    Label done = {};
+    g->pair(0x48, 0x85);
+    g->emit(0xc0); // test rax, rax
+    g->jump(&done, 0x84);
+    g->pair(0x48, 0x05);
+    g->word((uint32_t)entry->left->value);
+    g->bind(&done);
+    g->emit(0xc3);
+}
+
 bool x86_64_generate(Unit *unit, const Function *fn) {
     Generator g = {unit, &unit->text, nullptr, 0, 0, 0, false, nullptr};
     Symbol *symbol = fn->symbol;
     symbol->offset = unit->text.size;
     Node *first = fn->body->left;
-    if (first && first->kind == ADJUST_THIS) {
-        // Tail transfer preserves the caller's stack, vector arguments,
-        // variadic register count and (when present) hidden result pointer.
-        g.pair(0x48, 0x81);
-        g.emit(first->symbol->indirect_return ? 0xc6 : 0xc7); // add rsi/rdi, imm32
-        g.word((uint32_t)first->value);
-        g.emit(0xe9);
-        g.relocate(first->symbol, 4);
+    if (first && first->kind == VIRTUAL_THUNK) {
+        virtual_thunk(&g, first);
     } else if (first && !first->next && first->kind == RETURN && !first->right && first->left->kind == NUM) {
         g.expr(first->left);
         if (floating(symbol->type)) g.xmm(symbol->type, false);

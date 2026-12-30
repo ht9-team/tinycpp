@@ -35,7 +35,7 @@ def compiler_flags(index, name):
                        name in {"utf8.C", "alignof7.C", "alignof8.C", "virtual8.C", "fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
                                 "class-deduction16.C", "class-deduction17.C", "decomp12.C", "decomp17.C", "decomp23.C", "decomp29.C"}):
         flags += ["-I", root / "libcxx/include"]
-    if index >= 2 and name in {"udlit-addr.C", "udlit-args2.C", "alignof7.C", "alignof8.C", "virtual8.C", "typeid9.C"}:
+    if index >= 2 and name in {"thunk1.C", "thunk7.C", "udlit-addr.C", "udlit-args2.C", "alignof7.C", "alignof8.C", "virtual8.C", "typeid9.C"}:
         flags += ["-I", root / "include"]
     return flags
 
@@ -163,6 +163,7 @@ def survey(suite, cases, report, includes=()):
              "enum-forward.json": "cpp0x enum forward declarations",
              "enum-init.json": "cpp1z enum initialization", "scoped-enums.json": "cpp0x enumerations",
              "unions.json": "cpp0x constexpr unions", "members.json": "cpp0x default member initializers", "typeid.json": "rtti typeid", "dynamic.json": "rtti dynamic_cast",
+             "covariant.json": "inherit covariant returns and thunks",
              "overrides.json": "cpp0x override and virtual", "virtual.json": "inherit virtual",
              "alignment.json": "cpp0x alignment", "noexcept.json": "cpp1z exception specifications", "namespaces.json": "cpp1z namespaces and using", "deduction.json": "cpp1z class deduction", "initlists.json": "cpp0x constexpr initializer lists", "folds.json": "cpp1z folds", "variadic.json": "cpp0x variadic", "lambda-this.json": "cpp1z this capture",
              "nontype-auto.json": "cpp1z nontype-auto", "elision.json": "cpp1z copy elision"}.get(report, suite)
@@ -893,6 +894,28 @@ for row in virtual_rows:
         exercise(i, name, checkout / f"dispatch-{name}-{i}", source)
     print("GCC inherit virtual runtime OK", name, flush=True)
 
+# Keep the virtual-base probes visible even before their layouts are
+# implemented. thunk11 is a multi-file fixture outside this single-file set.
+covariant_cases = [f"covariant{i}" for i in range(1, 24)] + [f"thunk{i}" for i in range(1, 11)]
+covariant_rows = survey("inherit", covariant_cases, "covariant.json")
+for row in covariant_rows:
+    name = row["name"]
+    if name in {"covariant12.C", "covariant14.C", "covariant23.C"} and row["status"] != "all-rejected":
+        raise SystemExit(f"invalid covariant declaration: {row}")
+    if name not in {"covariant2.C", "covariant13.C"}:
+        continue
+    if row["status"] != "accepted":
+        raise SystemExit(f"lost covariant return coverage: {row}")
+    source = checkout / name
+    if name == "covariant13.C":
+        source = checkout / "execute-covariant13.cpp"
+        source.write_text('#include "covariant13.C"\nvoid B1::foo(){} I::~I(){} D::~D(){} '
+                          'I &I::bar(){return *this;} B2 &call(B2 &b){return b.bar();} '
+                          'int main(){D d; B2 *p=&d; return &call(*p)!=p;}\n')
+    for i in range(len(compilers)):
+        exercise(i, name, checkout / f"covariant-{name}-{i}", source)
+    print("GCC covariant runtime OK", name, flush=True)
+
 # Include the whole dyncast range. no-rtti-voidptr.C intentionally leaks
 # its allocation, so its source is surveyed without executing main.
 cast_rows = survey("rtti", [f"dyncast{i}" for i in range(1, 8)] + ["no-rtti-voidptr"], "dynamic.json")
@@ -1357,13 +1380,13 @@ for row in member_rows:
         exercise(i, name, checkout / f"member-{name}-{i}", source)
     print("GCC member pointer runtime OK", name, flush=True)
 
-if len(syntax) != 711 or not runtime.keys() <= syntax.keys():
+if len(syntax) != 744 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 392 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 399 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1416,7 +1439,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 274 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 276 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

@@ -26,3 +26,15 @@ int from_secondary() {
     More obj;
     return channel_value(&obj);
 }
+bool read_base(Reader &reader, RowBase *expected) {
+    return reader.read(1,2,3,4,5,6,7,2.5) == expected && &reader.ref() == expected &&
+           reader.read(1,2,3,4,5,6,0,2.5) == nullptr;
+}
+bool read_row(RowReader &reader, Row *expected) {
+    return reader.read(1,2,3,4,5,6,7,2.5) == expected && &reader.ref() == expected &&
+           reader.read(1,2,3,4,5,6,7,0.5) == nullptr;
+}
+bool check_side(Side *side) {
+    return side->probe(1,2,3,4,5,6) == side && side->probe(0,2,3,4,5,6) == nullptr &&
+           &side->view() == side;
+}

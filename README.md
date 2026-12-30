@@ -50,7 +50,7 @@ tcpp -std=c++17 -run tests/cxx17/methods-constant.cpp
 
 [dynamic_cast 示例](tests/cxx17/dynamic-main.cpp) 覆盖非虚继承的向上、向下和横向转换，以及从次基类转为 `void *`。指针转换失败返回空指针。引用支持类左值和已有的亡值，运行时匹配失败会终止程序，尚不能捕获 `std::bad_cast`。用 `tcpp -std=c++17 tests/cxx17/dynamic-lib.cpp -run tests/cxx17/dynamic-main.cpp` 运行。TinyCPP 自有的类型描述符在 0.228.0 更新。请重编译使用 RTTI 的所有翻译单元，不能混用宿主 RTTI。
 
-[虚函数示例](tests/cxx17/virtual-main.cpp) 覆盖非虚单继承和多重继承、主次虚表、成员指针、纯虚函数、隐式覆盖、`override`、`final` 和显式基类调用。在仓库或 Linux 开发包根目录运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/virtual-lib.cpp -run tests/cxx17/virtual-main.cpp`。[虚析构示例](tests/cxx17/virtual-delete.cpp) 验证经基类指针释放、纯虚析构的类外定义、隐式派生析构、数组逆序清理和空指针删除。用 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/virtual-delete.cpp` 运行。分配与释放须使用同一套 TinyCPP 运行时。覆盖方法支持返回指向派生类的指针或引用，要求基类可访问、唯一且偏移为零。支持类模板的 `final`。暂不支持虚基类、需要调整地址的协变返回或完整 RTTI。
+[虚函数示例](tests/cxx17/virtual-main.cpp) 覆盖非虚单继承和多重继承、主次虚表、成员指针、纯虚函数、隐式覆盖、`override`、`final` 和显式基类调用。在仓库或 Linux 开发包根目录运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/virtual-lib.cpp -run tests/cxx17/virtual-main.cpp`。[虚析构示例](tests/cxx17/virtual-delete.cpp) 验证经基类指针释放、纯虚析构的类外定义、隐式派生析构、数组逆序清理和空指针删除。用 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/virtual-delete.cpp` 运行。分配与释放须使用同一套 TinyCPP 运行时。覆盖方法支持返回指向派生类的指针或引用，要求基类可访问且唯一。非零偏移的协变返回保留空指针，并支持跨多层覆盖的累积偏移。支持类模板的 `final`。暂不支持虚基类、需要调整返回地址的 C 式变参方法或完整 RTTI。
 
 [异常说明推导](tests/cxx17/exception-deduction.cpp) 支持从 `int (*fn)(int) noexcept(B)` 推导布尔模板参数 B，并按函数类型或函数指针类型选择类模板偏特化。常量求值可传递、比较、改写并调用普通函数指针。异常说明可直接使用布尔模板参数。
 
@@ -254,6 +254,15 @@ echo "$?"
 - 默认语言模式为 C++17，可显式传入 -std=c++17，预定义 __cplusplus 为 201703L。当前实现为子集。-fsyntax-only 检查一个或多个翻译单元，不写入目标文件。支持整数 static_assert。参见 [多文件 Make 示例](examples/cxx17/)，该示例在主程序和库中实例化同一份变参模板，在解压目录使用 make -C examples/cxx17 CXX="$PWD/plain/tcpp" 构建。
 - `-run FILE [ARGS...]` 直接编译运行受信任程序，后续参数原样传给程序。可在 `-run` 前放置其他输入文件和编译选项。程序可使用 `int main(int argc, char **argv)`。此模式需要可执行的 /tmp，使用独立子进程，无沙箱隔离。
 - 解压 Linux 包后可直接用 [CMake 工具链](cmake/TinyCPP.cmake) 和 [静态库示例](examples/records/) 构建。执行 `cmake -S examples/records -B out-records -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/TinyCPP.cmake"`，然后执行 `cmake --build out-records && ctest --test-dir out-records --output-on-failure`。运行 `./out-records/report` 时，示例从静态库读取阈值，默认合计 42 小于阈值 50，输出 `within limit`。将 [defaults.h](examples/records/defaults.h) 中的阈值改成 40 并增量构建后，输出 `over limit`。支持 CMake 3.20 及以上版本，生成器也可选 `"Unix Makefiles"`。工具链选择同包的 tcpp-standalone、libcxx/include 和 include，保留 ABI 探测。可用绝对路径设置 CMAKE_CXX_COMPILER。`cxx_std_17` 仅表示选择语言模式，语法和库覆盖范围见上文。
+- [多态接口静态库](examples/dispatch/) 用两个公开接口读数和校准。客户端从库中取得次基类指针，横向转换、校准并经该指针释放对象。解压 Linux 包后执行以下命令，`monitor` 应输出 `calibrated to 42`。
+
+```sh
+cmake -S examples/dispatch -B out-dispatch -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/TinyCPP.cmake"
+cmake --build out-dispatch
+ctest --test-dir out-dispatch --output-on-failure
+./out-dispatch/monitor
+```
+
 - [可安装的静态库](examples/measure/) 把公共头和归档一起导出为 `TinyMeasure::measure`。独立客户端通过 `find_package(TinyMeasure CONFIG REQUIRED)` 获取头文件目录和语言要求，检查变参转发、枚举重载与 64 位返回值。`Threshold::above(int)` 和指针重载由静态库显式实例化，客户端从安装的归档解析两者，`long` 版本由客户端生成。解压 Linux 包后执行以下命令，最后一行默认输出 `calibrated`。
 
 ```sh
@@ -315,7 +324,7 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 
 各平台内核包包含 `libtcpp.h` 和 `libtcpp.a`。使用 `tcpp_compile_buffer` 从内存编译，调用方负责输入与输出缓冲区。详见 [C 调用示例](tests/embed.c) 和 [架构与接口](docs/architecture.md)。各平台使用相同的编译目标与配置模型。
 
-详见 [功能进度](features.md) 和 [CI 工作流](.github/workflows/ci.yml)。[0.7.0 验收记录](https://github.com/ht9-team/tinycpp/actions/runs/52480469036) 包括自举、30 万次同进程编译、跨平台静态库、Windows 窗口、Android 模拟器与 HTTPS WebDAV。[内存回归](tests/repeat.cpp) 另对构造模板特化、联合体非活动成员读取、常量对象自引用、动态数组初值、成员函数指针等 24 类输入各做 1,000 轮失败与恢复，每次核对错误状态、空输出和成功后生成的 ELF 字节。ASan、LeakSanitizer 和 UBSan 只能覆盖实际执行的路径。
+详见 [功能进度](features.md) 和 [CI 工作流](.github/workflows/ci.yml)。[0.7.0 验收记录](https://github.com/ht9-team/tinycpp/actions/runs/52480469036) 包括自举、30 万次同进程编译、跨平台静态库、Windows 窗口、Android 模拟器与 HTTPS WebDAV。[内存回归](tests/repeat.cpp) 另对构造模板特化、联合体非活动成员读取、常量对象自引用、动态数组初值、成员函数指针、次表和 RTTI 等 25 类输入各做 1,000 轮失败与恢复，每次核对错误状态、空输出和成功后生成的 ELF 字节。ASan、LeakSanitizer 和 UBSan 只能覆盖实际执行的路径。
 
 自举探针还检查生成的 ELF 未定义符号，并用静态宿主单独运行内存模块的分配、扩容与析构用例。
 
@@ -397,7 +406,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 ## 外部测试
 
-从 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml) 下载 `tinycpp-comparison`。GCC 专项调查选择了 711 份源码，涵盖正例、反例和编译器扩展。以下数字不能换算为 C++17 标准覆盖率。
+从 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml) 下载 `tinycpp-comparison`。GCC 专项调查选择了 744 份源码，涵盖正例、反例和编译器扩展。以下数字不能换算为 C++17 标准覆盖率。
 
 | 报告 | 用途 |
 |---|---|
@@ -405,9 +414,9 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 274 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 276 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 392 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 399 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
@@ -440,6 +449,8 @@ GCC cpp1z 另选 class-deduction1 至 30，结果见 deduction.json。第 5、6 
 另有 28 份 GCC cpp0x 对齐原例，见 alignment.json。其中 alignof、alignof4 使用原入口，alignof5、alignas14 和 alignas19 增加驱动。
 
 另有 31 份覆盖说明符和虚函数原例，见 overrides.json 与 virtual.json。cpp0x/constexpr-virtual6.C、inherit/virtual5.C、virtual14.C 和 virtual15.C 直接运行，virtual6.C 和 virtual11.C 由驱动补全定义或入口。
+
+另有 33 份协变返回和调整入口原例，见 covariant.json。覆盖 inherit/covariant1 至 23 和 thunk1 至 10。covariant2.C 直接执行，covariant13.C 通过附加驱动验证跨两层继承的引用返回。涉及虚基类的未支持用例也计入总数。
 
 另有 8 份 RTTI 原例，见 dynamic.json。dyncast1 和 dyncast5 通过驱动检查访问权限和数组退化，dyncast2 和 dyncast4 直接运行引用转换和重复基类横向转换。G++ 在关闭警告后可能接受 constexpr-virtual5.C 的 C++20 扩展，两代 TinyCPP 均须按 C++17 拒绝。
 

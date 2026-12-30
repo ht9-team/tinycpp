@@ -78,3 +78,45 @@ int channel_value(const Channel *p);
 int check_packet(const Channel *p);
 int through_member(const Combined &obj, CombinedOp fn);
 int from_secondary();
+
+// Return adjustment is independent of the receiver adjustment.
+struct RowBase { int id = 42; };
+struct RowPrefix { long n = 7; };
+struct Row : RowPrefix, RowBase {};
+struct ColPrefix { long col = 9; };
+struct RichRow : ColPrefix, Row {};
+struct Reader {
+    virtual RowBase *read(int a, int b, int c, int d, int e, int f, int g, double factor) = 0;
+    virtual RowBase &ref() = 0;
+};
+struct RowReader : Reader {
+    Row row;
+    Row *read(int a, int b, int c, int d, int e, int f, int g, double factor) override {
+        if (a+b+c+d+e+f+g == 28 && factor == 2.5) return &row;
+        return nullptr;
+    }
+    Row &ref() override { return row; }
+};
+struct RichReader : RowReader {
+    RichRow rich;
+    RichRow *read(int a, int b, int c, int d, int e, int f, int g, double factor) override {
+        if (a+b+c+d+e+f+g == 28 && factor == 2.5) return &rich;
+        return nullptr;
+    }
+    RichRow &ref() override { return rich; }
+};
+struct Side {
+    virtual Side *probe(int a, int b, int c, int d, int e, int f) = 0;
+    virtual Side &view() = 0;
+};
+struct Panel : Key, Side {
+    int marker = 21;
+    Panel *probe(int a, int b, int c, int d, int e, int f) override {
+        if (a+b+c+d+e+f == marker) return this;
+        return nullptr;
+    }
+    Panel &view() override { return *this; }
+};
+bool read_base(Reader &reader, RowBase *expected);
+bool read_row(RowReader &reader, Row *expected);
+bool check_side(Side *side);

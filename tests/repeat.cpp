@@ -186,6 +186,17 @@ static const char method_error[] =
     "struct C{int n; int f(int x){return n+x;}};"
     "int test(const C &c){int (C::*p)(int)=&C::f; return (c.*p)(22);}";
 
+// Materialize the secondary entry and RTTI before the bad declaration.
+// A subsequent compile must rebuild all relocation targets from scratch.
+#define MULTIPLE_CASE "struct A{virtual int f(){return 1;}};" \
+    "struct B{virtual int g(){return 2;}};" \
+    "struct C:A,B{int g()override{return 42;}};" \
+    "int read(){C c; B *p=&c; return dynamic_cast<A*>(p)?p->g():0;}"
+static const char multiple_ok[] = MULTIPLE_CASE;
+static const char multiple_error[] = MULTIPLE_CASE
+    "struct D:A,B{long g()override;};";
+#undef MULTIPLE_CASE
+
 static const char null_ok[] =
     "using N=decltype(nullptr); int pick(int*){return 1;} int pick(N){return 42;}"
     "int test(){auto n=nullptr; return pick(n);}";
@@ -296,5 +307,8 @@ int main() {
     status = recovery(plain, enabled, a, b, {method_ok, sizeof(method_ok)-1}, {method_error, sizeof(method_error)-1}, 72);
     if (status) return status;
     puts("1000 member function pointer failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {multiple_ok, sizeof(multiple_ok)-1}, {multiple_error, sizeof(multiple_error)-1}, 75);
+    if (status) return status;
+    puts("1000 secondary dispatch and RTTI failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

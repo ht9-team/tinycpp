@@ -16,6 +16,16 @@ target_compile_options(records PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/bui
 CMAKE
 cd "$tmp"
 for generator in Ninja 'Unix Makefiles'; do
+    dispatch="$tmp/dispatch $generator"
+    cmake -G "$generator" -S "$pkg/examples/dispatch" -B "$dispatch" \
+        -DCMAKE_TOOLCHAIN_FILE="$pkg/cmake/TinyCPP.cmake"
+    cmake --build "$dispatch"
+    test -s "$dispatch/libsensors.a"
+    ctest --test-dir "$dispatch" --output-on-failure
+    test "$("$dispatch/monitor")" = "calibrated to 42"
+    readelf -lWd "$dispatch/monitor" >headers
+    if grep -Eq 'INTERP|NEEDED' headers; then exit 1; fi
+    echo "Cross-archive dynamic_cast, covariant return and delete with $generator OK"
     build="$tmp/build $generator"
     cp "$pkg/examples/records/defaults.h" "$tmp/defaults.h"
     cmake -G "$generator" -S "$pkg/examples/records" -B "$build" \

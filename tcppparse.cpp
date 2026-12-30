@@ -1114,10 +1114,10 @@ struct Parser {
     bool prepare_dispatch(Type *type, bool sealed, int *size, int *extent);
     bool virtual_member(Symbol *method, bool declared_virtual, bool overrides, bool sealed);
     bool implicit_overrides(Type *type);
-    bool virtual_result(Symbol *prior, Symbol *method);
+    bool virtual_result(Symbol *prior, Symbol *method, int *delta);
     bool emit_function(Function *function);
     Symbol *deleting_entry(Symbol *dtor);
-    Symbol *adjusted_entry(Symbol *target, int delta);
+    Symbol *adjusted_entry(Symbol *target, int delta, int result_delta = 0);
     Node *install_table(Type *type, Node *object);
     bool parameter_slots(Symbol *sym);
     bool indirect_parameter(Type *type, int level);
@@ -6602,6 +6602,7 @@ bool Parser::prepare_dispatch(Type *type, bool sealed, int *size, int *extent) {
                 if (!*tail) return fail("out of memory");
                 (*tail)->method = v->method;
                 (*tail)->adjustment = v->adjustment;
+                (*tail)->result_delta = v->result_delta;
                 tail = &(*tail)->next;
             }
         }
@@ -14961,10 +14962,11 @@ bool Parser::implicit_overrides(Type *type) {
     return true;
 }
 
-// Pointers and references to a unique, accessible base need no return
-// thunk when that base starts at zero. The enclosing class may still be
-// incomplete, with fields preceding its base in the reverse layout list.
-bool Parser::virtual_result(Symbol *prior, Symbol *method) {
+// A covariant override converts its result back to the type promised by
+// the inherited declaration. During class parsing ordinary members can
+// precede all base subobjects in the reverse layout list.
+bool Parser::virtual_result(Symbol *prior, Symbol *method, int *delta) {
+    *delta = 0;
     if (prior->returns_reference != method->returns_reference ||
         prior->returns_rvalue != method->returns_rvalue) return false;
     Type *a = prior->type, *b = method->type;
@@ -14981,9 +14983,9 @@ bool Parser::virtual_result(Symbol *prior, Symbol *method) {
         while (base && base->name.length) base = base->next;
         Type view = *b;
         view.fields = base;
-        if (base_offset(&view, a) != 0) return false;
-    } else if (base_offset(b, a) != 0) return false;
-    return check_base(b, a);
+        *delta = base_offset(&view, a);
+    } else *delta = base_offset(b, a);
+    return *delta >= 0 && check_base(b, a);
 }
 
 bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool overrides, bool sealed) {
@@ -15013,8 +15015,13 @@ bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool override
                 next_token(&look, &marker, &state->error) && matches(marker, "delete");
             if (prior->deleted != deleted) return fail("inconsistent deleted virtual override");
             if (prior->nonthrowing && !method->nonthrowing) return fail("looser virtual exception specification");
-            if (!virtual_result(prior, method)) return fail("incompatible virtual return type");
-            if (!t->offset) method->virtual_slot = prior->virtual_slot;
+            int delta = 0;
+            if (!virtual_result(prior, method, &delta)) return fail("incompatible virtual return type");
+            if (delta && method->variadic) return fail("variadic covariant result adjustment is unsupported");
+            // Several slots can refer to the same overrider with different
+            // return types. Only an unadjusted primary slot can be reused.
+            v->result_delta += delta;
+            if (!t->offset && !v->result_delta) method->virtual_slot = prior->virtual_slot;
             v->method = method;
             v->adjustment = -t->offset;
             found = true;
@@ -15026,7 +15033,7 @@ bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool override
     }
     if (!info || method->is_static || method->is_constexpr || method->infer_return)
         return fail("invalid virtual member function");
-    // A secondary-only override also gets a slot for calls through Derived.
+    // A secondary-only or return-adjusting override gets its own primary slot.
     if (!method->virtual_slot) {
         VirtualSlot **slot = &info->primary.slots;
         while (*slot) slot = &(*slot)->next;
@@ -17780,8 +17787,8 @@ Symbol *Parser::type_descriptor(Type *type) {
 
 // Each inherited address point uses its own physical slot order. A
 // derived override may have a different slot number in the primary table.
-Symbol *Parser::adjusted_entry(Symbol *target, int delta) {
-    if (!delta) return target;
+Symbol *Parser::adjusted_entry(Symbol *target, int delta, int result_delta) {
+    if (!delta && !result_delta) return target;
     Symbol *entry = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
     if (!entry) {
         fail("out of memory");
@@ -17793,8 +17800,9 @@ Symbol *Parser::adjusted_entry(Symbol *target, int delta) {
     entry->defined = entry->internal = true;
     entry->arity = target->arity;
     entry->type = target->type;
-    Node *jump = node(ADJUST_THIS);
-    if (!jump) return nullptr;
+    Node *jump = node(VIRTUAL_THUNK, node(NUM));
+    if (!jump || !jump->left) return nullptr;
+    jump->left->value = result_delta;
     jump->symbol = target;
     jump->value = delta;
     Function wrapper = {entry, node(BLOCK, jump), 0, 0, 0};
@@ -17834,7 +17842,7 @@ Node *Parser::install_table(Type *type, Node *object) {
                 int offset = pos;
                 pos += target->destructor ? 16 : 8;
                 if (target->pure || target->deleted) continue;
-                Symbol *entry = adjusted_entry(target, v->adjustment);
+                Symbol *entry = adjusted_entry(target, v->adjustment, v->result_delta);
                 if (!entry || !data_address(table, offset, entry, 0)) return nullptr;
                 if (target->destructor) {
                     entry = deleting_entry(target);

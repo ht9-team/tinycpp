@@ -58,7 +58,10 @@ cpp0x/constexpr-union6.C
 cpp0x/constexpr-union7.C
 cpp0x/constexpr-union7a.C
 cpp0x/constexpr-variadic.C
+cpp0x/constexpr-virtual.C
+cpp0x/constexpr-virtual2.C
 cpp0x/constexpr-virtual4.C
+cpp0x/constexpr-virtual6.C
 cpp0x/enum10.C
 cpp0x/enum12.C
 cpp0x/enum13.C
@@ -366,6 +369,7 @@ inherit/using7.C
 inherit/using8.C
 inherit/virtual11.C
 inherit/virtual14.C
+inherit/virtual15.C
 inherit/virtual5.C
 inherit/virtual6.C
 init/delete1.C
@@ -378,9 +382,12 @@ init/new16.C
 init/new2.C
 init/new3.C
 init/new4.C
+init/new6.C
 init/new8.C
 init/new9.C
 rtti/dyncast1.C
+rtti/dyncast2.C
+rtti/dyncast4.C
 rtti/dyncast5.C
 rtti/no-rtti-voidptr.C
 rtti/typeid1.C

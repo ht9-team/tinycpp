@@ -10,6 +10,7 @@ struct VirtualSlot {
     Symbol *method;
     VirtualSlot *next;
     int adjustment; // byte delta from this subobject to the final overrider
+    int result_delta; // from the final return type to the original slot return type
 };
 
 struct DispatchTable {

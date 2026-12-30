@@ -472,7 +472,7 @@ libc/linux.cpp 的 vfprintf 使用同一组内建函数读取实参。tests/abi/
 
 ### GCC C++17 专项语法调查
 
-[专项脚本](../tests/external/cpp17.py) 按固定提交下载 GCC 14.2 的 711 份原始文件，以子目录和文件名构造唯一键。首组 125 份 cpp1z 原例覆盖结构化绑定、常量条件、选择初始化和求值顺序，详见 cpp17.json。其余组按主题写入各自的 JSON。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -w -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。调查比较整份文件的接受情况，未处理 DejaGNU 的预期警告、平台限制或特殊选项。共同拒绝不能证明诊断正确。下载失败、异常退出、超时、双方参考均拒绝而 TinyCPP 接受、两代 TinyCPP 不一致都会导致作业失败。
+[专项脚本](../tests/external/cpp17.py) 按固定提交下载 GCC 14.2 的 744 份原始文件，以子目录和文件名构造唯一键。首组 125 份 cpp1z 原例覆盖结构化绑定、常量条件、选择初始化和求值顺序，详见 cpp17.json。其余组按主题写入各自的 JSON。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -w -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。调查比较整份文件的接受情况，未处理 DejaGNU 的预期警告、平台限制或特殊选项。共同拒绝不能证明诊断正确。下载失败、异常退出、超时、双方参考均拒绝而 TinyCPP 接受、两代 TinyCPP 不一致都会导致作业失败。
 
 [回归清单](../tests/external/gcc-required.txt) 逐项列出两代 TinyCPP 都必须接受的文件。清单缺项、重复、低于脚本规定的数量或丢失任一必过项都会令验证失败。参考编译器出现分歧也不能掩盖退步。gcc-summary.json 分别记录 lost 和 gained，后者列出清单外四方共同接受的候选项。
 
@@ -752,9 +752,11 @@ tests/cxx17/inheritance-main.cpp 与 inheritance-lib.cpp 分别由 TinyCPP、G++
 
 构造和复制构造在直接基类完成后、普通字段之前安装本类表。析构入口切回当前类，赋值仅复制字段。每个翻译单元按需创建本地表，每个地址点前两个机器字为到完整对象的有符号偏移和当前类的描述符地址，随后由 ELF 数据重定位填入方法地址。调用表达式保留静态声明用于重载、访问和默认参数，显式限定调用清除槽号。普通调用使用完成参数求值后的 RDI 或隐藏返回缓冲之后的 RSI 作为 this，只求值一次。
 
-每张 DispatchTable 独立复制基类的槽链，继承的调整量相对于原地址点保持不变。覆盖时检查所有匹配的槽，调整量变为当前子对象偏移的相反数。仅覆盖次基类方法时在主表追加新槽。写入时按各表物理顺序放置方法，虚析构占两槽。ADJUST_THIS 对 RDI 或 RSI 加上常量后尾跳，保留隐藏结果地址、浮点寄存器和栈参数。释放析构入口在调用前同样恢复正确地址。所有生成的函数都计入机器码长度与布局统计。
+每张 DispatchTable 独立复制基类的槽链，继承的调整量相对于原地址点保持不变。覆盖时检查所有匹配的槽，调整量变为当前子对象偏移的相反数。仅覆盖次基类方法时在主表追加新槽。写入时按各表物理顺序放置方法，虚析构占两槽。只需调整接收地址时，VIRTUAL_THUNK 对 RDI 或 RSI 加上常量后尾跳，保留隐藏结果地址、浮点寄存器和栈参数。释放析构入口在调用前同样恢复正确地址。所有生成的函数都计入机器码长度与布局统计。
 
-tests/cxx17/virtual-main.cpp 和 virtual-lib.cpp 分别经三种编译器生成目标文件，九组组合使用宿主链接器，再单独验证自研链接器。宿主关闭 RTTI 和异常。暂不提供完整 Itanium ABI、虚继承或非零偏移协变返回。覆盖返回值检查区分指针、左值引用和右值引用，要求目标类为可访问的唯一基类，且不会增加所指对象的 const 限定。若返回类正在定义中，逆序字段表中的普通字段不能遮住直接基类。
+tests/cxx17/virtual-main.cpp 和 virtual-lib.cpp 分别经三种编译器生成目标文件，九组组合使用宿主链接器，再单独验证自研链接器。宿主关闭 RTTI 和异常。完整 Itanium ABI、虚继承和需返回调整的 C 式变参函数待补。覆盖返回值检查区分指针、左值引用和右值引用，要求目标类为可访问的唯一基类，且不会增加所指对象的 const 限定。若返回类正在定义中，逆序字段表中的普通字段不能遮住直接基类。
+
+协变返回的每个槽单独保存从最终实现的返回类型到该槽原始返回类型的固定偏移。多层覆盖逐层累加，不能直接复用需要调整返回值的主表槽。VIRTUAL_THUNK 使用 R11 计数，从末尾向前复制调用方的栈参数，按 SysV 要求对齐后调用原方法。返回时恢复栈，只对非空 RAX 加偏移。固定参数的字数来自 parameter_slots，未知数量的省略号参数无法按此方式转发。tests/cxx17/virtual.h 中的 Reader 和 Panel 分别覆盖累积偏移、同时调整接收与返回地址，并跨越零个、一个和两个栈参数。tests/repeat.cpp 先产生次表及 RTTI 重定位，再故意触发覆盖错误，连续 1000 次核对恢复后 ELF 字节。
 
 虚析构声明按顺序占用完整析构和释放析构两个槽，后续虚函数的偏移相应后移。类完成时给继承虚析构的类补齐缺省覆盖，也处理基类中恰好具有派生类复制赋值签名的虚函数。自动对象清理、基类析构和数组逆序清理直接调用对应入口。解析 delete[] 时保留数组标记，即使元素有虚析构也走计数循环，只在循环后释放一次。标量 delete 先保留一次求值得到的指针，跳过空指针，按第二个槽调用包装函数。包装函数先调用完整析构，再由 __tcpp_release 释放带计数前缀的分配。与宿主混合链接只验证普通虚调用，不能混用分配器。虚析构与 has_virtual_destructor 的运行验证见 tests/cxx17/virtual-delete.cpp。
 
@@ -1147,6 +1149,8 @@ tests/cxx17/local-classes.cpp 验证同名类型的模板实例隔离、成员�
 cmake/TinyCPP.cmake 通过 CMAKE_CURRENT_LIST_DIR 定位安装包并选用 tcpp-standalone，源树内默认寻找 build/standalone/tcpp2。可用绝对路径指定 CMAKE_CXX_COMPILER。TinyCPPRules.cmake 设置 C++17 模式和 GCC 格式的头文件依赖选项。保留 CMake 自己的编译、链接与目标指针宽度探测，未设置强制成功标志。工具链只针对原生 Linux x86-64 的 CXX 项目，静态归档由宿主 ar 和 ranlib 生成。它不提供 GNU 扩展、标准库自动链接或完整的 C++17 兼容保证。
 
 examples/measure 通过 install(EXPORT) 导出 TinyMeasure::measure，安装接口只使用相对目录。CI 移动安装目录并隐藏原始库目录，从独立工程用 find_package 导入。reader 把同一批变参的两个游标分别交给静态库，检查窄枚举、浮点和短整数提升、宽枚举返回和重载选择。threshold.cpp 单独提供两个 int 成员模板实例，公共头以 extern template 抑制客户端重复生成。CI 比对调用端未定义符号和提供方弱定义，并检查该归档成员没有强定义，保证链接器确实按模板引用取出它。客户端还使用本地实例化的 long 重载。修改私有校准值后重新安装，threshold.cpp 不重编，客户端只重链接，输出随之改变。单独改动公共头后，库和客户端都要重编。最后检查无改动时不调用编译器。测试分别在 Ninja 和 Unix Makefiles 上执行。
+
+examples/dispatch 将私有 Sensor 类和创建函数放在静态库。应用只看见两个抽象接口。创建函数返回指向第二个接口的指针，客户端用 dynamic_cast 找到第一个接口，通过协变引用返回检查子对象身份，再经第二个接口释放对象。tests/cxx17/toolchain.sh 在 Ninja 和 Unix Makefiles 下验证归档、CTest、输出和静态链接。
 
 examples/records 使用 target_compile_features 传递 cxx_std_17，库中实例化列表构造函数，客户端解构 tuple 并调用局部类。tests/cxx17/toolchain.sh 将工具链和示例放到含空格的独立目录，分别使用 Ninja 与 Unix Makefiles 构建。CTest 检查结果，readelf 排除动态解释器和依赖项，随后触碰 utility，核对只重新编译使用它的客户端并再次执行。limits.cpp 仅导出 Policy::limit 数据符号，其重定位指向本文件私有对象的第二个字段。CI 用 nm 检查定义的符号，修改私有 defaults.h 中的阈值，验证只重新编译 limits.cpp，并在静态库重新链接后核对可执行程序的实际输出。CI 对宿主构建版和最终独立包分别验证。
 

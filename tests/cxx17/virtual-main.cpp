@@ -73,5 +73,12 @@ int main() {
     Introduce intro;
     intro.a = 35;
     if (intro.data() != 42 || sizeof(Introduce) != 40) return 22;
+    RowReader rows;
+    if (!read_base(rows, &rows.row) || !read_row(rows, &rows.row)) return 23;
+    RichReader rich;
+    if (!read_base(rich, &rich.rich) || !read_row(rich, &rich.rich)) return 24;
+    if (&rich.ref() != &rich.rich || rich.read(1,2,3,4,5,6,7,2.5) != &rich.rich) return 25;
+    Panel panel;
+    if (!check_side(&panel) || &panel.view() != &panel || panel.probe(1,2,3,4,5,6) != &panel) return 26;
     return 0;
 }
