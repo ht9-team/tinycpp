@@ -660,7 +660,7 @@ conversion_target 用 type_key 编码目标，类内声明和类外定义共用�
 
 standard_rank 处理标准转换。conversion_rank 在标准转换不可行时检查隐式转换构造函数和标量转换函数。conversion_method 根据对象限定、继承关系和结果到目标的标准转换选择成员。比较两个重载时，仅在使用同一转换函数时比较后续标准转换。不同转换函数带来的同级转换保留歧义。访问限制和删除状态由胜出的调用检查。explicit 函数仅在匹配的直接初始化等允许的上下文参与。
 
-converting_constructor 只检查首个实参、默认实参及模板替换后的签名。转换构造期间的显式实参只允许标准转换，避免递归串联两个用户定义转换。implicit_object 为选中的形参创建调用方槽，class_prvalue 与显式临时量共用对象生存期逻辑。按值参数可接管该槽，引用形参在调用后清理，局部常量引用延长对象寿命。tests/cxx17/conversion-arguments.cpp 检查禁止复制的参数、模板构造、返回值、间接调用和析构计数。GCC nullptr33.C 和 nullptr34.C 使用原始入口，分别覆盖经 nullptr_t 到 void * 的转换及 false 的类类型重载。
+constructor_rank 只检查首个实参、默认实参及模板替换后的签名。class_choice 在候选探测和实际调用时共用同一排序，比较构造函数首参和转换函数隐式对象的绑定代价。GCC elide7.C 中，非 const 转换函数的匹配优于增加 const 的构造函数形参。两套参考编译器均拒绝此例，TinyCPP 在选中该转换函数后诊断其已被删除。转换构造期间的显式实参只允许标准转换，避免递归串联两个用户定义转换。implicit_object 为选中的形参创建调用方槽，class_prvalue 与显式临时量共用对象生存期逻辑。按值参数可接管该槽，引用形参在调用后清理，局部常量引用延长对象寿命。tests/cxx17/conversion-arguments.cpp 检查禁止复制的参数、模板构造、返回值、间接调用和析构计数。GCC nullptr33.C 和 nullptr34.C 使用原始入口，分别覆盖经 nullptr_t 到 void * 的转换及 false 的类类型重载。
 
 根据 C++17 草案 N4659 的 [conv.bool](https://www.ece.uvic.ca/~frodo/cppdraft/n4659/html/conv.bool)、[dcl.init](https://www.ece.uvic.ca/~frodo/cppdraft/n4659/html/dcl.init) 和 [over.match.conv](https://www.ece.uvic.ca/~frodo/cppdraft/n4659/html/over.match.conv)，nullptr_t 到 bool 的转换限于直接初始化。tests/cxx17/conversion-bool.cpp 在两种初始化上下文中使用同一个转换函数。TinyCPP 必须拒绝隐式传参，直接初始化和布尔条件则检查结果与调用次数。参考编译器的接受情况独立记录。
 

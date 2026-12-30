@@ -2536,6 +2536,8 @@ for code in \
     'struct A{template<class T> operator T();}; template<class U> A::operator U*(){return 0;}' \
     'struct A{template<class T> operator T(); template<class U> operator U();};' \
     'struct A{}; struct B{explicit operator A();}; A f(B b){return b;}' \
+    'struct S; struct T{T(const S&);}; struct S{operator T()=delete;}; void test(){T t(S{});}' \
+    'struct S; struct T{T(const S&);}; struct S{operator T()const;}; void test(S s){T t=s;}' \
     'struct A{}; struct B{operator A()=delete;}; void f(B b){A a=b;}' \
     'struct A{operator const int&();}; void f(int&); void test(A a){f(a);}' \
     'struct A{operator int&();}; void f(int&&); void test(A a){f(a);}' \

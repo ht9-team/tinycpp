@@ -39,6 +39,18 @@ constexpr int unwrap(Number v) { return v.n; }
 Number from_int(int n) { return n; }
 Count tracked(int n) { return n; }
 
+struct Input;
+struct Output {
+    int n;
+    Output(const Input &) : n(1) {}
+    Output(int value) : n(value) {}
+};
+struct Input {
+    operator Output() { return Output(42); }
+};
+int inspect_output(Output o) { return o.n; }
+int inspect_output(...) { return -1; }
+
 struct CounterSource {
     int n;
     operator Count() const { return Count(n); }
@@ -94,5 +106,12 @@ int main() {
     }
     if (destroyed != 8 || make_count(source).n != 42) return 18;
     if (made != 9 || destroyed != 9 || choose(source) != 42) return 19;
-    return made != 10 || destroyed != 10;
+    if (made != 10 || destroyed != 10) return 20;
+    Input mutable_source{};
+    const Input &readonly_source = mutable_source;
+    Output first = mutable_source;
+    Output second = readonly_source;
+    if (first.n != 42 || second.n != 1) return 21;
+    if (inspect_output(mutable_source) != 42 || inspect_output(readonly_source) != 1) return 22;
+    return 0;
 }

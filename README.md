@@ -218,7 +218,7 @@ chmod +x tcpp-standalone
 
 [转换函数模板](tests/cxx17/conversion-templates.cpp) 可从初始化或调用处的目标类型推导参数。例如 `template<class T> operator T() const` 可分别转换成 int 和 long，也支持指针、引用、`Box<T>`、`Pair<Y, X>` 及类外定义。转换等级相同时优先普通函数。用 `tcpp -std=c++17 -run tests/cxx17/conversion-templates.cpp` 检查推导、显式调用及未选中模板的函数体。模板实例的符号供 TinyCPP 内部使用。
 
-[转换构造函数](tests/cxx17/conversion-arguments.cpp) 可将实参隐式转换为按值或按引用传递的类对象。普通转换优先于用户定义转换，后者优先于省略号。一次隐式转换最多调用一个转换函数或转换构造函数。转换函数可按值返回类对象，支持在目标位置直接构造禁止复制的结果。构造函数和转换函数同时可用时的全部排序、内建运算符候选和多重继承尚未覆盖完整。
+[转换构造函数](tests/cxx17/conversion-arguments.cpp) 可将实参隐式转换为按值或按引用传递的类对象。普通转换优先于用户定义转换，后者优先于省略号。一次隐式转换最多调用一个转换函数或转换构造函数。转换函数可按值返回类对象，支持在目标位置直接构造禁止复制的结果。构造函数和转换函数同时可用时会比较源对象的引用限定，若最佳匹配已被删除则报错。复杂模板偏序、内建运算符候选和多重继承尚未覆盖完整。
 
 ```sh
 tcpp -std=c++17 tests/cxx17/conversion-lib.cpp -run tests/cxx17/conversion-main.cpp

@@ -1090,7 +1090,8 @@ struct Parser {
     Node *named_conversion(Node *input);
     Node *reference_input(Type *type, Node *value, bool rvalue, bool direct = false);
     Node *pointer_operand(Node *input);
-    bool converting_constructor(Type *type, Node *arg, bool direct = false);
+    int constructor_rank(Type *type, Node *arg, bool direct, bool *from_template);
+    bool class_choice(Type *type, Node *arg, bool direct, ConversionChoice *choice);
     Node *class_input(Type *type, Node *arg, bool direct);
     Node *implicit_object(Type *type, Node *arg);
     Node *class_prvalue(Node *object, Node *init);
@@ -9017,30 +9018,66 @@ Node *Parser::pointer_operand(Node *input) {
     return apply_conversion(&choice, input);
 }
 
-// Probe only the parameter list of converting constructors. Their first
-// argument may not itself require a second user-defined conversion.
-bool Parser::converting_constructor(Type *type, Node *arg, bool direct) {
+// Compare the source parameter of a constructor to the implicit object
+// parameter of a conversion function. A reference that adds const is
+// worse than an otherwise identical binding to a mutable object.
+static int source_rank(Parameter *p, Node *arg) {
+    int rank = standard_rank(p, arg);
+    if (rank < 0 || !p || !p->reference) return rank;
+    Type *source = p->type->base;
+    // A forward declaration may have been qualified before completion.
+    if (source->kind == RECORD && arg->type->kind == RECORD && source->name == arg->type->name)
+        return source->read_only && !arg->type->read_only;
+    return rank;
+}
+
+// Only inspect signatures. A converting constructor cannot require
+// another user-defined conversion of its argument.
+int Parser::constructor_rank(Type *type, Node *arg, bool direct, bool *from_template) {
     Node single = *arg;
     single.next = nullptr;
+    int best = -1;
+    *from_template = false;
     for (Symbol *s = special(type, true); s; s = s->overload) {
         if (!direct && s->direct_only) continue;
         Parameter *p = s->params->next;
-        if (!p ? s->variadic : ((!p->next || p->next->has_default) && standard_rank(p, &single) >= 0))
-            return true;
+        if (!p ? !s->variadic : p->next && !p->next->has_default) continue;
+        int rank = source_rank(p, &single);
+        if (rank >= 0 && (best < 0 || rank < best)) best = rank;
     }
-    if (template_depth >= 16) return false;
+    if (!best || template_depth >= 16) return best;
     for (Generic *g = constructor_template(type); g; g = g->overload) {
         if ((!direct && g->direct_only) || g->replaced) continue;
         CallCandidate entry = {};
         entry.source = g;
         if (!deduce_call(g, &entry.binding, &single, nullptr, false) || !candidate_signature(&entry)) {
-            if (state->error.message && !strcmp(state->error.message, "out of memory")) return false;
+            if (state->error.message && !strcmp(state->error.message, "out of memory")) return -1;
             state->error = {};
             continue;
         }
-        if (viable(entry.signature, nullptr, &single, true)) return true;
+        if (!viable(entry.signature, nullptr, &single, true)) continue;
+        int rank = source_rank(entry.signature->params, &single);
+        if (rank >= 0 && (best < 0 || rank < best)) {
+            best = rank;
+            *from_template = true;
+        }
     }
-    return false;
+    return best;
+}
+
+// Probe and emission must select the same route. Access and deletion are
+// checked on the winner, never used to silently fall back to a worse match.
+bool Parser::class_choice(Type *type, Node *arg, bool direct, ConversionChoice *choice) {
+    bool method = arg->type->kind == RECORD && conversion_method(arg, type, direct, choice);
+    bool from_template = false;
+    int rank = constructor_rank(type, arg, direct, &from_template);
+    if (rank < 0) return method;
+    if (!method) return true;
+    if (rank < choice->object_rank || (rank == choice->object_rank &&
+        (direct || (choice->source && !from_template)))) *choice = {};
+    else if (rank == choice->object_rank && (choice->source != nullptr) == from_template)
+        choice->ambiguous = true;
+    return true;
 }
 
 int Parser::conversion_rank(Parameter *param, Node *arg, ConversionChoice *choice) {
@@ -9053,10 +9090,7 @@ int Parser::conversion_rank(Parameter *param, Node *arg, ConversionChoice *choic
     if (param->reference && arg->type->kind == RECORD &&
         conversion_method(arg, target, false, choice, true, param->rvalue)) return 4;
     if (param->reference && !param->rvalue && !target->read_only) return -1;
-    if (target->kind == RECORD) {
-        if (arg->type->kind == RECORD && conversion_method(arg, target, false, choice)) return 4;
-        return converting_constructor(target, arg) ? 4 : -1;
-    }
+    if (target->kind == RECORD) return class_choice(target, arg, false, choice) ? 4 : -1;
     if (arg->type->kind != RECORD || target->kind == FUNCTION_TYPE || target->kind == ARRAY) return -1;
     if (!conversion_method(arg, target, false, choice)) return -1;
     if (param->rvalue && choice->method->returns_reference &&
@@ -12734,11 +12768,7 @@ Node *Parser::temporary_record(Type *t, bool copy_list) {
 Node *Parser::class_input(Type *type, Node *arg, bool direct) {
     if (!arg || arg->type->kind != RECORD || accepts(type, arg)) return arg;
     ConversionChoice choice = {};
-    if (!conversion_method(arg, type, direct, &choice)) return arg;
-    if (converting_constructor(type, arg, direct)) {
-        if (direct || choice.source) return arg;
-        return bad("ambiguous class conversion");
-    }
+    if (!class_choice(type, arg, direct, &choice) || !choice.method) return arg;
     if (choice.ambiguous) return bad("ambiguous class conversion");
     return apply_conversion(&choice, arg);
 }

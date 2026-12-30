@@ -830,6 +830,9 @@ print("GCC cpp1z runtime OK nontype-auto4.C", flush=True)
 elision_rows = survey("cpp1z", [f"elide{i}" for i in range(1, 9)], "elision.json")
 # elide3 declares a move constructor and a conversion to an rvalue
 # reference without definitions. Exercise the same pattern in conversion-arguments.cpp.
+if elision_rows[6]["status"] != "all-rejected" or not all(
+        "deleted" in message for message in elision_rows[6]["diagnostics"][2:]):
+    raise SystemExit(f"lost deleted conversion diagnostic: {elision_rows[6]}")
 if elision_rows[2]["status"] != "accepted":
     raise SystemExit(f"lost reference conversion coverage: {elision_rows[2]}")
 # Keep the regression sources intact. Supply observers for the four
