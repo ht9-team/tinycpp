@@ -99,6 +99,22 @@ static void write_bits(unsigned char *bytes, Field *field, int64_t value) {
     }
 }
 
+// The generated name belongs to the storage subobject alone. Lookup
+// exposes its public variants in the enclosing class, at one offset.
+static bool anonymous_union(Field *field) {
+    return union_type(field->type) && field->type->info->anonymous;
+}
+
+static Field *variant_named(Field *field, Token name) {
+    if (!anonymous_union(field)) return nullptr;
+    for (Field *v = field->type->fields; v; v = v->next) {
+        if (same(v->name, name)) return v;
+        Field *nested = variant_named(v, name);
+        if (nested) return nested;
+    }
+    return nullptr;
+}
+
 struct ConstantObject {
     ConstantCell *fields;
     ConstantObject *elements;
@@ -129,7 +145,9 @@ struct ConstantObject {
                 ConstantCell *active = fields;
                 while (active && active->slot != pos) active = active->next;
                 if (!active || !active->key) return false;
-                if (active->key != f) continue;
+                // Anonymous union layers share one offset. The innermost
+                // named field identifies the active path through all of them.
+                if (active->key != f && variant_named(f, active->key->name) != active->key) continue;
             }
             if (f->type->kind == RECORD) {
                 if (!write_data(bytes, f->type, pos)) return false;
@@ -151,19 +169,6 @@ struct ConstantObject {
     }
 };
 
-// The generated name belongs to the storage subobject alone. Lookup
-// exposes its public variants in the enclosing class, at one offset.
-static bool anonymous_union(Field *field) {
-    return union_type(field->type) && field->type->info->anonymous;
-}
-
-static Field *variant_named(Field *field, Token name) {
-    if (!anonymous_union(field)) return nullptr;
-    for (Field *v = field->type->fields; v; v = v->next)
-        if (same(v->name, name)) return v;
-    return nullptr;
-}
-
 static bool abstract_object(Type *type) {
     while (type->kind == ARRAY) type = type->base;
     if (!type->info) return false;
@@ -179,7 +184,7 @@ static bool integer_record(Type *type, int depth = 0) {
         Type *part = f->type;
         if (union_type(type)) while (part->kind == ARRAY) part = part->base;
         if (part->kind >= VOID_TYPE && (part->kind != POINTER || f->reference) &&
-            (union_type(type) || !integer_record(part, depth + 1))) return false;
+            ((union_type(type) && !anonymous_union(f)) || !integer_record(part, depth + 1))) return false;
     }
     return true;
 }
@@ -745,6 +750,7 @@ struct Parser {
     bool object_alignment(int *alignment);
 
     Type *base_type(bool *reference = nullptr, bool *rvalue = nullptr);
+    bool inject_members(Type *owner, Type *group);
     Type *unqualified_name(bool *reference, bool *rvalue, Type *parent = nullptr, int type_access = 0);
     bool friend_function();
     MemberAlias *member_alias(Type *owner, Token name);
@@ -5555,6 +5561,25 @@ bool Parser::bit_field(Type *owner, Type *type, Token name, int access, bool wri
     return true;
 }
 
+// Validate every visible name before appending the implicit storage
+// field. Its nested groups have already checked their own members.
+bool Parser::inject_members(Type *owner, Type *group) {
+    for (Field *v = group->fields; v; v = v->next) {
+        if (v->access) return fail("anonymous union members must be public");
+        if (anonymous_union(v)) {
+            if (!inject_members(owner, v->type)) return false;
+            continue;
+        }
+        if (lookup(v->name, owner) || member_alias(owner, v->name) ||
+            member_template(owner, v->name) || member_type_template(owner, v->name))
+            return fail("conflicting anonymous member");
+        for (Field *prev = owner->fields; prev; prev = prev->next)
+            if (same(prev->name, v->name) || variant_named(prev, v->name))
+                return fail("duplicate anonymous member");
+    }
+    return true;
+}
+
 Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int type_access) {
     if (take("decltype")) {
         if (!expect("(", "expected '(' after decltype")) return nullptr;
@@ -5912,18 +5937,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                         return nullptr;
                     }
                 }
-                for (Field *v = base->fields; v; v = v->next) {
-                    if (v->access || lookup(v->name, t) || member_alias(t, v->name)) {
-                        fail("invalid or conflicting anonymous member");
-                        return nullptr;
-                    }
-                    for (Field *prev = t->fields; prev; prev = prev->next) {
-                        if (same(prev->name, v->name) || variant_named(prev, v->name)) {
-                            fail("duplicate anonymous member");
-                            return nullptr;
-                        }
-                    }
-                }
+                if (!inject_members(t, base)) return nullptr;
             }
             bool method = false;
             Type *inferred_member = nullptr;
@@ -6205,7 +6219,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         if (local_tag && !local_methods(outer_bodies)) return nullptr;
     }
     if (unnamed && is(";")) {
-        if (!overlap || !class_scope || union_type(class_scope)) {
+        if (!overlap || !class_scope) {
             fail("unnamed class requires a declarator");
             return nullptr;
         }

@@ -278,6 +278,11 @@ union X { int a; }; void f(X &u) { auto &[a] = u; }
 union X { int a; int b; constexpr X() {} };
 struct X { union { int a; long b; }; X():a(1),b(2){} };
 struct X { union { int a; int b; }; int a; };
+struct X { union { union { int a; }; }; int a; };
+struct X { int a; union { union { int a; }; }; };
+struct X { union { union { int a; }; int b; }; X():a(1),b(2){} };
+struct X { union { union { int a; int b; }; }; constexpr X():a(1){} }; constexpr X x; static_assert(x.b==1);
+struct X { union { union { int a; }; int b; }; constexpr X():a(1){} }; constexpr X x; static_assert(x.b==1);
 struct X { int b; union { int a; int b; }; };
 struct X { union { int a; private: int b; }; };
 struct X { union { int a; void f(); }; };
