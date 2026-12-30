@@ -348,6 +348,7 @@ cpp1z/fold9.C
 cpp1z/init-statement1.C
 cpp1z/init-statement3.C
 cpp1z/init-statement5.C
+cpp1z/init-statement6.C
 cpp1z/init-statement7.C
 cpp1z/lambda-this2.C
 cpp1z/lambda-this3.C

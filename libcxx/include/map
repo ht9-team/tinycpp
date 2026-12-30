@@ -1,0 +1,276 @@
+#ifndef TCPP_MAP
+#define TCPP_MAP
+#include <functional>
+#include <new>
+#include <utility>
+namespace std {
+// The header has no parent and owns the root through its left link.
+// Keep rotations independent of key and value types. No element has
+// to be copied, assigned or moved when a neighbouring node is erased.
+struct __map_link {
+    __map_link *parent;
+    __map_link *left;
+    __map_link *right;
+    int height;
+
+    __map_link *first() {
+        __map_link *p = this;
+        while (p->left) p = p->left;
+        return p;
+    }
+    __map_link *next() {
+        if (right) return right->first();
+        __map_link *p = this;
+        while (p->parent->right == p) p = p->parent;
+        return p->parent;
+    }
+    __map_link *prev() {
+        __map_link *p = this;
+        if (left) {
+            p = left;
+            while (p->right) p = p->right;
+            return p;
+        }
+        while (p->parent->left == p) p = p->parent;
+        return p->parent;
+    }
+    void replace(__map_link *p) {
+        if (parent->left == this) parent->left = p;
+        else parent->right = p;
+        if (p) p->parent = parent;
+    }
+    int balance() const {
+        return (left ? left->height : 0) - (right ? right->height : 0);
+    }
+    void refresh() {
+        int a = left ? left->height : 0;
+        int b = right ? right->height : 0;
+        height = 1 + (a > b ? a : b);
+    }
+    __map_link *rotate(bool to_left) {
+        __map_link *pivot = to_left ? right : left;
+        replace(pivot);
+        if (to_left) {
+            right = pivot->left;
+            if (right) right->parent = this;
+            pivot->left = this;
+        } else {
+            left = pivot->right;
+            if (left) left->parent = this;
+            pivot->right = this;
+        }
+        parent = pivot;
+        refresh();
+        pivot->refresh();
+        return pivot;
+    }
+};
+
+struct __map_tree {
+    mutable __map_link head;
+    size_t length;
+    __map_tree() : head{}, length(0) {}
+    void repair(__map_link *p) {
+        while (p->parent) {
+            p->refresh();
+            if (p->balance() > 1) {
+                if (p->left->balance() < 0) p->left->rotate(true);
+                p = p->rotate(false);
+            } else if (p->balance() < -1) {
+                if (p->right->balance() > 0) p->right->rotate(false);
+                p = p->rotate(true);
+            }
+            p = p->parent;
+        }
+    }
+    void attach(__map_link *parent, bool left, __map_link *p) {
+        p->left = nullptr;
+        p->right = nullptr;
+        p->parent = parent;
+        p->height = 1;
+        if (left) parent->left = p;
+        else parent->right = p;
+        ++length;
+        repair(parent);
+    }
+    void detach(__map_link *p) {
+        __map_link *start = p->parent;
+        if (!p->left || !p->right) p->replace(p->left ? p->left : p->right);
+        else {
+            __map_link *after = p->right->first();
+            if (after == p->right) start = after;
+            else {
+                start = after->parent;
+                after->replace(after->right);
+                after->right = p->right;
+                after->right->parent = after;
+            }
+            p->replace(after);
+            after->left = p->left;
+            after->left->parent = after;
+        }
+        --length;
+        repair(start);
+    }
+    void exchange(__map_tree &other) {
+        __map_link *old = head.left;
+        head.left = other.head.left;
+        other.head.left = old;
+        if (head.left) head.left->parent = &head;
+        if (old) old->parent = &other.head;
+        size_t n = length;
+        length = other.length;
+        other.length = n;
+    }
+};
+
+template<class K, class V> struct __map_node : __map_link {
+    pair<const K, V> item;
+    explicit __map_node(const K &key) : item{key, {}} {}
+    __map_node(const K &key, const V &value) : item{key, value} {}
+};
+
+template<class Node, class Value> class __map_iter {
+    __map_link *pos;
+public:
+    __map_iter() : pos(nullptr) {}
+    explicit __map_iter(__map_link *p) : pos(p) {}
+    Value &operator*() const { return static_cast<Node *>(pos)->item; }
+    Value *operator->() const { return &static_cast<Node *>(pos)->item; }
+    __map_iter &operator++() { pos = pos->next(); return *this; }
+    __map_iter &operator--() { pos = pos->prev(); return *this; }
+    __map_iter operator++(int) { __map_iter old = *this; ++*this; return old; }
+    __map_iter operator--(int) { __map_iter old = *this; --*this; return old; }
+    bool operator==(const __map_iter &other) const { return pos == other.pos; }
+    bool operator!=(const __map_iter &other) const { return pos != other.pos; }
+};
+
+template<class Key, class T, class Compare = less<Key>> class map {
+    using Node = __map_node<Key, T>;
+    __map_tree tree;
+    Compare comp;
+
+    // Return the first element not less than key, or the first strictly
+    // greater element for upper_bound. The header represents end().
+    __map_link *bound(const Key &key, bool upper) const {
+        __map_link *best = &tree.head;
+        __map_link *p = tree.head.left;
+        while (p) {
+            const Key &k = static_cast<Node *>(p)->item.first;
+            if (upper ? comp(key, k) : !comp(k, key)) {
+                best = p;
+                p = p->left;
+            } else p = p->right;
+        }
+        return best;
+    }
+    __map_link *lookup(const Key &key) const {
+        __map_link *p = bound(key, false);
+        if (p->parent && comp(key, static_cast<Node *>(p)->item.first)) return &tree.head;
+        return p;
+    }
+    // Find the parent and direction before allocating. No tree link is
+    // changed until construction of the complete element has succeeded.
+    Node *locate(const Key &key, __map_link *&parent, bool &left) {
+        parent = &tree.head;
+        left = true;
+        __map_link *p = parent->left;
+        while (p) {
+            Node *n = static_cast<Node *>(p);
+            left = comp(key, n->item.first);
+            if (!left && !comp(n->item.first, key)) return n;
+            parent = p;
+            p = left ? p->left : p->right;
+        }
+        return nullptr;
+    }
+    void destroy(__map_link *p) {
+        if (!p) return;
+        destroy(p->left);
+        destroy(p->right);
+        delete static_cast<Node *>(p);
+    }
+public:
+    using key_type = Key;
+    using mapped_type = T;
+    using value_type = pair<const Key, T>;
+    using size_type = size_t;
+    using iterator = __map_iter<Node, value_type>;
+    using const_iterator = __map_iter<Node, const value_type>;
+
+    map() : comp() {}
+    explicit map(const Compare &cmp) : comp(cmp) {}
+    map(const map &other) : comp(other.comp) {
+        map tmp(other.comp);
+        for (const_iterator it = other.begin(); it != other.end(); ++it) tmp.insert(*it);
+        tree.exchange(tmp.tree);
+    }
+    map(map &&other) : comp(other.comp) { tree.exchange(other.tree); }
+    map &operator=(const map &other) {
+        if (this != &other) { map tmp(other); swap(tmp); }
+        return *this;
+    }
+    map &operator=(map &&other) {
+        if (this != &other) { clear(); swap(other); }
+        return *this;
+    }
+    ~map() { clear(); }
+    void clear() {
+        destroy(tree.head.left);
+        tree.head.left = nullptr;
+        tree.length = 0;
+    }
+    void swap(map &other) {
+        std::swap(comp, other.comp);
+        tree.exchange(other.tree);
+    }
+    bool empty() const { return tree.length == 0; }
+    size_t size() const { return tree.length; }
+    iterator begin() { return iterator(tree.head.first()); }
+    iterator end() { return iterator(&tree.head); }
+    const_iterator begin() const { return const_iterator(tree.head.first()); }
+    const_iterator end() const { return const_iterator(&tree.head); }
+    const_iterator cbegin() const { return begin(); }
+    const_iterator cend() const { return end(); }
+    iterator find(const Key &key) { return iterator(lookup(key)); }
+    const_iterator find(const Key &key) const { return const_iterator(lookup(key)); }
+    size_t count(const Key &key) const { return lookup(key) != &tree.head; }
+    iterator lower_bound(const Key &key) { return iterator(bound(key, false)); }
+    iterator upper_bound(const Key &key) { return iterator(bound(key, true)); }
+    const_iterator lower_bound(const Key &key) const { return const_iterator(bound(key, false)); }
+    const_iterator upper_bound(const Key &key) const { return const_iterator(bound(key, true)); }
+    T &operator[](const Key &key) {
+        __map_link *parent;
+        bool left;
+        Node *n = locate(key, parent, left);
+        if (!n) {
+            n = new Node(key);
+            tree.attach(parent, left, n);
+        }
+        return n->item.second;
+    }
+    pair<iterator, bool> insert(const value_type &value) {
+        __map_link *parent;
+        bool left;
+        Node *n = locate(value.first, parent, left);
+        if (n) return {iterator(n), false};
+        n = new Node(value.first, value.second);
+        tree.attach(parent, left, n);
+        return {iterator(n), true};
+    }
+    size_t erase(const Key &key) {
+        __map_link *p = lookup(key);
+        if (!p->parent) return 0;
+        tree.detach(p);
+        delete static_cast<Node *>(p);
+        return 1;
+    }
+    iterator erase(iterator it) {
+        iterator next = it;
+        ++next;
+        erase(it->first);
+        return next;
+    }
+};
+}
+#endif

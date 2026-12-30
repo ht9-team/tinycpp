@@ -1,6 +1,7 @@
 #ifndef TCPP_STRING
 #define TCPP_STRING
 #include <new>
+#include <cstdio>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -67,6 +68,16 @@ public:
         if (text) splice(pos, count, text, strlen(text));
         return *this;
     }
+    int compare(const string &other) const {
+        size_t n = size_ < other.size_ ? size_ : other.size_;
+        int diff = n ? memcmp(data_, other.data_, n) : 0;
+        if (diff) return diff;
+        return size_ < other.size_ ? -1 : size_ != other.size_;
+    }
+    bool operator<(const string &other) const { return compare(other) < 0; }
+    bool operator>(const string &other) const { return compare(other) > 0; }
+    bool operator<=(const string &other) const { return compare(other) <= 0; }
+    bool operator>=(const string &other) const { return compare(other) >= 0; }
     bool operator==(const char *text) const {
         return text && size_ == strlen(text) && (!size_ || memcmp(data_, text, size_) == 0);
     }

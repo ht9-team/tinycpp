@@ -27,7 +27,7 @@ compilers = ["g++", "clang++", root / "build/plain/tcpp", root / "build/standalo
 
 def compiler_flags(index, name):
     flags = ["-std=c++17"]
-    if index >= 2 and name in {"nullptr13.C", "nullptr23.C", "new5.C", "new11.C"}:
+    if index >= 2 and name in {"init-statement6.C", "nullptr13.C", "nullptr23.C", "new5.C", "new11.C"}:
         flags += ["-I", root / "libcxx/include", "-I", root / "include"]
     if index >= 2 and name in {"eval-order2.C", "udlit-raw-op.C", "nullptr20.C", "virtual8.C"}:
         flags += ["-I", root / "include", "-I", root / "libcxx/include", "-DTCPP_FREESTANDING"]
@@ -545,9 +545,12 @@ required = {"auto1.C", "decomp1.C", "decomp11.C", "decomp7.C", "cplusplus.C", "c
             "constexpr-if2.C", "constexpr-if34.C", "constexpr-if25.C", "constexpr-if38.C", "constexpr-if3.C", "constexpr-if10.C", "constexpr-if12.C", "constexpr-if14.C", "constexpr-if19.C", "constexpr-if21.C",
             "constexpr-if29.C", "constexpr-if6.C", "constexpr-if7.C", "init-statement1.C",
             "fallthrough1.C", "fallthrough2.C", "init-statement5.C", "constexpr-if18.C",
-            "init-statement3.C", "init-statement7.C"}
+            "init-statement3.C", "init-statement6.C", "init-statement7.C"}
 runtime_cases = ["constexpr-if20.C", "constexpr-if27.C", "constexpr-if24.C", "constexpr-if35.C", "decomp9.C", "decomp58.C", "decomp36.C", "decomp57.C", "decomp12.C", "decomp27.C", "range-for1.C", "eval-order2.C", "eval-order9.C", "eval-order10.C", "eval-order11.C", "constexpr-if1.C", "constexpr-if22.C", "constexpr-if26.C", "constexpr-if37.C", "init-statement3.C", "init-statement7.C", "decomp1.C", "decomp5.C", "decomp7.C", "decomp8.C", "decomp19.C", "decomp47.C", "decomp48.C", "decomp49.C", "decomp56.C"] + [
     f"eval-order{i}.C" for i in range(3, 9)]
+# init-statement6.C reads an uninitialized pointer in its lambda. Keep
+# the original as a syntax probe and execute tests/libcxx/selection.cpp
+# with real stdin and an initialized pointer in the library suite.
 required.update(runtime_cases)
 required.update({"decomp13.C", "decomp15.C", "decomp34.C", "decomp31.C", "decomp17.C", "decomp23.C", "decomp29.C"})
 required.add("constexpr-if33.C")
@@ -1603,7 +1606,7 @@ if len(syntax) != 767 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 487 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 488 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)

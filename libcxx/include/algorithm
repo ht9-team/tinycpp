@@ -1,6 +1,7 @@
 #ifndef TCPP_ALGORITHM
 #define TCPP_ALGORITHM
 #include <utility>
+#include <initializer_list>
 
 namespace std {
 template<class T> const T &min(const T &a, const T &b) {
@@ -11,6 +12,31 @@ template<class T> const T &max(const T &a, const T &b) {
 }
 template<class T> const T &clamp(const T &v, const T &lo, const T &hi) {
     return v < lo ? lo : hi < v ? hi : v;
+}
+template<class It, class Pred> It find_if(It first, It last, Pred pred) {
+    while (first != last && !pred(*first)) ++first;
+    return first;
+}
+template<class It, class Pred> It find_if_not(It first, It last, Pred pred) {
+    while (first != last && pred(*first)) ++first;
+    return first;
+}
+template<class It, class Pred> bool any_of(It first, It last, Pred pred) {
+    for (; first != last; ++first) if (pred(*first)) return true;
+    return false;
+}
+template<class It, class Pred> bool all_of(It first, It last, Pred pred) {
+    for (; first != last; ++first) if (!pred(*first)) return false;
+    return true;
+}
+template<class It, class Pred> bool none_of(It first, It last, Pred pred) {
+    for (; first != last; ++first) if (pred(*first)) return false;
+    return true;
+}
+template<class It, class Pred> long count_if(It first, It last, Pred pred) {
+    long n = 0;
+    for (; first != last; ++first) if (pred(*first)) ++n;
+    return n;
 }
 template<class It, class T> It find(It first, It last, const T &value) {
     while (first != last && !(*first == value)) ++first;

@@ -74,6 +74,12 @@ jobs:
               done
             done
           fi
+          url="https://raw.githubusercontent.com/gcc-mirror/gcc/$revision/gcc/testsuite/g++.dg/cpp1z/init-statement6.C"
+          if curl -fsSL --max-time 12 "$url" -o build/init-statement6.cpp; then
+            timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -fsyntax-only build/init-statement6.cpp
+            echo "init-statement6.C status $?"
+            build/plain/tcpp -I include -I libcxx/include -E build/init-statement6.cpp | nl -ba | tail -35
+          fi
           for sample in inherit/covariant{7,21} cpp0x/move-return{1,2,3,4,5} cpp0x/elision_conv cpp0x/ref-qual{14,19,20} cpp1z/noexcept-type26 template/overload{3,5,8,10} overload/pmf2 cpp0x/constexpr-pmf1 cpp0x/ref-qual{16,-mangle1} template/conv{1,2,3,6,9,10,14,19} inherit/access3 cpp0x/alias-decl-pmf1 cpp0x/nullptr{14,16,18,39} cpp0x/constexpr-ptrmem{2,3,4} cpp0x/constexpr-initlist; do
             url="https://raw.githubusercontent.com/gcc-mirror/gcc/$revision/gcc/testsuite/g++.dg/$sample.C"
             curl -fsSL --max-time 12 "$url" -o build/diagnostic.cpp &&
@@ -149,8 +155,8 @@ jobs:
           cp tests/cxx17/lambda-members* tests/cxx17/lambda-pointer*.cpp tests/cxx17/constexpr-lambda.cpp tests/cxx17/constexpr-array.cpp tests/cxx17/utf8.cpp dist/tests/cxx17/
           cp tests/cxx17/{tuple,tuple-custom,tuple-global,indexed-specialization}.cpp dist/tests/cxx17/
           cp tests/cxx17/unions* tests/cxx17/bitfields* tests/cxx17/runtime-members.cpp tests/cxx17/typeid* tests/cxx17/dynamic* tests/cxx17/virtual* tests/cxx17/result-abi* tests/cxx17/alignment*.cpp tests/cxx17/alignment.h tests/cxx17/range.cpp dist/tests/cxx17/
-          cp tests/abi/{buffer-format,storage,library,va-arg,va-arg-main}.cpp dist/tests/abi/
-          cp tests/libcxx/{main,string,initializer-list,static-list,placement,traits,sfinae}.cpp dist/tests/libcxx/
+          cp tests/abi/{line-input,buffer-format,storage,library,va-arg,va-arg-main}.cpp dist/tests/abi/
+          cp tests/libcxx/{main,map,map-order,selection,predicates,string,initializer-list,static-list,placement,traits,sfinae}.cpp dist/tests/libcxx/
           cp tests/embed.c dist/tests/
           cp README.md dist/
           cd dist
@@ -226,6 +232,12 @@ jobs:
           ./tcpp-standalone -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/main.cpp >vector.log
           grep -Fx TinyCPP vector.log
           ./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/string.cpp
+          for sample in map-order map predicates; do
+            timeout 15 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run "tests/libcxx/$sample.cpp"
+          done
+          printf 'while\n' | timeout 15 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/selection.cpp
+          printf 'abcdef\n\n\377\000tail' | timeout 15 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/abi/line-input.cpp
+          echo 'Packaged AVL map, predicate ranges and standard input OK'
           rm totals.log vector.log
           sha256sum {plain,passes}/tcpp tcpp-stage3 tcpp-standalone > SHA256SUMS
           sha256sum -c SHA256SUMS
@@ -277,13 +289,16 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: make -j2 check CXXFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-pie" CFLAGS="-O1 -g -fsanitize=address,undefined -fno-pie" LDFLAGS="-fsanitize=address,undefined -no-pie"
-      - name: Sanitize the bundled string implementation with host allocation tracking
+      - name: Sanitize the bundled map and string implementations with host allocation tracking
         env:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
-          g++ -std=c++17 -nostdinc++ -I libcxx/include -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -no-pie tests/libcxx/string.cpp -o build/string-sanitized
-          timeout 15 build/string-sanitized
+          for sample in string map map-order; do
+            g++ -std=c++17 -nostdinc++ -I libcxx/include -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -no-pie "tests/libcxx/$sample.cpp" -o build/container-sanitized
+            timeout 15 build/container-sanitized
+            echo "Bundled $sample ASan, LSan and UBSan OK"
+          done
       - name: Exercise shared configuration, persistence and synchronization with sanitizers
         env:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1

@@ -5,6 +5,7 @@ bin=${TCPP_PLAIN:-$root/build/plain/tcpp}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
+sh "$root/tests/libcxx/ordered.sh" "$bin" "$root"
 src="$root/tests/libcxx/placement.cpp"
 for compiler in g++ clang++; do
     "$compiler" -std=c++17 -pedantic-errors "$src" -o placement

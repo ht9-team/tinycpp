@@ -1,6 +1,8 @@
 #pragma once
 #include <stdio.h>
 namespace std {
+    using ::FILE, ::fopen, ::fclose, ::fseek, ::ftell, ::fread, ::fwrite, ::fflush;
+    using ::fgetc, ::getchar, ::fgets;
     using ::printf, ::fprintf, ::vfprintf, ::puts, ::fputc;
     using ::sprintf, ::snprintf, ::vsprintf, ::vsnprintf;
 }

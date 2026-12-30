@@ -56,7 +56,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 ### F06 实用 C++ 和精简标准库 · implemented
 
 - **结果**　能编译并运行使用 `std::vector<std::string>` 的小程序。[通过 M4 验收](https://github.com/ht9-team/tinycpp/actions/runs/52479352951/job/162349802093)，范围见 README。
-- **实现**　include 提供基础类型和可变参数头，libcxx/include 提供六个 C 包装头、new、type_traits 的基础 value 和 _v 查询、utility 的 pair、make_pair 和 swap、array、vector、string、algorithm 和 numeric 子集。vector 区分平凡值和显式复制及移动的对象，array、vector 和 string 支持指针区间。
+- **实现**　include 提供基础类型和可变参数头，libcxx/include 提供六个 C 包装头、new、type_traits 的基础 value 和 _v 查询、utility 的 pair、make_pair 和 swap、array、vector、string、map、functional、algorithm 和 numeric 子集。vector 区分平凡值和显式复制及移动的对象，array、vector 和 string 支持指针区间。
 - **风险与验收**　容器测试覆盖扩容、拷贝、移动、析构次数和分配失败。完整 iostream 和系统 libstdc++ 兼容暂缓，避免扩大自举依赖。
 
 ### F07 可选代码生成扩展 · implemented
@@ -96,8 +96,9 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
-- **验收进度**　[0.249.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52853754155) 中，767 份 GCC 源码有 484 份共同接受、202 份共同拒绝、38 份参考分歧、43 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 486 份必过项，分别通过 333 份运行样例。328 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **基类运算符导入（进行中）**　[使用示例](tests/cxx17/using-operators.cpp) 覆盖转换函数包、受保护成员、多个重载集和成员指针。后续扩展成员函数模板导入及嵌套包。
+- **验收进度**　[0.250.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52857360667) 中，767 份 GCC 源码有 485 份共同接受、202 份共同拒绝、38 份参考分歧、42 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 487 份必过项，分别通过 334 份运行样例。329 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **有序映射和输入（进行中）**　[AVL 树](libcxx/include/map) 提供有序查询、插入、删除和双向迭代。[集成示例](tests/libcxx/selection.cpp) 覆盖标准输入、字符串和捕获 Lambda 的短路查询。后续补充分配器与异构查询。
+- **基类运算符导入（已验证子集）**　[使用示例](tests/cxx17/using-operators.cpp) 覆盖转换函数包、受保护成员、多个重载集和成员指针。后续扩展成员函数模板导入及嵌套包。
 - **数组参数包（已验证子集）**　[聚合与指针数组](tests/cxx17/array-packs.cpp) 用整数序列构造常量表并对照求值顺序。后续扩展多维数组行及零长度 std::array。
 - **可替换分配与释放函数（进行中）**　[跨单元替换](tests/cxx17/replace-main.cpp) 核对普通与数组分配、全局限定、多继承释放及链接次序。[类内重载](tests/cxx17/allocation-overloads.cpp) 验证带大小的释放与构造失败。后续补齐超对齐、new_handler 与全局带大小的释放规则。
 - **类模板静态回调与默认成员（已验证子集）**　[跨文件用例](tests/cxx17/lambda-members-main.cpp) 覆盖类外定义、按需实例化、静态数据共享、Lambda 入口和非平凡对象传递。后续扩展跨文件默认 Lambda 身份和依赖声明符。
@@ -194,6 +195,9 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+
+- 2026-12-31　精简 map、谓词和行输入（in progress，0.251.0）。增加五个运行程序、四个编译反例、宿主内存检测以及独立版检查。将 init-statement6.C 加入必过语法清单，门槛提高至 488。
+- 2026-12-31　[0.250.0 运算符导入验收](https://github.com/ht9-team/tinycpp/actions/runs/52857360667) 七项通过。静态 CLI 1,429,672 字节，独立版 1,916,928 字节。两代各通过 334 份运行样例，30 万次编译和 46 类各 1,000 轮失败恢复通过。
 
 - 2026-12-31　[0.250.0 首轮](https://github.com/ht9-team/tinycpp/actions/runs/52856744754) 新增自研程序和 GCC 驱动在普通版、G++、Clang++ 上均运行通过。既有反例发现 auto 取址过早排除静态函数。改为只在目标为成员函数指针时排除，另加两组导入重载的歧义反例。
 

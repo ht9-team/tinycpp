@@ -207,6 +207,32 @@ size_t fread(void *p, size_t width, size_t n, FILE *f) {
 size_t fwrite(const void *p, size_t width, size_t n, FILE *f) {
     return transfer(1, (long)p, width, n, f);
 }
+// Read exactly the requested line, leaving the next byte available
+// even when callers mix fgets, fgetc and fread on an unbuffered handle.
+static int read_byte(FILE *f, unsigned char *out) {
+    long n;
+    do { n = os(0, descriptor(f), (long)out, 1); } while (n < 0 && errno == EINTR);
+    return (int)n;
+}
+int fgetc(FILE *f) {
+    unsigned char byte;
+    return read_byte(f, &byte) == 1 ? (int)byte : EOF;
+}
+int getchar() { return fgetc(stdin); }
+char *fgets(char *s, int limit, FILE *f) {
+    if (limit <= 0) return nullptr;
+    int pos = 0;
+    while (pos < limit - 1) {
+        unsigned char byte;
+        int n = read_byte(f, &byte);
+        if (n < 0 || (!n && !pos)) return nullptr;
+        if (!n) break;
+        s[pos++] = (char)byte;
+        if (byte == '\n') break;
+    }
+    s[pos] = 0;
+    return s;
+}
 int fputc(int c, FILE *f) {
     char byte = (char)c;
     return fwrite(&byte, 1, 1, f) == 1 ? (unsigned char)c : -1;
