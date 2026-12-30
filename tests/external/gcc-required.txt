@@ -311,6 +311,7 @@ cpp1z/using2.C
 cpp1z/using4.C
 cpp1z/using7.C
 cpp1z/using8.C
+cpp1z/utf8.C
 inherit/access1.C
 inherit/access4.C
 inherit/access7.C

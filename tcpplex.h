@@ -35,6 +35,15 @@ struct Lexer {
     Location at;
 };
 
-bool next_pp_token(Lexer *lexer, Token *token, Diagnostic *error);
+// The preprocessor removes line continuations before tokenization. Raw
+// strings alone need their original spelling between the double quotes.
+struct Arena;
+struct Splices {
+    Source original;
+    size_t physical, logical;
+    Arena *arena;
+    const char *start; // token position before restoring the raw spelling
+};
+bool next_pp_token(Lexer *lexer, Token *token, Diagnostic *error, Splices *lines = nullptr);
 bool next_token(Lexer *lexer, Token *token, Diagnostic *error);
 #endif

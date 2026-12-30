@@ -246,7 +246,11 @@ Item *Preprocessor::stringify(Argument *arg) {
         if (t != arg->first && t->spaced) text[length++] = ' ';
         for (size_t j = 0; j < tok.length; ++j) {
             char c = tok.text[j];
-            if (tok.kind == TK_QUOTED && (c == '"' || c == 92)) text[length++] = 92;
+            if (tok.kind == TK_QUOTED && (c == '\r' || c == '\n')) {
+                if (c == '\r' && j + 1 < tok.length && tok.text[j + 1] == '\n') ++j;
+                text[length++] = 92;
+                c = 'n';
+            } else if (tok.kind == TK_QUOTED && (c == '"' || c == 92)) text[length++] = 92;
             text[length++] = c;
         }
     }
@@ -529,11 +533,12 @@ bool Preprocessor::file(IncludeFile input, ObjectImage *out, int depth, bool com
             joined[length++] = source.data[i];
         }
     }
+    Splices lines = {source, 0, 0, &arena, nullptr};
     if (joined) source = {joined, length};
     Lexer lexer = {source, 0, {1, 1}};
     Token tok = {};
     Diagnostic diag = {};
-    if (!next_pp_token(&lexer, &tok, &diag)) {
+    if (!next_pp_token(&lexer, &tok, &diag, joined ? &lines : nullptr)) {
         at = diag.at;
         return error(diag.message);
     }
@@ -549,12 +554,12 @@ bool Preprocessor::file(IncludeFile input, ObjectImage *out, int depth, bool com
         const char *prior_end = nullptr;
         while (tok.kind != TK_END && (tok.at.line == logical || invocation ||
                (previous && tok.length == 1 && tok.text[0] == '('))) {
-            logical = tok.at.line;
+            logical = lexer.at.line;
             *tail = copy(tok);
             if (!*tail)
                 return false;
-            (*tail)->spaced = prior_end && prior_end != tok.text;
-            prior_end = tok.text + tok.length;
+            (*tail)->spaced = prior_end && prior_end != (joined ? lines.start : tok.text);
+            prior_end = source.data + lexer.offset;
             if (!command_line && active && !match(line, "#")) {
                 if (match(*tail, "(") && (invocation || previous))
                     ++invocation;
@@ -562,7 +567,7 @@ bool Preprocessor::file(IncludeFile input, ObjectImage *out, int depth, bool com
                 previous = word(*tail) ? find(tok) : nullptr;
             }
             tail = &(*tail)->next;
-            if (!next_pp_token(&lexer, &tok, &diag)) {
+            if (!next_pp_token(&lexer, &tok, &diag, joined ? &lines : nullptr)) {
                 at = diag.at;
                 return error(diag.message);
             }
@@ -659,7 +664,7 @@ bool preprocess(TCPPState *state, Source source, ObjectImage *out) {
     const char *builtins[] = {"__cplusplus=201703L", "__UINTPTR_TYPE__=unsigned long",
                               "__SIZE_TYPE__=unsigned long", "__PTRDIFF_TYPE__=long",
                               "__INTPTR_TYPE__=long", "__cpp_fold_expressions=201603L",
-                              "__cpp_aggregate_bases=201603L", "__cpp_enumerator_attributes=201411L"};
+                              "__cpp_raw_strings=200710L", "__cpp_aggregate_bases=201603L", "__cpp_enumerator_attributes=201411L"};
     for (size_t i = 0; i < sizeof(builtins) / sizeof(*builtins); ++i) {
         const char *d = builtins[i];
         if (!pp.file({"<built-in>", {d, strlen(d)}}, out, 0, true)) return false;

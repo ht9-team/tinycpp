@@ -1,4 +1,5 @@
 #include "tcpplex.h"
+#include "tcppmem.h"
 #include <string.h>
 
 // Keep the spelling until macro stringification and token pasting are done.
@@ -46,7 +47,64 @@ static void advance(Lexer *l) {
     }
 }
 
-bool next_pp_token(Lexer *l, Token *token, Diagnostic *error) {
+// Advance through the unjoined source only once, even when a file has
+// many separate raw strings. A CRLF continuation is a single line break.
+static void map_byte(Splices *lines) {
+    size_t i = lines->physical++;
+    const char *s = lines->original.data;
+    if (s[i] == 92 && i + 1 < lines->original.size && (s[i+1] == '\n' || s[i+1] == '\r')) {
+        ++lines->physical;
+        if (s[i+1] == '\r' && i + 2 < lines->original.size && s[i+2] == '\n') ++lines->physical;
+    } else ++lines->logical;
+}
+
+static bool raw_string(Lexer *l, Token *token, Diagnostic *error, Splices *lines) {
+    Lexer input = *l;
+    size_t prefix = l->source.data + l->offset - token->text;
+    if (lines) {
+        while (lines->logical < l->offset && lines->physical < lines->original.size) map_byte(lines);
+        input.source = lines->original;
+        input.offset = lines->physical;
+    }
+    size_t start = input.offset;
+    while (peek(&input) != '(') {
+        unsigned char c = (unsigned char)peek(&input);
+        if (input.offset - start == 16 || c < 33 || c > 126 || c == ')' || c == 92 ||
+            c == '$' || c == '@' || c == 96) {
+            *error = {token->at, "invalid raw string delimiter"};
+            return false;
+        }
+        advance(&input);
+    }
+    size_t length = input.offset - start;
+    advance(&input);
+    while (peek(&input)) {
+        if (peek(&input) == ')' && peek(&input, length + 1) == '"' &&
+            !memcmp(input.source.data + start, input.source.data + input.offset + 1, length)) {
+            for (size_t i = 0; i < length + 2; ++i) advance(&input);
+            token->length = prefix + input.offset - start;
+            if (lines) {
+                while (lines->physical < input.offset) map_byte(lines);
+                char *text = (char *)lines->arena->alloc(token->length);
+                if (!text) {
+                    *error = {token->at, "out of memory"};
+                    return false;
+                }
+                memcpy(text, token->text, prefix);
+                memcpy(text + prefix, input.source.data + start, input.offset - start);
+                token->text = text;
+                l->offset = lines->logical;
+                l->at = input.at;
+            } else *l = input;
+            return true;
+        }
+        advance(&input);
+    }
+    *error = {token->at, "unterminated raw string"};
+    return false;
+}
+
+bool next_pp_token(Lexer *l, Token *token, Diagnostic *error, Splices *lines) {
     for (;;) {
         char c = peek(l);
         if (c == ' ' || (c >= '\t' && c <= '\r')) {
@@ -74,10 +132,22 @@ bool next_pp_token(Lexer *l, Token *token, Diagnostic *error) {
     size_t start = l->offset;
     token->at = l->at;
     token->text = l->source.data + start;
+    if (lines) lines->start = token->text;
     if (start == l->source.size) {
         token->kind = TK_END;
-    } else if (peek(l) == '"' || peek(l) == 39) {
+    } else if ((peek(l) == 'R' && peek(l, 1) == '"') ||
+               (peek(l) == 'u' && peek(l, 1) == '8' && peek(l, 2) == 'R' && peek(l, 3) == '"')) {
         token->kind = TK_QUOTED;
+        while (peek(l) != '"') advance(l);
+        advance(l);
+        return raw_string(l, token, error, lines);
+    } else if (peek(l) == '"' || peek(l) == 39 ||
+               (peek(l) == 'u' && peek(l, 1) == '8' && (peek(l, 2) == '"' || peek(l, 2) == 39))) {
+        token->kind = TK_QUOTED;
+        if (peek(l) == 'u') {
+            advance(l);
+            advance(l);
+        }
         char quote = peek(l);
         advance(l);
         while (peek(l) && peek(l) != quote && peek(l) != '\n' && peek(l) != '\r') {

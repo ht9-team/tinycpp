@@ -30,7 +30,7 @@ def compiler_flags(index, name):
     if index >= 2 and name == "eval-order2.C":
         flags += ["-I", root / "include", "-I", root / "libcxx/include", "-DTCPP_FREESTANDING"]
     if index >= 2 and (name.startswith(("constexpr-initlist", "typeid", "nsdmi12")) or
-                       name in {"alignof7.C", "alignof8.C", "virtual8.C", "fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
+                       name in {"utf8.C", "alignof7.C", "alignof8.C", "virtual8.C", "fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
                                 "class-deduction16.C", "class-deduction17.C", "decomp12.C", "decomp17.C", "decomp23.C", "decomp29.C"}):
         flags += ["-I", root / "libcxx/include"]
     if index >= 2 and name in {"alignof7.C", "alignof8.C", "virtual8.C", "typeid9.C"}:
@@ -1176,13 +1176,24 @@ for row in addresses:
         exercise(i, name, checkout / f"address-{name}-{i}", driver)
     print("GCC constant address runtime OK", name, flush=True)
 
-if len(syntax) != 625 or not runtime.keys() <= syntax.keys():
+utf8_cases = survey("cpp1z", ["utf8", "utf8-neg"], "utf8.json")
+for row in utf8_cases:
+    expected = "accepted" if row["name"] == "utf8.C" else "all-rejected"
+    if row["status"] != expected:
+        raise SystemExit(f"UTF-8 literal regression: {row}")
+driver = sources / "cpp1z" / "exercise-utf8.cpp"
+driver.write_text('#include "utf8.C"\nint main(){return c!=u8c || x!=c || u8s[1]!=0;}\n')
+for i, compiler in enumerate(compilers):
+    exercise(i, "utf8.C", driver.with_name(f"utf8-{i}"), driver)
+print("GCC UTF-8 runtime OK utf8.C")
+
+if len(syntax) != 627 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 344 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 345 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1203,7 +1214,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 241 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 242 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

@@ -5,6 +5,28 @@ root=$PWD/tests/pp
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
+cp "$root/../cxx17/utf8.cpp" .
+"$tcpp" -std=c++17 -E utf8.cpp -o utf8.ii
+"$tcpp" -std=c++17 -c utf8.cpp -o utf8-direct.o
+"$tcpp" -std=c++17 -c utf8.ii -o utf8-expanded.o
+cmp utf8-direct.o utf8-expanded.o
+for compiler in "$tcpp" g++ clang++; do
+    if ! "$compiler" -std=c++17 utf8.cpp -o utf8; then nl -ba utf8.cpp; exit 1; fi
+    timeout 5 ./utf8
+done
+for example in 'R"missing(abc)other"' 'R"abcdefghijklmnopq(x)abcdefghijklmnopq"' \
+               'R"no space(x)no space"' 'R"bad\(x)bad\"' 'u8"\ud800"' 'u8"\U00110000"' \
+               'u8"\u123"' 'u8"\x"' "u8'ab'" "u8''" "u8'中'"; do
+    printf 'auto text = %s;\n' "$example" >invalid.cpp
+    for compiler in "$tcpp" g++ clang++; do
+        status=0
+        set -- -std=c++17 -fsyntax-only invalid.cpp
+        if test "$compiler" != "$tcpp"; then set -- -pedantic-errors "$@"; fi
+        timeout 5 "$compiler" "$@" >out 2>err || status=$?
+        test "$status" = 1 || { echo "$compiler invalid literal status $status for $example"; cat err; exit 1; }
+    done
+done
+echo 'C++17 UTF-8 literals, raw spellings, line splicing and diagnostics OK'
 for macro in __UINTPTR_TYPE__ __INTPTR_TYPE__ __SIZE_TYPE__ __PTRDIFF_TYPE__; do
     echo "static_assert(sizeof($macro) == sizeof(void *)); int main(){return 0;}" > address.cpp
     "$tcpp" -c address.cpp -o direct.o

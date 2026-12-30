@@ -5149,7 +5149,7 @@ Type *Parser::array(Type *base, int level, bool identity) {
         Token mark = tok;
         take("=");
         if (base->kind < VOID_TYPE) array_expansions(&count);
-        if (base->kind == CHAR_TYPE && tok.kind == TK_QUOTED && tok.text[0] == '"') {
+        if (base->kind == CHAR_TYPE && tok.kind == TK_QUOTED && tok.text[tok.length - 1] == '"') {
             ObjectImage bytes = {};
             if (!strings(&bytes) || bytes.size > 16777216) {
                 fail("invalid character array initializer");
@@ -5174,7 +5174,7 @@ Type *Parser::array(Type *base, int level, bool identity) {
                     if (!remaining) {
                         ++count;
                         bool row_string = base->kind == ARRAY && base->base->kind == CHAR_TYPE &&
-                                          tok.kind == TK_QUOTED && tok.text[0] == '"';
+                                          tok.kind == TK_QUOTED && tok.text[tok.length - 1] == '"';
                         remaining = is("{") || row_string ? 1 : width;
                     }
                     --remaining;
@@ -16093,16 +16093,83 @@ bool condition_value(Source source, bool *value) {
     return true;
 }
 
+static int escape_digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
 static bool decode(Token token, ObjectImage *bytes) {
-    if (token.length < 2 || !bytes->resize(token.length))
-        return false;
+    if (token.length < 2 || !bytes->resize(token.length)) return false;
+    size_t prefix = token.text[0] == 'u' ? 2 : 0;
     size_t length = 0;
-    for (size_t i = 1; i + 1 < token.length; ++i) {
+    if (token.text[prefix] == 'R') {
+        // The lexer already checked both delimiters. Normalize physical
+        // line endings without decoding any escapes in the payload.
+        size_t open = prefix + 2;
+        while (open < token.length && token.text[open] != '(') ++open;
+        if (open >= token.length || token.length < 2 * open + 1 - prefix)
+            return false;
+        size_t end = token.length - (open - prefix);
+        for (size_t i = open + 1; i < end; ++i) {
+            char c = token.text[i];
+            if (c == '\r') {
+                if (i + 1 < end && token.text[i + 1] == '\n') ++i;
+                c = '\n';
+            }
+            bytes->data[length++] = (unsigned char)c;
+        }
+        bytes->data[length] = 0;
+        bytes->size = length + 1;
+        return true;
+    }
+    for (size_t i = prefix + 1; i + 1 < token.length; ++i) {
         unsigned char ch = (unsigned char)token.text[i];
         if (ch == '\\') {
             if (++i + 1 >= token.length)
                 return false;
             switch (token.text[i]) {
+            case 'a': ch = 7; break;
+            case 'b': ch = 8; break;
+            case 'f': ch = 12; break;
+            case 'v': ch = 11; break;
+            case '?': ch = '?'; break;
+            case 'x': {
+                int value = 0;
+                if (i + 2 >= token.length || escape_digit(token.text[i + 1]) < 0) return false;
+                while (i + 2 < token.length && escape_digit(token.text[i + 1]) >= 0) {
+                    value = 16 * value + escape_digit(token.text[++i]);
+                    if (value > 255) return false;
+                }
+                ch = (unsigned char)value;
+                break;
+            }
+            case 'u': case 'U': {
+                int digits = token.text[i] == 'u' ? 4 : 8;
+                unsigned int code = 0;
+                for (int j = 0; j < digits; ++j) {
+                    if (++i + 1 >= token.length || escape_digit(token.text[i]) < 0) return false;
+                    code = 16 * code + escape_digit(token.text[i]);
+                }
+                if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return false;
+                // The longest UTF-8 sequence occupies four bytes, fewer
+                // than the spelling of either universal character name.
+                if (code < 128) ch = (unsigned char)code;
+                else {
+                    if (code < 0x800) bytes->data[length++] = (unsigned char)(0xc0 | (code >> 6));
+                    else {
+                        if (code < 0x10000) bytes->data[length++] = (unsigned char)(0xe0 | (code >> 12));
+                        else {
+                            bytes->data[length++] = (unsigned char)(0xf0 | (code >> 18));
+                            bytes->data[length++] = (unsigned char)(0x80 | ((code >> 12) & 63));
+                        }
+                        bytes->data[length++] = (unsigned char)(0x80 | ((code >> 6) & 63));
+                    }
+                    ch = (unsigned char)(0x80 | (code & 63));
+                }
+                break;
+            }
             case 'n': ch = '\n'; break;
             case 't': ch = '\t'; break;
             case 'r': ch = '\r'; break;
@@ -16131,7 +16198,7 @@ static bool decode(Token token, ObjectImage *bytes) {
 }
 
 bool Parser::strings(ObjectImage *out) {
-    while (tok.kind == TK_QUOTED && tok.text[0] == '"') {
+    while (tok.kind == TK_QUOTED && tok.text[tok.length - 1] == '"') {
         ObjectImage part = {};
         if (!decode(tok, &part))
             return fail("unsupported escape sequence");
@@ -16146,7 +16213,7 @@ bool Parser::strings(ObjectImage *out) {
 
 Node *Parser::quoted() {
     ObjectImage bytes = {};
-    if (tok.text[0] == '\'') {
+    if (tok.text[tok.length - 1] == '\'') {
         if (!decode(tok, &bytes))
             return bad("unsupported escape sequence");
         if (bytes.size != 2)
@@ -16583,7 +16650,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         return init_value(type, slot, global, offset, value);
     }
     bool string = type->kind == ARRAY && type->base->kind == CHAR_TYPE &&
-                  tok.kind == TK_QUOTED && tok.text[0] == '"';
+                  tok.kind == TK_QUOTED && tok.text[tok.length - 1] == '"';
     if (!parsed && (!aggregate || type->kind == RECORD) && !is("{")) {
         Node *value = expr();
         if (level && value && (floating(type) || floating(value->type)) && !list_integer(type, value))

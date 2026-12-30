@@ -1,0 +1,9 @@
+#ifndef TCPP_EXPERIMENTAL_TYPE_TRAITS
+#define TCPP_EXPERIMENTAL_TYPE_TRAITS
+#include <type_traits>
+namespace std {
+namespace experimental {
+template<class T, class U> inline constexpr bool is_same_v = std::is_same<T, U>::value;
+}
+}
+#endif
