@@ -687,7 +687,12 @@ override_cases = [f"override{i}" for i in range(1, 5)] + [
 ] + [f"constexpr-virtual{i}" for i in range(2, 7)]
 override_rows = survey("cpp0x", override_cases, "overrides.json")
 for row in override_rows:
-    if (row["name"].startswith("override") or row["name"] in {"abstract-default1.C", "constexpr-virtual5.C"}):
+    if row["name"] == "constexpr-virtual5.C":
+        # With -w G++ may accept this C++20 extension even in C++17 mode.
+        if any(row["accepted"][1:]) or not all("invalid virtual member specifier" in msg
+                                                for msg in row["diagnostics"][2:]):
+            raise SystemExit(f"invalid constexpr virtual declaration: {row}")
+    if row["name"].startswith("override") or row["name"] == "abstract-default1.C":
         if row["status"] != "all-rejected":
             raise SystemExit(f"invalid virtual declaration: {row}")
 
@@ -715,7 +720,28 @@ for row in virtual_rows:
         exercise(i, name, checkout / f"dispatch-{name}-{i}", source)
     print("GCC inherit virtual runtime OK", name, flush=True)
 
-if len(syntax) != 446 or not runtime.keys() <= syntax.keys():
+# Include the whole dyncast range. no-rtti-voidptr.C intentionally leaks
+# its allocation, so its source is surveyed without executing main.
+cast_rows = survey("rtti", [f"dyncast{i}" for i in range(1, 8)] + ["no-rtti-voidptr"], "dynamic.json")
+checkout = sources / "rtti"
+for row in cast_rows:
+    name = row["name"]
+    if name == "dyncast6.C" and row["status"] != "all-rejected":
+        raise SystemExit(f"invalid cast qualifiers: {row}")
+    if name not in {"dyncast1.C", "dyncast5.C"}:
+        continue
+    if row["status"] != "accepted":
+        raise SystemExit(f"lost pointer dynamic_cast coverage: {row}")
+    source = checkout / f"execute-{name}"
+    body = ("struct Probe : Junk { bool test(){ return AsBase() == this; } }; "
+            "int main(){ Probe p; return !p.test(); }" if name == "dyncast1.C" else
+            "int main(){ foo(); A *a=b; return dynamic_cast<B*>(a) != b; }")
+    source.write_text(f'#include "{name}"\n{body}\n')
+    for i in range(len(compilers)):
+        exercise(i, name, checkout / f"cast-{name}-{i}", source)
+    print("GCC pointer dynamic_cast runtime OK", name, flush=True)
+
+if len(syntax) != 454 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 counts = dict(sorted(Counter(syntax.values()).items()))
 print("GCC syntax total", len(syntax), counts)
@@ -727,7 +753,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     for category, count in counts.items():
         print(f"- {category} {count}", file=summary)
 
-if len(runtime) < 122 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 124 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())
