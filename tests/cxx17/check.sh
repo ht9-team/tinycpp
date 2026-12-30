@@ -2379,6 +2379,9 @@ for compiler in "$tcpp" g++ clang++; do
     timeout 5 ./patterns
 done
 for code in 'template<class,class> struct S; template<class T> struct S<T,T>{}; S<int,long> x;' \
+    'template<class,class> struct S{}; template<class T> struct S<T,int>{}; template<class U> struct S<U,int>{};' \
+    'template<class,class> struct S{}; template<class T> struct S<int,T>{}; template<class T> struct S<T,long>{}; S<int,long> s;' \
+    'template<class,class> struct S{}; template<class T> struct S<T,T>{}; template<class T> struct S<T,int>{}; S<int,int> s;' \
     'template<class> struct S; template<int> struct S{};' \
     'int g(); int g(int); template<class> void f(){if constexpr(g){}}' \
     'int g(); int g(int); template<class T> void f(){while(!g){}}' \

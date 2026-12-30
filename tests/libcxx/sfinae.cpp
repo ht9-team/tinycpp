@@ -44,6 +44,20 @@ constexpr int category(U) { return 2; }
 static_assert(category(10) == 1 && category(5.5) == 2);
 static_assert(category<unsigned, 7>(1) == 1);
 
+template<class T> typename T::value_type read_tag(T *);
+template<class U> typename U::value_type read_tag(U *) { return 42; }
+template<class T> int read_tag(T) { return -1; }
+
+template<class T> constexpr std::enable_if_t<std::is_integral_v<T>, int>
+kind(T) { return 1; }
+template<class U> constexpr std::enable_if_t<std::is_floating_point_v<U>, int>
+kind(U) { return 2; }
+static_assert(kind(7) == 1 && kind(0.5) == 2);
+
+template<class T> typename T::value_type &as_ref(T *, int &n) { return n; }
+template<class T> typename T::value_type lazy(T) { return T::missing; }
+int lazy(Item) { return 3; }
+
 int main() {
     Item item;
     Empty none;
@@ -52,5 +66,9 @@ int main() {
     if (named(&item) != 1 || named(&none) || named(&n)) return 1;
     if (!integral(&n) || integral(&d) || integral(&item)) return 2;
     if (times<2>(n) + category(d) != 42) return 3;
+    if (read_tag(&item) != 42 || read_tag(&none) != -1 || read_tag(&n) != -1) return 4;
+    if (kind(n) + kind(d) != 3 || lazy(item) != 3) return 5;
+    as_ref(&item, n) = 42;
+    if (n != 42) return 6;
     return 0;
 }

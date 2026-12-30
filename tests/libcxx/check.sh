@@ -163,6 +163,11 @@ for compiler in "$bin" g++ clang++; do
         'static_assert(std::rank_v<int(&)[2]> == 1);' \
         'static_assert(std::extent_v<int[][2], 0> == 2);' \
         'static_assert(std::is_same_v<std::remove_all_extents_t<const int[2]>, int>);' \
+        'template<class T> typename T::type f(T); int g(){return f(1);}' \
+        'template<class T> std::enable_if_t<std::is_integral_v<T>,int> f(T); int g(){return f(0.5);}' \
+        'template<class T> std::enable_if_t<std::is_integral_v<T>,int> f(T); template<class T> std::enable_if_t<std::is_arithmetic_v<T>,int> f(T); int g(){return f(42);}' \
+        'struct A{using type=int;}; template<class T> typename T::type f(T){return T::missing;} int g(){return f(A{});}' \
+        'template<class T> typename T::type f(T){return 1;} template<class U> typename U::type f(U){return 2;}' \
         'using Bad = typename std::enable_if<false, int>::type;' \
         'template<int N,class T> struct X{}; template<class T> struct X<1,T>{}; template<class U> struct X<1,U>{};' \
         'template<int N,class T> struct X{}; X<1> x;' \

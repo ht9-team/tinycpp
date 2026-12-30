@@ -39,11 +39,11 @@ jobs:
               echo "$sample $compiler status $?"
             done
           done
-          for sample in nested main ranges placement; do
+          for sample in nested main ranges placement sfinae; do
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run "tests/libcxx/$sample.cpp"
             echo "libcxx/$sample status $?"
           done
-          for sample in allocation-failure allocation; do
+          for sample in allocation-failure allocation class-patterns; do
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_CHECK_SHORT_BOUND -run "tests/cxx17/$sample.cpp"
             echo "$sample status $?"
           done
@@ -60,6 +60,12 @@ jobs:
           # Collect independent pinned probes in the same run even when
           # an earlier local fixture stopped the full comparison job.
           revision=04696df09633baf97cdbbdd6e9929b9d472161d3
+          for sample in cpp0x/nullptr{14,16,18,39}; do
+            url="https://raw.githubusercontent.com/gcc-mirror/gcc/$revision/gcc/testsuite/g++.dg/$sample.C"
+            curl -fsSL --max-time 12 "$url" -o build/diagnostic.cpp &&
+              timeout 15 build/plain/tcpp -std=c++17 -fsyntax-only build/diagnostic.cpp
+            echo "$sample syntax status $?"
+          done
           for sample in cpp1z/noexcept-type8 cpp0x/nullptr{21,35} inherit/virtual{8,9,15a} inherit/thunk7 rtti/dyncast3 rtti/typeid10 inherit/covariant{3,4,17,18}; do
             url="https://raw.githubusercontent.com/gcc-mirror/gcc/$revision/gcc/testsuite/g++.dg/$sample.C"
             support=()
@@ -123,14 +129,14 @@ jobs:
           cp tests/cxx17/exception-{lib,main}.cpp tests/cxx17/exception.h tests/cxx17/exception-objects* tests/cxx17/exception-rtti* tests/cxx17/exception-allocation* tests/cxx17/allocation-failure.cpp dist/tests/cxx17/
           cp tests/cxx17/enum.h tests/cxx17/enum.cpp tests/cxx17/enum-main.cpp tests/cxx17/enum-local.cpp tests/cxx17/enum-member.cpp tests/cxx17/enum-inferred.cpp dist/tests/cxx17/
           cp tests/cxx17/function-specializations.cpp tests/cxx17/template-references.cpp tests/cxx17/decltype-pack.cpp dist/tests/cxx17/
-          cp tests/cxx17/methods* tests/cxx17/nullptr-*.cpp tests/cxx17/using-list.cpp dist/tests/cxx17/
+          cp tests/cxx17/class-patterns.cpp tests/cxx17/methods* tests/cxx17/nullptr-*.cpp tests/cxx17/using-list.cpp dist/tests/cxx17/
           cp tests/cxx17/literals-*.cpp tests/cxx17/literals.h dist/tests/cxx17/
           cp tests/cxx17/unicode-*.cpp tests/cxx17/unicode.h dist/tests/cxx17/
           cp tests/cxx17/lambda-pointer*.cpp tests/cxx17/constexpr-lambda.cpp tests/cxx17/constexpr-array.cpp tests/cxx17/utf8.cpp dist/tests/cxx17/
           cp tests/cxx17/{tuple,tuple-custom,tuple-global,indexed-specialization}.cpp dist/tests/cxx17/
           cp tests/cxx17/unions* tests/cxx17/bitfields* tests/cxx17/runtime-members.cpp tests/cxx17/typeid* tests/cxx17/dynamic* tests/cxx17/virtual* tests/cxx17/result-abi* tests/cxx17/alignment*.cpp tests/cxx17/alignment.h tests/cxx17/range.cpp dist/tests/cxx17/
           cp tests/abi/{buffer-format,storage,library,va-arg,va-arg-main}.cpp dist/tests/abi/
-          cp tests/libcxx/{main,string,initializer-list,static-list,placement,traits}.cpp dist/tests/libcxx/
+          cp tests/libcxx/{main,string,initializer-list,static-list,placement,traits,sfinae}.cpp dist/tests/libcxx/
           cp tests/embed.c dist/tests/
           cp README.md dist/
           cd dist
@@ -145,10 +151,10 @@ jobs:
           rm buffer.log
           echo 'Packaged nullptr, global using and bounded formatting OK'
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -run tests/libcxx/placement.cpp
-          for example in initializer-list static-list traits; do
+          for example in initializer-list static-list traits sfinae; do
             timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -run "tests/libcxx/$example.cpp"
           done
-          for example in allocation protected special-members constant-constructors range-lifetime iterators range alignment-pack runtime-members constexpr-lambda constexpr-array utf8 enum-local enum-member enum-inferred; do
+          for example in class-patterns allocation protected special-members constant-constructors range-lifetime iterators range alignment-pack runtime-members constexpr-lambda constexpr-array utf8 enum-local enum-member enum-inferred; do
             timeout 10 ./tcpp-standalone -std=c++17 -run "tests/cxx17/$example.cpp"
           done
           for example in tuple tuple-custom tuple-global indexed-specialization; do

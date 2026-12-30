@@ -238,6 +238,10 @@ chmod +x tcpp-standalone
 
 [自由函数模板重载](tests/cxx17/template-overload.cpp) 支持按参数数量、固定类型、指针、引用、重复类型和尾部包选择候选。对形如 `Cell<T>`、`Cell<T>*` 和 `const Other<U>&` 的形参，可以从一元类模板提取第一或第二个类型参数，保留内部引用。普通函数和模板可以同名，转换同样好时优先普通函数。可用 `f<>(x)` 只考虑模板。默认类型参数中缺少依赖别名、默认非类型参数中函数地址有歧义时，可通过 SFINAE 淘汰候选。当前仅覆盖部分形参偏序和替换规则，尚未覆盖任意依赖表达式、复杂嵌套包和按目标类型选择重载函数地址。
 
+[依赖返回类型](tests/libcxx/sfinae.cpp) 支持 `template<class T> typename T::value_type read_tag(T *);` 和以 `std::enable_if_t` 为返回类型的条件重载。推导出 T 后，若返回类型不存在，可继续匹配其余候选。选中函数的函数体出错仍会产生诊断。用 `tcpp -std=c++17 -I libcxx/include -run tests/libcxx/sfinae.cpp` 运行。
+
+[双类型偏特化](tests/cxx17/class-patterns.cpp) 可固定任一位置，例如 `Pair<int, T>` 和 `Pair<T, const long &>`。多个模式同时匹配且没有显式全特化时会报告歧义。暂不支持任意嵌套类型的偏序。
+
 [条件重载示例](tests/libcxx/sfinae.cpp) 使用自研 `<type_traits>` 中的 `std::enable_if_t`、`std::void_t`、`is_integral`、`is_floating_point` 和 `is_arithmetic`。例如 `template<class T, std::enable_if_t<std::is_integral_v<T>, int> = 0> int f(T);` 可限制候选只接受整数。支持形如 `template<int N, class T = int>` 的类、别名和函数模板，并允许对固定整数值偏特化类模板。暂不支持任意多个混合参数及完整表达式 SFINAE。
 
 [函数内 Lambda 示例](tests/cxx17/lambda.cpp) 支持普通与泛型参数、无名形参和尾部无名参数包、局部值和引用捕获、嵌套 Lambda 再捕获、mutable、显式返回类型与立即调用。可在折叠中逐项创建 Lambda，例如 `([i]{ return T(i); }() + ...)`。支持 `[x = expression, &alias = object]`、单项圆括号与花括号初始化捕获。[成员函数中的 Lambda](tests/cxx17/lambda-this.cpp) 可用 `[this]` 访问原对象，或用 `[*this]` 通过复制构造保存对象副本。前者要求对象在调用时仍然存活。后者默认只读，可以在非 const 成员中用 `[*this]() mutable` 修改副本。[成员初值中的 Lambda](tests/cxx17/constexpr-lambda.cpp) 支持通过 `[this]` 或默认捕获读写前面声明的标量成员，也支持 `static constexpr auto` 闭包。
@@ -430,9 +434,9 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 297 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 301 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 438 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 442 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
@@ -486,11 +490,11 @@ GCC cpp1z 另选 class-deduction1 至 30，结果见 deduction.json。第 5、6 
 
 另有 39 份 GCC 常量数组及指针用例，见 constexpr-arrays.json。constexpr-array27.C 逐元素检查自引用，并在链接前核对两代编译器各自的 1,765 条 ELF 重定位。constexpr-array-ptr3.C 附驱动验证数组引用和函数指针回调，constexpr-array14.C 验证类模板静态数组及继承查找。另为 constexpr-array-ptr、constexpr-array-ptr4 和 constexpr-array3 补入口验证数组长度推导、谓词调用和类数组构造。
 
-另有 3 份 GCC 常量委托构造原例，见 delegating.json。三份均附加运行入口。第二份检查从静态数组引用和类模板参数包构造的两个对象，确认指针指向同一数组且首尾数值正确。constant-addresses.json 收录 8 份空指针、常量对象及地址比较原例。constexpr-nullptr-1.C 附入口运行原例的三个测试函数。全部 GCC 专项调查共 697 份，gcc-summary.json 逐文件列出分类及总数，互有分歧的参考结果单列。
+另有 3 份 GCC 常量委托构造原例，见 delegating.json。三份均附加运行入口。第二份检查从静态数组引用和类模板参数包构造的两个对象，确认指针指向同一数组且首尾数值正确。constant-addresses.json 收录 8 份空指针、常量对象及地址比较原例。constexpr-nullptr-1.C 附入口运行原例的三个测试函数。全部 GCC 专项调查共 744 份，gcc-summary.json 逐文件列出分类及总数，互有分歧的参考结果单列。
 
 GCC 的 14 份成员指针用例单列在 `member-pointers.json`，覆盖方法别名、常量表达式、模板参数、列表初始化和错误转换。initlist-pmf1.C 运行原入口，constexpr-ptrmem5.C 和 constexpr-ptrmem6.C 使用补充入口。initlist-pmf2.C 缺少方法定义，仅检查语法，另用 [allocation.cpp](tests/cxx17/allocation.cpp) 验证动态数组首项调用、尾项判空和释放。
 
-GCC cpp0x/nullptr01.C 至 nullptr46.C 全部纳入 `nullptr.json`，不跳过涉及 GNU 扩展、异常或成员函数指针的源码。原入口运行第 13、20、28、32、42、45 例，分别检查 RTTI、空指针格式化、引用返回、构造函数选择、默认实参和可变参数中的副作用。
+GCC cpp0x/nullptr01.C 至 nullptr46.C 全部纳入 `nullptr.json`，不跳过涉及 GNU 扩展、异常或成员函数指针的源码。第 13、20、21、28、32、35、42、45 例运行原入口。第 14、16、18、39 例由独立驱动补齐定义和入口，验证空指针重载、模板推导及嵌套类模板。
 
 [位域布局对照](tests/external/bitfields.py) 遍历 64 位单元内的全部起始位、可用宽度和两种符号，共 4,160 种布局。G++、Clang++ 和两代 TinyCPP 分别核对自增前后的内存字节、表达式旧值和字段新值。每个编译器检查 16,640 项，清单保存在 `bitfields.json`。
 

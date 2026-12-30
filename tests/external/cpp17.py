@@ -1375,17 +1375,28 @@ for row in survey("cpp1z", ["constexpr-template1", "constexpr-template2"], "temp
 # Retain the complete numbered suite, including the cases that depend on
 # exceptions, GNU extensions or library facilities outside our current subset.
 null_cases = survey("cpp0x", [f"nullptr{i:02d}" for i in range(1, 47)], "nullptr.json")
+# Compile-only upstream cases retain all original overload checks. Supply
+# only the missing definitions and entry points in separate translation inputs.
+null_drivers = {
+    "nullptr14.C": "char *f(char *p){return p;} int f(int n){return n;} long f(long n){return n;} int main(){test_f();}",
+    "nullptr16.C": "template<class T> T h(T t){return t;} int main(){test_h();}",
+    "nullptr18.C": "char *j(char *p){return p;} bool j(bool b){return b;} int main(){test_j();}",
+    "nullptr39.C": "int main(){return foo();}",
+}
 for row in null_cases:
     name = row["name"]
     if name in {"nullptr03.C", "nullptr07.C", "nullptr10.C", "nullptr31.C",
                 "nullptr36.C", "nullptr37.C", "nullptr46.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"expected invalid null conversion or operation: {row}")
-    if name not in {"nullptr13.C", "nullptr20.C", "nullptr21.C", "nullptr28.C", "nullptr32.C",
+    if name not in null_drivers and name not in {"nullptr13.C", "nullptr20.C", "nullptr21.C", "nullptr28.C", "nullptr32.C",
                     "nullptr35.C", "nullptr42.C", "nullptr45.C"}:
         continue
     if row["status"] != "accepted":
         raise SystemExit(f"lost nullptr runtime case: {row}")
     source = sources / "cpp0x" / name
+    if name in null_drivers:
+        source = source.with_name(f"run-{name}.cpp")
+        source.write_text(f'#include "{name}"\n{null_drivers[name]}\n')
     for i in range(len(compilers)):
         extra = [root / "libc/linux.cpp"] if i >= 2 and name == "nullptr20.C" else ()
         exercise(i, name, source.with_name(f"run-{name}-{i}"), source, extra)
@@ -1424,7 +1435,7 @@ if len(syntax) != 744 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 438 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 442 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1477,7 +1488,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 297 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 301 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

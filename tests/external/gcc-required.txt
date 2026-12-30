@@ -115,6 +115,9 @@ cpp0x/nullptr09.C
 cpp0x/nullptr11.C
 cpp0x/nullptr12.C
 cpp0x/nullptr13.C
+cpp0x/nullptr14.C
+cpp0x/nullptr16.C
+cpp0x/nullptr18.C
 cpp0x/nullptr20.C
 cpp0x/nullptr21.C
 cpp0x/nullptr24.C
@@ -125,6 +128,7 @@ cpp0x/nullptr28.C
 cpp0x/nullptr32.C
 cpp0x/nullptr35.C
 cpp0x/nullptr38.C
+cpp0x/nullptr39.C
 cpp0x/nullptr42.C
 cpp0x/nullptr43.C
 cpp0x/nullptr45.C

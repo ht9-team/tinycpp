@@ -237,6 +237,13 @@ static const char new_throw_ok[] = ALLOCATION_THROW_CASE;
 static const char new_throw_error[] = ALLOCATION_THROW_CASE "void bad(){new E[-2];}";
 #undef ALLOCATION_THROW_CASE
 
+#define RETURN_CASE "template<class T> typename T::value f(T*){return 42;}"
+static const char result_ok[] = RETURN_CASE
+    "struct A{using value=int;};int test(){A a;return f(&a);}";
+static const char result_error[] = RETURN_CASE
+    "struct A{};int test(){A a;return f(&a);}";
+#undef RETURN_CASE
+
 static const char null_ok[] =
     "using N=decltype(nullptr); int pick(int*){return 1;} int pick(N){return 42;}"
     "int test(){auto n=nullptr; return pick(n);}";
@@ -370,5 +377,9 @@ int main() {
                       {new_throw_error, sizeof(new_throw_error)-1}, 93);
     if (status) return status;
     puts("1000 array construction failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {result_ok, sizeof(result_ok)-1},
+                      {result_error, sizeof(result_error)-1}, 96);
+    if (status) return status;
+    puts("1000 dependent return failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

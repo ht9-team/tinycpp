@@ -1,5 +1,16 @@
 template<class, class> struct Equal;
 template<class T> struct Equal<T, T> { static constexpr int width = sizeof(T); };
+template<class, class> struct Pair { static constexpr int id = 0; };
+template<class T> struct Pair<T, T> { static constexpr int id = 1; };
+template<class T> struct Pair<int, T> { static constexpr int id = sizeof(T); };
+template<class T> struct Pair<T, const long &> { static constexpr int id = sizeof(T) + 1; };
+template<class T> struct Pair<T, long &&> { static constexpr int id = 12; };
+template<> struct Pair<int, int> { static constexpr int id = 42; };
+static_assert(Pair<float, double>::id == 0 && Pair<char, char>::id == 1);
+static_assert(Pair<int, long>::id == 8 && Pair<char, const long &>::id == 2);
+static_assert(Pair<float, long &>::id == 0 && Pair<char, long &&>::id == 12);
+static_assert(Pair<int, int>::id == 42);
+
 template<class> struct Form;
 template<class T> struct Form<T *> { static constexpr int id = 1; };
 template<class T> struct Form<const T> { static constexpr int id = 2; };
