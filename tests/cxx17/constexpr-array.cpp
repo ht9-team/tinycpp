@@ -1,5 +1,14 @@
 constexpr int weights[5] = {7, 11, 24};
 constexpr char label[] = "abc";
+constexpr int sequence[4] = {10, sequence[0] + 2, sequence[1] + 8};
+static_assert(sequence[0] + sequence[1] + sequence[2] + sequence[3] == 42);
+template<class T> struct Table {
+    static constexpr int values[] = {1, 40, 1};
+    static constexpr char name[] = "data";
+    enum { total = values[0] + values[1] + values[2] };
+};
+struct Derived : Table<int> {};
+static_assert(Derived::total == 42 && Derived::name[4] == 0);
 static_assert(weights[0] == 7 && weights[2] == 24 && weights[4] == 0);
 static_assert(label[1] == 'b' && label[3] == 0);
 static_assert((weights + 5) - weights == 5);
@@ -85,6 +94,7 @@ template<class T> constexpr int captured() {
 static_assert(captured<int>() == 24 && captured<short>() == 24);
 
 int main() {
+    if (Derived::values[1] != 40 || Table<long>::name[0] != 'd' || sequence[2] != 20) return 5;
     if (search(42) != 3 || search(5) != -1 || select_item(true) != weights + 5) return 4;
     if (cursor() != 25 || nested() != 42) return 3;
     constexpr unsigned long wide[] = {4294967296UL, 3};

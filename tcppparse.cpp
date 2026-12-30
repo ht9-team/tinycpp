@@ -6341,7 +6341,8 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 }
                 field = array(field);
                 if (is_static) {
-                    if (!field || same(name, *t->name) || (required && field->kind >= VOID_TYPE && !member_init)) {
+                    if (!field || same(name, *t->name) ||
+                        (required && field->kind >= VOID_TYPE && !member_init && !scalar_array(field))) {
                         fail("invalid static data member");
                         return nullptr;
                     }
@@ -6353,7 +6354,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                         return nullptr;
                     }
                     if (!field || !declarator(field, name, t, true, access, false, !defined_here,
-                                              false, false, required && (floating(field) || field->kind == RECORD),
+                                              false, false, required && (floating(field) || field->kind == RECORD || scalar_array(field)),
                                               defined_here, false, false, false, true, false, false, member_init))
                         return nullptr;
                     continue;
@@ -9889,7 +9890,7 @@ Node *Parser::unary() {
             n->constant_value = local ? (local->structured ? nullptr : local->constant_value) : sym->constant_value;
             n->constant_function = local ? local->constant_function : sym->constant_function;
             n->constant_object = local ? local->constant_object :
-                                 sym == initializing_record ? nullptr : sym->constant_object;
+                                 sym == initializing_record && !scalar_array(sym->type) ? nullptr : sym->constant_object;
             // Copying an empty closure reads no value, including when the
             // named object itself was not declared constexpr.
             if (!n->constant_object && n->type->kind == RECORD && !n->type->fields &&
@@ -13719,7 +13720,10 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                 }
                 sym->constant_object = (ConstantObject *)unit->persistent.alloc(sizeof(ConstantObject));
                 if (!sym->constant_object) return fail("out of memory");
-                if (type->kind == ARRAY) sym->constant_object->count = type->extent;
+                if (type->kind == ARRAY) {
+                    sym->constant_object->count = type->extent;
+                    sym->constant_object->constructing = true;
+                }
                 initializing_record = sym;
             }
             global_expression = !in_class && !fn.symbol;
@@ -13727,6 +13731,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                                        declared_value(type, 0, sym);
             global_expression = false;
             if (!init) return false;
+            if (compile_time && type->kind == ARRAY) sym->constant_object->constructing = false;
             initializing_record = nullptr;
             if (lifetime && needs_constructor(type, 0) && !lifetime_function(sym, init, false)) return false;
             if (!compile_time && (floating(type) || type->kind == MEMBER_POINTER)) sym->constant_value = nullptr;
@@ -14839,13 +14844,16 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
         ConstantObject *array = array_position(n->left, &index, &temporaries);
         if (array) {
             if (index >= array->count) return false;
-            *result = 0;
             for (ConstantCell *f = array->fields; f; f = f->next) {
                 if (f->slot == index * n->type->size) {
                     *result = f->value;
-                    break;
+                    return true;
                 }
             }
+            // Only after the initializer finishes do omitted elements
+            // denote zero. Forward reads during initialization are invalid.
+            if (array->constructing) return false;
+            *result = 0;
             return true;
         }
         ConstantCell *target = dereference(n);

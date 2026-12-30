@@ -4,6 +4,7 @@ cpp0x/alignof.C
 cpp0x/alignof4.C
 cpp0x/alignof5.C
 cpp0x/constexpr-array-ptr3.C
+cpp0x/constexpr-array14.C
 cpp0x/constexpr-initlist11.C
 cpp0x/constexpr-initlist2.C
 cpp0x/constexpr-initlist3.C

@@ -957,6 +957,7 @@ for file in inline inline-main; do
 done
 readelf -sW inline.o >symbols
 grep -E 'WEAK +DEFAULT +[0-9]+ shared_value$' symbols
+grep -E 'WEAK +DEFAULT +[0-9]+ _ZN6Reader6limitsE$' symbols
 grep -E 'WEAK +DEFAULT +[0-9]+ _Z9incrementv$' symbols
 for lib in inline.o host-inline.o; do
     for app in inline-main.o host-inline-main.o; do
@@ -1244,6 +1245,10 @@ for code in \
     'constexpr int a[]={1,2}; static_assert(a[2]==0);' \
     'constexpr int a[]={1,2}; static_assert(a[-1]==0);' \
     'int n; void f(){constexpr int a[]={n};}' \
+    'struct A{static constexpr int a[2]={1,2};}; static_assert(A::a[2]==0);' \
+    'struct A{static constexpr int a[2];};' \
+    'constexpr int a[2]={a[1],7};' \
+    'struct A{static constexpr int a[2]={a[1],7};};' \
     'void f(){constexpr int a[]={1,2}; a[0]=3;}' \
     'void mutate(int (&a)[2]); void f(){constexpr int a[]={1,2}; mutate(a);}' \
     'constexpr const int *f(){constexpr int a[]={42}; return a;} static_assert(*f()==42);' \

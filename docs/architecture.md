@@ -18,6 +18,8 @@ Node::lexical_scope 区分源码作用域与初始化用的节点组。ConstantE
 
 精简 iterator 头的原生数组重载返回常量指针，数组长度仍由模板推导。tests/libcxx/array-bound.cpp 在局部和全局数组上验证距离、反向偏移与首地址。GCC 14.2 的 constexpr-arrays.json 覆盖 27 份 constexpr-array、10 份 constexpr-array-ptr 和 2 份 constexpr-ptrsub，固定修订没有 constexpr-array16.C。保留原文的方言标记，不调用 DejaGNU，只比较 C++17 结果。数组负下标与向前越界两个反例要求四方拒绝。constexpr-array-ptr3.C 保留静态断言，运行时传入不同符号组合，检查数组引用转指针后调用函数指针。
 
+类内 static constexpr 标量数组通过 declarator 分配内联数据。全局数组写入过程中标记 constructing，只允许读取已经保存的元素，初始化完成后未列出的元素按零读取。tests/cxx17/inline*.cpp 从两个翻译单元取得同一数组并比对地址。CI 验证 ELF 弱定义，并用两种链接器核对混合对象。GCC constexpr-array14.C 由独立入口验证模板静态成员、继承和枚举常量。
+
 ## 常量 Lambda
 
 按实例判断调用运算符能否参与常量求值。显式 constexpr 在解析阶段检查局部静态变量、未初始化标量及 goto，隐式候选遇到这些语句后仅保留运行时代码。可求值函数体随编译单元保存。普通调用和已知函数地址的间接调用复用同一求值器。
@@ -376,7 +378,7 @@ libc/linux.cpp 的 vfprintf 使用同一组内建函数读取实参。tests/abi/
 
 ### GCC C++17 专项语法调查
 
-整个调查按上游子目录和文件名构造唯一键。tests/external/gcc-required.txt 保存普通版和自举独立版必须同时接受的 299 个键。清单缺项、重复、条目少于 299 或必需源码在任一代编译器中退步都会令验证失败。参考编译器更换版本后即使对某个文件产生分歧，也不能隐去 TinyCPP 的退步。新增的四方共同接受文件写入 gcc-summary.json 的 gained 数组，复核后可加入清单。
+整个调查按上游子目录和文件名构造唯一键。tests/external/gcc-required.txt 保存普通版和自举独立版必须同时接受的 300 个键。清单缺项、重复、条目少于 300 或必需源码在任一代编译器中退步都会令验证失败。参考编译器更换版本后即使对某个文件产生分歧，也不能隐去 TinyCPP 的退步。新增的四方共同接受文件写入 gcc-summary.json 的 gained 数组，复核后可加入清单。
 
 tests/external/cpp17.py 固定 GCC 14.2 的 cpp1z 目录中 125 个原始文件，覆盖结构化绑定、常量条件、选择初始化、求值顺序等。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。只比较整份文件的接受情况。未处理 DejaGNU 的预期警告、平台限制或特殊编译选项，因此单独列出参考分歧、共同拒绝、意外接受和未支持输入。下载失败、异常退出、超时或两代 TinyCPP 不一致会导致作业失败，结果与 539 组原有运行和诊断对照分开。cpp17.json 逐文件记录四个布尔值和首条诊断。
 

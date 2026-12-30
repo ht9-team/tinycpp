@@ -1038,7 +1038,7 @@ array_rows = survey("cpp0x", array_cases, "constexpr-arrays.json")
 for row in array_rows:
     if row["name"] in {"constexpr-array5.C", "constexpr-ptrsub2.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"expected rejection of an invalid array position: {row}")
-    if row["name"] == "constexpr-array-ptr3.C" and row["status"] != "accepted":
+    if row["name"] in {"constexpr-array-ptr3.C", "constexpr-array14.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost array reference and callback coverage: {row}")
 checkout = sources / "cpp0x"
 name = "constexpr-array-ptr3.C"
@@ -1049,6 +1049,13 @@ driver.write_text(f'#include "{name}"\nint main(){{int b[2]={{1,2}}; '
 for i in range(len(compilers)):
     exercise(i, name, checkout / f"array-pointer-{i}", driver)
 print("GCC constexpr array runtime OK", name, flush=True)
+name = "constexpr-array14.C"
+driver = checkout / "exercise-constexpr-array14.cpp"
+driver.write_text(f'#include "{name}"\nstatic_assert(HI::F==1 && Holder<long>::array[1]==2);\n'
+                  'int main(){const int *p=HI::array; return p!=Holder<int>::array || p[2]!=3;}\n')
+for i in range(len(compilers)):
+    exercise(i, name, checkout / f"array-member-{i}", driver)
+print("GCC constexpr array runtime OK", name, flush=True)
 
 if len(syntax) != 612 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
@@ -1056,7 +1063,7 @@ if len(syntax) != 612 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 299 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 300 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1077,7 +1084,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 200 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 201 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())
