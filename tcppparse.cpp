@@ -5510,6 +5510,17 @@ bool Parser::type_expression(bool expression_only) {
                (matches(marker, "::") ? qualified_expression() : matches(marker, "{") || matches(marker, "("));
     }
     if (!matches(marker, "(") || !next_token(&look, &marker, &state->error)) return false;
+    // T(C::*p)(Args...) starts a declaration, unlike T(C::value).
+    // In an expression-only context the unnamed form is a cast type-id.
+    if (marker.kind == TK_WORD) {
+        Token sep, star, after;
+        if (next_token(&look, &sep, &state->error) && matches(sep, "::") &&
+            next_token(&look, &star, &state->error) && matches(star, "*")) {
+            if (!expression_only || !next_token(&look, &after, &state->error)) return false;
+            if (matches(after, "const") && !next_token(&look, &after, &state->error)) return false;
+            return !matches(after, ")");
+        }
+    }
     // T(*)(Args...) can be a cast type-id, while T(*p) is a value.
     if (expression_only && matches(marker, "*")) {
         Token after;
@@ -7615,7 +7626,7 @@ static bool copies_reference(Type *type, Node *value) {
            reference_fields(type, 0, true);
 }
 
-// A null member pointer needs nonzero storage, but remains a trivial scalar.
+// Data member pointers require a nonzero null representation. Both kinds are trivial.
 static bool has_defaults(Type *t, bool storage) {
     if (t->kind == MEMBER_POINTER || polymorphic(t)) return storage;
     if (t->kind == ARRAY) return has_defaults(t->base, storage);
@@ -9190,7 +9201,7 @@ Node *Parser::storage(bool create, bool global) {
             if (!arguments(&items, "}")) return nullptr;
             if (items) {
                 if (result_type->base->kind == ARRAY ||
-                    (element->kind >= VOID_TYPE && element->kind != POINTER))
+                    (element->kind >= VOID_TYPE && element->kind != POINTER && !method_pointer(element)))
                     return bad("expected a one-dimensional scalar array initializer");
                 Node *count = node(NUM);
                 if (!count) return nullptr;
@@ -9276,7 +9287,7 @@ Node *Parser::storage(bool create, bool global) {
             Node *item = items;
             items = item->next;
             item->next = nullptr;
-            if (element->kind == BOOL_TYPE && pointer_like(item->type))
+            if (element->kind == BOOL_TYPE && (pointer_like(item->type) || item->type->kind == MEMBER_POINTER))
                 return bad("narrowing array initializer");
             item = scalar(item, element);
             if (!item || (element->kind < VOID_TYPE && !list_integer(element, item)))
@@ -10365,22 +10376,6 @@ Node *Parser::method_value(Type *type, Symbol *method, Node *source) {
     return value;
 }
 
-static bool constant_method(Node *n, Symbol **method, int *adjustment) {
-    int delta = 0;
-    while (n->kind == CONVERT && method_pointer(n->type)) {
-        delta += n->value;
-        n = n->left;
-    }
-    if (n->kind == METHOD_VALUE && !n->left) {
-        *method = n->symbol;
-    } else if (n->kind == VAR && n->constant_address && method_pointer(n->type)) {
-        *method = n->constant_address->target;
-        delta += n->constant_address->index;
-    } else return false;
-    if (adjustment) *adjustment = *method ? delta : 0;
-    return adjustment || !delta;
-}
-
 // Itanium data member pointers are signed byte offsets. Offset zero
 // designates the first field, while the null representation is -1.
 Node *Parser::null_member(Type *type, Node *source) {
@@ -11108,7 +11103,7 @@ Node *Parser::unary(Type *expected) {
                 if (result) result->type = target;
                 return result;
             }
-            if (method_pointer(target) || method_pointer(operand->type)) {
+            if (target->kind == MEMBER_POINTER || operand->type->kind == MEMBER_POINTER) {
                 operand = scalar(operand, target, true);
                 if (!operand || (target->kind != VOID_TYPE && !accepts(target, operand)))
                     return bad("unsupported member pointer cast");
@@ -15893,6 +15888,7 @@ struct ConstantFrame {
     ConstantObject *output;
     Arena *output_storage;
     ConstantObject **array_output;
+    Symbol **method_output;
     bool returned_null;
     ConstantVariable *records;
     ConstantObject *temporaries;
@@ -15988,11 +15984,12 @@ struct ConstantEvaluation {
 
     bool expression(Node *n, int64_t *result);
     bool resolve_address(Node *n, Symbol **address);
+    bool resolve_method(Node *n, Symbol **address, int64_t *adjustment);
     bool bind_address(Node *n, ConstantCell *cell, Arena *storage);
     ConstantObject *array_position(Node *n, int64_t *index, Arena *temporaries = nullptr, bool *null_value = nullptr);
     ConstantCell *dereference(Node *n);
     bool invoke(Node *n, int64_t *result, ConstantObject *target = nullptr, Arena *storage = nullptr,
-                ConstantObject **array_output = nullptr, bool *null_output = nullptr);
+                ConstantObject **array_output = nullptr, bool *null_output = nullptr, Symbol **method_output = nullptr);
     bool initialize(ConstantObject *object, Arena *storage, Node *init, int slot);
     ConstantObject *object(Node *n, Arena *storage, bool extended = false, bool address = false);
     bool bind_list(int slot, Node *source) {
@@ -16018,6 +16015,15 @@ static bool evaluate(Node *n, int64_t *result) {
     Arena views = {};
     ConstantEvaluation evaluation = {nullptr, 100000, 0, &views};
     return evaluation.expression(n, result);
+}
+
+static bool constant_method(Node *n, Symbol **method, int *adjustment) {
+    Arena views = {};
+    ConstantEvaluation evaluation = {nullptr, 100000, 0, &views};
+    int64_t delta;
+    if (!evaluation.resolve_method(n, method, &delta)) return false;
+    if (adjustment) *adjustment = (int)delta;
+    return adjustment || !delta;
 }
 
 // Local slots grow downwards, member displacements grow upwards. A
@@ -16425,6 +16431,46 @@ bool ConstantEvaluation::resolve_address(Node *n, Symbol **address) {
     return true;
 }
 
+// Carry symbolic methods and signed receiver displacements separately.
+// Neither a host address nor a virtual slot number is a constant integer.
+bool ConstantEvaluation::resolve_method(Node *n, Symbol **address, int64_t *adjustment) {
+    if (!n || --budget < 0 || !method_pointer(n->type)) return false;
+    if (n->kind == METHOD_VALUE) {
+        int64_t ignored;
+        if (n->left && !expression(n->left, &ignored)) return false;
+        *address = n->symbol;
+        *adjustment = 0;
+        return true;
+    }
+    if (n->kind == VAR) {
+        if (frame && !n->symbol) {
+            ConstantCell *source = frame->cell(n->value, false);
+            if (source) {
+                *address = source->callback;
+                *adjustment = source->value;
+                return true;
+            }
+        }
+        if (!n->constant_address) return false;
+        *address = n->constant_address->target;
+        *adjustment = n->constant_address->index;
+        return true;
+    }
+    if (n->kind == CONVERT) {
+        if (!resolve_method(n->left, address, adjustment)) return false;
+        if (*address) *adjustment += n->value;
+        return true;
+    }
+    if (n->kind == CHOOSE) {
+        int64_t condition;
+        return expression(n->left, &condition) &&
+               resolve_method(condition ? n->right : n->third, address, adjustment);
+    }
+    if (n->kind == CALL)
+        return invoke(n, adjustment, nullptr, nullptr, nullptr, nullptr, address);
+    return false;
+}
+
 bool ConstantEvaluation::bind_address(Node *n, ConstantCell *cell, Arena *storage) {
     if (--budget < 0) return false;
     if (n->kind == NUM && !n->value) return true;
@@ -16469,11 +16515,30 @@ bool ConstantEvaluation::bind_address(Node *n, ConstantCell *cell, Arena *storag
 }
 
 bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target, Arena *storage,
-                                ConstantObject **array_output, bool *null_output) {
+                                ConstantObject **array_output, bool *null_output, Symbol **method_output) {
     Symbol *sym = n->symbol;
+    ConstantFrame callee = {};
+    Node *bound = n->right && n->right->kind == METHOD_TARGET ? n->right : nullptr;
     // An indirect call carries the pointer's signature for ABI and
     // noexcept, but only the proven target supplies a constexpr body.
-    if (n->right && !resolve_address(n->right, &sym)) return false;
+    if (bound) {
+        ConstantObject *receiver = object(bound->left, &callee.storage);
+        int64_t delta;
+        if (!receiver || !resolve_method(bound->right, &sym, &delta) || !sym ||
+            sym->virtual_slot || !sym->owner || base_offset(bound->left->type, sym->owner) != delta)
+            return false;
+        if (delta) {
+            ConstantObject *part = (ConstantObject *)callee.storage.alloc(sizeof(ConstantObject));
+            if (!part) return false;
+            for (ConstantCell *f = receiver->fields; f; f = f->next) {
+                int64_t offset = f->slot - delta;
+                if (offset >= 0 && offset < sym->owner->size && !part->copy_cell(&callee.storage, (int)offset, f))
+                    return false;
+            }
+            receiver = part;
+        }
+        callee.receiver = receiver;
+    } else if (n->right && !resolve_address(n->right, &sym)) return false;
     if (!sym || !sym->constant_body || depth >= 64) return false;
     // An uninitialized member cannot acquire a zero merely because the
     // constructor was defaulted. Require an actual value initialization.
@@ -16491,7 +16556,8 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
         return false;
     if ((sym->constructor || sym->type->kind == RECORD) != (target != nullptr)) return false;
     if ((sym->type->kind == POINTER) != (array_output != nullptr)) return false;
-    ConstantFrame callee = {};
+    if (method_pointer(sym->type) != (method_output != nullptr)) return false;
+    callee.method_output = method_output;
     callee.array_output = array_output;
     // A temporary argument outlives the call. Materialize it in caller
     // storage if a returned iterator may refer to its backing array.
@@ -16521,6 +16587,7 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
             continue;
         }
         if (sym->owner && !sym->is_static && p == sym->params) {
+            if (bound) continue; // METHOD_TARGET already evaluated the receiver
             if (arg->kind != ADDR) return false;
             callee.receiver = sym->constructor ? target : object(arg->left, arguments);
             if (sym->constructor) callee.construction = storage;
@@ -16561,6 +16628,10 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
         }
         ConstantCell *cell = callee.cell(p->local_slot, true);
         if (!cell) return false;
+        if (method_pointer(p->type)) {
+            if (!resolve_method(arg, &cell->callback, &cell->value)) return false;
+            continue;
+        }
         if (p->type->kind == POINTER) {
             if (p->type->signature) {
                 if (!resolve_address(arg, &cell->callback)) return false;
@@ -16600,7 +16671,7 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
     if (array_output) return *array_output && (!sym->returns_reference || *result < (*array_output)->count) &&
                              !(*array_output)->root_array()->expired &&
                              (*array_output)->root_array()->array_owner != &callee.storage;
-    if (callee.output) return true;
+    if (callee.output || method_output) return true;
     *result = narrowed(sym->type, *result);
     return true;
 }
@@ -16769,6 +16840,8 @@ int ConstantEvaluation::step(Node *n, int64_t *result) {
         }
         return EVAL_ERROR;
     case RETURN:
+        if (frame->method_output)
+            return !n->right && resolve_method(n->left, frame->method_output, result) ? EVAL_RETURN : EVAL_ERROR;
         if (frame->array_output) {
             if (n->right) return EVAL_ERROR;
             *frame->array_output = array_position(n->left, result, nullptr, &frame->returned_null);
@@ -16792,6 +16865,17 @@ int ConstantEvaluation::step(Node *n, int64_t *result) {
 bool ConstantEvaluation::update(Node *n, int64_t *result) {
     Node *dest = n->left;
     if (!frame || dest->symbol) return false;
+    if (n->kind == ASSIGN && dest->kind == VAR && method_pointer(dest->type)) {
+        Symbol *target = nullptr;
+        int64_t delta;
+        if (!resolve_method(n->right, &target, &delta)) return false;
+        ConstantCell *c = frame->cell(dest->value, true);
+        if (!c || c->immutable) return false;
+        c->callback = target;
+        c->value = delta;
+        *result = target != nullptr;
+        return true;
+    }
     if (n->kind == ASSIGN && dest->kind == VAR && dest->type->signature) {
         Symbol *target = nullptr;
         if (!resolve_address(n->right, &target)) return false;
@@ -16912,11 +16996,12 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
 
 bool ConstantEvaluation::expression(Node *n, int64_t *result) {
     if (!n || --budget < 0) return false;
-    if (n->kind == REINTERPRET || n->kind == METHOD_TARGET || method_pointer(n->type)) return false;
+    if (n->kind == REINTERPRET || n->kind == METHOD_TARGET) return false;
+    if (method_pointer(n->type)) return n->kind == ASSIGN && update(n, result);
     if ((n->kind == EQ || n->kind == NE) && method_pointer(n->left->type)) {
         Symbol *a = nullptr, *b = nullptr;
-        int x, y;
-        if (!constant_method(n->left, &a, &x) || !constant_method(n->right, &b, &y)) return false;
+        int64_t x, y;
+        if (!resolve_method(n->left, &a, &x) || !resolve_method(n->right, &b, &y)) return false;
         if (a && b && (a->virtual_slot || b->virtual_slot)) return false;
         bool equal = a == b && x == y;
         *result = n->kind == EQ ? equal : !equal;

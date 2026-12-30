@@ -90,7 +90,8 @@ jobs:
           cd dist
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/methods-lib.cpp -run tests/cxx17/methods-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -run tests/cxx17/methods-template.cpp
-          echo 'Packaged member function pointers and template arguments OK'
+          timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/methods-constant.cpp
+          echo 'Packaged member function pointers, constant calls and template arguments OK'
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include tests/cxx17/nullptr-lib.cpp -run tests/cxx17/nullptr-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/using-list.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/abi/buffer-format.cpp >buffer.log

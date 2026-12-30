@@ -2645,7 +2645,7 @@ echo 'Data member pointers, null values, projection folds and nine ABI combinati
 # Collect independent compile, link and execution failures in one CI run.
 cp "$root"/tests/cxx17/methods* .
 methods_failed=0
-for file in methods-main methods-lib methods-template; do
+for file in methods-main methods-lib methods-template methods-constant; do
     "$tcpp" -I "$root/libcxx/include" -std=c++17 -c "$file.cpp" -o "$file.o" || methods_failed=1
     g++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "gcc-$file.o" || methods_failed=1
     clang++ -std=c++17 -pedantic-errors -c "$file.cpp" -o "clang-$file.o" || methods_failed=1
@@ -2668,7 +2668,12 @@ methods_run "$tcpp" methods-main.o methods-lib.o
 methods_run "$tcpp" methods-template.o
 methods_run g++ gcc-methods-template.o
 methods_run clang++ clang-methods-template.o
+methods_run "$tcpp" methods-constant.o
+methods_run g++ gcc-methods-constant.o
+methods_run clang++ clang-methods-constant.o
 for code in \
+    'struct A{int f() const;}; constexpr auto p=&A::f; static_assert((A{}.*p)()==1);' \
+    'struct A{int f() const;}; using P=int(A::*)()const; constexpr P p=nullptr; static_assert((A{}.*p)()==1);' \
     'struct A{int f();}; int (*p)()=&A::f;' \
     'struct A{int f();}; int A::*p=&A::f;' \
     'struct A{int n;}; int (A::*p)()=&A::n;' \

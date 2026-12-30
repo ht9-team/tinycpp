@@ -38,7 +38,13 @@ void discard(Later *p) { delete p; }
 void discard_array(Later *p) { delete[] p; }
 struct Later { int value; };
 template<class... T> int *values(T... args) { return new int[4]{args...}; }
+struct Code { int n; int read() const { return n; } };
+using OpCode = int (Code::*)() const;
 int main() {
+    Code code{42};
+    OpCode *ops = new OpCode[256]{&Code::read};
+    if (!ops || (code.*ops[0])() != 42 || ops[1] || ops[255]) return 31;
+    delete[] ops;
     discard(new Later{42});
     discard_array(new Later[2]());
     discard(nullptr);

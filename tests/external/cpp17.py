@@ -157,7 +157,7 @@ def survey(suite, cases, report, includes=()):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = {"nullptr.json": "cpp0x nullptr", "constant-addresses.json": "cpp0x constant addresses and objects",
+    label = {"member-pointers.json": "cpp0x member pointers", "nullptr.json": "cpp0x nullptr", "constant-addresses.json": "cpp0x constant addresses and objects",
              "delegating.json": "cpp0x constexpr delegating constructors",
              "constexpr-arrays.json": "cpp0x constexpr arrays and pointers",
              "enum-forward.json": "cpp0x enum forward declarations",
@@ -1316,13 +1316,40 @@ for row in null_cases:
         exercise(i, name, source.with_name(f"run-{name}-{i}"), source, extra)
     print("GCC nullptr runtime OK", name, flush=True)
 
-if len(syntax) != 697 or not runtime.keys() <= syntax.keys():
+# Survey the complete pinned PMF and constexpr-ptrmem families. The
+# allocation-only fixture has no method definition and is never executed.
+member_cases = ["alias-decl-pmf1", "constexpr-pmf1", "constexpr-pmf2", "constexpr-pmf3",
+                "constexpr-ptrmem", "initlist-pmf1", "initlist-pmf2", "ptrmem-cst-arg1",
+                "ptrmem-cst1"] + [f"constexpr-ptrmem{i}" for i in range(2, 7)]
+member_rows = survey("cpp0x", member_cases, "member-pointers.json")
+checkout = sources / "cpp0x"
+member_drivers = {
+    "initlist-pmf1.C": None,
+    "constexpr-ptrmem5.C": "int main(){foo();}",
+    "constexpr-ptrmem6.C": "int main(){return !compare(&Foo::x) || compare(nullptr);}",
+}
+for row in member_rows:
+    name = row["name"]
+    if name not in member_drivers:
+        continue
+    if row["status"] != "accepted":
+        raise SystemExit(f"lost member pointer runtime case: {row}")
+    source = checkout / name
+    entry = member_drivers[name]
+    if entry:
+        source = checkout / f"run-{name}.cpp"
+        source.write_text(f'#include "{name}"\n{entry}\n')
+    for i in range(len(compilers)):
+        exercise(i, name, checkout / f"member-{name}-{i}", source)
+    print("GCC member pointer runtime OK", name, flush=True)
+
+if len(syntax) != 711 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 383 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 387 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1375,7 +1402,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 267 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 270 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

@@ -472,7 +472,7 @@ libc/linux.cpp 的 vfprintf 使用同一组内建函数读取实参。tests/abi/
 
 ### GCC C++17 专项语法调查
 
-[专项脚本](../tests/external/cpp17.py) 按固定提交下载 GCC 14.2 的 697 份原始文件，以子目录和文件名构造唯一键。首组 125 份 cpp1z 原例覆盖结构化绑定、常量条件、选择初始化和求值顺序，详见 cpp17.json。其余组按主题写入各自的 JSON。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -w -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。调查比较整份文件的接受情况，未处理 DejaGNU 的预期警告、平台限制或特殊选项。共同拒绝不能证明诊断正确。下载失败、异常退出、超时、双方参考均拒绝而 TinyCPP 接受、两代 TinyCPP 不一致都会导致作业失败。
+[专项脚本](../tests/external/cpp17.py) 按固定提交下载 GCC 14.2 的 711 份原始文件，以子目录和文件名构造唯一键。首组 125 份 cpp1z 原例覆盖结构化绑定、常量条件、选择初始化和求值顺序，详见 cpp17.json。其余组按主题写入各自的 JSON。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -w -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。调查比较整份文件的接受情况，未处理 DejaGNU 的预期警告、平台限制或特殊选项。共同拒绝不能证明诊断正确。下载失败、异常退出、超时、双方参考均拒绝而 TinyCPP 接受、两代 TinyCPP 不一致都会导致作业失败。
 
 [回归清单](../tests/external/gcc-required.txt) 逐项列出两代 TinyCPP 都必须接受的文件。清单缺项、重复、低于脚本规定的数量或丢失任一必过项都会令验证失败。参考编译器出现分歧也不能掩盖退步。gcc-summary.json 分别记录 lost 和 gained，后者列出清单外四方共同接受的候选项。
 
@@ -862,9 +862,11 @@ GCC ref-qual18.C 覆盖两种成员形式。tests/cxx17/explicit-main.cpp 使用
 
 目标为 x86-64 SysV，采用 Itanium 双字表示，大小 16 字节，对齐 8 字节。第一字为非虚函数地址或虚表槽的字节偏移加一，第二字为 this 的有符号字节调整量。空值的第一字为零，比较两个空值时忽略第二字。每个函数末尾按需填充一个 NOP，保证函数边界始终为偶地址。静态存储在 .data 使用方法符号重定位或槽常量，自动对象由 METHOD_VALUE 写入栈槽。按值传参时两个通用寄存器不够就整体走栈，返回时使用 RAX 和 RDX。
 
-`(c.*op)(22)` 对应 METHOD_TARGET。先计算接收对象地址，再对指针求值，从第二字调整 this，按第一字低位决定直接地址或查询虚表。生成器保存调用目标后才开始计算显式实参。method_call 复制参数链并前插接收者，重新分配寄存器和栈槽，大对象返回缓冲在 this 前面。通过指针调用不继承默认实参。代码复用现有前端、链接器和运行时，没有新依赖。尚不处理虚继承、跨多个 using 集合的重载选择或通过成员指针求值 constexpr 调用。
+`(c.*op)(22)` 对应 METHOD_TARGET。先计算接收对象地址，再对指针求值，从第二字调整 this，按第一字低位决定直接地址或查询虚表。生成器保存调用目标后才开始计算显式实参。method_call 复制参数链并前插接收者，重新分配寄存器和栈槽，大对象返回缓冲在 this 前面。通过指针调用不继承默认实参。代码复用现有前端、链接器和运行时，没有新依赖。尚不处理虚继承和跨多个 using 集合的重载选择。
 
-tests/cxx17/methods-main.cpp 和 methods-lib.cpp 交叉链接九种组合，再用内置链接器运行。methods-template.cpp 检查重载和模板实例身份。GCC cpp1z/eval-order3.C 保留原入口，分别检查普通函数和模板中接收者、指针、实参的求值顺序。tests/repeat.cpp 在同一编译状态反复交替处理错误和有效的 const 接收者，比较恢复后的 ELF 内容。
+type_expression 在语句起始位置前瞻 C::*，区分局部声明和函数式转换。常量求值器的 resolve_method 分开传递符号和位移，支持按值形参、局部赋值、条件表达式和函数返回。invoke 先解析常量对象与目标，再通过实际方法的参数槽和函数体求值。空调用、虚调用、无常量函数体或基类路径与位移不匹配会使常量求值失败。动态数组通过现有分配器保留零初始化的尾项，仅为显式给出的指针生成赋值。
+
+tests/cxx17/methods-main.cpp 和 methods-lib.cpp 交叉链接九种组合，再用内置链接器运行。methods-template.cpp 检查重载和模板实例身份。methods-constant.cpp 对照编译期与运行期结果。另有 14 份 GCC cpp0x 成员指针用例写入 member-pointers.json。GCC cpp1z/eval-order3.C 保留原入口，分别检查普通函数和模板中接收者、指针、实参的求值顺序。tests/repeat.cpp 在同一编译状态反复交替处理错误和有效的 const 接收者，比较恢复后的 ELF 内容。
 
 ### 数据成员指针
 
@@ -1232,7 +1234,7 @@ tests/external/traits.py 将 32 种函数签名与 5 种外层形式交叉，对
 
 单个 auto 值主模板可用 R (*F)(A...) 或带 noexcept 的同形参数声明偏特化。signature_pattern 读取函数指针声明，在偏特化实参位置核对 F。匹配读取实参的指针类型，不从目标符号恢复已经转换掉的异常说明。signature_pack 绑定参数包，结果类型和返回引用独立绑定，F 沿用静态符号或已知空值。缓存键仍包含转换后的类型和符号名，同签名的不同函数不会合并。
 
-function_operand 在常量求值前识别函数指针解引用后再次退化的表达式。静态符号和调用帧都能求解 (*F)(args...)，空指针仍不可调用。tests/cxx17/template-addresses.cpp 验证空包、同签名不同目标、引用写回及 constexpr 结果。GCC nontype-auto13.C 由附加入口调用上游 test 和第二组参数。未支持成员函数指针的间接常量调用及多个独立函数地址的联合推导。
+function_operand 在常量求值前识别函数指针解引用后再次退化的表达式。静态符号和调用帧都能求解 (*F)(args...)，空指针仍不可调用。tests/cxx17/template-addresses.cpp 验证空包、同签名不同目标、引用写回及 constexpr 结果。GCC nontype-auto13.C 由附加入口调用上游 test 和第二组参数。未支持多个独立函数地址的联合推导。
 
 ## 一元模板的参数包
 
