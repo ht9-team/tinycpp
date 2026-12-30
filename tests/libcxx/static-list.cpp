@@ -5,6 +5,8 @@ using Numbers = std::initializer_list<int>;
 constexpr Numbers nothing{};
 constexpr Numbers fixed{10, 12, 20};
 constexpr auto pair_values = {20, 22};
+constexpr auto middle = fixed.begin() + 1;
+static_assert(*middle == 12 && middle[1] == 20);
 static_assert(nothing.size() == 0);
 static_assert(nothing.begin() == nothing.end());
 static_assert(fixed.end() - fixed.begin() == 3);
@@ -37,6 +39,7 @@ template<class T> int valid(int value) {
     return width + n;
 }
 int main() {
+    if (middle != fixed.begin() + 1 || *middle != 12) return 10;
     constexpr Numbers local_empty{};
     static_assert(local_empty.size() == 0);
     if (valid<int>(3) != 8) return 7;

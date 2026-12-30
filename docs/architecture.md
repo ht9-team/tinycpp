@@ -20,6 +20,8 @@ Node::lexical_scope 区分源码作用域与初始化用的节点组。ConstantE
 
 类内 static constexpr 标量数组通过 declarator 分配内联数据。全局数组写入过程中标记 constructing，只允许读取已经保存的元素，初始化完成后未列出的元素按零读取。tests/cxx17/inline*.cpp 从两个翻译单元取得同一数组并比对地址。CI 验证 ELF 弱定义，并用两种链接器核对混合对象。GCC constexpr-array14.C 由独立入口验证模板静态成员、继承和枚举常量。仅当 Clang++ 拒绝且复查诊断明确包含 array without known bound 时，记为该参考编译器拒绝。带显式长度的版本三方均须执行。
 
+静态常量数组及静态初始化列表的后备数组保留 array_symbol。指向它们的常量指针只保存符号与下标，在写入 ELF 重定位时换算到字节偏移。函数和普通指针共享 ConstantAddress 存储，函数解析只读取带签名的记录。自动数组的地址不能用于初始化 constexpr 指针。tests/cxx17/inline.h 以 third_limit 指向静态成员数组的第三项，CI 用 readelf 核实绝对重定位和 8 字节加数，交叉链接验证真实地址。GCC constexpr-array13.C 检查指针下溢，constexpr-array-ptr、constexpr-array-ptr4 和 constexpr-array3.C 各配独立驱动。constexpr-array.C 没有验证原始汇编扫描条件，constexpr-array18.C 原文分配后未释放，只检查语法。
+
 ## 常量 Lambda
 
 按实例判断调用运算符能否参与常量求值。显式 constexpr 在解析阶段检查局部静态变量、未初始化标量及 goto，隐式候选遇到这些语句后仅保留运行时代码。可求值函数体随编译单元保存。普通调用和已知函数地址的间接调用复用同一求值器。
@@ -378,7 +380,7 @@ libc/linux.cpp 的 vfprintf 使用同一组内建函数读取实参。tests/abi/
 
 ### GCC C++17 专项语法调查
 
-整个调查按上游子目录和文件名构造唯一键。tests/external/gcc-required.txt 保存普通版和自举独立版必须同时接受的 300 个键。清单缺项、重复、条目少于 300 或必需源码在任一代编译器中退步都会令验证失败。参考编译器更换版本后即使对某个文件产生分歧，也不能隐去 TinyCPP 的退步。新增的四方共同接受文件写入 gcc-summary.json 的 gained 数组，复核后可加入清单。
+整个调查按上游子目录和文件名构造唯一键。tests/external/gcc-required.txt 保存普通版和自举独立版必须同时接受的 306 个键。清单缺项、重复、条目少于 306 或必需源码在任一代编译器中退步都会令验证失败。参考编译器更换版本后即使对某个文件产生分歧，也不能隐去 TinyCPP 的退步。新增的四方共同接受文件写入 gcc-summary.json 的 gained 数组，复核后可加入清单。
 
 tests/external/cpp17.py 固定 GCC 14.2 的 cpp1z 目录中 125 个原始文件，覆盖结构化绑定、常量条件、选择初始化、求值顺序等。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。只比较整份文件的接受情况。未处理 DejaGNU 的预期警告、平台限制或特殊编译选项，因此单独列出参考分歧、共同拒绝、意外接受和未支持输入。下载失败、异常退出、超时或两代 TinyCPP 不一致会导致作业失败，结果与 539 组原有运行和诊断对照分开。cpp17.json 逐文件记录四个布尔值和首条诊断。
 
@@ -1048,7 +1050,7 @@ Closure 保存参数列表之后的词法位置、别名和命名空间环境。
 
 ## 常量回调与符号重定位
 
-FunctionAddress 保存目标函数的符号。无记录表示值未知，有记录且目标为空表示已知空指针。全局与静态变量的记录分配在翻译单元中，自动变量沿用函数的临时内存。static_address 同时供模板实参、相等比较和常量调用使用。间接调用的 ABI 及 noexcept 依赖指针类型，常量求值必须另行确认目标及其 constexpr 函数体。可写指针不能借用初始化函数的常量结果。
+ConstantAddress 保存目标函数的符号，或者静态数组符号和元素下标。无记录表示值未知，有记录且目标为空表示已知空指针。全局与静态变量的记录分配在翻译单元中，自动变量沿用函数的临时内存。static_address 同时供模板实参、相等比较和常量调用使用。间接调用的 ABI 及 noexcept 依赖指针类型，常量求值必须另行确认目标及其 constexpr 函数体。可写指针不能借用初始化函数的常量结果。
 
 全局指针副本直接生成指向目标函数的 ELF 重定位，空指针保持零初始化。tests/cxx17/template-addresses.cpp 和 GCC noexcept-type2、5、13 分别检验模板身份、转换与实际调用。一般指针运算和任意间接调用仍有限制。
 

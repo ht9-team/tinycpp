@@ -21,7 +21,7 @@ struct Local {
     Symbol *linkage; // block function declaration or local static storage
     int64_t *constant_value;
     ConstantObject *constant_object;
-    FunctionAddress *constant_function;
+    ConstantAddress *constant_address;
     Field *bits;
 };
 
@@ -143,6 +143,7 @@ struct ConstantObject {
     ConstantObject *elements;
     int count;
     bool constructing, live_closure, expired;
+    Symbol *array_symbol; // origin of static data relocations
     Arena *array_owner; // transient backing storage must outlive any returned iterator
     ConstantReceiver *enclosing;
 
@@ -211,6 +212,10 @@ static bool abstract_object(Type *type) {
     for (VirtualSlot *v = type->info->slots; v; v = v->next)
         if (v->method->pure) return true;
     return false;
+}
+
+static bool scalar_pointer(Type *type) {
+    return type->kind == POINTER && type->base->kind < VOID_TYPE;
 }
 
 static bool scalar_array(Type *type) {
@@ -2730,8 +2735,8 @@ static Node *function_operand(Node *arg) {
 
 static bool static_address(Node *arg, Symbol **address) {
     arg = function_operand(arg);
-    if (arg->kind == VAR && arg->constant_function) {
-        *address = arg->constant_function->target;
+    if (arg->kind == VAR && arg->type->signature && arg->constant_address) {
+        *address = arg->constant_address->target;
         return true;
     }
     if (arg->kind == NUM && !arg->value && !floating(arg->type) && arg->type->kind != MEMBER_POINTER) {
@@ -6945,6 +6950,7 @@ Node *Parser::static_object(Symbol *sym) {
         result->symbol = storage;
         result->type = type;
         result->constant_value = storage->constant_value;
+        result->constant_address = storage->constant_address;
         result->constant_object = storage->constant_object;
     }
     result->declared_type = type;
@@ -9888,7 +9894,7 @@ Node *Parser::unary() {
             if (local && !local->type) return bad("variable used before deduction");
             n->type = local ? local->type : sym->type;
             n->constant_value = local ? (local->structured ? nullptr : local->constant_value) : sym->constant_value;
-            n->constant_function = local ? local->constant_function : sym->constant_function;
+            n->constant_address = local ? local->constant_address : sym->constant_address;
             n->constant_object = local ? local->constant_object :
                                  sym == initializing_record && !scalar_array(sym->type) ? nullptr : sym->constant_object;
             // Copying an empty closure reads no value, including when the
@@ -10920,6 +10926,7 @@ Node *Parser::store_list(Node *literal, Symbol *storage, int offset) {
             array->constant_object = (ConstantObject *)unit->persistent.alloc(sizeof(ConstantObject));
             if (!array->constant_object) return bad("out of memory");
             storage->constant_object->elements = array->constant_object;
+            array->constant_object->array_symbol = array;
             array->constant_object->count = count;
             storage->constant_object->count = count;
         }
@@ -11668,11 +11675,12 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required, i
         return bad("invalid static initializer type");
     int64_t constant;
     Symbol *target = nullptr;
-    if (evaluate(value, &constant) || (type->kind == POINTER && static_address(value, &target))) {
+    if ((required && scalar_pointer(type)) || evaluate(value, &constant) ||
+        (type->kind == POINTER && static_address(value, &target))) {
         Node *init = init_value(type, 0, storage, 0, value);
         if (required || (!floating(type) && type->kind != MEMBER_POINTER))
             entry->constant_value = storage->constant_value;
-        entry->constant_function = storage->constant_function;
+        entry->constant_address = storage->constant_address;
         return init;
     }
     if (required) return bad("expected constant initializer");
@@ -11879,7 +11887,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
             }
             if (specified && reference) return bad("unsupported alignment on reference declaration");
             if (required) {
-                if (reference || (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER && !type->signature &&
+                if (reference || (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER && !type->signature && !scalar_pointer(type) &&
                     !(persistent && initializer_list_type(type)) &&
                     !(literal_record(type) && !initializer_list_type(type)))) return bad("expected constexpr scalar or record");
                 type = qualified_type(type, true);
@@ -11899,17 +11907,17 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
             *tail = binding(type, name, value, reference, rvalue, alignment);
             if (!*tail) return nullptr;
             if (!required && (floating(type) || type->kind == MEMBER_POINTER)) locals->constant_value = nullptr;
-            if (!required) locals->constant_function = nullptr;
+            if (!required) locals->constant_address = nullptr;
             if (required && type->kind == RECORD) {
                 locals->constant_object = constant_record(&temporary, *tail, locals->slot);
                 if (!locals->constant_object) return bad("expected constant record initializer");
-            } else if (required && !locals->constant_value && !locals->constant_function) return bad("expected constant initializer");
+            } else if (required && !locals->constant_value && !locals->constant_address) return bad("expected constant initializer");
             tail = &(*tail)->next;
             continue;
         }
         if (required) {
             if (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER && !type->signature &&
-                !literal_record(type))
+                !scalar_pointer(type) && !literal_record(type))
                 return bad("expected constexpr scalar or literal record");
             type = qualified_type(type, true);
             if (!type) return nullptr;
@@ -11976,7 +11984,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
             return bad("variable requires an initializer");
         } else implicit_constexpr = false;
         if (!required && (floating(type) || type->kind == MEMBER_POINTER)) locals->constant_value = nullptr;
-        if (!required) locals->constant_function = nullptr;
+        if (!required) locals->constant_address = nullptr;
         if (required && (type->kind == RECORD || scalar_array(type))) {
             locals->constant_object = constant_record(&temporary, *initial, locals->slot);
             if (!locals->constant_object) return bad("expected constant aggregate initializer");
@@ -11986,7 +11994,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop) {
                 // the validated initializer denotes one immutable array.
                 (*initial)->constant_object = locals->constant_object;
             }
-        } else if (required && !locals->constant_value && !locals->constant_function) return bad("expected constant initializer");
+        } else if (required && !locals->constant_value && !locals->constant_address) return bad("expected constant initializer");
         if (!schedule(object, 0))
             return nullptr;
     } while (take(","));
@@ -13077,7 +13085,9 @@ bool Parser::top_level() {
     }
     for (;;) {
         if (required) {
-            if (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER && !type->signature && !scalar_array(type) && !integer_record(type)) return fail("expected constexpr scalar, array, callback or record");
+            if (type->kind >= VOID_TYPE && type->kind != MEMBER_POINTER && !type->signature &&
+                !scalar_pointer(type) && !scalar_array(type) && !integer_record(type))
+                return fail("expected constexpr scalar, array, callback or record");
             type = qualified_type(type, true);
             if (!type) return false;
         }
@@ -13721,6 +13731,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                 sym->constant_object = (ConstantObject *)unit->persistent.alloc(sizeof(ConstantObject));
                 if (!sym->constant_object) return fail("out of memory");
                 if (type->kind == ARRAY) {
+                    sym->constant_object->array_symbol = sym;
                     sym->constant_object->count = type->extent;
                     sym->constant_object->constructing = true;
                 }
@@ -14341,6 +14352,12 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
     if (!n || --budget < 0) return nullptr;
     *index = 0;
     if (!temporaries && frame) temporaries = &frame->storage;
+    if (n->kind == VAR && scalar_pointer(n->type) && n->constant_address) {
+        Symbol *array = n->constant_address->target;
+        if (!array || !scalar_array(array->type)) return nullptr;
+        *index = n->constant_address->index;
+        return array->constant_object;
+    }
     if (n->kind == VAR && scalar_array(n->type)) {
         ConstantObject *array = frame && !n->symbol ? frame->record(n->value) : nullptr;
         return array ? array : n->constant_object;
@@ -15336,17 +15353,41 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
             else locals->constant_value = saved;
         }
     }
+    if (scalar_pointer(type) && type->read_only &&
+        (global ? global->is_constexpr && global->type == type :
+         locals && locals->slot == slot && locals->type == type && !locals->reference)) {
+        // Only named static storage can provide a link-time address. Keep
+        // element positions until the ELF relocation needs a byte addend.
+        ConstantEvaluation evaluation = {nullptr, 100000, 0};
+        Arena scratch = {};
+        int64_t index;
+        ConstantObject *array = evaluation.array_position(n, &index, &scratch);
+        if (array && array->array_symbol) {
+            Symbol *source = array->array_symbol;
+            Arena *arena = global ? &unit->persistent : &temporary;
+            ConstantAddress *address = (ConstantAddress *)arena->alloc(sizeof(ConstantAddress));
+            if (!address) return bad("out of memory");
+            *address = {source, (int)index};
+            if (global) {
+                global->constant_address = address;
+                if (!data_address(global, offset, source, address->index * source->type->base->size))
+                    return nullptr;
+                return node(BLOCK);
+            }
+            locals->constant_address = address;
+        }
+    }
     if (type->kind == POINTER && type->signature) {
         Symbol *target = nullptr;
         if (static_address(n, &target)) {
             if (type->read_only && (global ? global->is_constexpr && global->type == type :
                 locals && locals->slot == slot && locals->type == type)) {
                 Arena *arena = global ? &unit->persistent : &temporary;
-                FunctionAddress *address = (FunctionAddress *)arena->alloc(sizeof(FunctionAddress));
+                ConstantAddress *address = (ConstantAddress *)arena->alloc(sizeof(ConstantAddress));
                 if (!address) return bad("out of memory");
                 address->target = target;
-                if (global) global->constant_function = address;
-                else locals->constant_function = address;
+                if (global) global->constant_address = address;
+                else locals->constant_address = address;
             }
             if (global && !global->constant_object) {
                 if (target && !data_address(global, offset, target, 0)) return nullptr;

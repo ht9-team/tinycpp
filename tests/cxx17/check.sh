@@ -958,6 +958,8 @@ done
 readelf -sW inline.o >symbols
 grep -E 'WEAK +DEFAULT +[0-9]+ shared_value$' symbols
 grep -E 'WEAK +DEFAULT +[0-9]+ _ZN6Reader6limitsE$' symbols
+readelf -rW inline.o >relocations
+grep -E 'R_X86_64_64 .*_ZN6Reader6limitsE \+ 8$' relocations
 grep -E 'WEAK +DEFAULT +[0-9]+ _Z9incrementv$' symbols
 for lib in inline.o host-inline.o; do
     for app in inline-main.o host-inline-main.o; do
@@ -1248,6 +1250,9 @@ for code in \
     'struct A{static constexpr int a[2]={1,2};}; static_assert(A::a[2]==0);' \
     'struct A{static constexpr int a[2];};' \
     'constexpr int a[2]={a[1],7};' \
+    'void f(){constexpr int a[]={7};constexpr const int *p=a;}' \
+    'constexpr char a[]="abc";constexpr const char *p=a;static_assert(p[-1]==0);' \
+    'constexpr int a[]={7};constexpr auto p=a+1;static_assert(*p==0);' \
     'struct A{static constexpr int a[2]={a[1],7};};' \
     'void f(){constexpr int a[]={1,2}; a[0]=3;}' \
     'void mutate(int (&a)[2]); void f(){constexpr int a[]={1,2}; mutate(a);}' \

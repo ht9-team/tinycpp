@@ -29,6 +29,11 @@ constexpr const int *select_item(bool last) {
 }
 static_assert(select_item(true) - weights == 5 && *select_item(false) == 11);
 static_assert(sum(offset(weights, 0), select_item(true)) == 42);
+constexpr const int *middle = offset(weights, 1);
+constexpr auto finish = middle + 4;
+constexpr const char *tail = &label[2];
+static_assert(*middle == 11 && finish[-3] == 24 && finish - middle == 4);
+static_assert(tail[0] == 'c' && tail[-2] == 'a' && tail[1] == 0);
 
 constexpr int search(int key) {
     constexpr int data[] = {7, 12, 23, 42};
@@ -94,6 +99,11 @@ template<class T> constexpr int captured() {
 static_assert(captured<int>() == 24 && captured<short>() == 24);
 
 int main() {
+    constexpr auto local = finish - 3;
+    static constexpr const int *saved = weights + 1;
+    static_assert(local[0] == 24 && saved[0] == 11);
+    if (local != weights + 2 || saved != middle || finish != weights + 5) return 6;
+    if (tail != label + 2 || *tail != 'c' || *saved != 11) return 7;
     if (Derived::values[1] != 40 || Table<long>::name[0] != 'd' || sequence[2] != 20) return 5;
     if (search(42) != 3 || search(5) != -1 || select_item(true) != weights + 5) return 4;
     if (cursor() != 25 || nested() != 42) return 3;

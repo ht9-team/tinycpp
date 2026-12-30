@@ -8,5 +8,7 @@ struct Reader {
     int read() const { return shared_value; }
 };
 const int *other_limits();
+inline constexpr const int *third_limit = Reader::limits + 2;
+const int *other_third();
 int *other_address();
 int other_increment();

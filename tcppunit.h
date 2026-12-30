@@ -50,9 +50,10 @@ struct FriendAccess {
     FriendAccess *next;
 };
 
-// The wrapper distinguishes a known null callback from a runtime value.
-struct FunctionAddress {
+// A known callback (possibly null), or an element of a static array.
+struct ConstantAddress {
     Symbol *target;
+    int index;
 };
 
 struct Symbol {
@@ -73,7 +74,7 @@ struct Symbol {
     size_t offset, size, index;
     Symbol *next;
     int64_t *constant_value;
-    FunctionAddress *constant_function;
+    ConstantAddress *constant_address;
     ConstantObject *constant_object;
     Symbol *overload, *base_variant;
     FriendAccess *friends;

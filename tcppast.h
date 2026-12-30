@@ -27,7 +27,7 @@ struct Node {
     int closure_slot; // destination of a lambda capture initialization block
     Label target;
     int64_t *constant_value;
-    FunctionAddress *constant_function;
+    ConstantAddress *constant_address;
     ConstantObject *constant_object;
     bool null_literal, declared_reference, declared_rvalue, xvalue, mutable_member, function_designator, captured_name;
     bool lexical_scope; // ends automatic object lifetimes, unlike an initializer group
