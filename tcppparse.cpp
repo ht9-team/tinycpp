@@ -654,6 +654,7 @@ struct Parser {
     bool using_list();
     Generic *generic(Token name, bool function = false);
     bool generic_definition(Type *owner = nullptr, int access = 0);
+    bool function_specialization();
     Generic *member_template(Type *owner, Token name);
     Generic *member_type_template(Type *owner, Token name);
     MemberAlias *visible_member_alias(Token name);
@@ -1899,6 +1900,51 @@ bool Parser::template_pack_head(Generic *g) {
     return true;
 }
 
+// An explicit specialization shares the primary's substituted signature
+// and lookup key, but supplies its own body, constexpr and inline status.
+bool Parser::function_specialization() {
+    bool constant = false, shared = false;
+    while (is("constexpr") || is("inline")) {
+        if (!constant && take("constexpr")) constant = true;
+        else if (!shared && take("inline")) shared = true;
+        else return fail("duplicate function specialization specifier");
+    }
+    bool ref = false, rv = false;
+    Type *result = declaration_type(&ref, &rv);
+    if (result && ref) result = pointer(result);
+    if (!result) return false;
+    Token name = tok;
+    Generic *primary = nullptr;
+    if (take("operator")) {
+        if (!operator_name(&name)) return false;
+        literal_lookup(name, &primary);
+    } else {
+        if (!identifier()) return fail("expected function template name");
+        primary = generic(name, true);
+        next();
+    }
+    if (!primary || primary->variable || primary->owner || primary->placeholder_result ||
+        !is("<")) return fail("expected function template with explicit arguments");
+    for (Generic *other = primary->overload; other; other = other->overload)
+        if (!other->replaced) return fail("overloaded specialization needs signature deduction");
+    FunctionBinding args = {};
+    if (!explicit_arguments(primary, &args) || !deduce_call(primary, &args, nullptr, nullptr, true))
+        return false;
+    if (!is("(")) return fail("expected function specialization parameters");
+    Symbol *sym = lookup(args.unique);
+    if (sym && !sym->specialization) return fail("specialization after instantiation");
+    if (!sym) {
+        sym = substitute_function(primary, &args, true);
+        if (!sym) return false;
+        sym->specialization = true;
+        sym->is_constexpr = constant;
+        sym->is_inline = false;
+    }
+    if (!declarator(result, args.unique, nullptr, false, 0, false, false, false, false,
+                    constant, shared || constant, false, ref, false, false, false, rv)) return false;
+    return lookup(args.unique) == sym || fail("specialization does not match function template");
+}
+
 bool Parser::generic_definition(Type *owner, int access) {
     if (!take("<")) return fail("expected template parameter list");
     Generic *g = (Generic *)unit->persistent.alloc(sizeof(Generic));
@@ -1912,6 +1958,7 @@ bool Parser::generic_definition(Type *owner, int access) {
     g->access = access;
     if (take(">")) {
         if (owner) return fail("explicit specialization in class scope");
+        if (!is("class") && !is("struct") && !is("union")) return function_specialization();
         // A full specialization is a concrete class. Parse its body now,
         // even when the program never refers to this particular type.
         g->first = tok;
@@ -2995,7 +3042,7 @@ bool Parser::function_template(Generic *g) {
     // definition can rename template parameters, so bind by position.
     for (FunctionBinding *args = g->pending_calls; args; args = args->next) {
         Symbol *sym = lookup(args->unique, g->owner);
-        if (sym && !sym->defined && !sym->extern_template &&
+        if (sym && !sym->defined && !sym->extern_template && !sym->specialization &&
             !substitute_function(g, args, false)) return false;
     }
     return true;
@@ -4515,7 +4562,7 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, in
     FunctionBinding args = winner->binding;
     Token unique = args.unique;
     Symbol *sym = lookup(unique, g->owner);
-    bool declare = request ? request->external : discarded || (sym && sym->extern_template);
+    bool declare = request ? request->external : discarded || (sym && (sym->extern_template || sym->specialization));
     if (g->forward && request && !request->external) return bad("missing function template definition");
     if (!sym || (!sym->defined && !declare)) {
         sym = substitute_function(g, &args, declare || g->forward);

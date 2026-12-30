@@ -23,6 +23,17 @@ static_assert(123_sum == '1' + '2' + '3' && 123_sum == operator"" _sum<'1','2','
 static_assert(operator"" _digits<>() == 0);
 static_assert(1e9999_digits == 6);
 static_assert(123456789012345678901234567890123456789012345678901234567890_digits == 60);
+template<char... C> constexpr int operator"" _grade() { return sizeof...(C); }
+template<> constexpr int operator"" _grade<'4','2'>() { return 100; }
+template<> constexpr int operator"" _grade<>() { return -1; }
+static_assert(42_grade == 100 && 24_grade == 2 && operator"" _grade<>() == -1);
+template<class T> int offset(T n) { return n + 1; }
+template<> constexpr int offset<int>(int n) { return n + 2; }
+static_assert(offset(40) == 42 && offset<int>(0) == 2);
+template<int N> int code() { return N; }
+template<> int code<3>();
+int run_code() { return code<3>() + code<4>(); }
+template<> int code<3>() { return 38; }
 namespace units {
     constexpr int operator"" _days(unsigned long long n) { return n * 24; }
     static_assert(2_days == 48);
@@ -39,6 +50,9 @@ static_assert("abc"_length == 3 && JOIN(42, _keep) == 42);
 int main() {
     using ticks::operator"" _ticks;
     if (40_ticks != 42) return 5;
+    auto grade = &operator"" _grade<'4','2'>;
+    auto add = &offset<int>;
+    if (grade() != 100 || run_code() != 42 || add(40) != 42 || offset(41L) != 42) return 7;
     auto digits = &operator"" _digits<'7','8'>;
     if (digits() != 78_digits || 456_sum != '4' + '5' + '6') return 6;
     auto twice = &operator"" _twice;

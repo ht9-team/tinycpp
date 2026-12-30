@@ -536,7 +536,11 @@ for host in g++ clang++; do
         timeout 5 ./literals
     done
 done
-for code in 'template<int... N> int operator"" _x();' \
+for code in 'template<int N> int f(); template<> double f<3>();' \
+            'template<class T> T pick(T); template<> int pick<int>(long);' \
+            'template<int N> int f(){return N;} int x=f<1>(); template<> int f<1>(){return 0;}' \
+            'template<int N> int f(); template<> int f<1>(){return 1;} template<> int f<1>(){return 2;}' \
+            'template<int... N> int operator"" _x();' \
             'template<char... C> int operator"" _x(unsigned long long);' \
             'template<char... C> int operator"" _x(); int n = "a"_x;' \
             'int unsigned signed v;' 'long long long v;' 'int short long v;' 'char int v;' \

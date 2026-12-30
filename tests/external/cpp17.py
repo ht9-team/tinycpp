@@ -1195,6 +1195,7 @@ print("GCC UTF-8 runtime OK utf8.C")
 
 literal_drivers = {
     "udlit-raw-op": "",
+    "udlit-template": "",
     "udlit-tmpl-arg": """
 template<char... C> int operator"" _abc(){return sizeof...(C);}
 int main(){return 123_abc!=3 || operator"" _abc<'9'>()!=1;}
@@ -1234,13 +1235,13 @@ for case, body in literal_drivers.items():
         exercise(i, case + ".C", driver.with_name(f"{case}-{i}"), driver, support)
     print("GCC literal runtime OK", case)
 
-if len(syntax) != 647 or not runtime.keys() <= syntax.keys():
+if len(syntax) != 648 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 355 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 356 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1261,7 +1262,7 @@ print("GCC syntax baseline", len(required), "lost", lost, "gained", gained)
 if lost:
     raise SystemExit(f"TinyCPP syntax regression in {', '.join(lost)}")
 
-if len(runtime) < 251 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 252 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 all_four = sum(all(r["status"] == "passed" for r in row.values()) for row in runtime.values())
 totals = Counter(r["status"] for row in runtime.values() for r in row.values())

@@ -143,6 +143,14 @@ static const char suffix_ok[] =
 static const char suffix_error[] =
     "int operator\"\" _n(const char16_t *, unsigned long); int read(){return u\"a\"_n \"b\"_m;}";
 
+static const char specialized_ok[] =
+    "template<char... C> constexpr int operator\"\" _n(){return sizeof...(C);}"
+    "template<> constexpr int operator\"\" _n<'1'>(){return 42;}"
+    "static_assert(1_n==42 && 12_n==2); int f(){return 1_n;}";
+static const char specialized_error[] =
+    "template<class T> int add(T n){return n+1;}"
+    "int f(){return add(41);} template<> int add<int>(int n){return n;}";
+
 static int recovery(TCPPState &plain, TCPPState &enabled, ObjectImage &a, ObjectImage &b,
                     Source valid, Source invalid, int code) {
     if (!tcpp_compile(&plain, valid, &b) || !b.size || plain.error.message) return code;
@@ -229,5 +237,8 @@ int main() {
     status = recovery(plain, enabled, a, b, {suffix_ok, sizeof(suffix_ok)-1}, {suffix_error, sizeof(suffix_error)-1}, 54);
     if (status) return status;
     puts("1000 literal suffix failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {specialized_ok, sizeof(specialized_ok)-1}, {specialized_error, sizeof(specialized_error)-1}, 57);
+    if (status) return status;
+    puts("1000 function specialization failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

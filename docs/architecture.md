@@ -2,13 +2,19 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## 自由函数模板显式特化
+
+template<> 后的自由函数定义读取显式模板实参，按主模板的参数模式生成与调用相同的实例标识。首次特化时仅替换声明，使用现有声明合并逻辑检查参数、结果和异常说明。特化拥有独立的 constexpr 与 inline 属性。只有声明时，后续调用保留外部引用，等待特化定义，主模板的延迟实例化队列不能覆盖它。当前限定为单一主模板，要求显式模板实参和已知返回类型。特化采用 TinyCPP 实例符号，尚未保证函数模板与其他编译器之间的跨文件 ABI。
+
+GCC udlit-template.C 使用原有入口验证主模板定义在调用之后的情形。tests/cxx17/literals-main.cpp 同时检查普通函数推导、显式调用、取址、空参数包与替换后的独立函数体。tests/repeat.cpp 在特化晚于实例化被拒绝后反复编译合法特化，并比较目标文件。
+
 ## 自定义字面量
 
 整型声明分别记录符号、宽度与基本类型。long long unsigned 和 unsigned long long 得到相同的形参类型与符号，矛盾的说明符组合会触发错误。Clang++ 接受带省略号的字符字面量声明时，记录这条差异，仍要求 G++ 与 TinyCPP 拒绝。G++ 接受带默认实参的字面量声明时也单列记录，TinyCPP 仍须拒绝。
 
 词法分析保留与引号相邻的下划线后缀，直到宏展开完成。解析器把 operator"" _x 和 operator""_x 统一为内部名 @li_x，按当前命名空间和 using 指令查找。using namespace 通过目标命名空间查找可见成员，块作用域 using ticks::operator"" _ticks 只导入指定名字。暂不合并来自多个命名空间的重载集。仅接受匹配编码的字符与字符串签名。相邻字符串先统一编码和后缀，再解码并传递只读数组及不含终止码元的长度。整数优先使用 unsigned long long，只有原始拼写形参时传递带基数、大小写和分隔符的字符串。调用复用已有函数调用和 constexpr 求值路径。
 
-tcppmangle.cpp 使用 Itanium 的 li 加后缀长度和拼写。tests/cxx17/literals-main.cpp 与 literals-lib.cpp 双向验证目标文件，另外检查 _Zli2_wPKc 及预处理前后的目标文件。原始浮点拼写沿用已有浮点格式检查，跳过数值舍入与范围转换。数字字面量模板用最多 256 个 char 非类型实参记录完整拼写，实例键逐字节编码，显式调用与后缀调用共享实例。声明要求空形参列表，整数优先选择 unsigned long long 重载。暂不支持 long double 的值传递和字面量模板的显式特化。精简 cstddef 在 std 中补齐 LP64 的 size_t 与 ptrdiff_t。
+tcppmangle.cpp 使用 Itanium 的 li 加后缀长度和拼写。tests/cxx17/literals-main.cpp 与 literals-lib.cpp 双向验证目标文件，另外检查 _Zli2_wPKc 及预处理前后的目标文件。原始浮点拼写沿用已有浮点格式检查，跳过数值舍入与范围转换。数字字面量模板用最多 256 个 char 非类型实参记录完整拼写，实例键逐字节编码，显式调用与后缀调用共享实例。声明要求空形参列表，整数优先选择 unsigned long long 重载。暂不支持 long double 的值传递。精简 cstddef 在 std 中补齐 LP64 的 size_t 与 ptrdiff_t。
 
 ## 字符与原始字符串
 
