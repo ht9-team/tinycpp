@@ -1246,8 +1246,6 @@ done
 for code in \
     'constexpr int a[2][2]={{1,2},{3,4}}; static_assert(a[0][2]==3);' \
     'constexpr int a[2][2]={{1,2},{3,4}}; static_assert(a[1][-1]==2);' \
-    'constexpr int a[2][2]={{1,2},{3,4}}; constexpr auto p=a[0]+2; static_assert(*p==3);' \
-    'constexpr int a[2][2]={{1,2},{3,4}}; static_assert(a[1]-a[0]==2);' \
     'constexpr int a[2][2]={{1,2},{3,4}}; static_assert(a[2][0]==0);' \
     'constexpr const int *f(){constexpr int a[2][2]={{1},{2}};return a[1];} static_assert(*f()==2);' \
     'typedef int Invalid[-2];' \
@@ -1270,9 +1268,11 @@ do
     echo "$code" >bad.cpp
     reject_source "$code"
 done
-# In these cases GCC can accept an invalid intermediate position or
-# a read after scope exit. Keep its status visible for every case.
+# GCC can flatten rows, accept an invalid intermediate position or
+# allow a read after scope exit. Keep its status visible for every case.
 for code in \
+    'constexpr int a[2][2]={{1,2},{3,4}}; constexpr auto p=a[0]+2; static_assert(*p==3);' \
+    'constexpr int a[2][2]={{1,2},{3,4}}; static_assert(a[1]-a[0]==2);' \
     'constexpr int f(bool b){constexpr int a[]={1};const int *p=a;if(b){constexpr int x[]={2};p=x;}return *p;} static_assert(f(true)==2);' \
     'constexpr int f(bool b){constexpr int a[]={1};const int *p=a;while(b){constexpr int x[]={2};p=x;break;}return *p;} static_assert(f(true)==2);' \
     'constexpr int get(const int *p){return p[-2];} constexpr int a[]={1,2}; static_assert(get(a+3)==2);'
