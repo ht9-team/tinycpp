@@ -177,6 +177,13 @@ struct A { virtual void f(); }; int *g(A *p) { return dynamic_cast<int *>(p); }
 INVALID
 echo 'Cross-unit pointer dynamic_cast and private and ambiguous paths OK'
 
+cp "$root"/tests/cxx17/runtime-members.cpp .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 runtime-members.cpp -o runtime-members
+    timeout 5 ./runtime-members
+done
+echo 'Runtime default members, receiver binding, abstract bases and override order OK'
+
 cp "$root"/tests/cxx17/virtual* .
 "$tcpp" -std=c++17 -I "$root/libcxx/include" virtual-delete.cpp -o lifetime
 timeout 5 ./lifetime
@@ -231,6 +238,8 @@ struct A { virtual A** f(); }; struct B : A { B** f(); };
 struct X {}; struct Y : private X {}; struct A { virtual X* f(); }; struct B : A { Y* f(); };
 struct X {}; struct Y; struct A { virtual X* f(); }; struct B : A { Y* f(); };
 template<class T> struct A final {}; struct B : A<int> {};
+struct A { virtual void f(); }; struct B : A { void f() = delete; };
+struct A { virtual void f() = delete; }; struct B : A { void f(); };
 struct A { virtual int n; };
 struct A { virtual A(); };
 struct A { static virtual void f(); };

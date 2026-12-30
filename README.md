@@ -54,7 +54,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [初始化列表示例](tests/libcxx/initializer-list.cpp) 使用精简 `<initializer_list>`，支持函数内的 `std::initializer_list<int> a{20,22};`、`auto b = {20,22};`、`for (int x : {20,22})` 和按值传参。副本共享只读元素数组，不能将局部数组的地址带出其生命周期。[静态列表示例](tests/libcxx/static-list.cpp) 支持全局和函数内 static 列表，元素限常量标量及可重定位地址。对 `constexpr auto xs = {20, 22};` 可在编译期读取 `xs.size()`、`xs.begin()[0]` 和 `xs.end()[-1]`。函数内的空列表可声明为 `constexpr`。函数模板定义时会诊断直接以固定类型标量形参初始化外层 constexpr 标量或数组的常见写法。暂不支持静态列表的动态初值、通用 constexpr 迭代器、非平凡元素和列表构造函数的重载优先级。
 
-[默认成员初值示例](tests/cxx17/member-defaults.cpp) 覆盖标量常量初值、指向前面字段的引用成员、`mutable`、构造函数覆盖、嵌套数组和静态存储。支持类类型字段的默认构造和构造函数初始化列表。暂不支持任意运行时默认表达式。
+[默认成员初值示例](tests/cxx17/member-defaults.cpp) 覆盖标量常量初值、指向前面字段的引用成员、`mutable`、构造函数覆盖、嵌套数组和静态存储。支持类类型字段的默认构造和构造函数初始化列表。[运行时标量初值](tests/cxx17/runtime-members.cpp) 可使用已声明的方法、前面的成员及 this。显式初始化会跳过对应默认表达式，复制时保留原有指针值。暂不支持在此处引用稍后才声明的成员。
 
 [继承示例](tests/cxx17/inheritance-main.cpp) 使用 public、protected 和 private 非虚单继承与多重继承。class 默认私有继承，struct 默认公开继承。基类路径的可访问性不会改变 is_base_of 的结果。支持[基类构造与析构](tests/cxx17/base-life-main.cpp)、模板基类、空基类布局、继承成员、按值切片、指针与引用转换、显式向下转换，以及所有数据成员来自同一类时的结构化绑定。精简 type_traits 提供 `is_base_of` 和 `is_base_of_v`。基类按声明顺序构造、逆序析构。[受保护成员示例](tests/cxx17/protected.cpp) 展示派生类通过自身和下级派生对象访问 protected 成员，包含基类限定调用、友元、Lambda 和数据成员指针。[基类参数包示例](tests/cxx17/base-packs.cpp) 展示 `T...`、`Box<T>...`、`Index<N>...` 及构造函数初始化列表中的 `Box<T>(values)...`。[类内 using 示例](tests/cxx17/member-using.cpp) 支持单独公开基类字段、类型、静态成员与普通成员函数，支持逗号分隔的声明和 `using Bases::operator()...;` 等重载合并，也可引入返回引用的 `operator[]`。支持 `using Handler<T>::operator()...;`、逐层重新引入基类成员和公开嵌套类模板与别名模板。静态成员函数取址后可用普通函数指针调用，指针调用须显式传递原声明中有默认值的参数。暂不支持继承构造函数、虚基类、虚函数及非平凡派生对象按值传递。
 

@@ -401,7 +401,7 @@ struct Parser {
     Closure *active_lambda;
     Symbol *initializing_record;
     Node *cleanups, *loop_base, *break_base;
-    Node *current_switch;
+    Node *current_switch, *member_receiver;
     Local *switch_locals;
     JumpSite *branches, *labels;
     Token area, instance_name;
@@ -808,7 +808,7 @@ struct Parser {
     Generic *constructor_template(Type *type);
     Symbol *select_constructor(Generic *templates, Symbol *ordinary, Node *object, Node *raw, bool implicit);
     bool skip_member_initializers();
-    Node *default_expression(DefaultExpression *saved);
+    Node *default_expression(DefaultExpression *saved, Node *object = nullptr);
     Node *cleanup(Node *stop);
     Node *leave_scope(Node *body, Node *stop);
     bool schedule(Node *object, int level, bool base = false);
@@ -5192,7 +5192,7 @@ bool Parser::add_base(Type *type, int access, int *size, int *extent) {
     if (offset > 16777216 - base->size) return fail("base class layout too large");
     Field *part = (Field *)unit->persistent.alloc(sizeof(Field));
     if (!part) return fail("out of memory");
-    *part = {{}, base, offset, type->fields, access, false, false, false, false, 0, nullptr};
+    *part = {{}, base, offset, type->fields, access, false, false, false, false, 0, nullptr, nullptr};
     type->fields = part;
     if (base->align > type->align) type->align = base->align;
     if (bytes) *size = offset + bytes;
@@ -5855,7 +5855,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     fail("class layout too large");
                     return nullptr;
                 }
-                *f = {name, field, size, t->fields, access, reference, rvalue, mutable_field, false, 0, nullptr};
+                *f = {name, field, size, t->fields, access, reference, rvalue, mutable_field, false, 0, nullptr, nullptr};
                 if ((is("=") || is("{")) && !member_default(f)) return nullptr;
                 t->fields = f;
                 size += field->size;
@@ -6271,6 +6271,7 @@ Node *Parser::implicit_member(Type *type, Token name) {
 }
 
 Node *Parser::receiver() {
+    if (member_receiver) return member_receiver;
     if (signature_object && unevaluated) {
         Node *object = node(VAR);
         if (object) object->type = signature_object;
@@ -7031,7 +7032,7 @@ Node *Parser::indirect_call(Node *callee) {
     return finish_call(sig, nullptr, raw, false, false, true, nullptr, callee);
 }
 
-Node *Parser::default_expression(DefaultExpression *saved) {
+Node *Parser::default_expression(DefaultExpression *saved, Node *object) {
     if (template_depth >= 32) return bad("excessive default argument nesting");
     Parser child = {};
     child.state = state;
@@ -7048,6 +7049,7 @@ Node *Parser::default_expression(DefaultExpression *saved) {
     child.instance_name = saved->instance;
     child.area = saved->area;
     child.class_scope = saved->owner;
+    child.member_receiver = object;
     child.template_depth = template_depth + 1;
     child.global_expression = true;
     child.fn.frame = fn.frame;
@@ -7498,7 +7500,7 @@ bool Parser::capture(Closure *closure, Token name, bool reference, bool automati
     if (type->size > 16777216 - offset) return fail("excessive closure size");
     Field *f = (Field *)unit->persistent.alloc(sizeof(Field));
     if (!f) return fail("out of memory");
-    *f = {name, type, offset, owner->fields, true, reference, false, false, false, 0, nullptr};
+    *f = {name, type, offset, owner->fields, true, reference, false, false, false, 0, nullptr, nullptr};
     owner->fields = f;
     owner->size = offset + type->size;
     if (owner->align < type->align) owner->align = type->align;
@@ -7978,8 +7980,8 @@ static bool list_integer(Type *target, Node *value) {
     return evaluate(value, &n) && !(n < 0 && u != v) && narrowed(dst, n) == n;
 }
 
-// For simple defaults retain target bits, never an expression from the
-// temporary parser arena. Reference members retain a field, not an address.
+// Keep constants as target bits and references as fields. Other scalar
+// expressions are replayed with the actual receiver at initialization.
 bool Parser::member_default(Field *field) {
     take("=");
     bool braces = take("{");
@@ -7995,14 +7997,28 @@ bool Parser::member_default(Field *field) {
         field->referent = source;
         next();
     } else if (!braces || !is("}")) {
+        Lexer cursor = lexer;
+        Token first = tok;
+        int frame = fn.frame;
+        Node *outer = member_receiver, *stop = cleanups;
+        member_receiver = node(VAR);
+        if (!member_receiver) return false;
+        member_receiver->type = class_scope;
         Node *value = expr();
+        member_receiver = outer;
+        cleanups = stop;
+        fn.frame = frame;
         if (!value || !accepts(type, value) ||
             (braces && type->kind < VOID_TYPE && !list_integer(type, value)))
             return fail("invalid default member initializer");
         if (!evaluate(convert(type, value), &field->initial) ||
-            (type->kind == POINTER && field->initial))
-            return fail("expected constant member initializer");
-        field->initial = narrowed(type, field->initial);
+            (type->kind == POINTER && field->initial)) {
+            DefaultExpression *saved = (DefaultExpression *)unit->persistent.alloc(sizeof(DefaultExpression));
+            if (!saved) return fail("out of memory");
+            *saved = {cursor, first, area, instance_name, lexer.offset, aliases, enumerators,
+                      names, imports, generics, lexical, instantiating, class_scope};
+            field->initializer = saved;
+        } else field->initial = narrowed(type, field->initial);
     } else if (type->kind == MEMBER_POINTER) field->initial = -1;
     field->has_default = true;
     if (!braces) return true;
@@ -8341,8 +8357,8 @@ Node *Parser::fold(bool *found) {
 }
 
 Node *Parser::unary() {
-    if ((active_lambda || (signature_object && unevaluated)) && take("this")) {
-        Node *object = signature_object && unevaluated ? receiver() : lexical_object();
+    if ((member_receiver || active_lambda || (signature_object && unevaluated)) && take("this")) {
+        Node *object = member_receiver || (signature_object && unevaluated) ? receiver() : lexical_object();
         if (!object) return nullptr;
         Node *address = node(ADDR, object);
         if (!address || !(address->type = pointer(object->type))) return nullptr;
@@ -9147,7 +9163,7 @@ bool Parser::nontrivial(Type *type, int level, bool trait) {
     Symbol *dtor = special(type, false);
     if (dtor && (!trait || !dtor->defaulted || dtor->defaulted_late)) return true;
     for (Field *f = type->fields; f; f = f->next)
-        if (nontrivial(f->type, level + 1, trait))
+        if (f->initializer || nontrivial(f->type, level + 1, trait))
             return true;
     return false;
 }
@@ -9168,7 +9184,7 @@ bool Parser::needs_constructor(Type *type, int level) {
     if (type->kind != RECORD) return false;
     if (polymorphic(type) || special(type, true) || constructor_template(type)) return true;
     for (Field *f = type->fields; f; f = f->next)
-        if (needs_constructor(f->type, level + 1)) return true;
+        if (f->initializer || needs_constructor(f->type, level + 1)) return true;
     return false;
 }
 
@@ -9441,7 +9457,22 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
             dest->base_subobject = base;
         }
         Node *init = nullptr;
-        if (preset) {
+        if (preset && f->initializer) {
+            Node *self = object ? object : stored_part(type, slot, global, offset);
+            if (!self) return nullptr;
+            if (self->type->read_only) {
+                self = node(MEMBER, self);
+                if (!self) return nullptr;
+                self->type = f->initializer->owner;
+            }
+            Node *value = default_expression(f->initializer, self);
+            if (!value || !accepts(part, value)) return bad("invalid member initializer expression");
+            if (!dest) dest = direct_base(self, f);
+            Node *store = node(ASSIGN, dest, convert(part, value));
+            if (!dest || !store || !store->right) return nullptr;
+            store->type = part;
+            init = node(EXPR, store);
+        } else if (preset) {
             if (global && f->referent) {
                 if (!data_address(global, offset + pos, global, offset + f->referent->offset)) return nullptr;
                 continue;
@@ -11527,6 +11558,10 @@ bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool override
     if (*slot) {
         Symbol *prior = (*slot)->method;
         if (prior->sealed) return fail("cannot override a final function");
+        Lexer look = lexer;
+        Token marker;
+        bool deleted = is("=") && next_token(&look, &marker, &state->error) && matches(marker, "delete");
+        if (prior->deleted != deleted) return fail("inconsistent deleted virtual override");
         if (prior->nonthrowing && !method->nonthrowing) return fail("looser virtual exception specification");
         if (!virtual_result(prior, method)) return fail("incompatible virtual return type");
         method->virtual_slot = prior->virtual_slot;
@@ -12112,7 +12147,18 @@ Node *Parser::member_initializer(Node *group) {
         Symbol *ctor = special(field->type, true);
         if (constructor_template(field->type)) init = construct(ctor, part, false, true);
         else if (ctor) init = base_action(call(ctor, part));
-        else {
+        else if (polymorphic(field->type)) {
+            // An abstract base subobject can be value-initialized even
+            // though a temporary complete object of its type is ill-formed.
+            bool list = take("{");
+            if ((!list && !take("(")) || !take(list ? "}" : ")"))
+                return bad("expected empty base initializer");
+            Node *zero = node(ZERO_FILL, part);
+            if (!zero) return nullptr;
+            zero->next = fill_defaults(field->type, part, node(BLOCK));
+            if (!zero->next) return nullptr;
+            init = node(BLOCK, zero);
+        } else {
             Node *value = temporary_record(field->type);
             if (!value) return nullptr;
             if (empty_class(field->type)) init = node(EXPR, value);

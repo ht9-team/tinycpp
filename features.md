@@ -168,8 +168,9 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+- 2026-12-30　运行时成员初值（in progress）增加按实际对象求值、显式初始化覆盖、抽象基类空初始化和删除状态校验。GCC nsdmi-virtual2.C 只要求编译，执行顺序由 runtime-members.cpp 验证。
 - 2026-12-30　增加 typeid 的函数与函数指针区别、多维数组 const 归一化，接入 12 份 GCC 类型查询原例。此前的[虚析构、协变返回和指针动态转换验收](https://github.com/ht9-team/tinycpp/actions/runs/52649725547) 七项全过，454 份语法样例，124 份两代运行通过。
-- 2026-12-30　typeid 与精简 type_info（in progress）复用动态类描述符，实现普通类型身份、跨翻译单元比较及多态表达式查询，保留异常处理限制。
+- 2026-12-30　[typeid 与精简 type_info](https://github.com/ht9-team/tinycpp/actions/runs/52650323069)（implemented）复用动态类描述符，实现普通类型身份、跨翻译单元比较及多态表达式查询，保留异常处理限制。
 - 2026-12-30　[虚析构数组修复验收](https://github.com/ht9-team/tinycpp/actions/runs/52648408934) 通过各代运行，GCC 调查在 constexpr-virtual5.C 暴露参考差异。保留 G++ 的实际结果，并校验两代 TinyCPP 的诊断。补充 GCC rtti 的 8 份原例和两个运行驱动。
 - 2026-12-30　指针 dynamic_cast（implemented）增加单继承类描述符和运行时公开路径检查，覆盖跨翻译单元、交换链接次序、空指针、侧支和非零偏移向上转换。
 - 2026-12-30　协变返回与类模板 final（implemented）支持零偏移的指针和引用返回，检查重复间接、限定符、访问权限与不完整类。类型矩阵新增 96 个组合与 480 条断言。

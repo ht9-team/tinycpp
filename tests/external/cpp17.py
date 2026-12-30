@@ -688,6 +688,8 @@ override_cases = [f"override{i}" for i in range(1, 5)] + [
 ] + [f"constexpr-virtual{i}" for i in range(2, 7)]
 override_rows = survey("cpp0x", override_cases, "overrides.json")
 for row in override_rows:
+    if row["name"] == "nsdmi-virtual2.C" and row["status"] != "accepted":
+        raise SystemExit(f"lost virtual member initializer coverage: {row}")
     if row["name"] == "constexpr-virtual5.C":
         # With -w G++ may accept this C++20 extension even in C++17 mode.
         if any(row["accepted"][1:]) or not all("invalid virtual member specifier" in msg

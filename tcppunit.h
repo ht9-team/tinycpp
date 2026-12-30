@@ -28,6 +28,7 @@ struct Field {
     bool reference, rvalue, mutable_field, has_default;
     int64_t initial;
     Field *referent;
+    DefaultExpression *initializer;
 };
 
 struct Parameter {
