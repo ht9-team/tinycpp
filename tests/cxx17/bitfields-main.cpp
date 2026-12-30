@@ -56,5 +56,10 @@ int main() {
     if (f.b != -11 || initial.b != -5) return 16;
     auto raw = reinterpret_cast<const unsigned char *>(&byte);
     if ((*raw & 238) != 106) return 17;
+    ExtraBits e{3, 253, 11, (1UL << 63) + 2, 19};
+    update_extra(e);
+    if (e.small || e.tag != 3 || e.tail != 11 || e.end != 20 || e.large != (1UL << 63) + 13) return 18;
+    if (sizeof(ExtraBits) != 24 || alignof(ExtraBits) != 8) return 19;
+    if (reinterpret_cast<unsigned long>(&e.tail) - reinterpret_cast<unsigned long>(&e) != 5) return 20;
     return 0;
 }

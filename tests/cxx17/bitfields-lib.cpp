@@ -21,3 +21,8 @@ void split(Split &s) {
     s.b = s.a / 100000000;
     s.c = -123456;
 }
+void update_extra(ExtraBits &e) {
+    e.small += e.tag;
+    e.large += e.tail;
+    ++e.end;
+}

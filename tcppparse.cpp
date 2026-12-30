@@ -654,7 +654,10 @@ struct Parser {
         n->type = &int_type;
         n->left = left;
         n->right = right;
-        if (left && (kind == PREINC || kind == COMPOUND || kind == ASSIGN)) n->bits = left->bits;
+        if (left && (kind == PREINC || kind == COMPOUND || kind == ASSIGN)) {
+            n->bits = left->bits;
+            n->mixed_bits = left->mixed_bits;
+        }
         if (kind == SEQUENCE && right) {
             n->bits = right->bits;
             n->mixed_bits = right->mixed_bits;
@@ -5482,9 +5485,15 @@ bool Parser::bit_field(Type *owner, Type *type, Token name, int access, bool wri
         width < 0 || (!unnamed && !width)) return fail("invalid bit-field width");
     if (is("=") || is("{")) return fail("bit-field default initializer requires C++20");
     int unit_bits = 8 * type->size;
-    if (width > unit_bits) return fail("oversized bit-field is unsupported");
+    int alignment = type->align;
     int start = *position < 0 ? 8 * *size : *position;
-    if (!width || start % unit_bits + width > unit_bits) start = align_to(start, unit_bits);
+    if (width > unit_bits) {
+        // The Itanium C++ ABI aligns an oversized field as the widest
+        // integer fitting in its declared width. Excess bits are padding.
+        if (width >= 128) return fail("bit-field needs unsupported extended integer alignment");
+        alignment = width >= 64 ? 8 : width >= 32 ? 4 : width >= 16 ? 2 : 1;
+        start = align_to(start, 8 * alignment);
+    } else if (!width || start % unit_bits + width > unit_bits) start = align_to(start, unit_bits);
     if (start > 8 * 16777216 - width) return fail("class layout too large");
     *position = start + width;
     *size = (*position + 7) / 8;
@@ -5499,9 +5508,9 @@ bool Parser::bit_field(Type *owner, Type *type, Token name, int access, bool wri
     Field *f = (Field *)unit->persistent.alloc(sizeof(Field));
     if (!f) return fail("out of memory");
     *f = {name, type, start / 8, owner->fields, access, false, false, writable_field, false, 0,
-          nullptr, nullptr, start % 8, type->kind == BOOL_TYPE ? 1 : width};
+          nullptr, nullptr, start % 8, type->kind == BOOL_TYPE ? 1 : width > unit_bits ? unit_bits : width};
     owner->fields = f;
-    if (type->align > owner->align) owner->align = type->align;
+    if (alignment > owner->align) owner->align = alignment;
     return true;
 }
 
@@ -6121,7 +6130,7 @@ static bool has_defaults(Type *t, bool storage = true) {
 }
 
 static bool writable(Node *n) {
-    if (n->mixed_bits || !lvalue(n) || n->function_designator || n->type->read_only || n->type->kind == ARRAY)
+    if (!lvalue(n) || n->function_designator || n->type->read_only || n->type->kind == ARRAY)
         return false;
     while (n->kind == MEMBER) {
         if (n->mutable_member) return true;

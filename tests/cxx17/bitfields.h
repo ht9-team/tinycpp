@@ -26,3 +26,11 @@ Wide adjust(Wide);
 int mixed(const Mixed &);
 void split(Split &);
 extern Flags initial;
+struct ExtraBits {
+    unsigned char tag;
+    unsigned char small : 20;
+    char tail;
+    unsigned long large : 72;
+    char end;
+};
+void update_extra(ExtraBits &);

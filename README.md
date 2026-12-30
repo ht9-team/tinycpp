@@ -4,7 +4,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [局部静态常量示例](tests/cxx17/static-local.cpp) 展示函数内 `static constexpr` 聚合和常量构造，支持用静态常量对象的结构化引用绑定做整数断言。只含匿名位域的基类不占绑定名。GCC 原例 `decomp36.C` 同时覆盖这三项。当前不支持需要动态构造或析构的局部静态类对象。
 
-[位域示例](tests/cxx17/bitfields-main.cpp) 覆盖有符号和无符号整数、布尔值、匿名填充、零宽分隔、结构化绑定和常量构造。用 `tcpp -std=c++17 tests/cxx17/bitfields-lib.cpp -run tests/cxx17/bitfields-main.cpp` 运行。布局以 Linux x86-64 SysV 为准。暂不支持声明宽度超过底层类型的位域，也不支持通过位置或宽度不同的条件表达式写回位域。
+[位域示例](tests/cxx17/bitfields-main.cpp) 覆盖有符号和无符号整数、布尔值、匿名填充、零宽分隔、结构化绑定和常量构造。用 `tcpp -std=c++17 tests/cxx17/bitfields-lib.cpp -run tests/cxx17/bitfields-main.cpp` 运行。布局以 Linux x86-64 SysV 为准。宽于底层类型的位域保留填充位，声明宽度上限为 127 位，有效数据最多 64 位。[条件位域](tests/cxx17/bitfields-conditional.cpp) 可在不同宽度的字段或普通变量中选择写入目标。
 
 [类型查询示例](tests/cxx17/typeid-main.cpp) 使用精简的 `<typeinfo>`。支持 `typeid(T)`、`typeid(expr)`、类型比较、`name()`、`before()` 和 `hash_code()`。运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/typeid-lib.cpp -run tests/cxx17/typeid-main.cpp`。查询时区分函数与函数指针，忽略数组元素的顶层 const。可查询外层长度未知的数组和元素类仅有前置声明的数组。即使另一翻译单元已定义元素类，类型仍按元素名和每一维的长度匹配。类型名使用 TinyCPP 内部编码，类型描述符只适用于本编译器。暂不支持异常，查询空指针解引用的多态类型会终止程序，不能捕获 `std::bad_typeid`。
 

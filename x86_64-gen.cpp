@@ -109,6 +109,18 @@ struct Generator {
         word(-slot);
     }
 
+    int field_key(Node *n) {
+        return n->bits ? 8 * n->bits->bit_width + n->bits->bit_shift : 0;
+    }
+
+    // Once the selected lvalue's address has been evaluated, no calls
+    // intervene before its load or store. Keep its layout in r11d.
+    void select_layout(Node *n) {
+        if (n->mixed_bits) return;
+        pair(0x41, 0xbb);
+        word(field_key(n));
+    }
+
     void address(Node *n) {
         if (n->kind == RESULT_OBJECT) {
             if (!result_pointer) failed = true;
@@ -132,9 +144,11 @@ struct Generator {
             test(n->left->type);
             jump(&no, 0x84);
             address(n->right);
+            if (n->mixed_bits) select_layout(n->right);
             jump(&end);
             bind(&no);
             address(n->third);
+            if (n->mixed_bits) select_layout(n->third);
             bind(&end);
         } else if (n->kind == ASSIGN || n->kind == COMPOUND || n->kind == PREINC) {
             expr(n);
@@ -150,6 +164,31 @@ struct Generator {
             } else local_address(n->value);
         } else {
             failed = true;
+        }
+    }
+
+    // Dispatch only the memory access. Re-evaluating either operand
+    // here would repeat side effects in the condition or the subscript.
+    void access_layout(Node *n, bool write, Label *done, bool last) {
+        if (n->mixed_bits) {
+            if (n->kind == CHOOSE) {
+                access_layout(n->right, write, done, false);
+                access_layout(n->third, write, done, last);
+            } else access_layout(n->kind == SEQUENCE ? n->right : n->left, write, done, last);
+            return;
+        }
+        Label skip = {};
+        if (!last) {
+            pair(0x41, 0x81);
+            emit(0xfb); // cmp r11d, layout
+            word(field_key(n));
+            jump(&skip, 0x85);
+        }
+        if (write) store(n);
+        else load(n);
+        if (!last) {
+            jump(done);
+            bind(&skip);
         }
     }
 
@@ -169,6 +208,12 @@ struct Generator {
     // Touch only the bytes spanned by the field. The declared type can
     // be wider than the space left in a base subobject or a packed run.
     void load(Node *operand) {
+        if (operand->mixed_bits) {
+            Label done = {};
+            access_layout(operand, false, &done, true);
+            bind(&done);
+            return;
+        }
         Type *t = operand->type;
         Field *field = operand->bits;
         if (field) {
@@ -205,6 +250,12 @@ struct Generator {
 
     // RCX stays live for a chained assignment, RDX for postfix ++/--.
     void store(Node *operand) {
+        if (operand->mixed_bits) {
+            Label done = {};
+            access_layout(operand, true, &done, true);
+            bind(&done);
+            return;
+        }
         Type *t = operand->type;
         Field *field = operand->bits;
         if (field) {
