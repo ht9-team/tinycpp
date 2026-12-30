@@ -140,8 +140,8 @@ int main() {
     ++a.selected;
     b.external = 7;
     if (bindings != 2 || a.alias != 42 || b.alias != 20 || a.slots[0] != 12 || a.external != 7) return 21;
-    Aliases copy = a;
-    if (bindings != 2 || &copy.selected != &a.slots[0] || &copy.base != &a.n) return 22;
+    Aliases copied_aliases = a;
+    if (bindings != 2 || &copied_aliases.selected != &a.slots[0] || &copied_aliases.base != &a.n) return 22;
     Enclosing outer;
     Enclosing::Nested const nested{};
     if (outer.read() != 21 || read_const(&nested.n) != 42) return 23;
