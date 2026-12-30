@@ -185,6 +185,11 @@ for compiler in "$bin" g++ clang++; do
     fi
     timeout 5 ./array-bound
     for code in \
+        'template<class T,int N,class F> void f(T (&)[N],F); int a[2]; void g(){f<int,3>(a,0);}' \
+        'template<class T,int N,class U> void f(T (&)[N],U,U); int a[2]; void g(){f(a,1,2L);}' \
+        'template<class T,int N,class U> void f(T (&)[N]); int a[2]; void g(){f(a);}' \
+        'template<class T,int N,class T> void f(T (&)[N]);' \
+        'template<class T,int N,class F> void f(T (&)[N],int F);' \
         'template<int N> void f(int (&)[N]); int a[2]; int b[3]; void g(){f<3>(a);}' \
         'template<int N> void f(int (&)[N], int (&)[N]); int a[2]; int b[3]; void g(){f(a,b);}' \
         'template<int N> void f(int (&)[N]); void g(int *p){f(p);}' \

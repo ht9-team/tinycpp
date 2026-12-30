@@ -16,6 +16,8 @@ Node::lexical_scope 区分源码作用域与初始化用的节点组。ConstantE
 
 常量指针返回由 ConstantFrame::array_output 传递数组身份，整数结果仅表示下标。调用完成后先结束局部对象的生存期，在销毁求值帧之前检查结果是否仍有效。可以返回静态数组或调用方传入的有效位置，不能把地址作为整数常量。tests/cxx17/constexpr-array.cpp 的 search 和 select_item 验证嵌套调用、条件返回值和尾后位置。暂未支持任意地址和引用返回的常量求值。
 
+函数模板的类型、值、类型排列保留中间的长度名，新增 trailing_type 标明独立的最后一个类型名。FunctionBinding 分别绑定两个类型与非类型值。读取显式前缀、匹配形参和重放函数使用同一位置规则，声明合并和实例键也区分第三个参数。tests/libcxx/array-bound.cpp 用函数指针、函数对象和不同累加结果类型验证，check.sh 对长度不符、重复名字和类型冲突分别要求三方拒绝。
+
 精简 iterator 头的原生数组重载返回常量指针，数组长度仍由模板推导。tests/libcxx/array-bound.cpp 在局部和全局数组上验证距离、反向偏移与首地址。GCC 14.2 的 constexpr-arrays.json 覆盖 27 份 constexpr-array、10 份 constexpr-array-ptr 和 2 份 constexpr-ptrsub，固定修订没有 constexpr-array16.C。保留原文的方言标记，不调用 DejaGNU，只比较 C++17 结果。数组负下标与向前越界两个反例要求四方拒绝。constexpr-array-ptr3.C 保留静态断言，运行时传入不同符号组合，检查数组引用转指针后调用函数指针。
 
 类内 static constexpr 标量数组通过 declarator 分配内联数据。全局数组写入过程中标记 constructing，只允许读取已经保存的元素，初始化完成后未列出的元素按零读取。tests/cxx17/inline*.cpp 从两个翻译单元取得同一数组并比对地址。CI 验证 ELF 弱定义，并用两种链接器核对混合对象。GCC constexpr-array14.C 由独立入口验证模板静态成员、继承和枚举常量。仅当 Clang++ 拒绝且复查诊断明确包含 array without known bound 时，记为该参考编译器拒绝。带显式长度的版本三方均须执行。

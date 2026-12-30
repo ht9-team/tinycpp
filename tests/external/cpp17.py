@@ -1073,6 +1073,8 @@ print("GCC constexpr array runtime OK", name, flush=True)
 
 for name, body in {
     "constexpr-array-ptr.C": "int data[]={11,22,42}; return var!=1 || get(data)!=42;",
+    "constexpr-array-ptr2.C": "const int b[]={3,4}; return !answer || has_neg(b,IsNegative<int>{});",
+    "constexpr-array-ptr5.C": "const int b[]={3,4}; return !answer1 || !answer2 || has_neg(b,is_negative);",
     "constexpr-array-ptr4.C": "const int b[]={1,2}; return !answer || has_neg(b,IsNegative{});",
     "constexpr-ptrsub.C": "return b!=&aa.x || b!=aa.begin() || *b!=0;",
     "constexpr-array21.C": "return s!=a[0] || t!=s || len(a[1])!=6 || len(a[2])!=9;",

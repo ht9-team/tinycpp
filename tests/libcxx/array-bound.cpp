@@ -9,7 +9,24 @@ template<auto N> auto dimension(int (&)[N]) { return N; }
 template<class T> int pick(T &) { return -1; }
 template<class T, unsigned long N> int pick(T (&)[N]) { return N; }
 
+template<class T, int N, typename F> constexpr int locate(const T (&a)[N], F pred);
+template<class Item, int Size, class Predicate>
+constexpr int locate(const Item (&data)[Size], Predicate pred) {
+    for (int i = 0; i < Size; ++i) if (pred(data[i])) return i;
+    return Size;
+}
+template<class T, int N, class U>
+constexpr U append_sum(const T (&a)[N], U initial) {
+    for (int i = 0; i < N; ++i) initial += a[i];
+    return initial;
+}
+struct Seven { constexpr bool operator()(int n) const { return n == 7; } };
+constexpr bool even(int n) { return n % 2 == 0; }
 constexpr int digits[] = {4, 2, 7};
+static_assert(locate(digits, even) == 0 && locate(digits, Seven{}) == 2);
+static_assert(locate<int, 3, Seven>(digits, Seven{}) == 2);
+static_assert(append_sum<int, 3>(digits, 29L) == 42);
+static_assert(std::is_same_v<decltype(append_sum(digits, 0L)), long>);
 static_assert(std::end(digits) - std::begin(digits) == 3);
 static_assert(std::cbegin(digits)[0] * 10 + std::data(digits)[1] == 42);
 static_assert(std::cend(digits)[-1] == 7);
@@ -45,6 +62,8 @@ int main() {
     int values[] = {10, 20, 38};
     const int other[] = {5, 9};
     static_assert(std::size(values) == 3);
+    if (locate(values, Seven{}) != 3 || locate<int>(other, even) != 2) return 7;
+    if (append_sum<int, 2, long>(other, 28) != 42 || append_sum(other, 28) != 42) return 8;
     if (bound(values) != 3 || bound<int>(values) != 3 || dimension(values) != 3) return 1;
     if (first(1L, values) != 3 || last(values, 1L) != 3) return 2;
     if (pick(values) != 3 || pick(values[0]) != -1) return 3;
