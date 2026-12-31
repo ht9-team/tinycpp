@@ -377,6 +377,15 @@ cpp1z/fold5.C
 cpp1z/fold7.C
 cpp1z/fold8.C
 cpp1z/fold9.C
+cpp1z/inh-ctor23.C
+cpp1z/inh-ctor25.C
+cpp1z/inh-ctor27.C
+cpp1z/inh-ctor28.C
+cpp1z/inh-ctor31.C
+cpp1z/inh-ctor33.C
+cpp1z/inh-ctor34.C
+cpp1z/inh-ctor38.C
+cpp1z/inh-ctor39.C
 cpp1z/init-statement1.C
 cpp1z/init-statement3.C
 cpp1z/init-statement5.C

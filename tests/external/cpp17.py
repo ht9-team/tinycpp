@@ -161,7 +161,8 @@ def survey(suite, cases, report, includes=()):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = {"inherited-constructors.json": "cpp0x inherited constructors",
+    label = {"constructor-paths.json": "cpp1z inherited constructor paths",
+             "inherited-constructors.json": "cpp0x inherited constructors",
              "member-pointers.json": "cpp0x member pointers", "nullptr.json": "cpp0x nullptr", "constant-addresses.json": "cpp0x constant addresses and objects",
              "delegating.json": "cpp0x constexpr delegating constructors",
              "constexpr-arrays.json": "cpp0x constexpr arrays and pointers",
@@ -225,6 +226,47 @@ for row in inherited_rows:
         extra = [root / "libc/linux.cpp"] if number == 6 and i >= 2 else []
         exercise(i, name, checkout / f"inherit-ctor-{number}-{i}", source, extra)
     print("GCC inherited constructor runtime OK", name, flush=True)
+
+# C++17 P0136 examples include a virtual base behind a deleted default
+# constructor, several routes to distinct subobjects, and base copies.
+# Case 31 only declares the source of a copy, so keep it syntax-only.
+path_drivers = {
+    23: """int calls; W::W(int n) { calls += n + 1; }
+           int main() { Z local(40); return calls != 42; }""",
+    25: """int sequence; M::M() { sequence = sequence * 10 + 2; }
+           M::M(int n) { sequence = sequence * 10 + n + 1; }
+           int main() { return sequence != 12; }""",
+    27: """int total; A::A(int n) { total += n; } B::B() : A(41) {}
+           int main() { return total != 42; }""",
+    28: """int calls; V::V(int n) { calls += n + 1; }
+           int main() { X local(40); return calls != 42; }""",
+    33: None,
+    34: "int value; A::A(int x) { value = x; } int main() { f(); return value != 42; }",
+    38: None,
+    39: """int total; A::A() { ++total; } A::A(int n) { total += n; }
+           B::B() { total += 2; } B::B(void *p) { if (!p) total += 3; }
+           int main() { return total != 48; }""",
+}
+path_invalid = {1, 22, 24, 30, 32, 37}
+path_rows = survey("cpp1z", [f"inh-ctor{i}" for i in sorted(set(path_drivers) | path_invalid | {31})],
+                   "constructor-paths.json")
+checkout = sources / "cpp1z"
+for row in path_rows:
+    name = row["name"]
+    number = int(name[8:-2])
+    expected = "all-rejected" if number in path_invalid else "accepted"
+    if row["status"] != expected:
+        raise SystemExit(f"unexpected C++17 constructor path result: {row}")
+    if number not in path_drivers:
+        continue
+    source = checkout / name
+    body = path_drivers[number]
+    if body:
+        source = checkout / f"driver-{name}"
+        source.write_text(f'#include "{name}"\n{body}\n')
+    for i in range(len(compilers)):
+        exercise(i, name, checkout / f"constructor-path-{number}-{i}", source)
+    print("GCC constructor path runtime OK", name, flush=True)
 
 # alignof8 includes alignof7, which must already be present during inspection.
 alignment_cases = [f"alignas{i}" for i in range(1, 21)] + ["alignof"] + [
@@ -1688,13 +1730,13 @@ for suite, cases, drivers in [
             exercise(i, name, checkout / f"execute-{name}-{i}", source)
         print("GCC function address runtime OK", name, flush=True)
 
-if len(syntax) != 780 or not runtime.keys() <= syntax.keys():
+if len(syntax) != 795 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 528 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 537 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1749,7 +1791,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 363 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 371 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

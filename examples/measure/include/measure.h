@@ -12,11 +12,22 @@ int classify(int value);
 struct Origin {
     int value;
     explicit Origin(int n, int bias = 1);
+    explicit Origin(long n);
 };
 struct SampleWindow : Origin {
     using Origin::Origin;
     int end = value + 1;
 };
+
+struct Lower : virtual Origin {
+    using Origin::Origin;
+    int low = value - 1;
+};
+struct Upper : virtual Origin {
+    using Origin::Origin;
+    int high = value + 1;
+};
+struct SharedWindow : Lower, Upper { using Lower::Lower, Upper::Upper; };
 
 // The archive owns the explicit int instances. Other types are instantiated by the caller.
 struct Threshold {

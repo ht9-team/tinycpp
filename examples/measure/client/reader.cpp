@@ -19,6 +19,10 @@ int main() {
     if (visit_sample(40, 2) != 42) return 15;
     SampleWindow window(40);
     if (window.value != 41 || window.end != 42) return 17;
+    SharedWindow shared(40L);
+    Lower &lo = shared;
+    Upper &hi = shared;
+    if (shared.low != 40 || shared.high != 42 || &lo.value != &hi.value) return 18;
     Monitor monitor{};
     monitor.limit = 40;
     int input = 2;

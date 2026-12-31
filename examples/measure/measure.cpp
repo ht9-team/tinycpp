@@ -2,6 +2,7 @@
 #include "calibration.h"
 
 Origin::Origin(int n, int bias) : value(n + bias) {}
+Origin::Origin(long n) : value(int(n) + 1) {}
 
 Reading read_samples(std::va_list args) {
     Channel channel = va_arg(args, Channel);

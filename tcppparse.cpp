@@ -635,7 +635,24 @@ struct ConstructorBase {
     ConstructorBase *next;
 };
 
+// One overload may initialize several intermediate bases on its way to
+// one shared virtual subobject. Each edge retains the direct declaration.
+struct ConstructorPath {
+    Field *edge;
+    Symbol *target;
+    Generic *pattern;
+    ConstructorPath *next;
+    Symbol *base_only;
+};
+
+struct ConstructorInstance {
+    Generic *route;
+    Symbol *source, *view;
+    ConstructorInstance *next;
+};
+
 struct ConstructorSet {
+    ConstructorInstance *instances;
     ConstructorBase *bases;
     Symbol *ordinary;
     Generic *templates;
@@ -643,7 +660,7 @@ struct ConstructorSet {
 };
 
 struct Generic {
-    Generic *inherited_pattern; // signature view, never a second template definition
+    ConstructorPath *inherited; // signature view, never a second template definition
     Token name, parameter, second, first, area;
     // For <class T, int N, class U>, second names N. The existing
     // second type binding remains available for U.
@@ -1511,7 +1528,10 @@ struct Parser {
     Symbol *special(Type *owner, bool constructor);
     bool inherit_constructors(Type *owner, Type *base);
     bool collect_constructors(Type *owner);
+    ConstructorPath *constructor_path(Type *owner, Symbol *target, Generic *pattern);
     Symbol *constructor_view(Type *owner, Symbol *target);
+    Symbol *base_constructor(Symbol *sym);
+    Node *forward_constructor(Symbol *sym, Symbol *target, Field *base);
     Symbol *wrap_specialization(Generic *route, Symbol *target);
     bool define_constructor(Symbol *sym);
     Node *inherited_initializer(Symbol *sym);
@@ -12143,8 +12163,23 @@ static int source_rank(Parameter *p, Node *arg) {
 }
 
 static Generic *original_constructor(Generic *route) {
-    while (route->inherited_pattern) route = route->inherited_pattern;
+    while (route->inherited) route = route->inherited->pattern;
     return route;
+}
+
+// [over.match.funcs] excludes inherited reference candidates only for
+// a single argument. With more arguments a base copy constructor with
+// additional defaulted parameters can still initialize the base.
+static bool inherited_transfer(ConstructorPath *path, Type *derived, Parameter *param, Node *args) {
+    if (!path || !param || !param->reference || !args || args->next) return false;
+    Type *p = param->type->base;
+    if (p->kind != RECORD || base_offset(derived, p) == -1) return false;
+    Type *origin = nullptr;
+    while (path) {
+        origin = path->edge->type;
+        path = path->target ? path->target->inherited : path->pattern->inherited;
+    }
+    return base_offset(p, origin) != -1;
 }
 
 // Only inspect signatures. A converting constructor cannot require
@@ -12158,6 +12193,7 @@ int Parser::constructor_rank(Type *type, Node *arg, bool direct, bool *from_temp
         if (!direct && s->direct_only) continue;
         Parameter *p = s->params->next;
         if (!p ? !s->variadic : p->next && !p->next->has_default) continue;
+        if (inherited_transfer(s->inherited, type, p, &single)) continue;
         int rank = source_rank(p, &single);
         if (rank >= 0 && (best < 0 || rank < best)) best = rank;
     }
@@ -12172,7 +12208,8 @@ int Parser::constructor_rank(Type *type, Node *arg, bool direct, bool *from_temp
             state->error = {};
             continue;
         }
-        if (!viable(entry.signature, nullptr, &single, true)) continue;
+        if (inherited_transfer(route->inherited, type, entry.signature->params, &single) ||
+            !viable(entry.signature, nullptr, &single, true)) continue;
         int rank = source_rank(entry.signature->params, &single);
         if (rank >= 0 && (best < 0 || rank < best)) {
             best = rank;
@@ -12228,7 +12265,7 @@ int Parser::conversion_rank(Parameter *param, Node *arg, ConversionChoice *choic
 
 bool Parser::viable(Symbol *s, Node *object, Node *raw, bool standard_only) {
     Parameter *p = s->params;
-    if (s->inherited_target && !raw) return false;
+    if (s->inherited && (!raw || inherited_transfer(s->inherited, s->owner, p->next, raw))) return false;
     if (object && !s->is_static) {
         if (!p || !accepts_object(s, object))
             return false;
@@ -12602,10 +12639,51 @@ Node *Parser::call(Symbol *sym, Node *object, bool implicit) {
 // aggregate initialization. An explicit constructor always prevents it.
 static bool aggregate_constructors(Symbol *ctor) {
     for (Symbol *s = ctor; s; s = s->overload)
-        if (s->implicit_default || s->inherited_target || s->direct_only || (!s->deleted && !s->defaulted) || s->defaulted_late) return false;
+        if (s->implicit_default || s->inherited || s->direct_only || (!s->deleted && !s->defaulted) || s->defaulted_late) return false;
     for (Field *f = ctor->owner->fields; f; f = f->next)
         if (f->access) return false;
     return true;
+}
+
+ConstructorPath *Parser::constructor_path(Type *owner, Symbol *target, Generic *pattern) {
+    Type *base = target ? target->owner : pattern->owner;
+    Field *edge = owner->fields;
+    while (edge && !edge->name.length && edge->type->name != base->name) edge = edge->next;
+    if (!edge || edge->name.length) {
+        fail("missing inherited constructor path");
+        return nullptr;
+    }
+    ConstructorPath *path = (ConstructorPath *)unit->persistent.alloc(sizeof(ConstructorPath));
+    if (!path) {
+        fail("out of memory");
+        return nullptr;
+    }
+    *path = {edge, target, pattern, nullptr, nullptr};
+    return path;
+}
+
+// The last virtual edge toward the original declaration determines identity.
+// Two nonvirtual copies of the same base never coalesce. A virtual base can
+// itself inherit a constructor from one of its nonvirtual subobjects.
+static ConstructorPath *shared_constructor(ConstructorPath *path) {
+    ConstructorPath *shared = nullptr;
+    for (; path; path = path->target ? path->target->inherited : path->pattern->inherited)
+        if (path->edge->sharing < 0) shared = path;
+    return shared;
+}
+
+static bool merge_constructor(ConstructorPath *existing, ConstructorPath *incoming) {
+    ConstructorPath *a = shared_constructor(existing);
+    if (!a) return false;
+    ConstructorPath *b = shared_constructor(incoming);
+    if (!b || a->target != b->target || a->pattern != b->pattern) return false;
+    incoming->next = existing->next;
+    existing->next = incoming;
+    return true;
+}
+
+static bool base_only_constructor(Symbol *sym) {
+    return sym->inherited && sym->inherited->base_only == sym;
 }
 
 // An inherited constructor has a derived receiver but retains the explicit
@@ -12627,11 +12705,12 @@ Symbol *Parser::constructor_view(Type *owner, Symbol *target) {
     view->constructor = view->internal = true;
     view->type = &void_type;
     view->pending_abi = true;
-    view->inherited_target = target;
     if (!target) {
         view->defaulted = view->implicit_default = true;
         return view;
     }
+    view->inherited = constructor_path(owner, target, nullptr);
+    if (!view->inherited) return nullptr;
     view->direct_only = target->direct_only;
     view->deleted = target->deleted;
     view->variadic = target->variadic;
@@ -12672,13 +12751,17 @@ bool Parser::collect_constructors(Type *owner) {
     set->templates = models;
     for (ConstructorBase *base = set->bases; base; base = base->next) {
         for (Symbol *s = special(base->type, true); s; s = s->overload) {
-            if ((!s->params->next && !s->variadic) || transfer_parameter(s)) continue;
+            if (!s->variadic && (!s->params->next || (transfer_parameter(s) && !s->params->next->next))) continue;
             Symbol *match = local;
             while (match && (match->variadic != s->variadic ||
                    !same_parameters(match->params->next, s->params->next))) match = match->overload;
             if (match) continue;
             Symbol *view = constructor_view(owner, s);
             if (!view) return false;
+            Symbol *prior = set->ordinary;
+            while (prior != local && !merge_constructor(prior->inherited, view->inherited))
+                prior = prior->overload;
+            if (prior != local) continue;
             view->overload = set->ordinary;
             set->ordinary = view;
         }
@@ -12688,11 +12771,16 @@ bool Parser::collect_constructors(Type *owner) {
             while (match && (!same_template_head(match, g) ||
                    !matching_pattern(match->parameters, g->parameters))) match = match->overload;
             if (match) continue;
+            ConstructorPath *path = constructor_path(owner, nullptr, g);
+            if (!path) return false;
+            Generic *prior = set->templates;
+            while (prior != models && !merge_constructor(prior->inherited, path)) prior = prior->overload;
+            if (prior != models) continue;
             Generic *route = (Generic *)unit->persistent.alloc(sizeof(Generic));
             if (!route) return fail("out of memory");
             *route = *g;
             route->owner = owner;
-            route->inherited_pattern = g;
+            route->inherited = path;
             route->overload = set->templates;
             set->templates = route;
         }
@@ -12708,12 +12796,33 @@ bool Parser::collect_constructors(Type *owner) {
 }
 
 Symbol *Parser::wrap_specialization(Generic *route, Symbol *target) {
-    if (!target || !route->inherited_pattern) return target;
-    target = wrap_specialization(route->inherited_pattern, target);
-    if (!target) return nullptr;
-    for (Symbol *s = unit->symbols; s; s = s->next)
-        if (s->owner == route->owner && s->inherited_target == target) return s;
-    return constructor_view(route->owner, target);
+    if (!target || !route->inherited) return target;
+    ConstructorSet *set = route->owner->info->constructors;
+    for (ConstructorInstance *i = set->instances; i; i = i->next)
+        if (i->route == route && i->source == target) return i->view;
+    Symbol *view = nullptr;
+    ConstructorPath **tail = nullptr;
+    for (ConstructorPath *path = route->inherited; path; path = path->next) {
+        Symbol *base = wrap_specialization(path->pattern, target);
+        if (!base) return nullptr;
+        if (!view) {
+            view = constructor_view(route->owner, base);
+            if (!view) return nullptr;
+            tail = &view->inherited->next;
+        } else {
+            *tail = constructor_path(route->owner, base, nullptr);
+            if (!*tail) return nullptr;
+            tail = &(*tail)->next;
+        }
+    }
+    ConstructorInstance *entry = (ConstructorInstance *)unit->persistent.alloc(sizeof(ConstructorInstance));
+    if (!entry) {
+        fail("out of memory");
+        return nullptr;
+    }
+    *entry = {route, target, view, set->instances};
+    set->instances = entry;
+    return view;
 }
 
 Generic *Parser::constructor_template(Type *type) {
@@ -12733,7 +12842,7 @@ Symbol *Parser::select_constructor(Generic *templates, Symbol *ordinary, Node *o
     }
     CallCandidate *choices = nullptr;
     for (Generic *route = templates; route; route = route->overload) {
-        if (!raw && route->inherited_pattern) continue;
+        if (!raw && route->inherited) continue;
         Generic *g = original_constructor(route);
         if (implicit && g->direct_only) continue;
         CallCandidate *choice = (CallCandidate *)temporary.alloc(sizeof(CallCandidate));
@@ -12751,7 +12860,8 @@ Symbol *Parser::select_constructor(Generic *templates, Symbol *ordinary, Node *o
             if (state->error.message) return nullptr;
             continue;
         }
-        if (!viable(choice->signature, nullptr, raw, implicit)) continue;
+        if (inherited_transfer(route->inherited, route->owner, choice->signature->params, raw) ||
+            !viable(choice->signature, nullptr, raw, implicit)) continue;
         choice->source = route;
         choice->next = choices;
         choices = choice;
@@ -13175,7 +13285,7 @@ void Parser::restore_context(DefaultExpression *saved) {
 // placeholder return type. Other members only need their declarations.
 bool Parser::request_member(Symbol *method) {
     if (discarded || (unevaluated && (!method->infer_return || method->return_known))) return true;
-    if (method->implicit_default || method->inherited_target) return define_constructor(method);
+    if (method->implicit_default || method->inherited) return define_constructor(method);
     if (!unevaluated) method->body_requested = true;
     return !method->deferred_body || instantiate_member(method, unevaluated);
 }
@@ -13306,14 +13416,18 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
             if (!object) return nullptr;
         }
     } else if (!callee && sym->is_static && !accessible(sym->owner, sym->access)) return nullptr;
-    if (sym->inherited_target && sym->variadic) {
+    if (sym->inherited && sym->variadic) {
         Parameter *p = sym->params->next;
         for (Node *arg = raw; arg; arg = arg->next) {
             if (!p) return bad("unsupported inherited ellipsis argument");
             p = p->next;
         }
     }
-    if (sym->owner && !request_member(sym)) return nullptr;
+    // The most-derived object owns virtual initialization. An explicit
+    // base mem-initializer still requires overload and access checks, but
+    // it must not emit the unused complete constructor (CWG 2504).
+    bool omit = object && object->base_subobject && shared_constructor(sym->inherited);
+    if (sym->owner && !omit && !request_member(sym)) return nullptr;
     if (sym->infer_return && !sym->return_known) return bad("call before return type deduction");
     Node *args = nullptr;
     int count = 0;
@@ -13326,7 +13440,7 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
         if (!via && !sym->constructor && !sym->destructor &&
             !check_base(access_object(object), sym->owner, access_object(object))) return nullptr;
         Symbol *origin = sym;
-        while (origin->inherited_target) origin = origin->inherited_target;
+        while (origin->inherited) origin = origin->inherited->target;
         if (!via && !accessible(origin->owner, origin->access, access_object(object))) return nullptr;
         if (!accepts_object(sym, object))
             return bad("member function cannot bind to this object");
@@ -17044,6 +17158,24 @@ Node *Parser::direct_base(Node *object, Field *field) {
     return part;
 }
 
+// Build a local base-only entry with just the receiver. The inherited
+// parameter expressions have no evaluation or cleanup on this path.
+Symbol *Parser::base_constructor(Symbol *sym) {
+    if (sym->inherited->base_only) return sym->inherited->base_only;
+    Symbol *body = constructor_view(sym->owner, nullptr);
+    if (!body) return nullptr;
+    body->implicit_default = body->defaulted = false;
+    body->inherited = sym->inherited;
+    body->inherited->base_only = body;
+    body->template_constructor = true;
+    Token prefix = {TK_WORD, sym->name.at, "@subobject", 10};
+    char digits[16];
+    integer_key(++unit->unnamed_count, digits);
+    Token serial = {TK_WORD, sym->name.at, digits, 16};
+    if (!combine(&body->name, prefix, serial) || !define_constructor(body)) return nullptr;
+    return body;
+}
+
 Node *Parser::base_action(Node *call_node) {
     if (!call_node) return nullptr;
     Type *owner = call_node->symbol->owner;
@@ -17052,6 +17184,13 @@ Node *Parser::base_action(Node *call_node) {
         if (!arg || arg->kind != ADDR || !arg->left || !arg->left->construction)
             return bad("missing base construction context");
         call_node->construction = arg->left->construction;
+        if (arg->left->base_subobject && shared_constructor(call_node->symbol->inherited)) {
+            call_node->symbol = base_constructor(call_node->symbol);
+            if (!call_node->symbol) return nullptr;
+            arg->next = nullptr;
+            call_node->third = nullptr;
+            call_node->value = 1;
+        }
     }
     call_node->symbol = base_entry(unit, call_node->symbol);
     if (!call_node->symbol) return bad("cannot allocate base entry");
@@ -17061,6 +17200,7 @@ Node *Parser::base_action(Node *call_node) {
 // Only a constructor whose first argument refers to its own class can
 // suppress the implicit copy. A converting constructor alone cannot.
 static bool transfer_parameter(Symbol *s) {
+    if (s->inherited) return false;
     Parameter *p = s->params->next;
     return p && p->reference && same_unqualified_type(s->owner, p->type->base) &&
            (!p->next || p->next->has_default);
@@ -21698,7 +21838,7 @@ bool Parser::constructor_unwind(Node *initial) {
         int index = 0;
         for (Field *f = lifetime_fields(owner); f; f = f->next) {
             ++index;
-            if (f->sharing < 0 || (f->sharing > 0 && abstract_object(owner)) ||
+            if (f->sharing < 0 || (f->sharing > 0 && (abstract_object(owner) || base_only_constructor(fn.symbol))) ||
                 !nontrivial(f->type, 0)) continue;
             Node *stop = cleanups;
             Node *part = direct_base(self, f);
@@ -21744,20 +21884,46 @@ bool Parser::define_constructor(Symbol *sym) {
     return child.definition(sym) && child.finish_pending();
 }
 
-// The caller has already initialized the parameters. Forward their ABI
-// values, including invisible references, without another conversion or copy.
-// Only the base subobject is explicit. fill_defaults orders the other bases,
-// vptr writes and default member initializers around this one entry.
-Node *Parser::inherited_initializer(Symbol *sym) {
-    Symbol *target = sym->inherited_target;
-    if (!require_abi(target) || !request_member(target)) return nullptr;
-    Field *base = lifetime_fields(sym->owner);
-    int index = 1;
-    while (base && (base->name.length || base->sharing < 0 || base->type->name != target->owner->name)) {
-        ++index;
-        base = base->next;
+// Find the constructor that belongs to a storage slot, rather than to
+// a spelling. A direct nonvirtual edge has its own slot. All routes to
+// the same virtual base share the one slot in the complete layout.
+static Symbol *constructor_for_field(ConstructorPath *paths, Field *field) {
+    for (ConstructorPath *p = paths; p; p = p->next) {
+        if (p->edge == field) return p->target;
+        if (field->sharing <= 0) continue;
+        if (p->edge->sharing < 0 && p->edge->type->name == field->type->name) return p->target;
+        if (virtual_base(p->edge->type, field->type)) {
+            Symbol *target = constructor_for_field(p->target->inherited, field);
+            if (target) return target;
+        }
     }
-    if (!base) return bad("missing inherited constructor base");
+    return nullptr;
+}
+
+Node *Parser::inherited_initializer(Symbol *sym) {
+    Node *group = node(BLOCK);
+    if (!group) return nullptr;
+    Node **tail = &group->left;
+    int index = 0;
+    for (Field *f = lifetime_fields(sym->owner); f && !f->name.length; f = f->next) {
+        ++index;
+        if (f->sharing < 0 || (f->sharing > 0 && base_only_constructor(sym))) continue;
+        Symbol *target = constructor_for_field(sym->inherited, f);
+        if (!target) continue;
+        Node *action = forward_constructor(sym, target, f);
+        if (!action) return nullptr;
+        action->value = index;
+        *tail = action;
+        tail = &action->next;
+    }
+    return group;
+}
+
+// Forward the ABI values already prepared by the caller. An intermediate
+// subobject below a virtual edge receives no explicit arguments.
+Node *Parser::forward_constructor(Symbol *sym, Symbol *target, Field *base) {
+    bool omit = shared_constructor(target->inherited) != nullptr;
+    if (!require_abi(target) || (!omit && !request_member(target))) return nullptr;
     Node *part = direct_base(receiver(), base);
     if (!part) return nullptr;
     Node *args = node(ADDR, part);
@@ -21765,7 +21931,7 @@ Node *Parser::inherited_initializer(Symbol *sym) {
     args->type = target->params->type;
     args->abi_slot = target->params->abi_slot;
     Node *last = args;
-    for (Parameter *p = sym->params->next; p; p = p->next) {
+    for (Parameter *p = sym->params->next; !omit && p; p = p->next) {
         Node *arg = stored_part(p->abi_pointer ? p->abi_pointer : p->type, p->local_slot, nullptr, 0);
         if (!arg) return nullptr;
         arg->abi_slot = p->abi_slot;
@@ -21778,10 +21944,7 @@ Node *Parser::inherited_initializer(Symbol *sym) {
     invoke->symbol = target;
     invoke->type = target->type;
     invoke->value = target->arity;
-    Node *action = base_action(invoke);
-    if (!action) return nullptr;
-    action->value = index;
-    return node(BLOCK, action);
+    return base_action(invoke);
 }
 
 bool Parser::definition(Symbol *sym) {
@@ -21817,7 +21980,7 @@ bool Parser::definition(Symbol *sym) {
         fn.frame = align_to(fn.frame, 16) + 176;
         fn.save_area = fn.frame;
     }
-    bool generated = sym->defaulted || sym->inherited_target;
+    bool generated = sym->defaulted || sym->inherited;
     bool handlers = !generated && !sym->destructor && take("try");
     Node *initial = nullptr;
     bool transfer = sym->defaulted && sym->arity == 2;
@@ -21837,12 +22000,13 @@ bool Parser::definition(Symbol *sym) {
         } else initial = copy_fields(self, source, !sym->constructor, 0);
         if (!initial) return false;
     } else if (sym->constructor) {
-        initial = sym->inherited_target ? inherited_initializer(sym) :
+        initial = sym->inherited ? inherited_initializer(sym) :
                   sym->defaulted ? node(BLOCK) : member_initializers();
         if (!initial) return false;
         // The target already initialized all bases, fields and the vptr.
         if (!sym->delegates_to) {
             Node *self = receiver();
+            if (self && base_only_constructor(sym)) self->base_subobject = true;
             if (!self || !fill_defaults(sym->owner, self, initial, 0, nullptr, 0, 0, 0, false,
                                         sym->is_constexpr)) return false;
         }
@@ -21852,7 +22016,7 @@ bool Parser::definition(Symbol *sym) {
         for (Field *field = lifetime_fields(sym->owner); field; field = field->next) {
             if (sym->delegates_to || union_type(sym->owner)) break;
             ++index;
-            if (field->sharing < 0 || (field->sharing > 0 && abstract_object(sym->owner))) continue;
+            if (field->sharing < 0 || (field->sharing > 0 && (abstract_object(sym->owner) || base_only_constructor(sym)))) continue;
             bool required = sym->is_constexpr && (field->type->kind < VOID_TYPE || field->type->kind == NULLPTR_TYPE ||
                             scalar_array(field->type) || record_element(field->type) || anonymous_union(field));
             if (!required && !field->reference && !reference_fields(field->type)) continue;

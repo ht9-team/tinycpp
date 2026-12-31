@@ -360,6 +360,16 @@ static const char value_pattern_error[] = VALUE_PATTERN "int f(){return V<20L,21
 #define VALUE_FUNCTION "template<auto A,auto B,int... R>int f(){return A+B+(0+...+R);}"
 static const char value_function_ok[] = VALUE_FUNCTION "int g(){return f<20,21,1>();}";
 static const char value_function_error[] = VALUE_FUNCTION "int g(){return f<20>();}";
+#define SHARED_CTOR "struct A{int n;A(int x):n(x){}};struct L:virtual A{using A::A;};" \
+    "struct R:virtual A{using A::A;};struct D:L,R{using L::L,R::R;};"
+static const char diamond_ok[] = SHARED_CTOR "int g(){D d(42);return d.n;}";
+static const char diamond_error[] = SHARED_CTOR "int g(){D d(42);D e;return e.n;}";
+#undef SHARED_CTOR
+#define SHARED_MODEL "struct A{template<class T>A(T*p):n(*p){}int n;};" \
+    "struct L:virtual A{using A::A;};struct R:virtual A{using A::A;};struct D:L,R{using L::L,R::R;};"
+static const char diamond_model_ok[] = SHARED_MODEL "int g(int*p){D d(p);D e(p);return e.n;}";
+static const char diamond_model_error[] = SHARED_MODEL "int g(int*p){D d(p);D e(2);return e.n;}";
+#undef SHARED_MODEL
 #define INHERITED_CTOR "struct A{A(int n):x(n){}int x;};struct B:A{using A::A;int y=x+2;};"
 static const char inherited_ok[] = INHERITED_CTOR "int g(){B b(40);return b.y;}";
 static const char inherited_error[] = INHERITED_CTOR "int g(){B b;return b.y;}";
@@ -860,5 +870,13 @@ int main() {
                       {inherited_model_error, sizeof(inherited_model_error)-1}, 270);
     if (status) { printf("inherited constructor template failure %d\n", status); return 1; }
     puts("1000 inherited constructor template failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {diamond_ok, sizeof(diamond_ok)-1},
+                      {diamond_error, sizeof(diamond_error)-1}, 273);
+    if (status) { printf("diamond constructor failure %d\n", status); return 1; }
+    puts("1000 diamond constructor failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {diamond_model_ok, sizeof(diamond_model_ok)-1},
+                      {diamond_model_error, sizeof(diamond_model_error)-1}, 276);
+    if (status) { printf("diamond template failure %d\n", status); return 1; }
+    puts("1000 diamond template failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

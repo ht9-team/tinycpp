@@ -90,6 +90,18 @@ do
     (reject_source "$code" private-template-address) || binding_errors=1
 done
 for code in \
+    'struct A{A(int);};struct L:A{using A::A;};struct R:A{using A::A;};struct D:L,R{using L::L,R::R;};D d(1);' \
+    'struct A{A(int);};struct L:virtual A{using A::A;};struct R:A{using A::A;};struct D:L,R{using L::L,R::R;};D d(1);' \
+    'struct A{A(int);};struct L:A{using A::A;};struct R:A{using A::A;};struct D:virtual L,virtual R{using L::L,R::R;};D d(1);' \
+    'struct A{A(int);};struct L:virtual A{using A::A;};struct R:virtual A{R()=delete;};struct D:L,R{using L::L;};D d(1);' \
+    'struct A{explicit A(int);};struct L:virtual A{using A::A;};struct R:virtual A{using A::A;};struct D:L,R{using L::L,R::R;};D d=1;' \
+    'struct A{A(int)=delete;};struct L:virtual A{using A::A;};struct R:virtual A{using A::A;};struct D:L,R{using L::L,R::R;};D d(1);' \
+    'class A{A(int);};struct L:virtual A{using A::A;};struct R:virtual A{using A::A;};struct D:L,R{using L::L,R::R;};D d(1);' \
+    'struct A{template<class T>A(T){}};struct L:A{using A::A;};struct R:A{using A::A;};struct D:L,R{using L::L,R::R;};D d(1);' \
+    'struct A{template<class T>A(T*){}};struct L:virtual A{using A::A;};struct R:virtual A{using A::A;};struct D:L,R{using L::L,R::R;};D d(1);' \
+    'struct A{A(const A&,int=0);};struct B:A{using A::A;};void f(A& a){B b(a);}' \
+    'struct A{template<class T>A(T&&){}};struct B:A{using A::A;};void f(A& a){B b(a);}' \
+    'struct B;struct A{A(const B&,int=0);};struct B:A{using A::A;B(B&);};void f(const B& b){B c(b);}' \
     'struct A{A(int);};struct B{using A::A;};' \
     'struct A{A(int);};struct B:A{};struct C:B{using A::A;};' \
     'struct A{A(int);};struct B:A{using A::A;using A::A;};' \
@@ -360,6 +372,13 @@ do
     echo "$code" >bad.cpp
     (reject_source "$code") || binding_errors=1
 done
+# CWG 2504 requires skipping the expressions as well as the call.
+"$tcpp" -std=c++17 -c "$root/tests/cxx17/inherited-omission.cpp" -o omission.o
+readelf -rW omission.o >relocations
+if grep -E 'unused_argument|RootC[12]El' relocations; then exit 1; fi
+"$tcpp" omission.o -o omission
+timeout 5 ./omission
+echo 'Omitted virtual base arguments leave no relocations or side effects OK'
 for source in visitor-generic lambda-targets; do
     "$tcpp" -std=c++17 -I "$root/libcxx/include" -c "$root/tests/cxx17/$source.cpp" -o "$source.o"
     readelf -rW "$source.o" >relocations
