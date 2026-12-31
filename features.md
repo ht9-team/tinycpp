@@ -97,6 +97,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 ### F13 自研 C++17 语法与构建 · in progress
 
 - **验收进度**　[0.264.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52929403183) 中，767 份 GCC 源码有 515 份共同接受、202 份共同拒绝、38 份参考分歧、12 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 517 份必过项，分别通过 355 份运行样例。350 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **整类与静态数据实例化（待验收）**　[头文件](tests/cxx17/extern-class.h)声明由库提供的类、静态变量和特殊成员。[客户端](tests/cxx17/extern-class-main.cpp)核对共享存储、成员模板、转换和析构。另对照 [measure](examples/measure) 安装前后的 ELF 符号。
 - **普通成员显式实例化（已验证子集）**　[提供方](tests/cxx17/explicit-lib.cpp)与[客户端](tests/cxx17/explicit-main.cpp) 分开编译，检查两个引用限定成员和一个 constexpr 静态成员的弱定义、导入、双向链接和常量求值。保留 GCC typeid3.C 非法类型操作数的拒绝门槛。
 - **多类型函数模板（已验证子集）**　[多参数推导](tests/cxx17/function-types.cpp) 覆盖第三个和第四个类型形参、默认值、重复推导、按目标函数类型推导返回值和依赖成员分支。跟进 [首轮 GCC 与归档诊断](https://github.com/ht9-team/tinycpp/actions/runs/52925212664)。
 - **一元模板模板参数（已验证子集）**　[模板传递与默认值](tests/cxx17/template-models.cpp)、[函数推导](tests/cxx17/template-deduction.cpp) 和[成员模板](tests/cxx17/template-members.cpp) 检查类型参数与模板参数的不同顺序、重复推导、别名转发和继承访问。用 [measure](examples/measure) 核对同一元素类型的两个模板实例在静态库及客户端中的符号。

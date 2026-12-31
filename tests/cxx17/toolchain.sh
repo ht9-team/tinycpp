@@ -141,6 +141,14 @@ for generator in Ninja 'Unix Makefiles'; do
     readelf -sW "$consumer" | awk '$7=="UND" && /adjusted/ {print $8}' | sort -u >imports
     if test "$(wc -l <imports)" -ne 2; then cat imports exports provider.symbols >&2; exit 1; fi
     cmp imports exports
+    awk '$5=="WEAK" && $7!="UND" && $3>0 && /RunningSum/ {print $8}' provider.symbols | sort >exports
+    readelf -sW "$consumer" | awk '$7=="UND" && $3==0 && /RunningSum/ {print $8}' | sort >imports
+    if test "$(wc -l <imports)" -ne 2 || ! cmp imports exports; then
+        cat imports exports provider.symbols >&2
+        readelf -sW "$consumer" >&2
+        exit 1
+    fi
+    echo "Installed extern class and shared static storage with $generator OK"
     echo "Installed template template arguments with $generator OK"
     echo "Installed member template overloads with $generator OK"
     readelf -lWd "$client/reader" >headers

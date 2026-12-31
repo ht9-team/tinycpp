@@ -59,7 +59,12 @@ jobs:
           for source in threshold.cpp client/reader.cpp; do
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -I examples/measure/include -c "examples/measure/$source" -o build/model.o
             echo "Template argument $source status $?"
-            readelf -sW build/model.o | grep adjusted
+            readelf -sW build/model.o | grep -E 'adjusted|RunningSum'
+          done
+          for part in lib main; do
+            timeout 15 build/plain/tcpp -std=c++17 -c "tests/cxx17/extern-class-$part.cpp" -o "build/$part.o"
+            echo "Extern class $part status $?"
+            readelf -sW "build/$part.o" | grep -E 'Ledger|Storage|Ticket|Code|Tag'
           done
           timeout 15 build/plain/tcpp -std=c++17 -I libcxx/include tests/cxx17/virtual-lib.cpp -run tests/cxx17/virtual-main.cpp
           echo "Virtual static ABI status $?"

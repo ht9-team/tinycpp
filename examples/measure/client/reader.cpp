@@ -15,6 +15,8 @@ Reading sample(int id, ...) {
 
 int main() {
     static_assert(sizeof(Reading) == 8 && sizeof(Channel) == 1);
+    RunningSum<int>::value = 40;
+    if (RunningSum<int>::append(2) != 42 || RunningSum<int>::value != 42) return 9;
     Raw<int> raw{41};
     Scaled<int> scaled{21, 2};
     if (adjusted(raw) != 41 || adjusted(scaled) != 42) return 8;

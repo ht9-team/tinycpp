@@ -555,6 +555,7 @@ struct ClassArguments {
     PackItem *extra;
     Type *primary_instance;
     Generic *model;
+    bool specialized;
 };
 
 struct Generic;
@@ -892,6 +893,7 @@ struct Parser {
     bool applied_pack(PackItem *items, FunctionBinding *args);
     bool template_condition(Generic *g, Lexer start);
     bool template_constant(Generic *g);
+    bool explicit_member(Symbol *member, bool external);
     bool explicit_instantiation(bool external);
     PackItem *second_value(Generic *g, bool omitted, Type *first, int64_t number, Symbol *target, bool target_ref);
     bool bind_second_value(Generic *g, PackItem *item);
@@ -5789,22 +5791,44 @@ static bool matches_instance(Type *signature, Symbol *sym, bool relax = false) {
     return relax ? compatible(signature, &actual) : same_type(signature, &actual);
 }
 
+// An out-of-class static data definition is saved before storage exists.
+// A saved function body, by contrast, already counts as a definition.
+bool Parser::explicit_member(Symbol *member, bool external) {
+    if (member->deleted || member->explicit_definition)
+        return fail("invalid or repeated member instantiation");
+    if (member->specialization) return true;
+    if (external) {
+        member->extern_template = true;
+        return true;
+    }
+    if (!member->defined && !member->deferred_body) return fail("missing member definition");
+    member->extern_template = false;
+    if (member->deferred_body && !instantiate_member(member)) return false;
+    member->explicit_definition = true;
+    member->is_inline = true;
+    return true;
+}
+
 bool Parser::explicit_instantiation(bool external) {
     bool overlap = take("union");
     if (overlap || take("class") || take("struct")) {
-        if (external) return fail("extern class instantiation unsupported");
         Generic *g = generic(tok);
         if (!g || g->forward || g->alias_template) return fail("expected defined class template");
         Type *type = instantiate(g);
         if (!type || !semi()) return false;
         if (union_type(type) != overlap) return fail("union instantiation tag mismatch");
-        for (Symbol *m = unit->symbols; m; m = m->next) {
-            if (m->owner != type || !m->deferred_body) continue;
-            m->extern_template = false;
-            if (!instantiate_member(m)) return false;
-        }
+        for (ClassArguments *a = unit->class_arguments; a; a = a->next)
+            if (a->specialized && same(a->key, *type->name)) return true;
         for (ExplicitClass *item = explicit_classes; item; item = item->next)
-            if (item->type == type) return fail("duplicate explicit class instantiation");
+            if (item->type == type) return fail("duplicate or late explicit class instantiation");
+        // A declaration also covers members whose definitions will appear
+        // later. A definition instantiates only members defined at this point.
+        for (Symbol *m = unit->symbols; m; m = m->next) {
+            if (m->owner != type || m->deleted || m->member_template_instance || m->specialization) continue;
+            if (!external && (m->explicit_definition || (!m->defined && !m->deferred_body))) continue;
+            if (!explicit_member(m, external)) return false;
+        }
+        if (external) return true;
         ExplicitClass *entry = (ExplicitClass *)unit->persistent.alloc(sizeof(ExplicitClass));
         if (!entry) return fail("out of memory");
         *entry = {type, explicit_classes};
@@ -5813,40 +5837,52 @@ bool Parser::explicit_instantiation(bool external) {
     }
     Instantiation request = {};
     request.external = external;
+    Generic *leading = generic(tok);
     request.result = declaration_type(&request.reference, &request.rvalue);
     // Declarators store reference returns as pointers plus category flags.
     if (request.result && request.reference) request.result = pointer(request.result);
     if (!request.result) return false;
-    Generic *primary = generic(tok);
-    if (primary || record(tok)) {
+    bool special = is("::") && request.result->kind == RECORD;
+    Generic *primary = special ? leading : generic(tok);
+    if (special || primary || record(tok)) {
         if (primary && primary->alias_template) return fail("expected class template name");
-        Type *owner = base_type();
+        Type *owner = special ? request.result : base_type();
         if (!owner || owner->kind != RECORD || !expect("::", "expected member name")) return false;
         bool dependent = take("template");
-        if (!identifier()) return fail("expected member name");
         Token name = tok;
-        Generic *method = member_template(owner, name);
-        next();
-        if (method) return template_call(method, &request) && semi();
-        if (!primary || dependent) return fail("expected member template");
+        if (special) {
+            if (!primary || dependent) return fail("expected class template special member");
+            if (take("operator")) {
+                request.result = conversion_target(&name, &request.reference, &request.rvalue);
+                if (!request.result) return false;
+            } else {
+                bool destructor = take("~");
+                if (!same(tok, primary->name)) return fail("expected constructor or destructor");
+                next();
+                if (!destructor) name = *owner->name;
+                request.result = &void_type;
+            }
+        } else {
+            if (!identifier()) return fail("expected member name");
+            next();
+            if (!operator_name(&name)) return false;
+            Generic *method = member_template(owner, name);
+            if (method) return template_call(method, &request) && semi();
+            if (!primary || dependent) return fail("expected member template");
+            if (is(";")) {
+                Symbol *data = lookup(name, owner);
+                if (!data || !data->is_static || data->arity >= 0 || data->object_reference ||
+                    request.reference || !same_type(request.result, data->type))
+                    return fail("expected matching static data member");
+                return semi() && explicit_member(data, external);
+            }
+        }
         Type *signature = instance_signature(&request, true);
         if (!signature || !semi()) return false;
+        if (matches(name, "~")) signature->signature->nonthrowing = true;
         for (Symbol *s = lookup(name, owner); s; s = s->overload) {
             if (!matches_instance(signature, s)) continue;
-            if (s->explicit_definition || s->deleted) return fail("invalid or repeated member instantiation");
-            if (external) {
-                if (s->defined && !s->deferred_body) return fail("late extern member instantiation");
-                s->extern_template = true;
-                return true;
-            }
-            if (!s->defined) return fail("missing member definition");
-            // A saved in-class definition sets defined before its body has
-            // been checked. An explicit definition must force that body now.
-            s->extern_template = false;
-            if (s->deferred_body && !instantiate_member(s)) return false;
-            s->explicit_definition = true;
-            s->is_inline = true;
-            return true;
+            return explicit_member(s, external);
         }
         return fail("no matching member for explicit instantiation");
     }
@@ -7691,7 +7727,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         }
         *list = {unique, arg, ref, rv, g->pack_values(), items, unit->class_arguments,
                  g->name, g, g->pack.length != 0, nullptr, value_type, bound, address, value_ref,
-                 second, second_ref, second_rv, second_arg.next, nullptr, model};
+                 second, second_ref, second_rv, second_arg.next, nullptr, model, false};
         unit->class_arguments = list;
     }
     if (!known && list && !definition && !supplied && layout_query) {
@@ -7879,6 +7915,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             fail("duplicate, late or incomplete explicit specialization");
             return nullptr;
         }
+        if (list) list->specialized = true;
         g = definition;
         arg = nullptr;
         second = nullptr;
@@ -12392,7 +12429,7 @@ bool Parser::instantiate_member(Symbol *method) {
     child.template_depth = template_depth + 1;
     DefaultExpression *body = method->deferred_body;
     if (method->extern_template) {
-        if ((!method->is_inline && !method->is_constexpr) || method->extern_checked) return true;
+        if (method->arity < 0 || (!method->is_inline && !method->is_constexpr) || method->extern_checked) return true;
         child.check_only_member = method;
     }
     child.restore_context(body);
@@ -20331,6 +20368,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->direct_only = direct_only;
         sym->constructor = constructor;
         sym->template_constructor = template_ctor;
+        sym->member_template_instance = owner && instantiating && instantiating->function && same(name, instance_name);
         sym->destructor = destructor;
         sym->access = access;
         sym->internal = internal || (unnamed_scope && !local_decl);
@@ -21018,7 +21056,8 @@ bool parse_unit(TCPPState *state, Source source, Unit *unit) {
     // Extern members remain usable for constant evaluation while parsing.
     // At the ELF boundary they are ordinary unresolved external references.
     for (Symbol *s = unit->symbols; s; s = s->next) {
-        if (!s->extern_template || !s->deferred_body) continue;
+        if (!s->extern_template || !s->owner || s->member_template_instance) continue;
+        s->offset = s->size = 0;
         s->deferred_body = nullptr;
         s->defined = s->internal = false;
     }

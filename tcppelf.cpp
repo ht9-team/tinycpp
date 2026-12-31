@@ -58,7 +58,7 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
         if (!alias) return false;
         alias->defined = s->defined;
         alias->is_inline = s->is_inline;
-        int prefix = s->context_slot ? 8 : 0;
+        int prefix = s->defined && s->context_slot ? 8 : 0;
         alias->offset = s->offset + prefix;
         alias->size = s->size - prefix;
         alias->next = unit->symbols;

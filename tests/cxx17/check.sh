@@ -2305,6 +2305,37 @@ do
 done
 echo 'Forward template calls, deferred bodies, renamed parameters and defaults OK'
 
+cp "$root"/tests/cxx17/extern-class* .
+for part in lib main; do
+    "$tcpp" -std=c++17 -c "extern-class-$part.cpp" -o "extern-class-$part.o"
+    readelf -sW "extern-class-$part.o" >"$part.symbols"
+done
+# Four Ledger members, one Storage variable, four Ticket functions and one union member.
+# Compare complete-object constructor/destructor entries, ignoring their base aliases.
+awk '$7=="UND" && $3==0 && /Ledger.*(5total|5twice|3add|6adjust)E|Storage.*5countE|Ticket.*(C1|D1|cvi|cl)E|Code.*3getE/ {print $8}' main.symbols | sort >imports
+awk '$5=="WEAK" && $7!="UND" && $3>0 && /Ledger.*(5total|5twice|3add|6adjust)E|Storage.*5countE|Ticket.*(C1|D1|cvi|cl)E|Code.*3getE/ {print $8}' lib.symbols | sort >exports
+if test "$(wc -l <imports)" -ne 10 || ! cmp imports exports; then
+    cat main.symbols lib.symbols >&2
+    exit 1
+fi
+awk '$5=="WEAK" && $7!="UND" && /Ledger.*local/ {found=1} END {exit !found}' main.symbols
+if grep -q 'Ledger.*local' lib.symbols; then exit 1; fi
+echo '#include "extern-class.h"' >missing.cpp
+echo 'int main(){return Storage<int>::count;}' >>missing.cpp
+if "$tcpp" -std=c++17 missing.cpp -o missing 2>log || ! grep -q "undefined symbol" log; then
+    cat log >&2
+    exit 1
+fi
+"$tcpp" extern-class-main.o extern-class-lib.o -o combined
+timeout 5 ./combined
+"$tcpp" extern-class-lib.o extern-class-main.o -o combined
+timeout 5 ./combined
+for compiler in g++ clang++; do
+    "$compiler" -std=c++17 -pedantic-errors extern-class-main.cpp extern-class-lib.cpp -o combined
+    timeout 5 ./combined
+done
+echo 'Extern classes, static storage, special members and ten ELF imports OK'
+
 cp "$root"/tests/cxx17/explicit* .
 for part in lib main; do
     "$tcpp" -std=c++17 -c "explicit-$part.cpp" -o "explicit-$part.o"
@@ -2349,6 +2380,16 @@ for code in \
     'template<class T> T f(T t){return t;} template long f(int);' \
     'template<class T> T f(T t){return t;} template int f(int); template int f<int>(int);' \
     'template<class T> void f(T &t){} template void f<int>(int &&);' \
+    'template<class T>struct A;extern template struct A<int>;' \
+    'template<class T>struct A{};extern template union A<int>;' \
+    'template<class T>struct A{T n;};extern template int A<int>::n;' \
+    'template<class T>struct A{static T n;};extern template long A<int>::n;' \
+    'template<class T>struct A{static T n;};template int A<int>::n;' \
+    'template<class T>struct A{static T n;};template<class T>T A<T>::n=1;template int A<int>::n;template int A<int>::n;' \
+    'template<class T>struct A{A(T){}};template A<int>::A(long);' \
+    'template<class T>struct A{operator T()const{return 1;}};template A<int>::operator long()const;' \
+    'template<class T>struct A{T operator()(T n){return n;}};template int A<int>::operator()(long);' \
+    'template<class T>struct A{T f(){return T::missing;}};extern template struct A<int>;template struct A<int>;' \
     'template<class T> struct Box {}; template struct Box<int>; template struct Box<int>;' \
     'template<class T> int f(){return T::missing;} template int f<int>();'
 do

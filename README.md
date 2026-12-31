@@ -487,6 +487,8 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 [显式实例化](tests/cxx17/explicit-lib.cpp) 支持 `template struct Box<int>;` 和函数实例化定义。可在[调用方](tests/cxx17/explicit-main.cpp) 用 `extern template int twice(int);` 引用另一翻译单元的定义。成员函数模板也可用 `extern template int Select<int>::pick<int>(const int &) &;`。普通成员也可分别写 `extern template int Select<int>::get() const &;` 和 `template int Select<int>::get() const &;`。显式定义会立即检查函数体，即使当前源文件没有调用。声明与定义需要匹配对象限定。跨文件模板符号目前只适用于 TinyCPP 自身，尚不兼容 GCC 或 Clang 的模板名称编码。
 
+[整类显式实例化](tests/cxx17/extern-class.h) 允许公共头写 `extern template struct Ledger<int>;`，由[库](tests/cxx17/extern-class-lib.cpp)在需要的类外定义之后写 `template struct Ledger<int>;`。成员模板和其他类型参数仍可在[调用方](tests/cxx17/extern-class-main.cpp)实例化。也可单独指定静态数据、构造函数、析构函数、转换函数或重载运算符。运行 `tcpp -std=c++17 tests/cxx17/extern-class-lib.cpp -run tests/cxx17/extern-class-main.cpp` 验证跨文件写回和析构次数。
+
 [指针模板参数](tests/cxx17/template-addresses.cpp) 支持全局对象地址、数组名、函数地址、指针包和显式指针类型的 `nullptr` 默认值。可写 `template<class T, T *P>` 或 `template<int (*F)(int)>`。数据成员指针支持 `template<auto M>`、`template<class C, int C::*M>`、默认空值和参数包。同一声明类的成员函数地址可用作显式或自动推导的模板实参。暂不支持通用地址常量表达式。
 
 [模板参数默认值](tests/cxx17/template-defaults.cpp) 支持类模板、别名模板、变量模板和函数模板。可写 `template<class T = int, class U = T>` 和 `template<class T, unsigned N = sizeof(T)>`。函数先推导实参，缺少的参数再取默认值。前置声明和定义可分别提供不同位置的默认值。

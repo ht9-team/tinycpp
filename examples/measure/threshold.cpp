@@ -15,3 +15,6 @@ int adjusted(const Input<V> &reading) {
 }
 template int adjusted<int, Raw>(const Raw<int> &);
 template int adjusted<int, Scaled>(const Scaled<int> &);
+
+template<class T> T RunningSum<T>::value = 0;
+template struct RunningSum<int>;

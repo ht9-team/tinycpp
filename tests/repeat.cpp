@@ -347,6 +347,12 @@ static const char mixed_pack_error[] = MIXED_CASES "int test(){return f(S<2,3>{}
 #define REPEATED_CASES "template<class...>struct L{};template<class... A,class... B>int f(L<A...>,L<A...>,B...){return sizeof...(A);}"
 static const char repeated_pack_ok[] = REPEATED_CASES "int test(){return f(L<int>{},L<int>{},1,2);}";
 static const char repeated_pack_error[] = REPEATED_CASES "int test(){return f(L<int>{},L<long>{},1,2);}";
+#define CLASS_EXTERN "template<class T>struct A{static T n;T get(){return n;}};extern template struct A<int>;template<class U>U A<U>::n=42;"
+static const char class_extern_ok[] = CLASS_EXTERN "template struct A<int>;";
+static const char class_extern_error[] = CLASS_EXTERN "template long A<int>::n;";
+#define SPECIAL_EXTERN "template<class T>struct A{A(T){} operator T()const{return 42;}};extern template A<int>::A(int);"
+static const char special_extern_ok[] = SPECIAL_EXTERN "template A<int>::A(int);template A<int>::operator int()const;";
+static const char special_extern_error[] = SPECIAL_EXTERN "template A<int>::operator long()const;";
 #define FORCE_MEMBER "template<class T>struct A{int ok(){return 42;}int bad(){return T::missing;}};"
 static const char force_member_ok[] = FORCE_MEMBER "extern template int A<int>::ok();template int A<int>::ok();";
 static const char force_member_error[] = FORCE_MEMBER "template int A<int>::bad();";
@@ -715,5 +721,13 @@ int main() {
                       {force_member_error, sizeof(force_member_error)-1}, 213);
     if (status) return status;
     puts("1000 explicit member body failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {class_extern_ok, sizeof(class_extern_ok)-1},
+                      {class_extern_error, sizeof(class_extern_error)-1}, 216);
+    if (status) return status;
+    puts("1000 class instantiation failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {special_extern_ok, sizeof(special_extern_ok)-1},
+                      {special_extern_error, sizeof(special_extern_error)-1}, 219);
+    if (status) return status;
+    puts("1000 special member instantiation failure/recovery cycles, identical ELF objects OK");
     return 0;
 }
