@@ -54,6 +54,8 @@ reject_source() {
 binding_errors=0
 sh "$root/tests/cxx17/bindings.sh" "$root" "$tcpp" || binding_errors=1
 for code in \
+    'template<class T>int test(T t,int n=T::missing){return n;}int run(){return test(0);}' \
+    'template<class T>int test(T t,T n=nullptr){return 1;}int run(){return test(0);}' \
     'template<class T>struct A{int f(){return T::missing;}};int h(){A<int> a;return a.f();}' \
     'template<class T>struct A{int f(){return T::missing;}};auto p=&A<int>::f;' \
     'template<class T>struct A{int f(){return T::missing;}};template struct A<int>;' \

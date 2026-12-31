@@ -1424,6 +1424,7 @@ struct Parser {
     Generic *constructor_template(Type *type);
     Symbol *select_constructor(Generic *templates, Symbol *ordinary, Node *object, Node *raw, bool implicit, bool probe = false);
     bool skip_member_initializers();
+    bool skip_parameter_default();
     Node *default_expression(DefaultExpression *saved, Node *object = nullptr, Node *dest = nullptr);
     Node *subobject_initializer(Node *dest);
     Node *member_reference(Field *field, Node *value);
@@ -3915,6 +3916,22 @@ bool Parser::template_callback(Generic *g, Pattern *p) {
     return fixed_callback(g, p);
 }
 
+// A default belongs to the declaration. Instantiating the function does
+// not require substitution into a default that the caller never uses.
+bool Parser::skip_parameter_default() {
+    if (is(",") || is(")")) return fail("missing default argument");
+    int level = 0;
+    while (level || (!is(",") && !is(")"))) {
+        if (tok.kind == TK_END || is(";") || state->error.message)
+            return fail("unterminated template default argument");
+        if (is("(") || is("[") || is("{")) ++level;
+        if ((is(")") || is("]") || is("}")) && --level < 0)
+            return fail("invalid template default argument");
+        next();
+    }
+    return true;
+}
+
 bool Parser::template_parameters(Generic *g) {
     if (!expect("(", "expected function template parameters")) return false;
     Pattern **tail = &g->parameters;
@@ -3995,16 +4012,7 @@ bool Parser::template_parameters(Generic *g) {
                     if (!expect("]", "expected end of array bound")) return false;
                 }
                 if (take("=")) {
-                    if (is(",") || is(")")) return fail("missing default argument");
-                    int level = 0;
-                    while (level || (!is(",") && !is(")"))) {
-                        if (tok.kind == TK_END || is(";") || state->error.message)
-                            return fail("unterminated template default argument");
-                        if (is("(") || is("[") || is("{")) ++level;
-                        if ((is(")") || is("]") || is("}")) && --level < 0)
-                            return fail("invalid template default argument");
-                        next();
-                    }
+                    if (!skip_parameter_default()) return false;
                     p->has_default = true;
                     default_seen = true;
                 } else if (default_seen) return fail("missing trailing default argument");
@@ -12056,7 +12064,7 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
             arg->next = nullptr;
         } else if (param->default_expression) {
             arg = default_expression(param->default_expression);
-            if (!arg) return nullptr;
+            if (!arg || conversion_rank(param, arg) < 0) return bad("invalid default argument");
         } else {
             arg = node(NUM);
             if (!arg) return nullptr;
@@ -18923,7 +18931,11 @@ bool Parser::top_level() {
                    global_reference(target, var, source, internal, nullptr, 0, shared, required);
         }
         if (matches(var, "operator") && !free_operator_name(&var)) return false;
-        bool parens = !matches(var, "operator") && direct_initializer();
+        // During replay the template head already classified this
+        // declaration. An expanded pack may have no ordinary type name.
+        bool replay = instantiating && instantiating->function && same(var, instance_name);
+        bool parens = is("(") && !matches(var, "operator") &&
+                      (replay ? instantiating->variable : direct_initializer());
         bool braces = !exact && is("{");
         if (is("(") && !parens) {
             if (specified || read_only || vol) return fail("invalid deduced return type");
@@ -19561,17 +19573,25 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                     if (take("=")) {
                         Lexer cursor = lexer;
                         Token first = tok;
-                        int frame = fn.frame;
-                        Node *default_arg = expr();
-                        fn.frame = frame;
-                        if (!default_arg || conversion_rank(*tail, default_arg) < 0)
-                            return fail("invalid default argument");
-                        if (reference || pt->kind == RECORD ||
-                            !evaluate(convert(pt, default_arg), &(*tail)->default_value)) {
+                        bool delayed = instantiating && instantiating->function && same(name, instance_name);
+                        bool save = delayed;
+                        if (delayed) {
+                            if (!skip_parameter_default()) return false;
+                        } else {
+                            int frame = fn.frame;
+                            Node *default_arg = expr();
+                            fn.frame = frame;
+                            if (!default_arg || conversion_rank(*tail, default_arg) < 0)
+                                return fail("invalid default argument");
+                            save = reference || pt->kind == RECORD ||
+                                   !evaluate(convert(pt, default_arg), &(*tail)->default_value);
+                            if (!save && pt->kind == POINTER && (*tail)->default_value)
+                                return fail("invalid pointer default");
+                        }
+                        if (save) {
                             (*tail)->default_expression = save_context(cursor, first, lexer.offset);
                             if (!(*tail)->default_expression) return false;
-                        } else if (pt->kind == POINTER && (*tail)->default_value)
-                            return fail("invalid pointer default");
+                        }
                         (*tail)->has_default = true;
                         saw_default = true;
                     } else if (saw_default) {

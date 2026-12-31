@@ -26,7 +26,17 @@ template<class T> struct Pointer {
 };
 struct Item { Pointer<Item> link; int value; };
 
+struct Default { static constexpr int count = 40; };
+struct Other {};
+template<class T> constexpr int plus(T, int n = T::count) { return n + 2; }
+static_assert(plus(Other{}, 40) == 42 && plus(Default{}) == 42);
+int calls;
+int advance() { return ++calls; }
+template<class T> int step(T value, int n = advance()) { return value + n; }
+
 int main() {
+    if (step(40, 2) != 42 || calls) return 5;
+    if (step(40) != 41 || step(40) != 42 || calls != 2) return 6;
     Box<int> b(42);
     int (*p)(int) = &Box<int>::twice;
     int (Box<int>::*m)(int) const = &Box<int>::chain;

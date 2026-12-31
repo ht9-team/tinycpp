@@ -7,6 +7,8 @@ template<class T> constexpr auto width(sizeof(T));
 template<int N> auto counter(N);
 template<int N> constexpr auto brace{N};
 template<class T> auto identity(T n) { return n; }
+template<class... T> constexpr auto sum(T... xs) { return (0 + ... + xs); }
+static_assert(sum() == 0 && sum(20,22) == 42);
 auto times_two(int n) { return n * 2; }
 
 static_assert(width<int> == sizeof(int) && brace<42> == 42);
