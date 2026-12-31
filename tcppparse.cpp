@@ -1557,7 +1557,8 @@ struct Parser {
     bool request_member(Symbol *method);
     bool member_default(Field *field);
     Node *fill_defaults(Type *type, Node *object, Node *group, int slot = 0, Symbol *global = nullptr,
-                   int offset = 0, int skip = 0, int level = 0, bool list = false, bool constexpr_ctor = false);
+                   int offset = 0, int skip = 0, int level = 0, bool list = false, bool constexpr_ctor = false,
+                   bool base_only = false);
     Node *direct_base(Node *object, Field *field);
     int base_bytes(Type *type);
     bool nontrivial(Type *type, int level, bool trait = false);
@@ -17418,7 +17419,7 @@ Node *Parser::return_object(Node *value) {
 // missing suffix of an aggregate. A slot/global names an actual object in
 // storage. A receiver denotes a subobject reached through this or new.
 Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Symbol *global,
-                       int offset, int skip, int level, bool list, bool constexpr_ctor) {
+                       int offset, int skip, int level, bool list, bool constexpr_ctor, bool base_only) {
     if (!group || level > 64) return bad("excessive member initializer depth");
     if (union_type(type) && (skip || (object && group->left))) return group;
     if (union_type(type) && !list && !special(type, true)) {
@@ -17470,7 +17471,8 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
         }
         Field *f = field;
         if (field) field = field->next;
-        if (i < skip || (f && (f->sharing < 0 || (f->sharing > 0 && object->base_subobject)))) continue;
+        if (i < skip || (f && (f->sharing < 0 || (f->sharing > 0 &&
+            (base_only || object->base_subobject))))) continue;
         if (*link && (*link)->value == i + 1) {
             if (f && f->sharing > 0 && object->construction) {
                 Node *prior = *link;
@@ -22006,9 +22008,9 @@ bool Parser::definition(Symbol *sym) {
         // The target already initialized all bases, fields and the vptr.
         if (!sym->delegates_to) {
             Node *self = receiver();
-            if (self && base_only_constructor(sym)) self->base_subobject = true;
+            // Keep *this as the access root even when the caller owns virtual base initialization.
             if (!self || !fill_defaults(sym->owner, self, initial, 0, nullptr, 0, 0, 0, false,
-                                        sym->is_constexpr)) return false;
+                                        sym->is_constexpr, base_only_constructor(sym))) return false;
         }
         int index = 0;
         if (union_type(sym->owner) && sym->is_constexpr && sym->owner->fields && !initial->left)

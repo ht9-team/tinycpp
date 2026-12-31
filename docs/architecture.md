@@ -8,6 +8,12 @@
 
 constructor_for_field 将选中路径映射到完整对象的基类布局。共享虚基类按布局各初始化一次，所有参与的非虚分支仍按声明顺序执行。若中途抛出异常，只逆序销毁已经完成的子对象。[CWG 2504](https://cplusplus.github.io/CWG/issues/2504.html) 明确要求在该分支不负责初始化目标虚基类时，连同构造实参一起省略调用。base_constructor 为这种分支生成只接收 this 和构造上下文的内部入口。[省略测试](../tests/cxx17/inherited-omission.cpp) 使用无定义函数和构造声明，检查目标文件无相应重定位，并运行带计数器的对照。
 
+[首次验收](https://github.com/ht9-team/tinycpp/actions/runs/52967247363) 发现，若把构造函数的 *this 标记为基类投影，访问检查会多走一层，误拒绝成员初值中读取的虚基类字段。fill_defaults 单独接收 base_only 标志，仅跳过当前对象的虚基类初始化。成员对象仍按完整对象处理。
+
+### 虚基类构造模板的偏序差异
+
+[模板路径样例](../tests/cxx17/inherited-shared.cpp) 同时提供 Root(T*) 和 Root(T)。Clang++ 接受原例，首次验收中的 G++ 报告中间分支 Left(int*) 和 Right(int*) 有歧义。TinyCPP 和 Clang++ 必须运行原例。仅当 G++ 退出码为 1 且所有错误均为上述歧义时，才将第二个模板替换为 Root(long) 并执行对照程序。对照保留所有调用和断言，结果不计入原例通过数。
+
 [复制测试](../tests/cxx17/inherited-copy.cpp) 验证继承的引用参数满足单实参排除规则时不参与重载。显式给出第二个参数时仍能调用基类构造。[安装客户端](../examples/measure/client/reader.cpp) 同时构造 SampleWindow 和 SharedWindow，核对两个分支读取同一 Origin 地址。Ninja 与 Unix Makefiles 各对照两个 C2 符号的定义和导入。当前仍使用 TinyCPP 专用的虚基类布局和构造上下文。
 
 ## 从直接基类继承构造函数

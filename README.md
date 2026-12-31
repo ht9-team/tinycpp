@@ -8,7 +8,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
-[菱形继承](tests/cxx17/inherited-diamond.cpp) 中，两个分支都通过 `using` 引入同一个虚基类的构造函数。最派生类只构造一次共享子对象，各分支仍按声明顺序初始化。运行 `tcpp -std=c++17 -run tests/cxx17/inherited-shared.cpp` 检查构造模板、虚调用和多层转发。[省略求值](tests/cxx17/inherited-omission.cpp) 检查中间分支不负责初始化虚基类时，相关实参不产生副作用。[复制选择](tests/cxx17/inherited-copy.cpp) 区分派生类复制和显式传入附加参数的基类构造。
+[菱形继承](tests/cxx17/inherited-diamond.cpp) 中，两个分支都通过 `using` 引入同一个虚基类的构造函数。最派生类只构造一次共享子对象，各分支仍按声明顺序初始化。运行 `tcpp -std=c++17 -run tests/cxx17/inherited-shared.cpp` 检查构造模板、虚调用和多层转发。[省略求值](tests/cxx17/inherited-omission.cpp) 检查中间分支不负责初始化虚基类时，相关实参不产生副作用。[复制选择](tests/cxx17/inherited-copy.cpp) 区分派生类复制和显式传入附加参数的基类构造。G++ 对重叠模板的处理见[虚基类构造对照](docs/architecture.md#虚基类构造模板的偏序差异)。
 
 [继承构造函数](tests/cxx17/inherited-ctors.cpp) 支持 `struct View : Source { using Source::Source; int extra = value + 1; };`。初始化 `View v(40);` 时先按 Source 的声明检查权限并补齐默认参数，构造 Source 后再计算 extra。另见[构造模板与基类包](tests/cxx17/inherited-templates.cpp)。运行 `tcpp -std=c++17 -run tests/cxx17/inherited-lifetime.cpp` 检查参数求值、成员初始化、异常清理和虚调用。继承的 C 风格变参构造暂不支持额外的省略号参数，完整的隐式异常说明、全部委托构造场景和跨编译器虚继承 ABI 仍有缺口。
 

@@ -97,7 +97,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 ### F13 自研 C++17 语法与构建 · in progress
 
 - **验收进度**　[0.272.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52963341572) 中，780 份 GCC 源码有 526 份共同接受、207 份共同拒绝、38 份参考分歧、9 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 528 份必过项，分别通过 363 份运行样例。358 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **共享基类的继承构造（待验收）**　[菱形继承](tests/cxx17/inherited-diamond.cpp)、[模板路径](tests/cxx17/inherited-shared.cpp)、[复制](tests/cxx17/inherited-copy.cpp) 与[省略求值](tests/cxx17/inherited-omission.cpp) 覆盖共享子对象、异常清理与实参副作用。新增 12 个反例、两组失败恢复、静态库构造入口检查及 15 份 GCC cpp1z 原例。
+- **共享基类的继承构造（待验收）**　[菱形继承](tests/cxx17/inherited-diamond.cpp)、[模板路径](tests/cxx17/inherited-shared.cpp)、[复制](tests/cxx17/inherited-copy.cpp) 与[省略求值](tests/cxx17/inherited-omission.cpp) 覆盖共享子对象、异常清理与实参副作用。新增 12 个反例、两组失败恢复、静态库构造入口检查及 15 份 GCC cpp1z 原例。[首次验收](https://github.com/ht9-team/tinycpp/actions/runs/52967247363) 发现默认成员初值的访问判断问题及 [G++ 模板偏序分歧](docs/architecture.md#虚基类构造模板的偏序差异)。
 - **继承构造函数（已验证子集）**　[普通构造](tests/cxx17/inherited-ctors.cpp)、[模板与基类包](tests/cxx17/inherited-templates.cpp) 和[生命周期](tests/cxx17/inherited-lifetime.cpp) 检查原始构造权限、默认实参、隐藏、异常清理与多层转发。新增 18 个反例、两组恢复循环、安装后 C2 符号检查和 13 份 GCC 原例。共享虚基类的多路径、完整隐式异常说明与 C 风格变参转发仍有限制。
 - **成员函数模板引入（已验证子集）**　[多层 using](tests/cxx17/using-templates.cpp)、[混合静态与非静态重载](tests/cxx17/mixed-templates.cpp) 和[运算符](tests/cxx17/using-template-ops.cpp) 覆盖权限、隐藏、模板偏序、取址与结构化绑定。另有 22 个反例、两组失败恢复和安装后静态库符号对照。[G++ 访问权限差异](docs/architecture.md#取址时的访问权限差异)单独记录。
 - **泛型 Lambda 重载（已验证子集）**　[访问者](tests/cxx17/visitor-generic.cpp)、[指针参数](tests/cxx17/lambda-patterns.cpp) 和[函数指针目标](tests/cxx17/lambda-targets.cpp) 检查候选替换、偏序、混合捕获和重载回调。另有 18 个反例、两组恢复循环、重定位及安装后归档检查。
