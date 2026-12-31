@@ -242,18 +242,25 @@ path_drivers = {
            int main() { X local(40); return calls != 42; }""",
     33: None,
     34: "int value; A::A(int x) { value = x; } int main() { f(); return value != 42; }",
-    38: None,
+    37: None, 38: None,
     39: """int total; A::A() { ++total; } A::A(int n) { total += n; }
            B::B() { total += 2; } B::B(void *p) { if (!p) total += 3; }
            int main() { return total != 48; }""",
 }
-path_invalid = {1, 22, 24, 30, 32, 37}
+path_invalid = {1, 22, 24, 30, 32}
 path_rows = survey("cpp1z", [f"inh-ctor{i}" for i in sorted(set(path_drivers) | path_invalid | {31})],
                    "constructor-paths.json")
 checkout = sources / "cpp1z"
 for row in path_rows:
     name = row["name"]
     number = int(name[8:-2])
+    # The GCC test requires an ambiguity. Clang can accept the conversion
+    # to short over the inherited double overload. Preserve that difference.
+    if number == 30:
+        if row["exits"] not in ([1, 0, 1, 1], [1, 1, 1, 1]) or not all(
+                "ambiguous overload" in msg for msg in row["diagnostics"][2:]):
+            raise SystemExit(f"unexpected inherited conversion ranking: {row}")
+        continue
     expected = "all-rejected" if number in path_invalid else "accepted"
     if row["status"] != expected:
         raise SystemExit(f"unexpected C++17 constructor path result: {row}")
@@ -1736,7 +1743,7 @@ if len(syntax) != 795 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 537 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 538 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1791,7 +1798,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 371 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 372 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

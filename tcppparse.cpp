@@ -12266,7 +12266,7 @@ int Parser::conversion_rank(Parameter *param, Node *arg, ConversionChoice *choic
 
 bool Parser::viable(Symbol *s, Node *object, Node *raw, bool standard_only) {
     Parameter *p = s->params;
-    if (s->inherited && (!raw || inherited_transfer(s->inherited, s->owner, p->next, raw))) return false;
+    if (s->inherited && inherited_transfer(s->inherited, s->owner, p->next, raw)) return false;
     if (object && !s->is_static) {
         if (!p || !accepts_object(s, object))
             return false;
@@ -12282,6 +12282,9 @@ bool Parser::viable(Symbol *s, Node *object, Node *raw, bool standard_only) {
 bool Parser::better(Symbol *a, Symbol *b, Node *object, Node *raw, bool *equivalent) {
     Parameter *p = a->params, *q = b->params;
     bool wins = false;
+    // [over.match.best] compares the parameter types for supplied arguments
+    // only. An empty list therefore prefers a local default constructor.
+    bool local = a->constructor && b->constructor && !a->inherited && b->inherited;
     if (object && !a->is_static && !b->is_static) {
         if (a->ref_qualifier && b->ref_qualifier && a->ref_qualifier != b->ref_qualifier) {
             if (equivalent) *equivalent = false;
@@ -12297,6 +12300,8 @@ bool Parser::better(Symbol *a, Symbol *b, Node *object, Node *raw, bool *equival
     if (object && !a->is_static) p = p->next;
     if (object && !b->is_static) q = q->next;
     for (Node *arg = raw; arg; arg = arg->next) {
+        if (local && (!p || !q || p->reference != q->reference || p->rvalue != q->rvalue ||
+                      !same_unqualified_type(p->type, q->type))) local = false;
         ConversionChoice first = {}, second = {};
         int x = conversion_rank(p, arg, &first), y = conversion_rank(q, arg, &second);
         // Distinct user-defined conversions are indistinguishable. Only
@@ -12346,7 +12351,7 @@ bool Parser::better(Symbol *a, Symbol *b, Node *object, Node *raw, bool *equival
         if (p) p = p->next;
         if (q) q = q->next;
     }
-    return wins;
+    return wins || local;
 }
 
 // Present the implicit object parameter as a reference for comparison with
@@ -12752,7 +12757,10 @@ bool Parser::collect_constructors(Type *owner) {
     set->templates = models;
     for (ConstructorBase *base = set->bases; base; base = base->next) {
         for (Symbol *s = special(base->type, true); s; s = s->overload) {
-            if (!s->variadic && (!s->params->next || (transfer_parameter(s) && !s->params->next->next))) continue;
+            // An implicit derived default constructor hides a parameterless
+            // base constructor. Other user declarations can suppress it.
+            if (!s->variadic && !s->params->next && !local && !models) continue;
+            if (!s->variadic && transfer_parameter(s) && !s->params->next->next) continue;
             Symbol *match = local;
             while (match && (match->variadic != s->variadic ||
                    !same_parameters(match->params->next, s->params->next))) match = match->overload;
@@ -12843,7 +12851,6 @@ Symbol *Parser::select_constructor(Generic *templates, Symbol *ordinary, Node *o
     }
     CallCandidate *choices = nullptr;
     for (Generic *route = templates; route; route = route->overload) {
-        if (!raw && route->inherited) continue;
         Generic *g = original_constructor(route);
         if (implicit && g->direct_only) continue;
         CallCandidate *choice = (CallCandidate *)temporary.alloc(sizeof(CallCandidate));
@@ -12877,6 +12884,8 @@ Symbol *Parser::select_constructor(Generic *templates, Symbol *ordinary, Node *o
         }
         view->params = s->params->next;
         view->variadic = s->variadic;
+        view->constructor = true;
+        view->inherited = s->inherited;
         choice->ordinary = s;
         choice->signature = view;
         choice->next = choices;

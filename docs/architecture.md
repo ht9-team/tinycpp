@@ -20,6 +20,8 @@ constructor_for_field 将选中路径映射到完整对象的基类布局。共�
 
 [普通构造](../tests/cxx17/inherited-ctors.cpp) 的 `using Source::Source;` 先由 inherit_constructors 记录直接基类。类布局完成时 collect_constructors 合并候选，保留不同基类的同名重载，排除被本地签名覆盖的声明。没有用户声明的构造函数时还保留派生类的隐式默认构造。调用时按原始构造函数检查访问权限和 explicit，派生类 using 所处的访问区不改变构造权限。派生类自己的复制和移动继续按子对象处理。
 
+[第二轮 GCC 对照](https://github.com/ht9-team/tinycpp/actions/runs/52968190267) 发现 inh-ctor37.C 中 Bar(void*) 抑制隐式默认构造后，基类 Foo() 仍可通过 using 调用。collect_constructors 仅在隐式默认构造或相同本地签名隐藏无参候选时跳过它。better 按 [over.match.best](https://timsong-cpp.github.io/cppwp/n4659/over.match.best) 只比较实际传入的参数所对应的形参类型。如果这些类型相同且转换序列打平，优先选择派生类自己的普通构造函数。没有实参时也适用。inh-ctor30.C 的 short 和 double 参数类型不同，不能用此规则打破平局。G++ 和两代 TinyCPP 必须拒绝该调用，Clang++ 的接受结果记为参考分歧。
+
 [构造模板](../tests/cxx17/inherited-templates.cpp) 沿 ConstructorPath 回到原始模板推导，只实例化胜者。constructor_view 为派生的 this 建立独立形参和栈槽。选中后 define_constructor 才生成当前翻译单元内部的函数，inherited_initializer 将已经完成转换的参数按 ABI 传给基类子对象入口，保留引用与隐式地址参数。fill_defaults 负责其余基类、虚表和成员初始化，constructor_unwind 在异常时清理已完成的子对象。[生命周期示例](../tests/cxx17/inherited-lifetime.cpp) 通过事件顺序核对这些行为。
 
 [静态库示例](../examples/measure/include/measure.h) 在客户端构造 SampleWindow，Origin 的构造定义由归档提供。[安装验证](../tests/cxx17/toolchain.sh) 比对基类 C2 符号的导入和定义。暂不保证与其他编译器的继承构造包装入口互通。完整隐式 noexcept 推导、所有委托构造组合和 C 风格可变实参转发尚未覆盖。

@@ -32,6 +32,19 @@ struct Delegated : Source {
     using Source::Source;
     Delegated() : Delegated(20, 22) {}
 };
+struct WithDefault {
+    int n;
+    WithDefault(int x = 42) : n(x) {}
+};
+struct InheritDefault : WithDefault {
+    using WithDefault::WithDefault;
+    InheritDefault(void *);
+};
+struct LocalDefault : WithDefault {
+    using WithDefault::WithDefault;
+    LocalDefault() : WithDefault(40) {}
+    LocalDefault(int x, long = 1) : WithDefault(x + 2) {}
+};
 struct Constant {
     int value;
     constexpr Constant(int n) noexcept : value(n) {}
@@ -44,6 +57,13 @@ constexpr Fixed answer(40);
 static_assert(answer.value + answer.extra == 42);
 Final make() { return 38; }
 int main() {
+    Override zero;
+    Reverse reversed{};
+    InheritDefault inherited;
+    LocalDefault local;
+    LocalDefault ranked(40);
+    if (ranked.n != 42) return 8;
+    if (zero.value != 40 || reversed.value != 40 || inherited.n != 42 || local.n != 40) return 7;
     View empty;
     if (empty.extra != 41 || defaults) return 1;
     Final f = make();

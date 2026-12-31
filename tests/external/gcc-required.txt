@@ -384,6 +384,7 @@ cpp1z/inh-ctor28.C
 cpp1z/inh-ctor31.C
 cpp1z/inh-ctor33.C
 cpp1z/inh-ctor34.C
+cpp1z/inh-ctor37.C
 cpp1z/inh-ctor38.C
 cpp1z/inh-ctor39.C
 cpp1z/init-statement1.C

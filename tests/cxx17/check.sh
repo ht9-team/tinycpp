@@ -102,6 +102,9 @@ for code in \
     'struct A{A(const A&,int=0);};struct B:A{using A::A;};void f(A& a){B b(a);}' \
     'struct A{template<class T>A(T&&){}};struct B:A{using A::A;};void f(A& a){B b(a);}' \
     'struct B;struct A{A(const B&,int=0);};struct B:A{using A::A;B(B&);};void f(const B& b){B c(b);}' \
+    'struct A{A()=delete;};struct B:A{using A::A;B(int);};B b;' \
+    'class A{A();};struct B:A{using A::A;B(int);};B b;' \
+    'struct A{A(int=42);};struct B:A{using A::A;B()=delete;};B b;' \
     'struct A{A(int);};struct B{using A::A;};' \
     'struct A{A(int);};struct B:A{};struct C:B{using A::A;};' \
     'struct A{A(int);};struct B:A{using A::A;using A::A;};' \
