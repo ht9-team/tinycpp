@@ -54,6 +54,13 @@ reject_source() {
 binding_errors=0
 sh "$root/tests/cxx17/bindings.sh" "$root" "$tcpp" || binding_errors=1
 for code in \
+    'struct S{int n;static constexpr int k=[]{return n;}();};' \
+    'class S{static constexpr int k=7;}; constexpr int n=[]{return S::k;}();' \
+    'struct S{int n;constexpr int add(){return ++n;}};constexpr S a{1};constexpr int k=a.add();' \
+    'struct A{int n;};struct B:A{};constexpr A a{42};constexpr int k=static_cast<const B&>(a).n;' \
+    'struct A{int n;};struct B:A{};constexpr A a{42};constexpr int k=static_cast<const B*>(&a)->n;' \
+    'struct A{int n;constexpr A& self(){return *this;}};constexpr int f(){A& a=A{1}.self();return a.n;}constexpr int v=f();' \
+    'struct A{int a[2];constexpr int& get(int i){return a[i];}};constexpr int f(){A t{};t.get(2)=1;return t.a[0];}constexpr int v=f();' \
     'template<class T>int test(T t,int n=T::missing){return n;}int run(){return test(0);}' \
     'template<class T>int test(T t,T n=nullptr){return 1;}int run(){return test(0);}' \
     'template<class T>struct A{int f(){return T::missing;}};int h(){A<int> a;return a.f();}' \

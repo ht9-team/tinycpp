@@ -3,7 +3,7 @@ set -eu
 root=$1
 tcpp=$2
 failed=0
-for sample in member-instantiation list-elements direct-variables constant-links method-values method-specializations mixed-packs paired-types ellipsis lambda-folds fold-parameters parameter-substitution value-expressions forwarding nested-types zip-types tuple-pack binding-cv decltype-forward null-extensions; do
+for sample in lambda-scope constant-table constant-receivers member-instantiation list-elements direct-variables constant-links method-values method-specializations mixed-packs paired-types ellipsis lambda-folds fold-parameters parameter-substitution value-expressions forwarding nested-types zip-types tuple-pack binding-cv decltype-forward null-extensions; do
     for compiler in "$tcpp" g++ clang++; do
         set -- -std=c++17
         if test "$compiler" = "$tcpp"; then set -- "$@" -I "$root/libcxx/include"

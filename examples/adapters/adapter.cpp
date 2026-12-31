@@ -13,3 +13,10 @@ template<class X, int(X::*Fn)(int &)> int apply_member(X &counter, int n) {
     return (counter.*Fn)(n);
 }
 template int apply_member<Counter, &Counter::add>(Counter &, int);
+
+class Limits {
+    static constexpr int sizes[2] = {16, 32};
+public:
+    static constexpr int total = [] { return sizes[0] + sizes[1]; }();
+};
+int adjusted_capacity(int used) { return Limits::total - used; }

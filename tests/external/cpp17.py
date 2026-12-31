@@ -782,6 +782,7 @@ constant_drivers = {
     "constexpr-lambda23.C": None,
     "constexpr-lambda24.C": "return i != 42 || foo() != 42;",
     "constexpr-lambda26.C": "baz(A{});",
+    "constexpr-lambda27.C": "return g.c != 1 || D::d['A'] != 1 || D::d['J'] != 0 || D{}.foo('J').c != 0;",
     "constexpr-lambda28.C": "test<true, true>(); return 0;",
 }
 lambda_suite("cpp1z", constant_cases, "constexpr-lambda.json", constant_drivers,
@@ -1645,7 +1646,7 @@ if len(syntax) != 767 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 513 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 514 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1700,7 +1701,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 352 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 353 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

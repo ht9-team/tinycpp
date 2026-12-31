@@ -21,3 +21,5 @@ extern template int available<16, 32>(Capacity<48>);
 
 template<class C, int(C::*M)(int &)> int apply_member(C &counter, int n);
 extern template int apply_member<Counter, &Counter::add>(Counter &, int);
+
+int adjusted_capacity(int used);

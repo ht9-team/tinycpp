@@ -1078,6 +1078,8 @@ struct Parser {
                                         member_template(owner, tok));
                 for (Field *f = owner ? owner->fields : nullptr; f && !hidden; f = f->next)
                     if (same(f->name, tok) || variant_named(f, tok)) hidden = true;
+                if (!hidden && active_lambda && active_lambda->context)
+                    hidden = member_owner(active_lambda->context, tok) != nullptr;
                 if (!hidden) tok = nearest->imported ? nearest->imported->qualified : nearest->qualified;
             }
         }
@@ -8531,6 +8533,7 @@ MemberAlias *Parser::member_alias(Type *owner, Token name) {
 
 MemberAlias *Parser::visible_member_alias(Token name) {
     Type *owner = class_scope ? class_scope : fn.symbol ? fn.symbol->owner : nullptr;
+    if (!class_scope && active_lambda && active_lambda->context) owner = active_lambda->context;
     if (!owner && fn.symbol && fn.symbol->friends) owner = fn.symbol->friends->grantor;
     MemberAlias *m = nullptr;
     while (owner && !m) {
@@ -13277,7 +13280,8 @@ Node *Parser::lambda() {
     c->type = type;
     c->aliases = aliases;
     c->context = member_receiver ? member_receiver->type :
-                 active_lambda ? active_lambda->context : fn.symbol ? fn.symbol->owner : nullptr;
+                 active_lambda ? active_lambda->context : class_scope ? class_scope :
+                 fn.symbol ? fn.symbol->owner : nullptr;
     c->parent = active_lambda;
     c->bindings.pack_type = pack_type;
     c->bindings.pack_argument = pack_argument;
@@ -14552,7 +14556,10 @@ Node *Parser::unary(Type *expected) {
                 address = node(ADDR, value);
                 if (!address) return nullptr;
                 address->type = source;
-                address = down > 0 ? pointer_adjust(ptr, address, -down) : convert(ptr, address);
+                // Even a zero-offset downcast must retain the source type
+                // for constant evaluation to verify the complete object.
+                address = down >= 0 && target->name != value->type->name ?
+                          pointer_adjust(ptr, address, -down) : convert(ptr, address);
                 if (address) address->type = ptr;
             } else {
                 address = reference_address(ptr, value, rv);
@@ -15801,7 +15808,9 @@ Node *Parser::copy_part(Node *dest, Node *source, bool assign, bool base, int le
             once->type = source->type;
             once->xvalue = !lvalue(source);
             save->next = copy_fields(dest, once, assign, level);
-            return save->next ? node(BLOCK, save) : nullptr;
+            Node *group = save->next ? node(BLOCK, save) : nullptr;
+            if (group && !assign && type->kind == RECORD) group->copy_source = true;
+            return group;
         }
         return copy_fields(dest, source, assign, level);
     }
@@ -20573,14 +20582,28 @@ struct ConstantEvaluation {
         return view;
     }
 
-    // Locate the receiver in the final static object. A pointer to an
+    // A temporary receiver belongs to the caller. A reference returned
+    // by a method can still be read until its full expression ends.
+    ConstantObject *materialize(ConstantObject *value, Type *type, Arena *storage) {
+        value->array_type = type;
+        value->count = 1;
+        value->array_owner = storage;
+        value->writable = !type->read_only && !union_type(type);
+        if (frame && storage == &frame->storage) {
+            value->next_temporary = frame->temporaries;
+            frame->temporaries = value;
+        }
+        return value;
+    }
+
+    // Locate the receiver in the complete object. A pointer to an
     // array element belongs to its innermost row, not to the entire matrix.
     ConstantObject *receiver_position(ConstantObject *object, Type *type, int offset, int64_t *index) {
         ConstantObject *root = object->root_array();
-        if (!root->array_symbol || offset < 0) return nullptr;
+        Type *part = root->array_symbol ? root->array_symbol->type : root->array_type;
+        if (!part || root->expired || offset < 0) return nullptr;
         int pos = object->row_offset + offset;
         int start = 0;
-        Type *part = root->array_symbol->type;
         for (int level = 0; level < 64; ++level) {
             if (pos < start || pos - start >= part->size) return nullptr;
             if (part->kind == ARRAY) {
@@ -20707,6 +20730,21 @@ bool ConstantEvaluation::initialize(ConstantObject *object, Arena *storage, Node
                object->append(storage, offset, &part);
     }
     if (init->kind == BLOCK) {
+        if (init->copy_source) {
+            // Replay the compiler's single evaluation of a reference source
+            // before copying subobjects. Keep this binding out of the result.
+            Node *save = init->left->left;
+            ConstantFrame local = {};
+            ConstantFrame *parent = frame;
+            ConstantObject *source = this->object(save->right->left, &local.storage);
+            if (!frame) frame = &local;
+            ConstantVariable *outer = frame->records;
+            bool ok = frame->bind(save->left->value, source) &&
+                      initialize(object, storage, init->left->next, slot);
+            frame->records = outer;
+            frame = parent;
+            return ok;
+        }
         if (init->closure_slot && init->closure_slot != slot && init->next &&
             init->next->kind == EXPR && init->next->left->kind == CALL && frame)
             return bind_closure(init);
@@ -20791,13 +20829,20 @@ ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage, bool extende
         int64_t cond;
         return expression(n->left, &cond) ? object(cond ? n->right : n->third, storage) : nullptr;
     }
-    if (frame && n->kind == SEQUENCE && n->left->closure_slot && !n->result_slot &&
-        !n->third && n->right->kind == CALL && n->type->kind == RECORD)
-        return bind_closure(n->left) ? object(n->right, storage) : nullptr;
+    if (n->kind == SEQUENCE && n->left->closure_slot && !n->result_slot &&
+        !n->third && n->right->kind == CALL && n->type->kind == RECORD) {
+        ConstantFrame local = {};
+        ConstantFrame *parent = frame;
+        if (!frame) frame = &local;
+        ConstantObject *value = bind_closure(n->left) ? object(n->right, storage) : nullptr;
+        frame = parent;
+        return value;
+    }
     if (n->kind == CALL && n->type->kind == RECORD) {
         ConstantObject *out = (ConstantObject *)storage->alloc(sizeof(ConstantObject));
         int64_t ignored;
-        return out && invoke(n, &ignored, out, storage) ? out : nullptr;
+        if (!out || !invoke(n, &ignored, out, storage)) return nullptr;
+        return materialize(out, n->type, storage);
     }
     if (n->kind == TEMPORARY && n->right && initializer_list_type(n->type)) {
         // The caller owns a temporary used as an argument. A directly
@@ -20874,7 +20919,8 @@ ConstantObject *ConstantEvaluation::object(Node *n, Arena *storage, bool extende
     bool materialized = n->kind == SEQUENCE && n->result_slot && !n->third;
     if ((!materialized && n->kind != TEMPORARY) || !integer_record(n->type)) return nullptr;
     ConstantObject *o = (ConstantObject *)storage->alloc(sizeof(ConstantObject));
-    return o && initialize(o, storage, n->left, materialized ? n->result_slot : n->value) ? o : nullptr;
+    if (!o || !initialize(o, storage, n->left, materialized ? n->result_slot : n->value)) return nullptr;
+    return materialize(o, n->type, storage);
 }
 
 // A pointer into an immutable array retains the initialized object and a
@@ -20896,6 +20942,36 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
             *null_value = true;
             return nullptr;
         }
+    }
+    if (n->kind == VAR && !n->symbol && n->value == 8 && frame && frame->receiver &&
+        n->type->kind == POINTER && n->type->base->kind == RECORD) {
+        ConstantObject *self = frame->receiver;
+        if (self->constructing || self->root_array()->expired ||
+            (!self->array_type && !self->array_symbol)) return nullptr;
+        return row(self, n->type->base, 0);
+    }
+    if (n->kind == CONVERT && !n->base_slot && n->type->kind == POINTER &&
+        n->type->base->kind == RECORD && n->left->type->kind == POINTER &&
+        n->left->type->base->kind == RECORD) {
+        Type *from = n->left->type->base;
+        Type *to = n->type->base;
+        ConstantObject *source = array_position(n->left, index, temporaries, null_value);
+        if (!source || !source->array_type || *index < 0 || *index >= source->count) return nullptr;
+        Type *element = source->array_type;
+        if (element->kind == ARRAY) element = element->base;
+        if (!same_unqualified_type(element, from)) return nullptr;
+        if (same_unqualified_type(to, from)) return source;
+        int pos = source->row_offset + (int)*index * from->size;
+        int down = base_offset(to, from);
+        *index = 0;
+        // A standalone base object cannot stand in for a derived object,
+        // even when the two layouts happen to have the same size.
+        if (down >= 0 && n->value == -down && !shared_origin(to, from))
+            return receiver_position(source->root_array(), to, pos - down, index);
+        int up = base_offset(from, to);
+        if (up >= 0 && up == n->value && !shared_origin(from, to))
+            return row(source->root_array(), to, pos + up);
+        return nullptr;
     }
     if (n->kind == DEREF && object_pointer(n->type)) {
         // Reading a pointer through T const& must retain the original
@@ -21303,6 +21379,8 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
                 if (!copy || !copy->append(&callee.storage, 0, value)) return false;
                 copy->array_type = p->type;
                 copy->array_owner = &callee.storage;
+                copy->count = 1;
+                copy->writable = !p->type->read_only && !union_type(p->type);
                 value = copy;
             }
             if (!callee.bind(p->local_slot, value)) return false;
@@ -21474,6 +21552,7 @@ int ConstantEvaluation::step(Node *n, int64_t *result) {
             if (!o || !initialize(o, &frame->storage, n, dest->value)) return EVAL_ERROR;
             o->array_type = dest->type;
             o->array_owner = &frame->storage;
+            o->writable = !dest->type->read_only && !union_type(dest->type);
             o->count = 1;
             return frame->bind(dest->value, o, true) ? EVAL_NEXT : EVAL_ERROR;
         }
@@ -21616,6 +21695,16 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
             storage = outer->storage;
         }
     }
+    if (!owner && dest->kind == MEMBER && !dest->type->read_only && !dest->mutable_member &&
+        !dest->variant && !dest->base_slot && !union_type(dest->left->type)) {
+        ConstantObject *part = object(dest->left, &frame->storage);
+        if (!part) return false;
+        owner = part->root_array();
+        if (!owner->writable || owner->expired || !owner->array_type || !owner->array_owner) return false;
+        field_offset += part->row_offset;
+        if (field_offset < 0 || field_offset > owner->array_type->size - dest->type->size) return false;
+        storage = owner->array_owner;
+    }
     bool field = owner != nullptr;
     if (!field && dest->kind != VAR && dest->kind != DEREF) return false;
     int64_t rhs = n->value;
@@ -21628,7 +21717,7 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
             if (dest->variant && c->slot == field_offset) return false;
             c = c->next;
         }
-        if (!c && n->kind == ASSIGN && storage) {
+        if (!c && storage && (n->kind == ASSIGN || owner->writable)) {
             if (!owner->store(storage, field_offset, 0, key)) return false;
             c = owner->fields;
         }
@@ -21824,8 +21913,14 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
         if (!o) return false;
         ConstantReceiver *outer = frame && frame->receiver ? frame->receiver->enclosing : nullptr;
         if (outer && outer->value == o && n->value >= outer->boundary) return false;
+        int offset = (int)n->value;
+        if (o->root_array()->expired) return false;
+        if (o->array_root && o->array_root->writable) {
+            offset += o->row_offset;
+            o = o->array_root;
+        }
         for (ConstantCell *f = o->fields; f; f = f->next) {
-            if (f->slot != n->value || f->key != (n->variant ? n->variant : n->bits)) continue;
+            if (f->slot != offset || f->key != (n->variant ? n->variant : n->bits)) continue;
             *result = f->value;
             return true;
         }

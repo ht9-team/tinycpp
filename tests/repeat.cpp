@@ -347,6 +347,12 @@ static const char mixed_pack_error[] = MIXED_CASES "int test(){return f(S<2,3>{}
 #define REPEATED_CASES "template<class...>struct L{};template<class... A,class... B>int f(L<A...>,L<A...>,B...){return sizeof...(A);}"
 static const char repeated_pack_ok[] = REPEATED_CASES "int test(){return f(L<int>{},L<int>{},1,2);}";
 static const char repeated_pack_error[] = REPEATED_CASES "int test(){return f(L<int>{},L<long>{},1,2);}";
+#define LAMBDA_SCOPE "struct T{static constexpr int x[2]={4,42};int n;static constexpr int y=[]"
+static const char scope_ok[] = LAMBDA_SCOPE "{return x[1];}();};static_assert(T::y==42);";
+static const char scope_error[] = LAMBDA_SCOPE "{return n;}();};";
+#define RECEIVER "struct A{int n;constexpr int add(){return ++n;}};"
+static const char mutable_receiver_ok[] = RECEIVER "static_assert(A{41}.add()==42);";
+static const char mutable_receiver_error[] = RECEIVER "constexpr A a{41};constexpr int n=a.add();";
 #define LAZY_MEMBER "template<class T>struct A{int f(){return T::missing;} int get(){return 42;}};"
 static const char lazy_method_ok[] = LAZY_MEMBER "int read(){A<int> a;return a.get();}";
 static const char lazy_method_error[] = LAZY_MEMBER "int read(){A<int> a;return a.f();}";
@@ -651,5 +657,13 @@ int main() {
                       {direct_variable_error, sizeof(direct_variable_error)-1}, 186);
     if (status) return status;
     puts("1000 direct variable failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {scope_ok, sizeof(scope_ok)-1},
+                      {scope_error, sizeof(scope_error)-1}, 189);
+    if (status) return status;
+    puts("1000 lambda class scope failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {mutable_receiver_ok, sizeof(mutable_receiver_ok)-1},
+                      {mutable_receiver_error, sizeof(mutable_receiver_error)-1}, 192);
+    if (status) return status;
+    puts("1000 constexpr receiver failure/recovery cycles, identical ELF objects OK");
     return 0;
 }
