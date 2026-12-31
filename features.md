@@ -96,11 +96,10 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
-- **普通成员显式实例化（待集中验证）**　[提供方](tests/cxx17/explicit-lib.cpp)与[客户端](tests/cxx17/explicit-main.cpp) 分开编译，检查两个引用限定成员和一个 constexpr 静态成员的弱定义、导入、双向链接和常量求值。保留 GCC typeid3.C 非法类型操作数的拒绝门槛。
-- **多类型函数模板（待集中验证）**　[多参数推导](tests/cxx17/function-types.cpp) 覆盖第三个和第四个类型形参、默认值、重复推导、按目标函数类型推导返回值和依赖成员分支。跟进 [首轮 GCC 与归档诊断](https://github.com/ht9-team/tinycpp/actions/runs/52925212664)。
-
-- **验收进度**　[0.263.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52921862509) 中，767 份 GCC 源码有 514 份共同接受、202 份共同拒绝、38 份参考分歧、13 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 516 份必过项，分别通过 355 份运行样例。350 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **一元模板模板参数（待集中验证）**　[模板传递与默认值](tests/cxx17/template-models.cpp)、[函数推导](tests/cxx17/template-deduction.cpp) 和[成员模板](tests/cxx17/template-members.cpp) 检查类型参数与模板参数的不同顺序、重复推导、别名转发和继承访问。用 [measure](examples/measure) 核对同一元素类型的两个模板实例在静态库及客户端中的符号。
+- **验收进度**　[0.264.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52929403183) 中，767 份 GCC 源码有 515 份共同接受、202 份共同拒绝、38 份参考分歧、12 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 517 份必过项，分别通过 355 份运行样例。350 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **普通成员显式实例化（已验证子集）**　[提供方](tests/cxx17/explicit-lib.cpp)与[客户端](tests/cxx17/explicit-main.cpp) 分开编译，检查两个引用限定成员和一个 constexpr 静态成员的弱定义、导入、双向链接和常量求值。保留 GCC typeid3.C 非法类型操作数的拒绝门槛。
+- **多类型函数模板（已验证子集）**　[多参数推导](tests/cxx17/function-types.cpp) 覆盖第三个和第四个类型形参、默认值、重复推导、按目标函数类型推导返回值和依赖成员分支。跟进 [首轮 GCC 与归档诊断](https://github.com/ht9-team/tinycpp/actions/runs/52925212664)。
+- **一元模板模板参数（已验证子集）**　[模板传递与默认值](tests/cxx17/template-models.cpp)、[函数推导](tests/cxx17/template-deduction.cpp) 和[成员模板](tests/cxx17/template-members.cpp) 检查类型参数与模板参数的不同顺序、重复推导、别名转发和继承访问。用 [measure](examples/measure) 核对同一元素类型的两个模板实例在静态库及客户端中的符号。
 - **类模板的成员函数模板和友元（已验证子集）**　[类外定义](tests/cxx17/nested-methods.cpp)、[参数包](tests/cxx17/nested-packs.cpp) 和[友元访问](tests/cxx17/template-friends.cpp) 覆盖主模板定义、调用次序、重载和特化权限。用 [measure](examples/measure) 检查归档导出和客户端导入同一个显式实例。
 - **多态类常量构造（已验证子集）**　[次基类](tests/cxx17/constant-dispatch.cpp)、[对象数组](tests/cxx17/constant-layout.cpp) 和[静态库](examples/dispatch) 覆盖编译期构造与运行期虚调用、ELF 虚表重定位和跨文件调用。C++17 的虚基类、非平凡析构和常量表达式中的虚调用限制仍保留。
 - **常量对象和类作用域（已验证子集）**　[静态成员查找](tests/cxx17/lambda-scope.cpp)、[常量查表](tests/cxx17/constant-table.cpp) 和[继承下的字段写回](tests/cxx17/constant-receivers.cpp) 验证闭包上下文、引用返回与复制。下转仅覆盖非虚基类。额外检查闭包内局部字段累加和修改后按值返回基类。另用 [adapters](examples/adapters) 检查静态库链接。
@@ -211,6 +210,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+
+- 2026-12-31　0.264.0 增加一元模板模板参数、函数模板多类型推导及普通成员显式实例化。[提交 `2893a3e` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52929403183)。四组新例通过三编译器对照及打包后运行，25 个新增非法程序被拒绝。Ninja 和 Unix Makefiles 均验证安装归档中两种模板实参的独立导出，双文件回归核对 15 个导入及两种链接顺序。[Linux 制品](https://github.com/ht9-team/tinycpp/actions/runs/52929403183/artifacts/18315402139) 普通静态版 1,470,632 字节，独立版 2,068,480 字节，均未压缩。stage2 与 stage3 逐字节一致，独立种子和两代重建逐字节一致。[对照报告](https://github.com/ht9-team/tinycpp/actions/runs/52929403183/artifacts/18316250647) 确认四方接受 constexpr-array17.C、拒绝 typeid3.C。两版各通过 517 份语法必过项和 355 份运行样例。内存检测通过同进程 30 万次编译与 71 类各千轮错误恢复。制品链接受 Actions 保留期限制。
 
 - 2026-12-31　0.263.0 增加主类模板的类外成员模板定义与类模板友元。[提交 `3fa881b` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52921862509)。新增三组样例通过三编译器对照和打包后运行，新增 12 个拒绝用例。Ninja 与 Unix Makefiles 均验证了 Range 的成员模板实例从安装后静态库导入。[Linux 制品](https://github.com/ht9-team/tinycpp/actions/runs/52921862509/artifacts/18312257154) 中普通静态版 1,466,536 字节，独立版 2,048,000 字节，均未压缩。stage2 与 stage3 逐字节一致，独立种子和两代重建逐字节一致。[对照报告](https://github.com/ht9-team/tinycpp/actions/runs/52921862509/artifacts/18312332396) 记录两版各通过 516 份语法必过项和 355 份运行样例，含 GCC inherit/protected1.C。内存检测通过同进程 30 万次编译与 67 类各千轮错误恢复。制品链接受 Actions 保留期限制。
 
