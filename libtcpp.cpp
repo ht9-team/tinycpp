@@ -23,13 +23,13 @@ bool tcpp_compile(TCPPState *state, Source source, ObjectImage *out) {
     state->stats = {};
 #endif
     state->error_file[0] = 0;
+    Unit unit = {};
     ObjectImage expanded = {};
     if (state->pp.define_count || state->pp.forced_count || needs_preprocessing(source)) {
-        if (!preprocess(state, source, &expanded))
+        if (!preprocess(state, source, &expanded, &unit))
             return false;
         source = {expanded.size ? (const char *)expanded.data : "", expanded.size};
     }
-    Unit unit = {};
     if (!parse_unit(state, source, &unit)) {
 #ifdef TCPP_WITH_PASSES
         state->stats = {};

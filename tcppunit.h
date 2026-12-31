@@ -121,8 +121,15 @@ struct ConversionFunction {
     ConversionFunction *next;
 };
 
+// #pragma weak names are assembler spellings, independent of C++ scope.
+struct WeakName {
+    const char *text;
+    WeakName *next;
+};
+
 struct Unit {
     Arena persistent;
+    WeakName *weak_names;
     Symbol *storage_ops[8]; // requested global scalar, array and nothrow operators
     Symbol *exceptions; // shared pending and currently caught object pointers
     Symbol *symbols, *bindings; // decomposition names have no separate ELF storage

@@ -51,6 +51,25 @@ reject_source() {
         fi
     done
 }
+sh "$root/tests/cxx17/bindings.sh" "$root" "$tcpp"
+for code in \
+    'struct R{int n;}; void f(R &r){volatile auto &[a]=r; int *p=&a;}' \
+    'struct R{int n;}; void f(R &r){const volatile auto &[a]=r; a=2;}' \
+    'struct R{int n;}; void f(R &r){volatile auto &&[a]=r;}' \
+    'struct R{int n;}; void f(){const volatile auto &[a]=R{1};}' \
+    'struct R{int n;}; void f(volatile R &r){auto [a]=r;}' \
+    'void f(volatile int (&r)[2]){auto &[a,b]=r; int &ref=b;}' \
+    'struct X; X f(); using T=decltype((f(), 1));' \
+    'struct X; X f(); int g(const X &); using T=decltype(g(f()));' \
+    'struct X; X f(int); using T=decltype(f());' \
+    'struct X; X f(); static_assert(sizeof(f())>0);' \
+    'void f(){long n=__null; int *p=n;}'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Binding cv, incomplete prvalue and null conversion diagnostics OK'
+
 sh "$root/tests/cxx17/forward.sh" "$root" "$tcpp"
 for code in \
     'struct X; int f(X x){return 1;}' \

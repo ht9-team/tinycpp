@@ -43,6 +43,13 @@ static void lifetime_sections(unsigned char *table, unsigned index, unsigned nam
     put(rel + 56, 24, 8);
 }
 
+static bool weak_linkage(Unit *unit, Symbol *s) {
+    if (s->defined && s->is_inline) return true;
+    for (WeakName *name = unit->weak_names; name; name = name->next)
+        if (!strcmp(s->link_name, name->text)) return true;
+    return false;
+}
+
 bool write_elf64(ObjectImage *out, Unit *unit) {
     // Resolve base constructor/destructor aliases only after code placement.
     for (Symbol *s = unit->symbols; s; s = s->next) {
@@ -128,7 +135,7 @@ bool write_elf64(ObjectImage *out, Unit *unit) {
         entry[4] = !s->defined ? 0x10 : s->literal ? 0x01 : s->arity >= 0 ? 0x12 : 0x11;
         if (s->internal)
             entry[4] &= 0x0f;
-        else if (s->defined && s->is_inline)
+        else if (!s->literal && weak_linkage(unit, s))
             entry[4] = (entry[4] & 0x0f) | 0x20; // STB_WEAK
         if (s->defined)
             put(entry + 6, s->literal ? RODATA : s->arity >= 0 ? TEXT : DATA, 2);

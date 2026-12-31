@@ -385,7 +385,7 @@ static const Keyword reserved[] = {
     {"int"}, {"return"}, {"if"}, {"else"}, {"while"}, {"for"}, {"break"}, {"continue"},
     {"extern"}, {"void"}, {"true"}, {"false"}, {"class"}, {"struct"}, {"union"}, {"switch"}, {"do"},
     {"goto"}, {"case"}, {"default"}, {"char"}, {"long"}, {"short"}, {"signed"}, {"unsigned"}, {"const"}, {"volatile"},
-    {"virtual"}, {"decltype"}, {"noexcept"}, {"inline"}, {"auto"}, {"constexpr"}, {"static_cast"}, {"bool"}, {"static_assert"}, {"static"}, {"double"}, {"float"}, {"enum"}, {"sizeof"}, {"nullptr"}
+    {"virtual"}, {"decltype"}, {"noexcept"}, {"inline"}, {"auto"}, {"constexpr"}, {"static_cast"}, {"bool"}, {"static_assert"}, {"static"}, {"double"}, {"float"}, {"enum"}, {"sizeof"}, {"nullptr"}, {"__null"}, {"__restrict"}, {"__restrict__"}
 };
 
 struct PendingDefault {
@@ -707,6 +707,7 @@ struct Parser {
     PendingBody *pending;
     Type *class_scope, *signature_object, *checking_defaults;
     bool unevaluated, layout_query;
+    Node **decltype_result; // only the outer prvalue need not be materialized
     Closure *active_lambda;
     bool implicit_constexpr, constructor_handler, defer_method;
     Symbol *initializing_record;
@@ -1226,7 +1227,7 @@ struct Parser {
     Node *convert(Type *to, Node *value);
     Node *binary(Kind kind, Node *a, Node *b);
     Node *expr(int minimum = 1, Type *expected = nullptr);
-    Node *query_operand(int minimum);
+    Node *query_operand(int minimum, bool decltype_context = false);
     Node *implicit_member(Type *type, Token name);
     bool signature_parameter(Parameter *param);
     Node *unary(Type *expected);
@@ -1279,7 +1280,7 @@ struct Parser {
     Node *tuple_get(Node *object, int index);
     bool global_tuple_element(Token name, Alias *element, Node *value, bool rv);
     Node *tuple_bindings(Type *type, Node *object, bool as_lvalue, Local *list, Symbol *size);
-    Node *decompose(Node *loop, bool reference, bool read_only, bool forwarding, Node **iteration_stop, int alignment = 0);
+    Node *decompose(Node *loop, bool reference, bool read_only, bool vol, bool forwarding, Node **iteration_stop, int alignment = 0);
     Symbol *static_storage(Type *type, bool guard, int alignment = 0);
     bool global_reference(Type *target, Token name, Node *value, bool internal,
                           Type *owner = nullptr, int access = 0, bool shared = false, bool required = false);
@@ -7026,6 +7027,14 @@ Type *Parser::stars(Type *base, Generic *parameter) {
         base = owner ? member_pointer(owner, base) : pointer(base);
         bool read_only = false, vol = false;
         if (!qualifiers(&read_only, &vol)) return nullptr;
+        if (!owner && (is("__restrict") || is("__restrict__"))) {
+            if (base && base->base->kind == FUNCTION_TYPE) {
+                fail("restrict requires an object pointer");
+                return nullptr;
+            }
+            next();
+            if (!qualifiers(&read_only, &vol)) return nullptr;
+        }
         if (read_only || vol) base = cv_type(base, read_only, vol);
     }
     return base;
@@ -7089,7 +7098,7 @@ int Parser::flat_fields(Type *type) {
 // still go through whole-object initialization.
 bool Parser::scalar_start() {
     if (tok.kind == TK_QUOTED || tok.kind == TK_DECIMAL || is("true") || is("false") ||
-        is("nullptr") || is("&") || is("-") || is("+")) return true;
+        is("nullptr") || is("__null") || is("&") || is("-") || is("+")) return true;
     if (!identifier()) return false;
     for (Local *local = locals; local; local = local->next)
         if (same(local->name, tok)) return local->type->kind < VOID_TYPE;
@@ -7599,6 +7608,7 @@ Type *Parser::declaration_type(bool *reference, bool *rvalue) {
         if (rvalue) *rvalue = false;
         *reference = true;
     }
+    if (*reference && (is("__restrict") || is("__restrict__"))) next();
     if (*reference && qualified_function(type)) {
         fail("reference to a qualified function type");
         return nullptr;
@@ -8591,7 +8601,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
     }
     if (take("decltype")) {
         if (!expect("(", "expected '(' after decltype")) return nullptr;
-        Node *operand = query_operand(0);
+        Node *operand = query_operand(0, true);
         if (!operand || !close()) return nullptr;
         bool ref = false;
         Type *type = expression_type(operand, &ref, rvalue);
@@ -9715,17 +9725,29 @@ bool Parser::check_base(Type *derived, Type *base, Type *object) {
     return base_path(derived, base, object) || fail("inaccessible base class");
 }
 
-Node *Parser::query_operand(int minimum) {
+Node *Parser::query_operand(int minimum, bool decltype_context) {
     // Retain types, lookup diagnostics and exception information, but
     // discard the lifetime and frame costs of non-executed temporaries.
     bool prior = unevaluated;
+    Node **saved = decltype_result;
+    Node *pending = nullptr;
+    decltype_result = decltype_context ? &pending : nullptr;
     int frame = fn.frame;
     Node *stop = cleanups;
     unevaluated = true;
     Node *operand = expr(minimum);
     unevaluated = prior;
+    decltype_result = saved;
     fn.frame = frame;
     cleanups = stop;
+    if (pending && operand) {
+        // Parentheses and the right side of a built-in comma preserve
+        // the result. Arguments and discarded left operands still need
+        // a complete type even though no machine code is emitted.
+        Node *result = operand;
+        while (result->kind == SEQUENCE && !result->result_slot) result = result->right;
+        if (result != pending) return bad("incomplete intermediate result in decltype");
+    }
     return operand;
 }
 
@@ -11056,7 +11078,12 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
         sym = choose_overload(sym, object, raw, converting);
         if (!sym) return nullptr;
     }
-    if (!require_abi(sym)) return nullptr;
+    bool incomplete = decltype_result && unevaluated && sym->type->kind == RECORD && !sym->type->size;
+    if (incomplete) {
+        for (Parameter *p = sym->params; p; p = p->next)
+            if (p->type->kind == RECORD && !p->type->size)
+                return bad("incomplete by-value parameter in decltype");
+    } else if (!require_abi(sym)) return nullptr;
     if (sym->deleted) return bad("use of deleted function");
     if (!unevaluated && !discarded) request_storage(unit, sym);
     if (converting && sym->direct_only) return bad("implicit conversion requires a non-explicit constructor");
@@ -11206,6 +11233,11 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
         if (object && !sym->destructor) n->virtual_slot = sym->virtual_slot;
         n->value = count + sym->indirect_return;
         n->type = sym->type;
+        if (incomplete) {
+            if (*decltype_result) return bad("multiple incomplete calls in decltype");
+            *decltype_result = n;
+            return n;
+        }
         if (aggregate_abi(n->type)) {
             int size = align_to(n->type->size, 8);
             if (!size || size > 16777216 - fn.frame)
@@ -13954,13 +13986,18 @@ Node *Parser::unary(Type *expected) {
         n = quoted();
         if (!n)
             return nullptr;
-    } else if (tok.kind == TK_DECIMAL || is("true") || is("false") || is("nullptr")) {
+    } else if (tok.kind == TK_DECIMAL || is("true") || is("false") || is("nullptr") || is("__null")) {
         n = node(NUM);
         if (!n)
             return nullptr;
         if (tok.kind == TK_DECIMAL) {
             n = number_literal(n);
             if (!n) return nullptr;
+        } else if (take("__null")) {
+            // GNU null has the target pointer-width integer type. Only
+            // this expression carries the null-pointer conversion.
+            n->type = &long_type;
+            n->zero_literal = true;
         } else {
             n->value = is("true");
             if (!is("nullptr"))
@@ -15740,7 +15777,7 @@ Node *Parser::tuple_bindings(Type *type, Node *object, bool as_lvalue, Local *li
     return block;
 }
 
-Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forwarding, Node **iteration_stop, int alignment) {
+Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool vol, bool forwarding, Node **iteration_stop, int alignment) {
     bool global = !fn.symbol;
     Local *names_list = nullptr;
     Local **last = &names_list;
@@ -15775,15 +15812,21 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
     }
     if (!source || (!lvalue(source) && source->type->kind != RECORD))
         return bad("expected array or record object");
-    if (!lvalue(source) && reference && !read_only && !forwarding)
-        return bad("cannot bind mutable lvalue reference to temporary");
-    if (forwarding && read_only && lvalue(source))
-        return bad("cannot bind const rvalue reference to lvalue");
+    if (!lvalue(source) && reference && (!read_only || vol) && !forwarding)
+        return bad("cannot bind this lvalue reference to a temporary");
+    if (forwarding && (read_only || vol) && lvalue(source))
+        return bad("cannot bind qualified rvalue reference to lvalue");
     Type *type = source->type;
     if (alignment && alignment < type->align) return bad("alignment weaker than natural alignment");
     bool array = type->kind == ARRAY;
     if (!array && type->kind != RECORD) return bad("cannot decompose scalar");
     if (union_type(type)) return bad("cannot decompose a union");
+    // A reference retains the source cv. A copy deduces a fresh hidden
+    // object. Its cv is applied to subobjects but never to referents.
+    bool object_const = read_only || (reference && type->read_only);
+    bool object_volatile = vol || (reference && type->is_volatile);
+    if (!reference && !array && type->is_volatile && lvalue(source) && !nontrivial(type, 0))
+        return bad("implicit copy cannot bind a volatile class");
     Node *bindings = node(BLOCK);
     if (!bindings) return nullptr;
     Node **tail = &bindings->left;
@@ -15802,7 +15845,7 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
         } else {
             if (nontrivial(type, 0)) return bad("unsupported nontrivial static binding");
             backing = static_storage(type, false, alignment);
-            if (!backing || !name_binding(backing, names_list, read_only && !reference)) return nullptr;
+            if (!backing || !name_binding(backing, names_list, read_only && !vol && !reference)) return nullptr;
             Node *dest = node(VAR);
             if (!dest) return nullptr;
             dest->type = type;
@@ -15852,8 +15895,9 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
             break;
         }
     }
+    if (tuple && object_volatile) return bad("no volatile get for std::tuple");
     if (!array && !tuple) {
-        Type *subject = qualified_type(type, read_only || (reference && type->read_only));
+        Type *subject = cv_type(type, object_const, object_volatile);
         if (!subject) return nullptr;
         Symbol *size = tuple_size_member(subject);
         if (state->error.message) return nullptr;
@@ -15900,10 +15944,12 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
             part = node(DEREF, part);
             if (!part) return nullptr;
             part->type = field->type->base;
-        } else if ((!field || !field->mutable_field) && (read_only || (reference && type->read_only)))
-            part->type = qualified_type(part->type, true);
-        else if (array && !reference)
-            part->type = qualified_type(part->type, false);
+        } else if (array) {
+            part->type = cv_type(part->type, object_const, object_volatile);
+        } else {
+            bool c = part->type->read_only || (object_const && !field->mutable_field);
+            part->type = cv_type(part->type, c, object_volatile || part->type->is_volatile);
+        }
         if (!part->type) return nullptr;
         if (global) {
             if (lookup(l->name) || enumerator(l->name) || record(l->name))
@@ -15926,7 +15972,7 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool forward
             locals->bits = field && field->bit_width ? field : nullptr;
             // The hidden reference is constant only when it denotes a
             // fixed subobject of a constexpr object with static storage.
-            if (reference && field && !field->mutable_field && !ref_member &&
+            if (reference && field && !field->mutable_field && !ref_member && !part->type->is_volatile &&
                 part->type->kind < VOID_TYPE && source->kind == VAR &&
                 source->symbol && source->symbol->is_constexpr && source->constant_object) {
                 Node query = *part;
@@ -16454,9 +16500,8 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop, in
         if (exact && (reference || is("["))) return bad("invalid decltype(auto) declarator");
         if (persistent && (rvalue || is("["))) return bad("unsupported static local declarator");
         if (specified && reference) return bad("unsupported alignment on reference declaration");
-        if (inferred && vol && is("[")) return bad("volatile structured bindings unsupported");
         if (inferred && !star && !required && !group->left && take("["))
-            return decompose(loop, reference, read_only, two, iteration_stop, alignment);
+            return decompose(loop, reference, read_only, vol, two, iteration_stop, alignment);
         if ((!inferred && !type) || !identifier())
             return bad("expected local variable name");
         Token name = tok;
@@ -17871,11 +17916,10 @@ bool Parser::top_level() {
         bool one = !exact && !two && take("&");
         if (specified && (one || two)) return fail("unsupported alignment on reference declaration");
         if (!exact && take("[")) {
-            if (vol) return fail("volatile structured bindings unsupported");
             if (internal || required || external || shared)
                 return fail("invalid C++17 structured binding specifier");
             global_expression = true;
-            Node *bindings = decompose(nullptr, one || two, read_only, two, nullptr, alignment);
+            Node *bindings = decompose(nullptr, one || two, read_only, vol, two, nullptr, alignment);
             global_expression = false;
             return bindings != nullptr;
         }

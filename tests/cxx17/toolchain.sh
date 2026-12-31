@@ -16,6 +16,17 @@ target_compile_options(records PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/bui
 CMAKE
 cd "$tmp"
 for generator in Ninja 'Unix Makefiles'; do
+    hooks="$tmp/hooks $generator"
+    cmake -G "$generator" -S "$pkg/examples/hooks" -B "$hooks" \
+        -DCMAKE_TOOLCHAIN_FILE="$pkg/cmake/TinyCPP.cmake"
+    cmake --build "$hooks"
+    ctest --test-dir "$hooks" --output-on-failure
+    test -s "$hooks/libdefaults.a"
+    for app in basic custom; do
+        readelf -lWd "$hooks/$app" >headers
+        if grep -Eq 'INTERP|NEEDED' headers; then exit 1; fi
+    done
+    echo "Weak hooks static library with $generator OK"
     forward="$tmp/forward $generator"
     cmake -G "$generator" -S "$pkg/examples/forward" -B "$forward" \
         -DCMAKE_TOOLCHAIN_FILE="$pkg/cmake/TinyCPP.cmake"

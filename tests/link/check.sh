@@ -13,6 +13,12 @@ reject() {
     fi
     grep -F '[ERROR]' err
 }
+sh "$root/tests/link/weak.sh" "$root" "$tcpp"
+for directive in '#pragma weak' '#pragma weak a = b' '#pragma weak 17'; do
+    echo "$directive" >bad-weak.cpp
+    reject -c bad-weak.cpp -o bad-weak.o
+    grep -F 'expected one assembler name' err
+done
 check_image() {
     readelf -h "$1" | grep -qE 'Type: +EXEC'
     readelf -lW "$1" >phdr

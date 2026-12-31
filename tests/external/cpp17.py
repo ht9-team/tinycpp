@@ -553,7 +553,7 @@ runtime_cases = ["constexpr-if20.C", "constexpr-if27.C", "constexpr-if24.C", "co
 # with real stdin and an initialized pointer in the library suite.
 required.update(runtime_cases)
 required.update({"decomp13.C", "decomp15.C", "decomp34.C", "decomp31.C", "decomp17.C", "decomp23.C", "decomp29.C"})
-required.add("constexpr-if33.C")
+required.update({"constexpr-if33.C", "decomp41.C"})
 limited = {f"constexpr-if{i}.C" for i in (4, 5, 8, 9)}
 for row in rows:
     name = row["name"]
@@ -586,6 +586,16 @@ for i in (0, 2, 3):
     if expected - symbols:
         raise SystemExit(f"{labels[i]} missing binding symbols: {sorted(expected - symbols)}")
     print(f"GCC decomp13.C {labels[i]}: {len(expected)} binding symbols OK")
+# The pragma names the second backing object by its exact assembler name.
+for i in (2, 3):
+    obj = checkout / f"decomp41-{i}.o"
+    subprocess.run([compilers[i], "-std=c++17", "-c", checkout / "decomp41.C", "-o", obj],
+                   check=True, timeout=10)
+    table = subprocess.check_output(["readelf", "-sW", obj], text=True, timeout=5)
+    for symbol, binding in (("_ZDC1a1b1cE", "GLOBAL"), ("_ZDC1d1e1fE", "WEAK")):
+        if not re.search(rf"OBJECT\s+{binding}\s+DEFAULT\s+\d+\s+{symbol}$", table, re.M):
+            raise SystemExit(f"{labels[i]} incorrect binding for {symbol}: {table}")
+    print(f"GCC decomp41.C {labels[i]} global and weak symbols OK")
 # The compile-only cases need a separate entry point or definition.
 conversion_driver = checkout / "invoke-conversion.cpp"
 conversion_driver.write_text("void ao(); int main() { ao(); }\n")
@@ -626,6 +636,7 @@ for name in runtime_cases + ["auto1.C", "fold1.C", "fold8.C", "fold-lambda.C", "
 # decomp17 binds a reference to a temporary and is syntax-only.
 for name, body in [
         ("decomp13.C", "int main(){gg=20; N::M::nn=22; v=3; return std::vv+ff!=42 || c[0]!=20 || c[1]!=22 || a.i!=0 || v!=3;}"),
+        ("decomp41.C", "int main(){a=19;d=23;return a+d!=42 || b || c || e || f;}"),
         ("decomp15.C", "int main(){foo();return 0;}"),
         ("decomp34.C", "int main(){t=10; A::B::u=12; A::B::v=20; return t+A::B::u+A::B::v+A::B::ww!=42;}"),
         ("decomp31.C", "int main(){return !(a && b && foo<S>());}"),
@@ -1486,6 +1497,10 @@ null_cases = survey("cpp0x", [f"nullptr{i:02d}" for i in range(1, 47)], "nullptr
 # Compile-only upstream cases retain all original overload checks. Supply
 # only the missing definitions and entry points in separate translation inputs.
 null_drivers = {
+    "nullptr01.C": "int main(){return cp1 || cp2 || cp3 || cp4;}",
+    "nullptr02.C": "int main(){return np1!=np9 || np2!=np8 || np3!=np7 || np4!=np6 || np5!=nullptr;}",
+    "nullptr05.C": "int main(){return pmf1!=nullptr || pmf2!=nullptr || pmf3!=nullptr || pmf4!=nullptr;}",
+    "nullptr29.C": "int main(){decltype(nullptr) n=nullptr;f(n);return n!=nullptr;}",
     "nullptr14.C": "char *f(char *p){return p;} int f(int n){return n;} long f(long n){return n;} int main(){test_f();}",
     "nullptr16.C": "template<class T> T h(T t){return t;} int main(){test_h();}",
     "nullptr18.C": "char *j(char *p){return p;} bool j(bool b){return b;} int main(){test_j();}",
@@ -1613,7 +1628,7 @@ if len(syntax) != 767 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 495 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 500 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1668,7 +1683,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 336 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 341 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

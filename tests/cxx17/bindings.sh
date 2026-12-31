@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+root=$1
+tcpp=$2
+failed=0
+for sample in binding-cv decltype-forward null-extensions; do
+    for compiler in "$tcpp" g++ clang++; do
+        set -- -std=c++17
+        if test "$compiler" = "$tcpp"; then set -- "$@" -I "$root/libcxx/include"
+        else set -- "$@" -pedantic-errors; fi
+        status=0
+        timeout 15 "$compiler" "$@" "$root/tests/cxx17/$sample.cpp" -o binding || status=$?
+        if test "$status" = 0; then timeout 5 ./binding || status=$?; fi
+        echo "Binding $sample $compiler exit $status"
+        if test "$status" != 0; then failed=1; fi
+    done
+done
+exit "$failed"

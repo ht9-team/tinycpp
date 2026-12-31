@@ -124,6 +124,9 @@ cpp0x/nsdmi5.C
 cpp0x/nsdmi7.C
 cpp0x/nsdmi8.C
 cpp0x/nsdmi9.C
+cpp0x/nullptr01.C
+cpp0x/nullptr02.C
+cpp0x/nullptr05.C
 cpp0x/nullptr06.C
 cpp0x/nullptr08.C
 cpp0x/nullptr09.C
@@ -140,6 +143,7 @@ cpp0x/nullptr25.C
 cpp0x/nullptr26.C
 cpp0x/nullptr27.C
 cpp0x/nullptr28.C
+cpp0x/nullptr29.C
 cpp0x/nullptr32.C
 cpp0x/nullptr33.C
 cpp0x/nullptr34.C
@@ -306,6 +310,7 @@ cpp1z/decomp34.C
 cpp1z/decomp36.C
 cpp1z/decomp38.C
 cpp1z/decomp40.C
+cpp1z/decomp41.C
 cpp1z/decomp47.C
 cpp1z/decomp48.C
 cpp1z/decomp49.C

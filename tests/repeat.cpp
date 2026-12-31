@@ -325,6 +325,13 @@ static const char forward_ok[] = FORWARD_CASE
 static const char forward_error[] = FORWARD_CASE "void test(F f){f();}";
 #undef FORWARD_CASE
 
+#define QUERY_CASE "struct R; R read(); using T=decltype("
+static const char query_ok[] = QUERY_CASE "read()); struct R{int value;};int test(){T a{42};return a.value;}";
+static const char query_error[] = QUERY_CASE "(read(),0));";
+#undef QUERY_CASE
+static const char weak_ok[] = "extern \"C\" int choose(){return 42;}";
+static const char weak_error[] = "#pragma weak choose\nextern \"C\" int choose(){return ;}";
+
 #define OP_CASE "struct A{int n;};template<class T> int operator+(A a,T x){return a.n+x.value;}"
 static const char op_ok[] = OP_CASE
     "struct B{int value;};int test(){A a{20};B b{22};return a+b;}";
@@ -547,5 +554,13 @@ int main() {
                       {forward_error, sizeof(forward_error)-1}, 144);
     if (status) return status;
     puts("1000 forward declaration failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {query_ok, sizeof(query_ok)-1},
+                      {query_error, sizeof(query_error)-1}, 147);
+    if (status) return status;
+    puts("1000 incomplete decltype failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {weak_ok, sizeof(weak_ok)-1},
+                      {weak_error, sizeof(weak_error)-1}, 150);
+    if (status) return status;
+    puts("1000 weak pragma failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

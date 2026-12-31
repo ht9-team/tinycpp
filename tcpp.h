@@ -46,7 +46,7 @@ struct TCPPState {
 #endif
 };
 
-bool preprocess(TCPPState *state, Source source, ObjectImage *out);
+bool preprocess(TCPPState *state, Source source, ObjectImage *out, Unit *unit = nullptr);
 bool condition_value(Source source, bool *value);
 bool parse_unit(TCPPState *state, Source source, Unit *unit);
 bool tcpp_compile(TCPPState *state, Source source, ObjectImage *out);

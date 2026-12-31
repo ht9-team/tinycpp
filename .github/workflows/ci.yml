@@ -43,7 +43,7 @@ jobs:
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run "tests/libcxx/$sample.cpp"
             echo "libcxx/$sample status $?"
           done
-          for sample in qualified-types pointer-query deduction-values deduction-pairs deduction-models prototypes member-spelling using-operators array-packs allocation-overloads allocation-late allocation-failure allocation class-patterns methods-constant methods-address methods-packs operator-templates conversion-templates conversion-qualified conversion-arguments conversion-bool conversion-return; do
+          for sample in binding-cv decltype-forward null-extensions qualified-types pointer-query deduction-values deduction-pairs deduction-models prototypes member-spelling using-operators array-packs allocation-overloads allocation-late allocation-failure allocation class-patterns methods-constant methods-address methods-packs operator-templates conversion-templates conversion-qualified conversion-arguments conversion-bool conversion-return; do
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_CHECK_SHORT_BOUND -run "tests/cxx17/$sample.cpp"
             echo "$sample status $?"
           done
@@ -64,9 +64,11 @@ jobs:
           # Collect independent pinned probes in the same run even when
           # an earlier local fixture stopped the full comparison job.
           revision=04696df09633baf97cdbbdd6e9929b9d472161d3
+          (cd build && sh ../tests/link/weak.sh "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/build/plain/tcpp")
+          echo "Weak hooks status $?"
           timeout 15 build/plain/tcpp -std=c++17 examples/forward/pricing.cpp -run examples/forward/main.cpp
           echo "Forward ABI status $?"
-          for sample in inherit/virtual4 inherit/covariant9 inherit/thunk10 rtti/typeid-complete1; do
+          for sample in cpp1z/decomp41 cpp0x/nullptr{01,02,05,29} inherit/virtual4 inherit/covariant9 inherit/thunk10 rtti/typeid-complete1; do
             url="https://raw.githubusercontent.com/gcc-mirror/gcc/$revision/gcc/testsuite/g++.dg/$sample.C"
             if curl -fsSL --max-time 12 "$url" -o build/probe.cpp; then
               timeout 15 build/plain/tcpp -std=c++17 -I libcxx/include -fsyntax-only build/probe.cpp
@@ -167,7 +169,7 @@ jobs:
           cp build/standalone/tcpp2 dist/tcpp-standalone
           cp -R libc libcxx examples cmake dist/
           mkdir -p dist/tests/{abi,libcxx,cxx17}
-          cp tests/cxx17/{qualified-types,pointer-query,deduction-values,deduction-pairs,deduction-models,replace-lib,replace-main,using-operators,array-packs,allocation-overloads,allocation-late,allocation,protected,special-members,constant-constructors,range-lifetime,iterators,value-abi-main,value-abi-lib}.cpp tests/cxx17/value-abi.h dist/tests/cxx17/
+          cp tests/cxx17/{binding-cv,decltype-forward,null-extensions,qualified-types,pointer-query,deduction-values,deduction-pairs,deduction-models,replace-lib,replace-main,using-operators,array-packs,allocation-overloads,allocation-late,allocation,protected,special-members,constant-constructors,range-lifetime,iterators,value-abi-main,value-abi-lib}.cpp tests/cxx17/value-abi.h dist/tests/cxx17/
           cp tests/cxx17/exception-{lib,main}.cpp tests/cxx17/exception.h tests/cxx17/exception-objects* tests/cxx17/exception-rtti* tests/cxx17/exception-allocation* tests/cxx17/allocation-failure.cpp dist/tests/cxx17/
           cp tests/cxx17/enum.h tests/cxx17/enum.cpp tests/cxx17/enum-main.cpp tests/cxx17/enum-local.cpp tests/cxx17/enum-member.cpp tests/cxx17/enum-inferred.cpp dist/tests/cxx17/
           cp tests/cxx17/function-specializations.cpp tests/cxx17/template-references.cpp tests/cxx17/decltype-pack.cpp dist/tests/cxx17/
@@ -188,7 +190,7 @@ jobs:
           timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/methods-address.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -run tests/cxx17/methods-packs.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/methods-cv-lib.cpp -run tests/cxx17/methods-cv-main.cpp
-          for sample in qualified-types pointer-query deduction-values deduction-pairs deduction-models; do
+          for sample in binding-cv decltype-forward null-extensions qualified-types pointer-query deduction-values deduction-pairs deduction-models; do
             timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -run "tests/cxx17/$sample.cpp"
             echo "Packaged $sample OK"
           done

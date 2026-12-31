@@ -62,6 +62,7 @@ struct Argument {
 
 struct Preprocessor {
     TCPPState *state;
+    Unit *unit;
     Arena arena;
     Macro *macros;
     SavedMacro *saved_macros;
@@ -636,6 +637,25 @@ bool Preprocessor::file(IncludeFile input, ObjectImage *out, int depth, bool com
                     return false;
             } else if (match(dir, "pragma") && (match(arg, "push_macro") || match(arg, "pop_macro"))) {
                 if (!macro_stack(arg)) return false;
+            } else if (match(dir, "pragma") && match(arg, "weak")) {
+                if (!word(arg->next) || arg->next->next)
+                    return error("expected one assembler name after #pragma weak");
+                if (macros_only) continue;
+                Token name = arg->next->token;
+                if (!unit) {
+                    // Keep -E output usable as input to a later compilation.
+                    if (!append(out, "#pragma weak ", 13) || !append(out, name.text, name.length) ||
+                        !append(out, "\n", 1)) return error("preprocessed output too large");
+                } else {
+                    // Tokens can point into the preprocessor's splice arena.
+                    WeakName *entry = (WeakName *)unit->persistent.alloc(sizeof(WeakName));
+                    char *copy_name = (char *)unit->persistent.alloc(name.length + 1);
+                    if (!entry || !copy_name) return error("out of memory");
+                    memcpy(copy_name, name.text, name.length);
+                    copy_name[name.length] = 0;
+                    *entry = {copy_name, unit->weak_names};
+                    unit->weak_names = entry;
+                }
             } else if (match(dir, "pragma") && match(arg, "once") && !arg->next) {
                 Once *o = (Once *)arena.alloc(sizeof(Once));
                 if (!o)
@@ -653,9 +673,10 @@ bool Preprocessor::file(IncludeFile input, ObjectImage *out, int depth, bool com
     return true;
 }
 
-bool preprocess(TCPPState *state, Source source, ObjectImage *out) {
+bool preprocess(TCPPState *state, Source source, ObjectImage *out, Unit *unit) {
     Preprocessor pp = {};
     pp.state = state;
+    pp.unit = unit;
     pp.budget = 1000000;
     state->error = {};
     state->error_file[0] = 0;
