@@ -15821,10 +15821,11 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool vol, bo
     bool array = type->kind == ARRAY;
     if (!array && type->kind != RECORD) return bad("cannot decompose scalar");
     if (union_type(type)) return bad("cannot decompose a union");
-    // A reference retains the source cv. A copy deduces a fresh hidden
-    // object. Its cv is applied to subobjects but never to referents.
-    bool object_const = read_only || (reference && type->read_only);
-    bool object_volatile = vol || (reference && type->is_volatile);
+    // [dcl.struct.bind] An array copy has type cv A, where A is
+    // the original array type, including its element qualifiers.
+    bool retain = reference || array;
+    bool object_const = read_only || (retain && type->read_only);
+    bool object_volatile = vol || (retain && type->is_volatile);
     if (!reference && !array && type->is_volatile && lvalue(source) && !nontrivial(type, 0))
         return bad("implicit copy cannot bind a volatile class");
     Node *bindings = node(BLOCK);
@@ -15845,7 +15846,7 @@ Node *Parser::decompose(Node *loop, bool reference, bool read_only, bool vol, bo
         } else {
             if (nontrivial(type, 0)) return bad("unsupported nontrivial static binding");
             backing = static_storage(type, false, alignment);
-            if (!backing || !name_binding(backing, names_list, read_only && !vol && !reference)) return nullptr;
+            if (!backing || !name_binding(backing, names_list, object_const && !object_volatile && !reference)) return nullptr;
             Node *dest = node(VAR);
             if (!dest) return nullptr;
             dest->type = type;

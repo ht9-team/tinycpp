@@ -51,13 +51,16 @@ reject_source() {
         fi
     done
 }
-sh "$root/tests/cxx17/bindings.sh" "$root" "$tcpp"
+binding_errors=0
+sh "$root/tests/cxx17/bindings.sh" "$root" "$tcpp" || binding_errors=1
 for code in \
     'struct R{int n;}; void f(R &r){volatile auto &[a]=r; int *p=&a;}' \
     'struct R{int n;}; void f(R &r){const volatile auto &[a]=r; a=2;}' \
     'struct R{int n;}; void f(R &r){volatile auto &&[a]=r;}' \
     'struct R{int n;}; void f(){const volatile auto &[a]=R{1};}' \
     'struct R{int n;}; void f(volatile R &r){auto [a]=r;}' \
+    'void f(){const int r[2]={1,2}; auto [a,b]=r; a=0;}' \
+    'void f(){volatile int r[2]={1,2}; auto [a,b]=r; int *p=&b;}' \
     'void f(volatile int (&r)[2]){auto &[a,b]=r; int &ref=b;}' \
     'struct X; X f(); using T=decltype((f(), 1));' \
     'struct X; X f(); int g(const X &); using T=decltype(g(f()));' \
@@ -66,8 +69,9 @@ for code in \
     'void f(){long n=__null; int *p=n;}'
 do
     echo "$code" >bad.cpp
-    reject_source "$code"
+    (reject_source "$code") || binding_errors=1
 done
+test "$binding_errors" = 0
 echo 'Binding cv, incomplete prvalue and null conversion diagnostics OK'
 
 sh "$root/tests/cxx17/forward.sh" "$root" "$tcpp"

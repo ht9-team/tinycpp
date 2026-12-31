@@ -32,7 +32,15 @@ int main() {
     auto &[x, y] = numbers;
     auto [before, after] = numbers;
     static_assert(std::is_same_v<decltype(x), volatile int>);
-    static_assert(std::is_same_v<decltype(before), int>);
+    static_assert(std::is_same_v<decltype(before), volatile int>);
+    const int limits[] = {5, 17};
+    auto [low, high] = limits;
+    static_assert(std::is_same_v<decltype(low), const int>);
+    volatile int table[2][2] = {{5, 17}, {9, 11}};
+    const auto [top, bottom] = table;
+    static_assert(std::is_same_v<decltype(top), const volatile int[2]>);
+    table[0][1] = 0;
+    if (low + high != 22 || top[1] + bottom[0] != 26) return 6;
     x += 20;
     if (x + y != 42 || before + after != 22) return 4;
 

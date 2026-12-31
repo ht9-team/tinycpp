@@ -8,7 +8,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
-[结构化绑定与限定符](tests/cxx17/binding-cv.cpp) 支持 volatile 和 const volatile 修饰的数组、类对象、位域和范围循环。mutable 成员保留 volatile，引用成员保持原来的引用类型。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/binding-cv.cpp`。精简 std::tuple 没有 volatile get。
+[结构化绑定与限定符](tests/cxx17/binding-cv.cpp) 支持 volatile 和 const volatile 修饰的数组、类对象、位域和范围循环。数组按值分解也保留元素的 const 和 volatile。mutable 成员保留 volatile，引用成员保持原来的引用类型。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/binding-cv.cpp`。精简 std::tuple 没有 volatile get。
 
 [尚未定义的返回类型](tests/cxx17/decltype-forward.cpp) 可用于 `decltype(fetch(7))`，包括函数指针和成员调用。用在中间表达式、sizeof 或实际调用时仍需完整类型。
 

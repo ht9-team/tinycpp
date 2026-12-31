@@ -97,7 +97,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 ### F13 自研 C++17 语法与构建 · in progress
 
 - **验收进度**　[0.253.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52868630772) 中，767 份 GCC 源码有 493 份共同接受、202 份共同拒绝、38 份参考分歧、34 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 495 份必过项，分别通过 336 份运行样例。331 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **限定绑定与静态库弱符号（待验收）**　[结构化绑定](tests/cxx17/binding-cv.cpp) 覆盖数组、位域、mutable 和引用成员。[返回类型查询](tests/cxx17/decltype-forward.cpp) 验证未完成类型。[静态库示例](examples/hooks) 验证可选函数和强定义覆盖。后续扩展条件表达式与复杂声明。
+- **限定绑定与静态库弱符号（待验收）**　[结构化绑定](tests/cxx17/binding-cv.cpp) 覆盖数组、位域、mutable 和引用成员。[首轮对照](https://github.com/ht9-team/tinycpp/actions/runs/52871444910) 发现按值分解数组丢失元素限定，已修正推导与断言并加入二维数组和非法写入用例。[返回类型查询](tests/cxx17/decltype-forward.cpp) 验证未完成类型。[静态库示例](examples/hooks) 验证可选函数和强定义覆盖。后续扩展条件表达式与复杂声明。
 - **前置声明与限定名（已验证子集）**　[跨文件计价](examples/forward) 覆盖回调、按值参数和返回、九种交叉链接及静态库构建。[类型查询](tests/cxx17/pointer-query.cpp) 覆盖延迟展开和后续完整使用。下一步扩展复杂声明和不求值表达式。
 - **非类型实参和模板形参推导（已验证子集）**　[数组和嵌套类](tests/cxx17/deduction-values.cpp)、[双整数模板](tests/cxx17/deduction-pairs.cpp) 与[构造函数模板](tests/cxx17/deduction-models.cpp) 覆盖隐式和显式指引，后续扩展多个模板形参与复杂表达式。
 - **有序映射和输入（精简版已验收）**　[AVL 树](libcxx/include/map) 提供有序查询、插入、删除和双向迭代。[集成示例](tests/libcxx/selection.cpp) 覆盖标准输入、字符串和捕获 Lambda 的短路查询。后续补充分配器与异构查询。
