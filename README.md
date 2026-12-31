@@ -10,7 +10,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [类模板成员](tests/cxx17/member-instantiation.cpp) 可以等到实际调用或取地址时再实例化。这样 `Pointer<Item>` 能在 Item 的定义里声明，等 Item 布局完成后再计算 `ptr + 1`。显式实例化整个类仍检查已有的成员定义。函数模板调用只替换实际使用的形参默认值。运行 `tcpp -std=c++17 -run tests/cxx17/member-instantiation.cpp`。
 
-[变量模板](tests/cxx17/direct-variables.cpp) 支持 `template<auto N> auto add([](auto x) { return N + x; });`。圆括号和直接花括号初始化的 auto 只接受一个初值。`std::initializer_list<T>` 可用嵌套花括号逐个构造具有平凡复制与析构的类元素，见[列表样例](tests/cxx17/list-elements.cpp)。
+[变量模板](tests/cxx17/direct-variables.cpp) 支持 `template<auto N> auto add([](auto x) { return N + x; });`。圆括号和直接花括号初始化的 auto 只接受一个初值。`std::initializer_list<T>` 可用嵌套花括号逐个构造具有平凡复制与析构的类元素，见[列表样例](tests/cxx17/list-elements.cpp)。[常量构造样例](tests/cxx17/constant-links.cpp) 演示嵌套成员的复制和更新。
 
 [成员函数指针模板实参](tests/cxx17/method-values.cpp) 可以使用前面的类和返回类型，例如 `template<class C, class R, R(C::*M)(int) const = nullptr>`。实例化时按完整签名选择重载。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/method-specializations.cpp` 可检查同名方法在不同签名下的[偏特化选择](tests/cxx17/method-specializations.cpp)。仍有限制，见[成员指针声明](docs/architecture.md#成员指针声明)。
 

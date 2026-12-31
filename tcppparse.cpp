@@ -17101,9 +17101,9 @@ bool Parser::constant_definition(Symbol *storage, Node *value, ClassInit *parsed
     cleanups = stop;
     fn.frame = saved_frame;
     storage->constant_object = constant_record(&unit->persistent, init, dest->value, storage);
-    if (!storage->constant_object ||
-        !storage->constant_object->write_data(unit->data.data + storage->offset, type, 0))
-        return fail("expected constant construction");
+    if (!storage->constant_object) return fail("expected constant construction");
+    if (!storage->constant_object->write_data(unit->data.data + storage->offset, type, 0))
+        return fail("cannot serialize constant object");
     for (ConstantCell *c = storage->constant_object->fields; c; c = c->next) {
         if (c->callback && !method_data(storage, c->slot, c->callback, c->value)) return false;
         if (!c->array) continue;
@@ -21596,9 +21596,21 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
     if (dest->type->kind >= VOID_TYPE && dest->type->kind != NULLPTR_TYPE) return false;
     ConstantObject *owner = nullptr;
     Arena *storage = frame->construction;
+    int field_offset = (int)dest->value;
     if (dest->kind == MEMBER && frame->receiver && (storage || frame->receiver->live_closure)) {
-        owner = object(dest->left, &frame->storage);
+        // Implicit copies lower nested fields to individual stores. A read
+        // of a subobject returns a detached view, so follow the member path
+        // back to the live constructor receiver before updating its cells.
+        Node *base = dest->left;
+        if (storage) {
+            while (base->kind == MEMBER && !base->variant && !base->base_slot) {
+                field_offset += (int)base->value;
+                base = base->left;
+            }
+        }
+        owner = object(base, &frame->storage);
         if (owner != frame->receiver) {
+            if (base != dest->left) return false;
             ConstantReceiver *outer = frame->receiver->enclosing;
             if (!outer || owner != outer->value || dest->value >= outer->boundary) return false;
             storage = outer->storage;
@@ -21612,12 +21624,12 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
     if (field) {
         c = owner->fields;
         Field *key = dest->variant ? dest->variant : dest->bits;
-        while (c && (c->slot != dest->value || c->key != key)) {
-            if (dest->variant && c->slot == dest->value) return false;
+        while (c && (c->slot != field_offset || c->key != key)) {
+            if (dest->variant && c->slot == field_offset) return false;
             c = c->next;
         }
         if (!c && n->kind == ASSIGN && storage) {
-            if (!owner->store(storage, dest->value, 0, key)) return false;
+            if (!owner->store(storage, field_offset, 0, key)) return false;
             c = owner->fields;
         }
     } else if (dest->kind == DEREF) {
