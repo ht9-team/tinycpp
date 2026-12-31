@@ -96,8 +96,8 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
-- **验收进度**　[0.258.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52902300431) 中，767 份 GCC 源码有 505 份共同接受、202 份共同拒绝、38 份参考分歧、22 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 507 份必过项，分别通过 346 份运行样例。341 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **成员函数指针模板实参（待验证）**　[默认值与重载](tests/cxx17/method-values.cpp)、[偏特化与推导](tests/cxx17/method-specializations.cpp) 和[静态库显式实例](examples/adapters) 检查依赖类型的成员指针。仍需扩展混合形参顺序和偏特化排序。
+- **验收进度**　[0.259.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52905424947) 中，767 份 GCC 源码有 508 份共同接受、202 份共同拒绝、38 份参考分歧、19 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 510 份必过项，分别通过 349 份运行样例。344 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **成员函数指针模板实参（已验证子集）**　[默认值与重载](tests/cxx17/method-values.cpp)、[偏特化与推导](tests/cxx17/method-specializations.cpp) 和[静态库显式实例](examples/adapters) 检查依赖类型的成员指针。仍需扩展混合形参顺序和偏特化排序。
 - **函数模板双包（已验证子集）**　[独立的值包和类型包](tests/cxx17/mixed-packs.cpp)、[两组类型包](tests/cxx17/paired-types.cpp)、[可变实参](tests/cxx17/ellipsis.cpp) 和[静态库](examples/weights) 覆盖显式前缀、按位置配对、重复推导、实例身份与 C 可变参数。更多非尾部形参包待补。
 - **折叠表达式（已验证子集）**　[闭包配对](tests/cxx17/lambda-folds.cpp)、[折叠形参](tests/cxx17/fold-parameters.cpp) 和 [跨文件显式实例](examples/adapters) 覆盖等长展开、短路、整数折叠和列表初始化。后续补充更多层次的包与列表重载决议。
 - **函数形参替换（已验证子集）**　[依赖类型](tests/cxx17/parameter-substitution.cpp)、[模板实参表达式](tests/cxx17/value-expressions.cpp)、[移动与转发](tests/cxx17/forwarding.cpp) 和[静态库](examples/adapters) 验证非推导上下文、候选淘汰、显式实例和跨文件链接。
@@ -203,6 +203,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+
+- 2026-12-31　0.259.0 增加依赖类型的成员函数指针实参、默认值、偏特化和无参成员函数推导。GCC nullptr40.C、nullptr41.C 与 noexcept-type24.C 均通过语法和运行检查。[提交 `32e33a6` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52905424947)。未压缩普通静态版 1,458,344 字节，独立版 2,011,136 字节。stage2 与 stage3 逐字节一致，独立种子和两代重建逐字节一致。Ninja 与 Unix Makefiles 均通过静态库和客户端验证。两版各通过 510 份语法必过项和 349 份运行样例，同进程 30 万次编译与 60 类各千轮错误恢复通过。
 
 - 2026-12-31　0.258.0 增加函数模板双包、类型列表和数组按位置展开，以及省略逗号的 C 可变参数。新增 GCC fold10.C 的语法和执行对照，以及两组错误恢复。[提交 `bc7fd40` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52902300431)。未压缩普通静态版 1,450,152 字节，独立版 1,990,656 字节。stage2 与 stage3 逐字节一致，独立种子和两代重建逐字节一致。Ninja 与 Unix Makefiles 均通过静态库和客户端验证。两版各通过 507 份语法必过项和 346 份运行样例，同进程 30 万次编译与 58 类各千轮错误恢复通过。
 
