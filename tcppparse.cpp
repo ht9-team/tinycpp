@@ -13499,6 +13499,30 @@ Node *Parser::mixed_call(Symbol *head, Node *object) {
 
 static void request_storage(Unit *unit, Symbol *sym);
 
+// Named and unnamed SysV arguments use the same classification. Reserve
+// both register banks atomically, including when the second word is SSE.
+struct ArgumentSlots {
+    int gp, fp, stack, ignored;
+    bool assign(Type *type, int *slot, int *tail) {
+        int words = (register_bytes(type) + 7) / 8;
+        if (!words && type->size) {
+            *slot = --ignored;
+            return true;
+        }
+        int mask = vector_mask(type);
+        int vectors = (mask & 1) + ((mask >> 1) & 1);
+        if (words <= 2 && gp + words - vectors <= 6 && fp + vectors <= 8) {
+            *slot = (mask & 1) ? -(++fp) : gp++;
+            if (words == 2) *tail = (mask & 2) ? -(++fp) : gp++;
+        } else {
+            if (type->align > 8) stack = align_to(stack, 2);
+            *slot = 6 + stack;
+            stack += (type->size + 7) / 8;
+        }
+        return stack <= 2097152;
+    }
+};
+
 Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, bool converting, bool selected, MemberUsing *via, Node *callee) {
     if ((sym->overload || sym->hidden_friend) && !selected) {
         sym = choose_overload(sym, object, raw, converting);
@@ -13536,7 +13560,7 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
     Node *args = nullptr;
     int count = 0;
     Parameter *param = sym->params;
-    int gp = sym->registers, xmm = sym->vector_registers, stack = sym->stack_words;
+    ArgumentSlots slots = {sym->registers, sym->vector_registers, sym->stack_words, -8 - sym->arity};
     if (object) {
         object = base_object(object, sym->owner, via != nullptr);
         if (!object) return nullptr;
@@ -13575,29 +13599,19 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
         }
         if (!param && sym->variadic) {
             if (count >= 1024 || arg->type->kind == VOID_TYPE) return bad("invalid variadic argument");
-            if (method_pointer(arg->type)) {
-                if (gp <= 4) {
-                    arg->abi_slot = gp++;
-                    arg->abi_tail = gp++;
-                } else {
-                    arg->abi_slot = 6 + stack;
-                    stack += 2;
-                }
-            } else if (arg->type->kind == RECORD) {
-                // SysV ignores empty trivial classes (including captureless
-                // closures), but their expressions must still be evaluated.
-                if (register_bytes(arg->type) || indirect_parameter(arg->type, 0))
-                    return bad("invalid variadic argument");
-                arg->abi_slot = -9 - count;
-            } else {
+            if (arg->type->kind == RECORD) {
+                if (!arg->type->size || arg->type->align > 16 || indirect_parameter(arg->type, 0) ||
+                    copies_reference(arg->type, arg)) return bad("invalid variadic argument");
+            } else if (!method_pointer(arg->type)) {
                 if (arg->type->kind == FLOAT_TYPE) arg = convert(&double_type, arg);
                 else if (arg->type->kind < UNSCOPED_ENUM && arg->type->size < 4)
                     arg = convert(&int_type, arg);
                 else arg = promote_enum(arg);
                 if (!arg) return nullptr;
-                if (floating(arg->type)) arg->abi_slot = xmm < 8 ? -(++xmm) : 6 + stack++;
-                else arg->abi_slot = gp < 6 ? gp++ : 6 + stack++;
             }
+            Type *abi = arg->type->kind == ARRAY ? pointer(arg->type->base) : arg->type;
+            if (!abi || !slots.assign(abi, &arg->abi_slot, &arg->abi_tail))
+                return bad("excessive variadic argument size");
         } else {
             Node *temporary = nullptr;
             if (param) {
@@ -15917,11 +15931,19 @@ Node *Parser::va_builtin() {
             bool ref = false;
             Type *type = declaration_type(&ref);
             if (!type || !close()) return nullptr;
-            if (ref || !(type->kind == POINTER || type->kind == SCOPED_ENUM ||
+            bool record = aggregate_abi(type) && type->size && type->align <= 16 && !indirect_parameter(type, 0);
+            if (ref || !(record || type->kind == POINTER || type->kind == SCOPED_ENUM ||
                 type->kind == DOUBLE_TYPE || (type->kind < UNSCOPED_ENUM && type->size >= 4)))
                 return bad("va_arg requires a supported type after default argument promotions");
             Node *value = node(VA_ARG, ap);
             if (value) value->type = type;
+            if (value && record) {
+                int size = align_to(type->size, 8);
+                int start = align_to(fn.frame, type->align > 8 ? type->align : 8);
+                if (size > 16777216 - start) return bad("invalid va_arg object size");
+                fn.frame = start + size;
+                value->result_slot = fn.frame;
+            }
             return value;
         }
         // Copy the cursor, not the backing storage. Normal record assignment
@@ -20776,6 +20798,7 @@ bool Parser::top_level() {
             next();
         }
     } else {
+        if (is("::") && type->kind != RECORD) return fail("qualified type is not a class");
         if (!identifier())
             return fail("expected identifier");
         next();
@@ -20959,40 +20982,18 @@ bool Parser::parameter_slots(Symbol *sym) {
     // The hidden return pointer takes RDI before this and all source parameters.
     sym->indirect_return = sym->arity >= 0 && sym->type->kind == RECORD &&
                            (indirect_result(sym->type) || indirect_parameter(sym->type, 0));
-    sym->registers = sym->indirect_return ? 1 : 0;
-    sym->stack_words = 0;
-    sym->vector_registers = 0;
-    int ignored = -8;
-    // Make the register decision for the whole aggregate before
-    // consuming any slots. A later scalar may still use the free bank.
+    ArgumentSlots slots = {sym->indirect_return ? 1 : 0, 0, 0, -8};
     for (Parameter *p = sym->params; p; p = p->next) {
         if (indirect_parameter(p->type, 0)) {
             p->abi_pointer = pointer(p->type);
             if (!p->abi_pointer) return false;
         }
         Type *abi = p->abi_pointer ? p->abi_pointer : p->type;
-        int words = (register_bytes(abi) + 7) / 8;
-        if (!words && abi->size) {
-            // Give each evaluated but unpassed argument a unique identity
-            // for constant evaluation, outside the eight XMM register slots.
-            p->abi_slot = --ignored;
-            continue;
-        }
-        int mask = vector_mask(abi);
-        int vectors = (mask & 1) + ((mask >> 1) & 1);
-        if (words <= 2 && sym->registers + words - vectors <= 6 &&
-            sym->vector_registers + vectors <= 8) {
-            p->abi_slot = (mask & 1) ? -(++sym->vector_registers) : sym->registers++;
-            if (words == 2)
-                p->abi_tail = (mask & 2) ? -(++sym->vector_registers) : sym->registers++;
-        } else {
-            if (abi->align > 8) sym->stack_words = align_to(sym->stack_words, 2);
-            p->abi_slot = 6 + sym->stack_words;
-            sym->stack_words += (abi->size + 7) / 8;
-            if (sym->stack_words > 2097152)
-                return fail("excessive argument size");
-        }
+        if (!slots.assign(abi, &p->abi_slot, &p->abi_tail)) return fail("excessive argument size");
     }
+    sym->registers = slots.gp;
+    sym->vector_registers = slots.fp;
+    sym->stack_words = slots.stack;
     return true;
 }
 
@@ -24633,6 +24634,12 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
         } else if (global && global->is_constexpr) return bad("expected constant member function pointer");
     }
     if (type->kind == RECORD && nontrivial(type, 0)) {
+        // A same-type prvalue constructs the final object, including any
+        // default member initializer that refers to this object's address.
+        if (global && !offset && !base && same_type(global->type, type) &&
+            n->kind == SEQUENCE && n->result_slot && same_unqualified_type(type, n->type) &&
+            needs_constructor(type, 0))
+            return copy_part(stored_part(type, 0, global, 0), n, false, false, 0);
         if (global) return bad("unsupported static memberwise copy");
         if (n->type->kind == RECORD) n = base_object(n, type);
         if (!n) return nullptr;

@@ -10,7 +10,7 @@
 
 ## 全局类对象的纯右值初值
 
-init_value 对同类型的平凡类纯右值先在临时存储中求值。成功后由 write_record 复用 constexpr 对象的字段写入、表和重定位逻辑，全局符号不保留临时常量对象。需要运行时求值的表达式仍生成初始化函数。当前路径限定为可由现有常量求值器表示的非联合类对象，未扩大 inline 变量和非平凡析构的支持范围。
+init_value 对同类型的平凡类纯右值先在临时存储中求值。成功后由 write_record 复用 constexpr 对象的字段写入、表和重定位逻辑，全局符号不保留临时常量对象。需要运行时求值的表达式仍生成初始化函数。对于带默认成员初值的同类型纯右值，copy_part 将构造目的地重定向到全局存储，使对象内部的自指针保持有效。当前路径限定为可由现有常量求值器表示的非联合类对象，未扩大 inline 变量和非平凡析构的支持范围。
 
 用 `tcpp -std=c++17 -run tests/cxx17/global-prvalues.cpp` 检查空类、聚合、指针与成员函数指针。CI 用 readelf 检查两处数据重定位和启动段，另以 [global-effects.cpp](../tests/cxx17/global-effects.cpp) 检查默认成员初值与显式调用的实际次数。GCC 的 decltype2.C 和 decltype21.C 另取首个预期错误前的原文，四方必须接受该前缀，加回第一个错误声明后必须拒绝。原始文件仍单独参与语法统计。
 
@@ -736,7 +736,7 @@ using_list 解析带前导 :: 的导入时临时从全局域查找。为已有�
 
 libc/linux.cpp 的 FormatOutput 共用文件和内存两条写入路径。format_bytes 按完整长度累计并检查 int 溢出，输出到缓冲区时最多复制剩余容量减一。vsnprintf 在容量非零时追加终止符，包括截断和格式错误路径。tests/abi/buffer-format.cpp 对照宿主及独立运行时，逐容量检查两侧哨兵、内嵌零、指针和混合变参。GCC nullptr20.C 使用未修改的原入口链接独立运行时。打包时使用 dist 中的独立编译器和运行时重新运行缓冲区示例，逐字节检查两行输出。包内另跑全局 using 和双文件 nullptr_t 示例，避免依赖源码目录的头文件。
 
-libc/linux.cpp 的 vfprintf 使用同一组内建函数读取实参。tests/abi/va-arg*.cpp 在 TinyCPP、G++ 和 Clang++ 之间双向转发游标，覆盖寄存器耗尽、栈上具名参数、窄枚举和副本独立推进。GCC enum12、13 使用默认 C++17 ABI 运行。暂不提供旧版 GCC ABI 选择和对应警告。聚合参数分类和 long double 暂未接入 va_arg。
+libc/linux.cpp 的 vfprintf 使用同一组内建函数读取实参。tests/abi/va-arg*.cpp 在 TinyCPP、G++ 和 Clang++ 之间双向转发游标，覆盖寄存器耗尽、栈上具名参数、窄枚举和副本独立推进。GCC enum12、13 使用默认 C++17 ABI 运行。暂不提供旧版 GCC ABI 选择和对应警告。[聚合变参](../tests/abi/va-records.h) 复用具名实参的 ArgumentSlots 分类。每个对象同时检查通用和向量寄存器的容量，两者任一不足时整个对象按栈对齐传递，保留寄存器供后续参数使用。va_record 从两个保存区按字段所在的八字节块重组结果，或从栈区对齐后复制实际对象大小。三种编译器分别作调用方和接收方，九种组合核对两种寄存器耗尽次序、复制游标、24 字节对象和 16 字节栈对齐。暂不支持 long double、对齐超过 16 字节或需间接传递的类。
 
 ### GCC C++17 专项语法调查
 

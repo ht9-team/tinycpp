@@ -259,7 +259,7 @@ jobs:
           cp tests/cxx17/lambda-members* tests/cxx17/lambda-pointer*.cpp tests/cxx17/constexpr-lambda.cpp tests/cxx17/constexpr-array.cpp tests/cxx17/utf8.cpp dist/tests/cxx17/
           cp tests/cxx17/{tuple,tuple-custom,tuple-global,indexed-specialization}.cpp dist/tests/cxx17/
           cp tests/cxx17/unions* tests/cxx17/bitfields* tests/cxx17/runtime-members.cpp tests/cxx17/typeid* tests/cxx17/dynamic* tests/cxx17/virtual* tests/cxx17/result-abi* tests/cxx17/alignment*.cpp tests/cxx17/alignment.h tests/cxx17/range.cpp dist/tests/cxx17/
-          cp tests/abi/{line-input,buffer-format,storage,library,va-arg,va-arg-main}.cpp dist/tests/abi/
+          cp tests/abi/{line-input,buffer-format,storage,library,va-arg,va-arg-main}.cpp tests/abi/va-records.h dist/tests/abi/
           cp tests/libcxx/{main,map,map-order,selection,predicates,string,initializer-list,static-list,placement,traits,sfinae}.cpp dist/tests/libcxx/
           cp tests/embed.c dist/tests/
           cp README.md dist/

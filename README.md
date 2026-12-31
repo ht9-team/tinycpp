@@ -271,7 +271,7 @@ chmod +x tcpp-standalone
 
 ## 语言范围
 
-[C 风格变参](tests/abi/va-arg-main.cpp) 可用 `tcpp -std=c++17 -I include -I libcxx/include tests/abi/va-arg.cpp -run tests/abi/va-arg-main.cpp` 运行。提供 `<stdarg.h>`、`<cstdarg>`、`va_start`、`va_arg`、`va_copy` 和 `va_end`。Linux x86-64 SysV 下可将 va_list 转发给其他编译器生成的函数。按默认提升后的类型读取，float 用 double，窄整数用 int。限定枚举保留类型。暂不支持读取聚合、引用、long double 或未提升的普通枚举。
+[C 风格变参](tests/abi/va-arg-main.cpp) 可用 `tcpp -std=c++17 -I include -I libcxx/include tests/abi/va-arg.cpp -run tests/abi/va-arg-main.cpp` 运行。提供 `<stdarg.h>`、`<cstdarg>`、`va_start`、`va_arg`、`va_copy` 和 `va_end`。Linux x86-64 SysV 下可将 va_list 转发给其他编译器生成的函数。按默认提升后的类型读取，float 用 double，窄整数用 int。限定枚举保留类型。可传入并读取按值传递、对齐不超过 16 字节的平凡聚合，包括整数和浮点混合布局。暂不支持读取非平凡拷贝或析构的类、引用、long double 或未提升的普通枚举。
 
 [普通枚举的类型推导](tests/cxx17/enum-inferred.cpp) 适用于全局、命名空间、类和代码块中的具名或匿名定义。按枚举值范围选择 32 位或 64 位存储，另行决定运算时的整数提升。例子中 `Limits::Count` 的底层类型为 unsigned，重载选择会优先匹配 int。没有固定底层类型时不能用整数直接列表初始化。运行 `tcpp -std=c++17 -run tests/cxx17/enum-inferred.cpp`。跨文件示例还会把普通枚举传给 G++ 生成的重载函数。
 

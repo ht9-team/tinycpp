@@ -222,10 +222,13 @@ for input in 'void f(int i){va_list ap; va_start(ap,i);}' \
     'void f(va_list ap){va_copy(ap,1);}' 'void f(){va_end(42);}' \
     'void f(va_list ap){va_arg(ap,float);}' 'void f(va_list ap){va_arg(ap,short);}' \
     'void f(va_list ap){va_arg(ap,int&);}' 'void f(va_list ap){va_arg(ap,void);}' \
-    'struct S{int x;}; void f(va_list ap){va_arg(ap,S);}'; do
+    'struct S; void f(va_list ap){va_arg(ap,S);}' \
+    'struct alignas(32) S{int x;}; void f(va_list ap){va_arg(ap,S);}' \
+    'struct S{~S();}; void f(int,...); void g(S &s){f(0,s);}' \
+    'struct S{int x; ~S();}; void f(va_list ap){va_arg(ap,S);}'; do
     printf '#include <stdarg.h>\n%s\n' "$input" >invalid.cpp
     if "$tcpp" -I "$root/include" -c invalid.cpp -o invalid.o 2>log; then exit 1; fi
     grep -qF '[ERROR]' log
     test ! -e invalid.o
 done
-echo 'SysV va_arg, va_copy, typed enum arguments and mixed va_list forwarding OK'
+echo 'SysV va_arg, va_copy, typed enums, aggregate rollback and mixed va_list forwarding OK'

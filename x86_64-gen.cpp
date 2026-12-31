@@ -171,7 +171,7 @@ struct Generator {
             pair(0x48, 0x8b);
             emit(0x85);
             word(-result_pointer);
-        } else if (n->kind == RAISE || n->kind == TEMPORARY || n->kind == METHOD_VALUE || (n->kind == CALL && aggregate_abi(n->type))) {
+        } else if (n->kind == RAISE || n->kind == TEMPORARY || n->kind == METHOD_VALUE || ((n->kind == CALL || n->kind == VA_ARG) && aggregate_abi(n->type))) {
             expr(n);
         } else if (n->kind == DEREF) {
             expr(n->left);
@@ -395,6 +395,7 @@ struct Generator {
     }
 
     void call(Node *n);
+    void va_record(Node *n);
     void transfer(Node *n, int condition);
     void guarded_init(Node *init, Node *release);
     void emit_landings(Symbol *symbol);
@@ -601,10 +602,18 @@ void Generator::call(Node *n) {
         for (Node *arg = n->left; arg; arg = arg->next) {
             int slot = arg->abi_slot;
             if (slot < -8) continue;
-            if (slot < 0 && -slot > vectors) vectors = -slot;
-            int end = slot + (method_pointer(arg->type) ? 2 : 1);
-            if (slot >= 6 && end - 6 > stack) stack = end - 6;
-            if (slot >= 0 && slot < 6 && end > count) count = end;
+            bool aggregate = aggregate_abi(arg->type);
+            if (slot >= 6) {
+                int end = slot - 6 + (aggregate ? (arg->type->size + 7) / 8 : 1);
+                if (end > stack) stack = end;
+                continue;
+            }
+            int parts = aggregate && register_bytes(arg->type) > 8 ? 2 : 1;
+            for (int i = 0; i < parts; ++i) {
+                int reg = i ? arg->abi_tail : slot;
+                if (reg < 0 && -reg > vectors) vectors = -reg;
+                if (reg >= count) count = reg + 1;
+            }
         }
     }
     // C++17 sequences the callee before its arguments. Protect the
@@ -720,6 +729,71 @@ void Generator::immediate(Type *type, int64_t value) {
     }
 }
 
+// va_list points at separate GP and SSE save areas. If either bank
+// cannot fit the complete object, leave both offsets for later arguments.
+void Generator::va_record(Node *n) {
+    Type *type = n->type;
+    int words = (register_bytes(type) + 7) / 8;
+    int mask = vector_mask(type);
+    int fp = (mask & 1) + ((mask >> 1) & 1);
+    Label spill = {}, ready = {};
+    expr(n->left);
+    if (!words) {
+        local_address(n->result_slot);
+        return;
+    }
+    if (words <= 2) {
+        if (words > fp) {
+            pair(0x83, 0x38); // cmp dword [rax],last valid GP offset
+            emit(48 - 8 * (words - fp));
+            jump(&spill, 0x87); // ja
+        }
+        if (fp) {
+            pair(0x81, 0x78);
+            emit(4);
+            word(176 - 16 * fp);
+            jump(&spill, 0x87);
+        }
+        for (int i = 0; i < words; ++i) {
+            bool vector = (mask & (1 << i)) != 0;
+            pair(0x8b, 0x48);
+            emit(vector ? 4 : 0); // mov ecx,[rax+offset]
+            pair(0x83, 0x40);
+            pair(vector ? 4 : 0, vector ? 16 : 8);
+            pair(0x48, 0x03);
+            pair(0x48, 16); // add rcx,[rax+16]
+            pair(0x48, 0x8b);
+            emit(0x09); // mov rcx,[rcx]
+            pair(0x48, 0x89);
+            emit(0x8d);
+            word(8 * i - n->result_slot);
+        }
+        jump(&ready);
+    }
+    bind(&spill);
+    pair(0x48, 0x8b);
+    pair(0x70, 8); // mov rsi,[rax+8]
+    if (type->align > 8) {
+        pair(0x48, 0x83);
+        pair(0xc6, 15);
+        pair(0x48, 0x83);
+        pair(0xe6, 0xf0); // round overflow area up to 16 bytes
+    }
+    pair(0x48, 0x8d);
+    emit(0x8e);
+    word(align_to(type->size, 8)); // lea rcx,[rsi+rounded size]
+    pair(0x48, 0x89);
+    pair(0x48, 8);
+    pair(0x48, 0x8d);
+    emit(0xbd);
+    word(-n->result_slot); // lea rdi,[rbp-slot]
+    emit(0xb9);
+    word(type->size);
+    pair(0xf3, 0xa4); // rep movsb
+    bind(&ready);
+    local_address(n->result_slot);
+}
+
 void Generator::expr(Node *n) {
     if (failed)
         return;
@@ -756,6 +830,7 @@ void Generator::expr(Node *n) {
         pair(0x48, 16);
         return;
     case VA_ARG: {
+        if (aggregate_abi(n->type)) { va_record(n); return; }
         // RAX points to the cursor. The two register banks have
         // independent offsets, but share a single stack overflow area.
         bool fp = floating(n->type);

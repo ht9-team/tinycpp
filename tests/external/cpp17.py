@@ -244,8 +244,9 @@ for row in query_rows:
                                        capture_output=True, text=True, timeout=10)
                     print("GCC decltype boundary", name, suffix, labels[i], p.returncode,
                           p.stderr.strip()[:250], flush=True)
+                    reason = "overload" if key == "decltype2" else "not a class"
                     if p.returncode != expected or (i >= 2 and expected and
-                            ("[ERROR]" not in p.stderr or (key == "decltype2" and "overload" not in p.stderr))):
+                            ("[ERROR]" not in p.stderr or reason not in p.stderr)):
                         query_errors.append(f"{name} {suffix} {labels[i]}: {p.returncode} {p.stderr[:250]}")
         continue
     source = checkout / name
