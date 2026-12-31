@@ -8,7 +8,7 @@
 
 attach_member 在遇到类外定义时补齐已存在的主模板实例，在创建新实例时也重放已有定义。它用定义处的形参名字重新绑定实参。成员的依赖返回类型由 declarator 与类内声明比较，避免把 `Cell<U>&` 当成外层模板头的一部分。运算符名称在声明检查和实际实例化时共用 operator_name。见 [下标与算术运算符](../tests/cxx17/outside-operators.cpp)。
 
-[返回值用例](../tests/cxx17/outside-return.cpp) 同时覆盖尾置类型、auto、引用和 decltype(auto)。request_member 遇到尚未推导返回类型的调用时，即使在 decltype 中也会重放函数体。按目标成员指针取地址时，先排除参数和对象限定不匹配的重载，再推导剩余候选的返回值。当前仍不支持类外 auto* 形式、任意嵌套类限定和偏特化的类外定义。
+[返回值用例](../tests/cxx17/outside-return.cpp) 同时覆盖尾置类型、auto、引用和 decltype(auto)。request_member 遇到尚未推导返回类型的调用时，即使在 decltype 中也会重放函数体。[首次对照](https://github.com/ht9-team/tinycpp/actions/runs/52937978696) 发现，即使参数个数不同，G++ 和 Clang++ 在对重载集取地址时仍会检查每个候选的占位返回类型。address_result 在匹配目标指针类型前推导候选的返回类型。DefaultExpression 保存已经检查过的函数树与栈帧，仅在实际引用或显式定义时生成代码。这样不会为未选中的函数发出对外部助手函数的重定位。当前仍不支持类外 auto* 形式、任意嵌套类限定和偏特化的类外定义。
 
 [Parcel 提供方](../tests/cxx17/extern-class-lib.cpp) 为仅有声明的头文件提供独立构造、析构、下标与尾置返回成员。[安装后的 Interval](../examples/measure/threshold.cpp) 用整类显式定义提供构造、析构和调用运算符。CI 对照归档对象中的弱定义与调用方的三个未定义符号，并在作用域结束后检查析构写回。
 

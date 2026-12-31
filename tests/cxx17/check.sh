@@ -73,6 +73,7 @@ code='struct A{virtual int f()const{return 1;}};struct B:A{constexpr int f()cons
 echo "$code" >bad.cpp
 (reject_source "$code" constexpr-override) || binding_errors=1
 for code in \
+    'template<class T>struct A{auto get()const;auto get(int)const;};template<class T>auto A<T>::get()const{return 42;}template<class T>auto A<T>::get(int)const{return T::missing;}int test(){int (A<int>::*p)() const=&A<int>::get;return 0;}' \
     'template<class T>struct A{A(T);};template<class U>A<U>::A(U*){} A<int> a(0);' \
     'template<class T>struct A{A();};template<class U>A<U>::A():missing(1){} A<int> a;' \
     'template<class T>struct A{A() noexcept;};template<class T>A<T>::A(){} A<int> a;' \
@@ -231,6 +232,12 @@ do
     echo "$code" >bad.cpp
     (reject_source "$code") || binding_errors=1
 done
+# Deducing the return type of an unselected overload must not leave a
+# relocation to a helper used solely in that body.
+"$tcpp" -std=c++17 -c "$root/tests/cxx17/outside-return.cpp" -o result.o
+readelf -rW result.o >relocations
+if grep -E 'unlinked_result|unlinked_pair' relocations; then exit 1; fi
+echo 'Deduced member overloads leave no unselected helper relocations OK'
 # Only the final address points belong in .data. Base construction must
 # not add duplicate relocations or a dynamic initialization function.
 for sample in constant-dispatch constant-layout; do

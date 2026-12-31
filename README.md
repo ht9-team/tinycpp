@@ -8,7 +8,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
-[类模板的类外定义](tests/cxx17/outside-lifetime.cpp) 支持构造、析构、委托构造、部分默认化特殊成员和[重载运算符](tests/cxx17/outside-operators.cpp)。可把 `template<class U> Parcel<U>::Parcel(U n, U *p) : data(n), output(p) {}` 放进静态库的源文件。运行 `tcpp -std=c++17 tests/cxx17/extern-class-lib.cpp -run tests/cxx17/extern-class-main.cpp` 检查构造、下标写入和析构回写。[返回类型示例](tests/cxx17/outside-return.cpp) 覆盖尾置类型、auto、auto& 和 decltype(auto)。
+[类模板的类外定义](tests/cxx17/outside-lifetime.cpp) 支持构造、析构、委托构造、部分默认化特殊成员和[重载运算符](tests/cxx17/outside-operators.cpp)。可把 `template<class U> Parcel<U>::Parcel(U n, U *p) : data(n), output(p) {}` 放进静态库的源文件。运行 `tcpp -std=c++17 tests/cxx17/extern-class-lib.cpp -run tests/cxx17/extern-class-main.cpp` 检查构造、下标写入和析构回写。[返回类型示例](tests/cxx17/outside-return.cpp) 覆盖尾置类型、auto、auto& 和 decltype(auto)。对重载集取地址时，所有候选的占位返回都必须可以推导，只有选中的函数需要提供运行时代码。
 
 [多类型函数模板](tests/cxx17/function-types.cpp) 支持继续推导第三个及后续固定类型形参，包括重复出现的类型、指针、引用和依赖于前面类型的默认值。运行 `tcpp -std=c++17 -run tests/cxx17/function-types.cpp` 验证显式前缀、按函数指针目标推导返回类型和成员模板调用。
 

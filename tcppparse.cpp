@@ -466,6 +466,7 @@ struct DefaultExpression {
     Type *owner;
     Symbol *callback;
     PackScope bindings;
+    Function *checked; // deduced overload awaiting an actual reference
 };
 
 struct QualifiedRecord {
@@ -791,7 +792,7 @@ struct Parser {
     PackScope *leading_scope, *capture_source;
     PackItem *capture_item;
     bool implicit_constexpr, constructor_handler, defer_method;
-    Symbol *check_only_member; // inline body of an extern template declaration
+    Symbol *check_only_member; // deduce or check the body without emitting code
     Symbol *initializing_record;
     Node *cleanups, *loop_base, *break_base;
     Node *current_switch, *member_receiver;
@@ -1484,7 +1485,9 @@ struct Parser {
     bool defer_member(PendingDefault *entry, Field *field);
     DefaultExpression *save_context(Lexer start, Token first, size_t end);
     void restore_context(DefaultExpression *saved);
-    bool instantiate_member(Symbol *method);
+    bool instantiate_member(Symbol *method, bool type_only = false);
+    bool address_result(Symbol *method);
+    Symbol *select_address(Symbol *list, Type *expected, bool *ambiguous);
     bool request_member(Symbol *method);
     bool member_default(Field *field);
     Node *fill_defaults(Type *type, Node *object, Node *group, int slot = 0, Symbol *global = nullptr,
@@ -7252,10 +7255,18 @@ static Type *address_signature(Type *expected) {
     return nullptr;
 }
 
-static Symbol *select_address(Symbol *list, Type *expected, bool *ambiguous) {
+// Taking an overloaded address needs the candidates' complete types,
+// even when their argument counts differ. It does not call every body.
+bool Parser::address_result(Symbol *method) {
+    if (discarded || !method->infer_return || method->return_known || !method->deferred_body) return true;
+    return instantiate_member(method, true);
+}
+
+Symbol *Parser::select_address(Symbol *list, Type *expected, bool *ambiguous) {
     Type *signature = address_signature(expected);
     Symbol *match = nullptr;
     for (Symbol *s = list; s; s = s->overload) {
+        if (!address_result(s)) return nullptr;
         if (signature && ((s->owner && !s->is_static) != method_pointer(expected) ||
             !matches_instance(signature, s, true))) continue;
         if (match) {
@@ -7312,6 +7323,7 @@ Node *Parser::template_address(CallCandidate *pending_choices, Symbol *ordinary,
     if (ordinary && signature) {
         bool ambiguous = false;
         Symbol *selected = select_address(ordinary, expected, &ambiguous);
+        if (state->error.message) return nullptr;
         if (ambiguous) return bad("ambiguous overloaded function address");
         if (selected) return function_address(selected, qualifier);
     }
@@ -12437,7 +12449,7 @@ DefaultExpression *Parser::save_context(Lexer start, Token first, size_t end) {
     }
     *saved = {start, first, area, instance_name, end, aliases, models, enumerators,
               names, imports, generics, lexical, instantiating, class_scope, nullptr,
-              {pack_type, pack_argument, pack, pack_size}};
+              {pack_type, pack_argument, pack, pack_size}, nullptr};
     return saved;
 }
 
@@ -12464,21 +12476,25 @@ void Parser::restore_context(DefaultExpression *saved) {
 // placeholder return type. Other members only need their declarations.
 bool Parser::request_member(Symbol *method) {
     if (discarded || (unevaluated && (!method->infer_return || method->return_known))) return true;
-    method->body_requested = true;
-    return !method->deferred_body || instantiate_member(method);
+    if (!unevaluated) method->body_requested = true;
+    return !method->deferred_body || instantiate_member(method, unevaluated);
 }
 
-bool Parser::instantiate_member(Symbol *method) {
+bool Parser::instantiate_member(Symbol *method, bool type_only) {
     if (template_depth >= 32) return fail("excessive member instantiation depth");
     Parser child = {};
     child.unit = unit;
     child.state = state;
     child.template_depth = template_depth + 1;
     DefaultExpression *body = method->deferred_body;
-    if (method->extern_template) {
-        if (method->arity < 0 || (!method->is_inline && !method->is_constexpr) || method->extern_checked) return true;
-        child.check_only_member = method;
+    if (body->checked) {
+        if (type_only || method->extern_template) return true;
+        method->deferred_body = nullptr;
+        return emit_function(body->checked);
     }
+    if (method->extern_template && (method->arity < 0 ||
+        (!method->is_inline && !method->is_constexpr && !method->infer_return))) return true;
+    if (type_only || method->extern_template) child.check_only_member = method;
     child.restore_context(body);
     method->deferred_body = nullptr;
     if (method->arity < 0) {
@@ -12487,14 +12503,17 @@ bool Parser::instantiate_member(Symbol *method) {
                                 false, false, false, false, false, true, false, false, false, true) &&
                child.semi() && child.finish_pending();
     }
-    if (!child.definition(method) || !child.finish_pending()) return false;
-    if (method->extern_template) {
-        // Keep the declaration context in case an explicit definition
-        // follows in this very translation unit.
+    if (!child.definition(method)) return false;
+    if (child.check_only_member) {
+        // Keep the checked tree and its frame together. Replaying the
+        // source could give a returned lambda a different closure type.
+        body->checked = (Function *)unit->persistent.alloc(sizeof(Function));
+        if (!body->checked) return fail("out of memory");
+        *body->checked = child.fn;
+        unit->persistent.absorb(&child.temporary);
         method->deferred_body = body;
-        method->extern_checked = true;
     }
-    return true;
+    return child.finish_pending();
 }
 
 Node *Parser::default_expression(DefaultExpression *saved, Node *object, Node *dest) {
@@ -14614,21 +14633,8 @@ Node *Parser::member_address(Type *owner, Token name, Type *expected) {
                 if (via && hidden_overload(local, s)) continue;
                 // Only a target member pointer excludes static functions.
                 // With auto the whole overload set must be unambiguous.
-                if (method_pointer(expected)) {
-                    if (s->is_static) continue;
-                    if (s->infer_return && !s->return_known && s->deferred_body) {
-                        // Do not instantiate unrelated overloads just to select
-                        // an address. Check the receiver and parameters first.
-                        Symbol probe = *s;
-                        Symbol *wanted = expected->base->signature;
-                        probe.type = wanted->type;
-                        probe.returns_reference = wanted->returns_reference;
-                        probe.returns_rvalue = wanted->returns_rvalue;
-                        if (!matches_instance(expected->base, &probe, true)) continue;
-                        if (!request_member(s)) return nullptr;
-                    }
-                    if (!matches_instance(expected->base, s, true)) continue;
-                }
+                if (!address_result(s)) return nullptr;
+                if (method_pointer(expected) && (s->is_static || !matches_instance(expected->base, s, true))) continue;
                 if (method) return bad("ambiguous member function address");
                 method = s;
                 selected = via;

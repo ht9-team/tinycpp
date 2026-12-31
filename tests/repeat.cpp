@@ -347,6 +347,10 @@ static const char mixed_pack_error[] = MIXED_CASES "int test(){return f(S<2,3>{}
 #define REPEATED_CASES "template<class...>struct L{};template<class... A,class... B>int f(L<A...>,L<A...>,B...){return sizeof...(A);}"
 static const char repeated_pack_ok[] = REPEATED_CASES "int test(){return f(L<int>{},L<int>{},1,2);}";
 static const char repeated_pack_error[] = REPEATED_CASES "int test(){return f(L<int>{},L<long>{},1,2);}";
+#define DEDUCED_ADDRESS "template<class T>struct A{auto f(){return 42;}auto f(int x){return "
+#define SELECT_DEDUCED ";}};int run(){int(A<int>::*p)()=&A<int>::f;A<int>a;return (a.*p)();}"
+static const char deduced_address_ok[] = DEDUCED_ADDRESS "x+1" SELECT_DEDUCED;
+static const char deduced_address_error[] = DEDUCED_ADDRESS "T::missing" SELECT_DEDUCED;
 #define OUTSIDE_CTOR "template<class T>struct A{T n;A(T);~A();};template<class U>A<U>::~A(){} template<class V>A<V>::A(V x):"
 static const char outside_ctor_ok[] = OUTSIDE_CTOR "n(x){} int f(){A<int> a(42);return a.n;}";
 static const char outside_ctor_error[] = OUTSIDE_CTOR "n(V::missing){} int f(){A<int> a(42);return a.n;}";
@@ -743,5 +747,9 @@ int main() {
                       {outside_result_error, sizeof(outside_result_error)-1}, 225);
     if (status) return status;
     puts("1000 out-of-class return deduction failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {deduced_address_ok, sizeof(deduced_address_ok)-1},
+                      {deduced_address_error, sizeof(deduced_address_error)-1}, 228);
+    if (status) return status;
+    puts("1000 overload result failure/recovery cycles, identical ELF objects OK");
     return 0;
 }
