@@ -173,6 +173,13 @@ for generator in Ninja 'Unix Makefiles'; do
         cat imports exports provider.symbols >&2
         exit 1
     fi
+    awk '$5=="WEAK" && $7!="UND" && $3>0 && /visit_sample/ {print $8}' provider.symbols >exports
+    readelf -sW "$consumer" | awk '$7=="UND" && /visit_sample/ {print $8}' >imports
+    if test "$(wc -l <imports)" -ne 1 || ! cmp imports exports; then
+        cat imports exports provider.symbols >&2
+        exit 1
+    fi
+    echo "Installed generic visitor specialization with $generator OK"
     echo "Installed imported static and instance overloads with $generator OK"
     echo "Installed typed non-type parameter prefixes with $generator OK"
     echo "Installed constructor with a lambda callback field with $generator OK"

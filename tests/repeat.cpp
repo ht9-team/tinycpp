@@ -360,6 +360,17 @@ static const char value_pattern_error[] = VALUE_PATTERN "int f(){return V<20L,21
 #define VALUE_FUNCTION "template<auto A,auto B,int... R>int f(){return A+B+(0+...+R);}"
 static const char value_function_ok[] = VALUE_FUNCTION "int g(){return f<20,21,1>();}";
 static const char value_function_error[] = VALUE_FUNCTION "int g(){return f<20>();}";
+#define GENERIC_VISIT "template<class... F>struct V:F...{using F::operator()...;};" \
+    "int g(){auto a=[](auto *p){return *p;};auto b=[](int n){return n;};" \
+    "V<decltype(a),decltype(b)> v{a,b};int n=42;"
+static const char visit_ok[] = GENERIC_VISIT "return v(&n);}";
+static const char visit_error[] = GENERIC_VISIT "return v();}";
+#undef GENERIC_VISIT
+#define GENERIC_TARGET "int run(int(*f)(int)){return f(40);}" \
+    "int run(long(*f)(long)){return f(2);}"
+static const char target_ok[] = GENERIC_TARGET "int g(){return run([](auto x)->int{return x+2;});}";
+static const char target_error[] = GENERIC_TARGET "int g(){return run([](auto x){return x;});}";
+#undef GENERIC_TARGET
 #define IMPORT_CALL "struct A{int f(int)const{return 42;}static int f(long){return 1;}};struct B:A{using A::f;};"
 static const char import_call_ok[] = IMPORT_CALL "int g(B &b){return b.f(1);}";
 static const char import_call_error[] = IMPORT_CALL "int g(){return B::f(1);}";
@@ -806,5 +817,15 @@ int main() {
                       {import_pointer_error, sizeof(import_pointer_error)-1}, 252);
     if (status) return status;
     puts("1000 imported address failure/recovery cycles, identical ELF objects OK");
+    // Exit codes are only eight bits. Log the full case number before
+    // returning a fixed failure status for groups beyond that range.
+    status = recovery(plain, enabled, a, b, {visit_ok, sizeof(visit_ok)-1},
+                      {visit_error, sizeof(visit_error)-1}, 255);
+    if (status) { printf("generic visitor failure %d\n", status); return 1; }
+    puts("1000 generic visitor failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {target_ok, sizeof(target_ok)-1},
+                      {target_error, sizeof(target_error)-1}, 258);
+    if (status) { printf("generic target failure %d\n", status); return 1; }
+    puts("1000 generic target failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

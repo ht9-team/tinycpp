@@ -16,6 +16,7 @@ Reading sample(int id, ...) {
 int main() {
     static_assert(sizeof(Reading) == 8 && sizeof(Channel) == 1);
     if (weighted<2, 4, 8, 12>(4) != 42 || weighted<2, 4L, 8, 12>(4) != 46) return 13;
+    if (visit_sample(40, 2) != 42) return 15;
     Meter meter{};
     meter.offset = 40;
     int (*convert)(int) = &Meter::convert;

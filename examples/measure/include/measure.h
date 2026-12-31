@@ -67,3 +67,6 @@ template<class T> struct Adjustment {
 };
 extern template struct Adjustment<int>;
 struct Meter : Adjustment<int> { using Adjustment<int>::convert; };
+
+template<class T> T visit_sample(T base, T input);
+extern template int visit_sample<int>(int, int);

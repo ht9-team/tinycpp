@@ -2,13 +2,21 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## 泛型 Lambda 的候选与实例
+
+[泛型访问者](../tests/cxx17/visitor-generic.cpp) 使用类模板推导指引构造对象。每个 Lambda 形参借用函数模板的 Pattern，每个 auto 有独立的位置，引用、指针、cv 限定和尾包分别记录。MemberUsing 对泛型闭包保存声明。introduced_call 用实际的对象和实参生成临时签名，先做转换排序，平局时优先普通重载，两个泛型候选再通过 covers 比较参数模式。替换失败的尾置返回类型移出候选集，未选中函数的实现不参与调用。选中后才解析函数体和分配 ABI 形参位置。无捕获闭包仍在排序时检查 const 和 mutable。
+
+[函数指针转换](../tests/cxx17/lambda-targets.cpp) 由 lambda_entry 根据目标签名构造一组只携带类型和值类别的参数，lambda_method 检查参数、异常说明和返回类型。显式返回类型可直接比较，推导返回时需要实例化函数体。相同特化在两个不同 noexcept 目标下的转换可继续比较。CI 通过 readelf 检查未选中的显式返回函数体没有留下对 unlinked_target 和 unlinked_visitor 的重定位。
+
+[归档示例](../examples/measure/threshold.cpp) 在 visit_sample 内组合带捕获的指针候选和按值的泛型后备候选，客户端只引用函数模板显式实例。安装测试核对导入符号与弱定义，然后运行客户端。当前仅覆盖单层指针模式和末尾参数包，不支持显式 Lambda 模板实参、泛型成员指针或完整的模板偏序。
+
 ## 通过 using 合并成员重载
 
 [混合调用](../tests/cxx17/using-mixed.cpp) 以 `using Engine::apply;` 引入静态函数和实例方法。MemberUsing 保留原始声明和前一层引入记录。hidden_overload 逐层按显式参数及对象限定排除被覆盖的方法。introduced_call 对全部可见候选比较一次解析得到的实参。缺少实际对象时，用假设的左值排序，若实例方法获胜则拒绝调用。显式限定的调用关闭虚派发。通过对象调用静态函数时，sequence_receiver 保留对象表达式的一次求值。
 
 [取址](../tests/cxx17/using-address.cpp) 复用同一可见集合。member_address 区分函数指针与成员函数指针，后者必须显式写出 `&类名::成员`。选定后按引入层检查权限，成员函数指针保留原始声明类。`&View::slot()` 先调用函数再取返回对象地址。[安装测试](../tests/cxx17/toolchain.sh) 从归档加载 Adjustment 的两个重载，核对两个弱定义及客户端的导入符号。
 
-[闭包组合](../tests/cxx17/visitor-packs.cpp) 通过 bind_member 为无捕获闭包建立仅供排序的带隐式对象形参的签名，保留 mutable 的限制。胜出后仍调用原有的无接收者入口，函数指针转换不受影响。暂不支持取这一入口的成员函数指针、引入泛型闭包和成员函数模板。
+[闭包组合](../tests/cxx17/visitor-packs.cpp) 通过 bind_member 为无捕获闭包建立仅供排序的带隐式对象形参的签名，保留 mutable 的限制。胜出后仍调用原有的无接收者入口，函数指针转换不受影响。暂不支持取这一入口的成员函数指针和引入普通类的成员函数模板。
 
 [首轮运行](https://github.com/ht9-team/tinycpp/actions/runs/52951289771) 发现，带数据的基类后面再初始化一个空基类时，按完整对象大小复制会改写前者的首字节。initializer 对直接、嵌套花括号以及包展开的初值保留基类标记。init_value 对平凡空基类只求值一次并检查转换，省去重叠存储上的写入。普通对象和具名成员仍保留自己的存储。
 
@@ -24,7 +32,7 @@
 
 ## 回调字段和闭包重载
 
-[回调初始化](../tests/cxx17/callback-fields.cpp) 先用 `member(receiver(), name, false)` 取得字段，再把目标签名传给 arguments。这样圆括号由初始化器消费。引用成员仍经 member_reference 绑定。其他标量经 scalar 做直接初始化，已有 lambda_pointer 负责按签名实例化泛型闭包并保留工厂调用的副作用。对[普通无捕获闭包](../tests/cxx17/callback-overloads.cpp)，conversion_rank 只比较现有签名，选中后才生成实参转换。向多个候选函数指针试探泛型 Lambda 仍未支持。
+[回调初始化](../tests/cxx17/callback-fields.cpp) 先用 `member(receiver(), name, false)` 取得字段，再把目标签名传给 arguments。这样圆括号由初始化器消费。引用成员仍经 member_reference 绑定。其他标量经 scalar 做直接初始化，已有 lambda_pointer 负责按签名实例化泛型闭包并保留工厂调用的副作用。对[普通无捕获闭包](../tests/cxx17/callback-overloads.cpp)，conversion_rank 只比较现有签名，选中后才生成实参转换。泛型候选见[推导流程](#泛型-lambda-的候选与实例)。
 
 [闭包组合](../tests/cxx17/visitor-packs.cpp) 在函数模板推导完类型包后才计算尾部类型默认值。默认值按声明处名字重新绑定参数包，替换失败会淘汰候选。read_pack 识别形如 `typename A<T>::type...` 的展开。固定首项加尾包的模板在展开完成后划分实参。单项偏特化保留引用属性，优先于通用的非空包模式，指针等更具体的模式仍先匹配。using_item 逐层检查别名访问权限，lookup 让非泛型闭包的调用入口可被导入。聚合初始化与数组初始化共用展开扫描。记录类型按声明顺序分配展开的表达式，保留单个同类对象的复制和末尾字段默认值。已知唯一的按值标量参数可用空列表或单元素列表初始化。多候选的列表重载决议、多个连续尾部默认类型与通用的偏特化排序待完善。
 

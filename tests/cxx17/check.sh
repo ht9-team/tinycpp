@@ -78,6 +78,24 @@ code='struct A{virtual int f()const{return 1;}};struct B:A{constexpr int f()cons
 echo "$code" >bad.cpp
 (reject_source "$code" constexpr-override) || binding_errors=1
 for code in \
+    'void g(){auto f=[](auto *x){return x;};f(1);}' \
+    'void g(){auto f=[](auto *x){return x;};f(nullptr);}' \
+    'void g(){auto f=[](auto *&x){};int n;f(&n);}' \
+    'void g(){auto f=[](auto *&&x){};int *p=nullptr;f(p);}' \
+    'void g(){auto f=[](const auto *x){++*x;};int n=0;f(&n);}' \
+    'void g(){auto f=[](auto *... x){return sizeof...(x);};int n=0;f(&n,n);}' \
+    'void g(){auto f=[](auto *x) mutable {};const auto &c=f;int i;c.operator()(&i);}' \
+    'template<class... F>struct V:F...{using F::operator()...;};void g(){auto a=[](auto){};auto b=[](auto){};V<decltype(a),decltype(b)> v{a,b};v(1);}' \
+    'template<class F>struct V:F{using F::operator();};void g(){auto a=[](auto *p){return *p;};V<decltype(a)> v{a};v(1);}' \
+    'template<class F>struct V:F{using F::operator();};void g(){auto a=[](auto x)->decltype(x.value){return x.value;};V<decltype(a)> v{a};v(1);}' \
+    'template<class F>struct V:F{using F::operator();};void g(){auto a=[](auto x){return x.missing;};V<decltype(a)> v{a};v(1);}' \
+    'template<class F>struct V:F{using F::operator();};void g(){auto a=[i=0](auto n) mutable {return i+=n;};const V<decltype(a)> v{a};v(1);}' \
+    'template<class F>class V:public F{using F::operator();public:V(F f):F(f){}};void g(){auto a=[](auto n){return n;};V<decltype(a)> v(a);v(1);}' \
+    'void apply(int(*)(int));void apply(long(*)(long));void g(){apply([](auto x){return x;});}' \
+    'void apply(int(*)(int));void apply(long(*)(long));void g(){apply([](auto x)->short{return x;});}' \
+    'void apply(int(*)(int));void apply(long(*)(long));void g(){apply([i=1](auto x){return i+x;});}' \
+    'void apply(int(*)(int)noexcept);void apply(long(*)(long));void g(){apply([](auto x)->int{return x;});}' \
+    'void apply(int(*)(int));void apply(int(*)(long));void g(){apply([](auto *p){return *p;});}' \
     'struct A{int f(int);static int f(long);};struct B:A{using A::f;};int g(){return B::f(1);}' \
     'struct A{static int f(long);int f(int);};struct B:A{using A::f;static int g(){return f(1);}};' \
     'struct A{int f(int);};struct B{static int f(int);};struct D:A,B{using A::f,B::f;};int g(D& d){return d.f(1);}' \
@@ -292,6 +310,12 @@ do
     echo "$code" >bad.cpp
     (reject_source "$code") || binding_errors=1
 done
+for source in visitor-generic lambda-targets; do
+    "$tcpp" -std=c++17 -I "$root/libcxx/include" -c "$root/tests/cxx17/$source.cpp" -o "$source.o"
+    readelf -rW "$source.o" >relocations
+    if grep -E 'unlinked_visitor|unlinked_target' relocations; then exit 1; fi
+done
+echo 'Unselected generic visitors and callback conversions leave no helper relocations OK'
 # Deducing the return type of an unselected overload must not leave a
 # relocation to a helper used solely in that body.
 "$tcpp" -std=c++17 -c "$root/tests/cxx17/outside-return.cpp" -o result.o

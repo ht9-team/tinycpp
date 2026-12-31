@@ -37,3 +37,14 @@ template long weighted<2, 4L, 8, 12>(long);
 template<class T> T Adjustment<T>::convert(int n) { return n * 2; }
 template<class T> T Adjustment<T>::convert(long n) const { return offset + n; }
 template struct Adjustment<int>;
+
+// Only visit_sample<int> crosses the archive boundary. The closure types
+// and their call operators are local to this translation unit.
+template<class... F> struct VisitSample : F... { using F::operator()...; };
+template<class T> T visit_sample(T base, T input) {
+    auto add = [base](auto *p) { return base + *p; };
+    auto fallback = [](auto) { return -1; };
+    VisitSample<decltype(add), decltype(fallback)> visit{add, fallback};
+    return visit(&input);
+}
+template int visit_sample<int>(int, int);

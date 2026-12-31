@@ -72,6 +72,8 @@ struct MemberUsing {
     Field *field;
     Symbol *functions;
     MemberUsing *next, *overload, *source;
+    Closure *generic;
+    bool callable() { return generic || (functions && functions->arity >= 0); }
 };
 
 struct Enumerator {
@@ -725,11 +727,10 @@ struct CallCandidate {
     MemberUsing *via;
 };
 
-struct LambdaParameter {
-    Token name;
-    Type *type;
-    bool reference, read_only, rvalue, expansion;
-    LambdaParameter *next;
+struct ImportedChoice {
+    Symbol *signature;
+    MemberUsing *via;
+    ImportedChoice *next;
 };
 
 // Creation expressions belong to the enclosing function arena. Keep them
@@ -752,7 +753,7 @@ struct Closure {
     Alias *aliases;
     ModelBinding *models;
     Local *statics, *constants;
-    LambdaParameter *params;
+    Pattern *params;
     bool mutable_body, generic, captureless, variadic, explicit_constexpr;
     Symbol *method;
     Closure *next, *parent;
@@ -934,7 +935,8 @@ struct Parser {
     Node *lexical_object();
     bool capture_object(Closure *closure, bool copy);
     Node *lambda();
-    Symbol *lambda_method(Closure *closure, Node *raw);
+    Symbol *lambda_method(Closure *closure, Node *raw, bool probe = false, Type *callback_target = nullptr);
+    Symbol *lambda_entry(Closure *closure, Type *target, bool probe);
     Node *lambda_call(Closure *closure, Node *object);
     Closure *lambda_type(Type *type);
     Node *lambda_pointer(Node *input, Closure *closure, Type *target);
@@ -1277,6 +1279,7 @@ struct Parser {
     bool hidden_overload(MemberUsing *via, Symbol *base);
     Node *call_receiver(Type *owner);
     bool introduce_member(Type *owner, int access, Type *base, Token name, bool require_type);
+    bool prefer_import(ImportedChoice *a, ImportedChoice *b, Node *object, Node *raw);
     Node *introduced_call(MemberUsing *entry, Node *object, Type *expected = nullptr, Type *qualifier = nullptr);
     bool qualified_expression();
     Type *declaration_type(bool *reference, bool *rvalue = nullptr);
@@ -9468,14 +9471,15 @@ bool Parser::introduce_member(Type *owner, int access, Type *base, Token name, b
         for (; source; source = source->overload) {
             Symbol *visible = source->functions;
             while (visible && hidden_overload(source, visible)) visible = visible->overload;
-            if (!visible && !source->field) continue;
+            if (!visible && !source->field && !source->generic) continue;
             if (!accessible(declaring, source->access, owner) ||
                 !bind_member(owner, access, source->declaring, name, source->field, source->functions, source))
                 return false;
         }
         if (!method) return true;
     }
-    if (!method && !field) return fail("expected base field or function");
+    if (!method && !field && !(matches(name, "@cl") && lambda_type(declaring)))
+        return fail("expected base field or function");
     if (field && !accessible(declaring, field->access, owner)) return false;
     for (Symbol *s = method; s; s = s->overload) {
         if (s->constructor || s->destructor) return fail("unsupported inherited special member");
@@ -9494,11 +9498,11 @@ static bool mixed_members(Symbol *head) {
 bool Parser::bind_member(Type *owner, int access, Type *declaring, Token name, Field *field, Symbol *method, MemberUsing *source) {
     MemberUsing *prior = introduced(owner, name);
     Symbol *local = lookup(name, owner);
-    if (local && (!method || method->arity < 0 || local->arity < 0))
-        return fail("conflicting local member");
+    Closure *generic = matches(name, "@cl") && !method ? lambda_type(declaring) : nullptr;
+    bool function = generic || (method && method->arity >= 0);
+    if (local && (!function || local->arity < 0)) return fail("conflicting local member");
     for (MemberUsing *m = prior; m; m = m->overload) {
-        if (declaring->name == m->declaring->name || !method || !m->functions ||
-            method->arity < 0 || m->functions->arity < 0)
+        if (declaring->name == m->declaring->name || !function || !m->callable())
             return fail("duplicate or conflicting member using declaration");
     }
     MemberUsing *entry = (MemberUsing *)unit->persistent.alloc(sizeof(MemberUsing));
@@ -9520,7 +9524,7 @@ bool Parser::bind_member(Type *owner, int access, Type *declaring, Token name, F
         view->is_const = !closure->mutable_body;
         method = view;
     }
-    *entry = {owner, declaring, name, access, field, method, unit->member_usings, prior, source};
+    *entry = {owner, declaring, name, access, field, method, unit->member_usings, prior, source, generic};
     unit->member_usings = entry;
     return true;
 }
@@ -10782,7 +10786,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     }
                 Symbol *prior = lookup(name, t);
                 MemberUsing *entry = introduced(t, name);
-                if (entry && (!entry->functions || entry->functions->arity < 0 || !is("("))) {
+                if (entry && (!entry->callable() || !is("("))) {
                     fail("member conflicts with using declaration");
                     return nullptr;
                 }
@@ -11671,7 +11675,8 @@ Node *Parser::member_template_call(Generic *g, Node *object, int index) {
 // members base_object additionally requires a unique subobject.
 Type *Parser::member_owner(Type *type, Token name) {
     if (!type || type->kind != RECORD) return nullptr;
-    if (lookup(name, type) || member_enumerator(type, name) || introduced(type, name) ||
+    if ((matches(name, "@cl") && lambda_type(type)) ||
+        lookup(name, type) || member_enumerator(type, name) || introduced(type, name) ||
         member_alias(type, name) || member_template(type, name) ||
         member_type_template(type, name)) return type;
     for (Field *f = type->fields; f; f = f->next)
@@ -11725,7 +11730,15 @@ Node *Parser::member(Node *object, Token name, bool invoke) {
         return sequence_receiver(object, enum_value(item));
     }
     MemberUsing *entry = introduced(owner, name);
-    if (entry && entry->functions) return introduced_call(entry, object);
+    if (entry && (entry->functions || entry->generic)) return introduced_call(entry, object);
+    if (matches(name, "@cl")) {
+        Closure *closure = lambda_type(owner);
+        if (closure) {
+            if (object->type->is_volatile || (object->type->read_only && closure->mutable_body))
+                return bad("invalid lambda object qualifiers");
+            return lambda_call(closure, object);
+        }
+    }
     Generic *g = member_template(owner, name);
     if (g) return member_template_call(g, object);
     Symbol *method = lookup(name, owner);
@@ -11787,6 +11800,16 @@ static bool same_unqualified_type(Type *a, Type *b) {
         return same_type(a, &view);
     }
     return !a->base || same_type(a->base, b->base);
+}
+
+static bool same_parameters(Parameter *a, Parameter *b) {
+    while (a && b) {
+        if (a->reference != b->reference || a->rvalue != b->rvalue ||
+            !same_unqualified_type(a->type, b->type)) return false;
+        a = a->next;
+        b = b->next;
+    }
+    return !a && !b;
 }
 
 // Smaller ranks are better. Conversion sequences for different arguments
@@ -12080,13 +12103,14 @@ int Parser::conversion_rank(Parameter *param, Node *arg, ConversionChoice *choic
         conversion_method(arg, target, false, choice, true, param->rvalue)) return 4;
     if (param->reference && !param->rvalue && !target->read_only) return -1;
     if (target->kind == RECORD) return class_choice(target, arg, false, choice) ? 4 : -1;
-    // A non-generic closure already has a complete call signature. Rank
-    // its conversion without evaluating the operand or emitting a call.
+    // A generic conversion is deduced independently for each target.
+    // Only a placeholder return requires the body for this comparison.
     if (target->kind == POINTER && target->signature) {
         Closure *c = lambda_type(arg->type);
-        if (c && c->captureless && c->method && matches_instance(target, c->method, true)) {
-            choice->method = c->method;
-            choice->tail_rank = c->method->nonthrowing && !target->signature->nonthrowing;
+        Symbol *entry = c && c->captureless ? lambda_entry(c, target, true) : nullptr;
+        if (entry && matches_instance(target, entry, true)) {
+            choice->method = entry;
+            choice->tail_rank = entry->nonthrowing && !target->signature->nonthrowing;
             return 4;
         }
     }
@@ -12137,6 +12161,11 @@ bool Parser::better(Symbol *a, Symbol *b, Node *object, Node *raw, bool *equival
             bool identical = first.source ? first.source == second.source &&
                              same(first.binding->unique, second.binding->unique) :
                              first.method && first.method == second.method;
+            // Separate probes for the same conversion specialization have
+            // distinct temporary symbols, including when dropping noexcept.
+            if (!identical && first.method && second.method && first.method->owner == second.method->owner &&
+                matches(first.method->name, "$invoke") && matches(second.method->name, "$invoke") &&
+                same_parameters(first.method->params, second.method->params)) identical = true;
             if (!identical || first.ambiguous || second.ambiguous) {
                 p = p->next;
                 q = q->next;
@@ -12693,16 +12722,6 @@ Node *Parser::argument_object(Parameter *param, Node *source) {
     return arg;
 }
 
-static bool same_parameters(Parameter *a, Parameter *b) {
-    while (a && b) {
-        if (a->reference != b->reference || a->rvalue != b->rvalue ||
-            !same_unqualified_type(a->type, b->type)) return false;
-        a = a->next;
-        b = b->next;
-    }
-    return !a && !b;
-}
-
 // A declaration in the derived class replaces only a base overload with
 // the same parameter types and implicit-object qualifiers.
 bool Parser::hidden_overload(MemberUsing *via, Symbol *base) {
@@ -12721,9 +12740,18 @@ bool Parser::hidden_overload(MemberUsing *via, Symbol *base) {
     return false;
 }
 
+bool Parser::prefer_import(ImportedChoice *a, ImportedChoice *b, Node *object, Node *raw) {
+    bool tied = true;
+    if (better(a->signature, b->signature, object, raw, &tied)) return true;
+    if (!tied || !b->via || !b->via->generic) return false;
+    if (!a->via || !a->via->generic) return true;
+    Pattern *left = a->via->generic->params, *right = b->via->generic->params;
+    return covers(right, left, raw) && !covers(left, right, raw);
+}
+
 Node *Parser::introduced_call(MemberUsing *entry, Node *object, Type *expected, Type *qualifier) {
     Symbol *head = entry->functions;
-    if (head->arity < 0) return static_member(head, object, entry);
+    if (head && head->arity < 0) return static_member(head, object, entry);
     if (!is("(") && !matches(entry->name, "@ix"))
         return sequence_receiver(object, member_address(qualifier ? qualifier : entry->owner, entry->name, expected, false));
     Symbol *local = lookup(entry->name, entry->owner);
@@ -12733,32 +12761,50 @@ Node *Parser::introduced_call(MemberUsing *entry, Node *object, Type *expected, 
     dummy.type = entry->owner;
     Node *self = receiver_object ? receiver_object : &dummy;
     Node *raw = nullptr;
-    Parameter *hint = head->is_static ? head->params : head->params->next;
-    if (local || entry->overload) hint = nullptr;
+    Parameter *hint = nullptr;
+    if (head && !local && !entry->overload) hint = head->is_static ? head->params : head->params->next;
     bool index = matches(entry->name, "@ix") && take("[");
+    bool expanded = false;
     if ((!index && !expect("(", "expected member call")) ||
-        !arguments(&raw, index ? "]" : ")", head, hint)) return nullptr;
-    Symbol *best = nullptr;
-    MemberUsing *via = nullptr;
-    for (int pass = 0; pass < 2; ++pass) {
-        MemberUsing *m = nullptr;
-        do {
-            for (Symbol *s = m ? m->functions : local; s; s = s->overload) {
-                if ((m && hidden_overload(m, s)) || !viable(s, self, raw)) continue;
-                if (!pass) {
-                    if (!best || better(s, best, self, raw, nullptr)) {
-                        best = s;
-                        via = m;
-                    }
-                } else if (s != best && !better(best, s, self, raw, nullptr))
-                    return bad("ambiguous introduced overload");
+        !arguments(&raw, index ? "]" : ")", head, hint, &expanded)) return nullptr;
+    if (discarded && expanded && (instantiating || (active_lambda && active_lambda->generic)))
+        return node(NUM);
+    // Substitute each generic signature once. A losing candidate must not
+    // compile its body or acquire a link name in the translation unit.
+    ImportedChoice *choices = nullptr;
+    MemberUsing *m = nullptr;
+    do {
+        Symbol *list = m ? m->functions : local;
+        if (m && m->generic) {
+            list = lambda_method(m->generic, raw, true);
+            if (!list && state->error.message) {
+                if (!strcmp(state->error.message, "out of memory")) return nullptr;
+                state->error = {};
             }
-            m = m ? m->overload : entry;
-        } while (m);
-        if (!best) return bad("no viable introduced overload");
-    }
+        }
+        for (Symbol *s = list; s; s = s->overload) {
+            if ((m && !m->generic && hidden_overload(m, s)) || !viable(s, self, raw)) continue;
+            ImportedChoice *choice = (ImportedChoice *)temporary.alloc(sizeof(ImportedChoice));
+            if (!choice) return bad("out of memory");
+            *choice = {s, m, choices};
+            choices = choice;
+        }
+        m = m ? m->overload : entry;
+    } while (m);
+    if (!choices) return bad("no viable introduced overload");
+    ImportedChoice *winner = choices;
+    for (ImportedChoice *c = choices->next; c; c = c->next)
+        if (prefer_import(c, winner, self, raw)) winner = c;
+    for (ImportedChoice *c = choices; c; c = c->next)
+        if (c != winner && !prefer_import(winner, c, self, raw)) return bad("ambiguous introduced overload");
+    Symbol *best = winner->signature;
+    MemberUsing *via = winner->via;
     if (!best->is_static && !receiver_object) return bad("non-static member function requires an object");
-    if (via && matches(best->name, "$invoke")) {
+    if (via && via->generic) {
+        if (!accessible(via->owner, via->access, access_object(receiver_object))) return nullptr;
+        best = lambda_method(via->generic, raw);
+        if (!best) return nullptr;
+    } else if (via && matches(best->name, "$invoke")) {
         Closure *closure = lambda_type(best->owner);
         if (closure && closure->captureless) best = closure->method;
     }
@@ -13872,7 +13918,7 @@ bool Parser::capture(Closure *closure, Token name, bool reference, bool automati
     Type *owner = closure->type;
     for (Field *f = owner->fields; f; f = f->next)
         if (same(f->name, name)) return automatic || fail("duplicate lambda capture");
-    for (LambdaParameter *p = closure->params; p; p = p->next)
+    for (Pattern *p = closure->params; p; p = p->next)
         if (same(p->name, name)) return automatic || fail("lambda parameter shadows capture");
     Local *l = locals;
     while (l && !same(l->name, name)) l = l->next;
@@ -13931,13 +13977,13 @@ bool Parser::capture(Closure *closure, Token name, bool reference, bool automati
     return true;
 }
 
-Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
+Symbol *Parser::lambda_method(Closure *closure, Node *raw, bool probe, Type *callback_target) {
     if (closure->method) return closure->method;
     if (template_depth >= 16) {
         fail("lambda nesting limit exceeded");
         return nullptr;
     }
-    Arena *arena = &unit->persistent;
+    Arena *arena = probe ? &temporary : &unit->persistent;
     Symbol *method = (Symbol *)arena->alloc(sizeof(Symbol));
     Parameter *self = (Parameter *)arena->alloc(sizeof(Parameter));
     if (!method || !self) {
@@ -13962,20 +14008,22 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
     PackItem **append = &items;
     int count = 0;
     Token pack_parameter = {};
-    for (LambdaParameter *p = closure->params; p;) {
+    for (Pattern *p = closure->params; p;) {
         if (p->expansion) {
             pack_parameter = p->name;
             if (!raw) break;
         }
-        Type *type = p->type;
+        Type *type = p->fixed;
         if (!type) {
             if (!raw) {
                 fail("missing generic lambda argument");
                 return nullptr;
             }
-            type = deduce(raw, p->read_only, p->reference, false);
+            if (probe && p->pointer && raw->type->kind != POINTER &&
+                (p->reference || raw->type->kind != ARRAY)) return nullptr;
+            type = deduce(raw, p->read_only, p->reference, p->pointer, p->is_volatile);
         }
-        bool rvalue = p->rvalue && (p->type || p->read_only || !lvalue(raw));
+        bool rvalue = p->forwarding && (p->fixed || p->pointer || p->read_only || p->is_volatile || !lvalue(raw));
         if (raw) raw = raw->next;
         if (!type || type->kind == VOID_TYPE ||
             (!p->reference && type->kind == RECORD && !type->size)) {
@@ -14022,26 +14070,31 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
         }
         last->abi_slot = method->arity++;
     }
+    if (probe && raw && !closure->variadic) return nullptr;
+    if (callback_target && !same_parameters(self->next, callback_target->signature->params)) return nullptr;
+    if (probe && !callback_target && matches(closure->suffix, "{")) return method;
     // An empty capture list permits the C++17 function pointer conversion.
     // Use one receiver-free entry for both call forms so function-local
     // statics and the specialization identity remain shared.
-    if (closure->captureless) {
+    if ((!probe || callback_target) && closure->captureless) {
         method->params = self->next;
         --method->arity;
         method->is_static = true;
         method->is_const = false;
     }
-    method->link_name = linkage_name(arena, method, true);
-    if (!method->link_name) {
-        fail("cannot name lambda");
-        return nullptr;
+    if (!probe) {
+        method->link_name = linkage_name(arena, method, true);
+        if (!method->link_name) {
+            fail("cannot name lambda");
+            return nullptr;
+        }
+        if (closure->generic) {
+            for (Symbol *s = unit->symbols; s; s = s->next)
+                if (s->owner == closure->type && !strcmp(method->link_name, s->link_name)) return s;
+        }
+        method->next = unit->symbols;
+        unit->symbols = method;
     }
-    if (closure->generic) {
-        for (Symbol *s = unit->symbols; s; s = s->next)
-            if (s->owner == closure->type && !strcmp(method->link_name, s->link_name)) return s;
-    }
-    method->next = unit->symbols;
-    unit->symbols = method;
     Parser child = {};
     child.state = state;
     child.unit = unit;
@@ -14087,7 +14140,7 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
     // and an indirect result can shift the receiver and all arguments.
     for (Parameter *p = self->next; p; p = p->next)
         if (!child.signature_parameter(p)) return nullptr;
-    if (!child.exception_spec(&method->nonthrowing)) return nullptr;
+    if (probe && !callback_target ? !child.skip_exception_spec() : !child.exception_spec(&method->nonthrowing)) return nullptr;
     if (child.take("->")) {
         method->exact_return = child.exact_placeholder();
         method->infer_return = method->exact_return || child.take("auto");
@@ -14101,6 +14154,7 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
             method->type = result;
         }
     }
+    if (probe) return child.is("{") ? method : nullptr;
     if (!child.is("{") || !parameter_slots(method) || !child.definition(method)) {
         if (!state->error.message) child.fail("expected lambda body");
         return nullptr;
@@ -14131,25 +14185,38 @@ Closure *Parser::lambda_type(Type *type) {
     return nullptr;
 }
 
-Node *Parser::lambda_pointer(Node *input, Closure *closure, Type *target) {
-    if (!closure->captureless) return bad("function pointer requires an empty lambda capture list");
+Symbol *Parser::lambda_entry(Closure *closure, Type *target, bool probe) {
+    if (!closure->generic) return closure->method;
+    if (!target || !target->signature || target->signature->variadic != closure->variadic) {
+        if (!probe) fail("generic lambda requires a target function signature");
+        return nullptr;
+    }
     Node *args = nullptr;
     Node **tail = &args;
-    if (closure->generic) {
-        if (!target || !target->signature || target->signature->variadic != closure->variadic)
-            return bad("generic lambda requires a target function signature");
-        // Supply only parameter types and value categories for deduction.
-        // There is no call and no evaluation of these placeholders.
-        for (Parameter *p = target->signature->params; p; p = p->next) {
-            Node *arg = node(VAR);
-            if (!arg) return nullptr;
-            arg->type = p->reference ? p->type->base : p->type;
-            arg->xvalue = !p->reference || p->rvalue;
-            *tail = arg;
-            tail = &arg->next;
-        }
+    // Supply only parameter types and value categories for deduction.
+    // There is no call and no evaluation of these placeholders.
+    for (Parameter *p = target->signature->params; p; p = p->next) {
+        Node *arg = node(VAR);
+        if (!arg) return nullptr;
+        arg->type = p->reference ? p->type->base : p->type;
+        arg->xvalue = !p->reference || p->rvalue;
+        *tail = arg;
+        tail = &arg->next;
     }
-    Symbol *entry = lambda_method(closure, args);
+    if (probe) {
+        Symbol *view = lambda_method(closure, args, true, target);
+        if (!view) {
+            if (state->error.message && strcmp(state->error.message, "out of memory")) state->error = {};
+            return nullptr;
+        }
+        if (!view->infer_return) return view;
+    }
+    return lambda_method(closure, args);
+}
+
+Node *Parser::lambda_pointer(Node *input, Closure *closure, Type *target) {
+    if (!closure->captureless) return bad("function pointer requires an empty lambda capture list");
+    Symbol *entry = lambda_entry(closure, target, false);
     if (!entry) return nullptr;
     Type *type = pointer(function_type(entry));
     if (!type) return nullptr;
@@ -14259,7 +14326,7 @@ Node *Parser::lambda() {
     }
     bool has_parameters = take("(");
     if (has_parameters) {
-        LambdaParameter **tail = &c->params;
+        Pattern **tail = &c->params;
         int count = 0;
         if (!take(")")) {
             do {
@@ -14267,22 +14334,27 @@ Node *Parser::lambda() {
                     c->variadic = true;
                     break;
                 }
-                LambdaParameter *p = (LambdaParameter *)arena->alloc(sizeof(LambdaParameter));
+                Pattern *p = (Pattern *)arena->alloc(sizeof(Pattern));
                 if (!p || ++count > 1023) return bad("too many lambda parameters");
-                if (placeholder(&p->read_only)) c->generic = true;
-                else {
-                    p->type = stars(base_type());
-                    if (!p->type) return nullptr;
+                if (placeholder(&p->read_only, &p->is_volatile)) {
+                    c->generic = p->dependent = true;
+                    p->pointer = take("*");
+                    // Each auto has its own invented template parameter.
+                    p->second = count == 2;
+                    if (count > 2) p->extra_slot = count;
+                } else {
+                    p->fixed = stars(base_type());
+                    if (!p->fixed) return nullptr;
                 }
-                p->rvalue = take("&&");
-                p->reference = p->rvalue || take("&");
-                p->expansion = !p->type && take("...");
-                if (p->type == &void_type && count == 1 && !p->reference && is(")")) break;
-                if (p->type && p->type->kind == VOID_TYPE && !is("(")) return bad("invalid void lambda parameter");
-                if (p->type && take("(")) {
-                    p->type = callback(p->type, &p->name, false, p->reference, p->rvalue);
-                    if (!p->type || p->type->kind != POINTER) return bad("expected lambda callback parameter");
-                    p->reference = p->rvalue = false;
+                p->forwarding = take("&&");
+                p->reference = p->forwarding || take("&");
+                p->expansion = !p->fixed && take("...");
+                if (p->fixed == &void_type && count == 1 && !p->reference && is(")")) break;
+                if (p->fixed && p->fixed->kind == VOID_TYPE && !is("(")) return bad("invalid void lambda parameter");
+                if (p->fixed && take("(")) {
+                    p->fixed = callback(p->fixed, &p->name, false, p->reference, p->forwarding);
+                    if (!p->fixed || p->fixed->kind != POINTER) return bad("expected lambda callback parameter");
+                    p->reference = p->forwarding = false;
                 } else if (identifier()) {
                     p->name = tok;
                     next();
@@ -14291,7 +14363,7 @@ Node *Parser::lambda() {
                 if (p->name.length) {
                     for (Field *f = type->fields; f; f = f->next)
                         if (same(f->name, p->name)) return bad("lambda parameter shadows capture");
-                    for (LambdaParameter *prior = c->params; prior; prior = prior->next)
+                    for (Pattern *prior = c->params; prior; prior = prior->next)
                         if (same(prior->name, p->name)) return bad("duplicate lambda parameter");
                 }
                 if (p->expansion && !is(")")) return bad("expected trailing lambda parameter pack");
@@ -14962,6 +15034,8 @@ Node *Parser::member_address(Type *owner, Token name, Type *expected, bool addre
     if (!check_base(qualifier, owner, qualifier)) return nullptr;
     MemberUsing *entry = introduced(owner, name);
     Symbol *local = lookup(name, owner);
+    for (MemberUsing *m = entry; m; m = m->overload)
+        if (m->generic) return bad("unsupported generic closure member pointer");
     if (local || (entry && entry->functions)) {
         // Match the requested pointer type across the whole visible set.
         // A local overload hides only an identical inherited signature.
