@@ -14174,6 +14174,24 @@ static const char checked_ref_source[] =
     "  return p;\n"
     "}\n";
 
+// A qualified ::delete uses the complete destructor, bypassing every
+// class-specific deallocator. Read the dynamic layout before that call
+// replaces the vptr. Only extended records carry an extra descriptor word.
+static const char global_delete_source[] =
+    "namespace std { enum class align_val_t : unsigned long; }\n"
+    "static void *__tcpp_delete_top(void *p, unsigned long *align) noexcept {\n"
+    "  long *table = *(long **)p;\n"
+    "  void **type = reinterpret_cast<void **>(table[-1]);\n"
+    "  *align = 0;\n"
+    "  if (type && type[1] == (void *)type && type[2] == (void *)(type + 4))\n"
+    "    *align = ((unsigned long *)type)[3];\n"
+    "  return (char *)p + table[-2];\n"
+    "}\n"
+    "static void __tcpp_delete_global(void *p, unsigned long align) noexcept {\n"
+    "  if (align) ::operator delete(p, static_cast<std::align_val_t>(align));\n"
+    "  else ::operator delete(p);\n"
+    "}\n";
+
 static const char typeid_source[] =
     "__builtin_tcpp_standard_exceptions;\n"
     "namespace std { class bad_typeid; }\n"
@@ -14240,6 +14258,7 @@ Node *Parser::runtime_call(const char *name, Node *a, Node *b, Node *c) {
             source = {checked_allocation_source, sizeof(checked_allocation_source) - 1};
         if (!strncmp(name, "__tcpp_eh_", 10)) source = {exception_source, sizeof(exception_source) - 1};
         if (matches(key, "__tcpp_dynamic")) source = {cast_source, sizeof(cast_source) - 1};
+        if (!strncmp(name, "__tcpp_delete_", 14)) source = {global_delete_source, sizeof(global_delete_source) - 1};
         if (matches(key, "__tcpp_checked_ref")) source = {checked_ref_source, sizeof(checked_ref_source) - 1};
         if (matches(key, "__tcpp_typeid")) source = {typeid_source, sizeof(typeid_source) - 1};
         if (!parse_fragment(state, source, unit)) return nullptr;
@@ -14611,11 +14630,13 @@ Node *Parser::storage(bool create, bool global) {
         Node *action = node(EXPR, invoke);
         if (!action) return nullptr;
         if (global) {
-            // Save the complete address before destruction changes vptrs.
-            Node *top = runtime_call("__tcpp_dynamic", ptr, node(NUM), node(NUM));
+            Node *alignment = hidden(&ulong_type);
+            Node *out = node(ADDR, alignment);
+            if (!alignment || !out || !(out->type = pointer(&ulong_type))) return nullptr;
+            Node *top = runtime_call("__tcpp_delete_top", ptr, out);
             Node *saved = top ? hidden(top->type) : nullptr;
             Node *capture = node(EXPR, binary(ASSIGN, saved, top));
-            Node *release = saved ? deallocate(element, true, false, saved, element->size) : nullptr;
+            Node *release = saved ? runtime_call("__tcpp_delete_global", saved, alignment) : nullptr;
             if (!capture || !saved || !release) return nullptr;
             Node *drop = node(EXPR, release);
             capture->next = node(ROLLBACK_SCOPE, action, drop);
@@ -24493,8 +24514,8 @@ Node *Parser::store_string(Token first, ObjectImage *data, Type *element) {
     return n;
 }
 
-// TinyCPP allocations carry a private count prefix. The second destructor
-// slot calls the complete destructor and releases that allocation once.
+// The second destructor slot calls the complete destructor, then releases
+// the most-derived object using its own class-specific deallocation rules.
 Symbol *Parser::deleting_entry(Symbol *dtor) {
     Symbol *entry = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
     if (!entry) {
@@ -24610,8 +24631,10 @@ Symbol *Parser::type_descriptor(Type *type) {
     desc->type = &ulong_type;
     desc->offset = data_offset(unit, desc->type, 8);
     // std::type_info stores subobject, identity and spelling pointers.
-    // The implementation-defined name follows the object in the same data.
-    desc->size = 24 + key.length + 1;
+    // Preserve the three public words and the old layout for ordinary
+    // records. A name at +32 signals an intervening alignment word.
+    int spelling = has_vptr(type) && type->align > 16 ? 32 : 24;
+    desc->size = spelling + key.length + 1;
     int start = align_to(desc->size, 8);
     if (has_vptr(type)) {
         int count = subobject_count(type);
@@ -24628,8 +24651,9 @@ Symbol *Parser::type_descriptor(Type *type) {
     desc->next = unit->symbols;
     unit->symbols = desc;
     if (info) info->descriptor = desc;
-    memcpy(unit->data.data + desc->offset + 24, key.text, key.length);
-    if (!data_address(desc, 8, desc, 0) || !data_address(desc, 16, desc, 24)) return nullptr;
+    if (spelling > 24) data_word(unit, desc->offset + 24, type->align);
+    memcpy(unit->data.data + desc->offset + spelling, key.text, key.length);
+    if (!data_address(desc, 8, desc, 0) || !data_address(desc, 16, desc, spelling)) return nullptr;
     if (has_vptr(type)) {
         int index = 0;
         if (!data_address(desc, 0, desc, start) ||

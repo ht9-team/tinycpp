@@ -70,6 +70,8 @@ jobs:
               echo "$sample $compiler status $?"
             done
           done
+          timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include tests/cxx17/delete-aligned-lib.cpp -run tests/cxx17/delete-aligned-main.cpp
+          echo "Dynamic aligned delete status $?"
           for runtime in '' '-DTCPP_FREESTANDING libc/linux.cpp'; do
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_CHECK_ALLOCATOR $runtime -run tests/abi/aligned-alloc.cpp
             echo "Aligned allocation $runtime status $?"
@@ -282,6 +284,7 @@ jobs:
           cp tests/cxx17/unions* tests/cxx17/bitfields* tests/cxx17/runtime-members.cpp tests/cxx17/typeid* tests/cxx17/dynamic* tests/cxx17/virtual* tests/cxx17/result-abi* tests/cxx17/alignment*.cpp tests/cxx17/alignment.h tests/cxx17/range.cpp dist/tests/cxx17/
           cp tests/abi/{aligned-alloc,line-input,buffer-format,storage,library,va-arg,va-arg-main}.cpp tests/abi/va-records.h dist/tests/abi/
           cp tests/cxx17/allocation-{aligned,direct}.cpp dist/tests/cxx17/
+          cp tests/cxx17/delete-aligned* dist/tests/cxx17/
           cp tests/libcxx/{main,map,map-order,selection,predicates,string,initializer-list,static-list,placement,traits,sfinae}.cpp dist/tests/libcxx/
           cp tests/embed.c dist/tests/
           cp README.md dist/
@@ -355,6 +358,7 @@ jobs:
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-failure.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-aligned.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-direct.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include tests/cxx17/delete-aligned-lib.cpp -run tests/cxx17/delete-aligned-main.cpp
           for runtime in '' '-DTCPP_FREESTANDING libc/linux.cpp'; do
             timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_CHECK_ALLOCATOR $runtime -run tests/abi/aligned-alloc.cpp
           done

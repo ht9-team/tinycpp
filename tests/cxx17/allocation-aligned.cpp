@@ -58,9 +58,14 @@ struct alignas(128) Record {
         ++allocated;
         return area;
     }
+#ifdef UNSIZED_ARRAY_CONTROL
+    void operator delete[](void *p, Align a) noexcept {
+        if (p != area || static_cast<Size>(a) != 128) ++errors;
+#else
     void operator delete[](void *p, Size n, Align a) noexcept {
         // Compare with the original allocation, including any array overhead.
         if (p != area || n != requested || static_cast<Size>(a) != 128) ++errors;
+#endif
         ++released;
     }
 };
@@ -107,7 +112,10 @@ int main() {
     fail_at = 3;
     try { new Record[4]; return 13; }
     catch (int n) {
-        if (n != 3 || allocated != 4 || released != 4 || destroyed != 21 || errors) return 14;
+        if (n != 3 || allocated != 4 || destroyed != 21) return 14;
+        if (errors) return 18;
+        if (released == 3) return 19; // No call to the matching array delete.
+        if (released != 4) return 20;
     }
     constructed = destroyed = 0;
     fail_at = 1;

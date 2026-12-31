@@ -129,7 +129,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 - **有序映射和输入（精简版已验收）**　[AVL 树](libcxx/include/map) 提供有序查询、插入、删除和双向迭代。[集成示例](tests/libcxx/selection.cpp) 覆盖标准输入、字符串和捕获 Lambda 的短路查询。后续补充分配器与异构查询。
 - **基类运算符导入（已验证子集）**　[使用示例](tests/cxx17/using-operators.cpp) 覆盖转换函数包、受保护成员、多个重载集和成员指针。后续扩展成员函数模板导入及嵌套包。
 - **数组参数包（已验证子集）**　[聚合与指针数组](tests/cxx17/array-packs.cpp) 用整数序列构造常量表并对照求值顺序。后续扩展多维数组行及零长度 std::array。
-- **可替换分配与释放函数（进行中）**　[跨单元替换](tests/cxx17/replace-main.cpp) 核对普通与数组分配、全局限定、多继承释放及链接次序。[类内重载](tests/cxx17/allocation-overloads.cpp) 验证带大小的释放与构造失败。后续补齐超对齐、new_handler 与全局带大小的释放规则。
+- **可替换分配与释放函数（进行中）**　[跨单元替换](tests/cxx17/replace-main.cpp) 核对普通与数组分配、全局限定、多继承释放及链接次序。[类内重载](tests/cxx17/allocation-overloads.cpp) 验证带大小的释放与构造失败。[对齐回归](https://github.com/ht9-team/tinycpp/actions/runs/52998218117) 已通过对齐查询、跨工具链传参与两套运行时分配检查。G++ 和 Clang++ 在数组构造失败时均退出 14，现拆分检查并加不带大小的对照。另补[显式全局释放](tests/cxx17/delete-aligned-main.cpp)的动态对齐。后续补齐 new_handler 与全局带大小的释放规则。
 - **类模板静态回调与默认成员（已验证子集）**　[跨文件用例](tests/cxx17/lambda-members-main.cpp) 覆盖类外定义、按需实例化、静态数据共享、Lambda 入口和非平凡对象传递。后续扩展跨文件默认 Lambda 身份和依赖声明符。
 - **volatile 限定（已验证子集）**　[跨文件用例](tests/cxx17/methods-cv-main.cpp) 检查变量、引用、指针、成员函数、类型变换、模板模式和虚调用。后续扩展结构化绑定、自动返回类型及更复杂的偏序。
 - **成员函数指针的参数包推导（已验证子集）**　[运行示例](tests/cxx17/methods-packs.cpp) 分解所属类与返回类型，按成员限定选择重载。依赖的回调异常说明在候选替换时求值。后续扩展嵌套回调与复杂依赖表达式。

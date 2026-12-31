@@ -3873,7 +3873,19 @@ for compiler in "$tcpp" g++ clang++; do
             if test "$compiler" = "$tcpp"; then "$compiler" "$@" -E "$sample.cpp" | nl -ba; fi
             exit 1
         fi
-        timeout 5 "./$sample" || { status=$?; echo "$sample $compiler returned $status"; exit "$status"; }
+        status=0
+        timeout 5 "./$sample" || status=$?
+        if test "$sample" = allocation-aligned; then
+            echo "Sized aligned rollback $compiler exit $status"
+            if test "$compiler" != "$tcpp" && test "$status" = 19; then
+                echo "$compiler omitted sized aligned delete[] on constructor failure"
+                status=0
+            fi
+            "$compiler" -std=c++17 "$@" -DUNSIZED_ARRAY_CONTROL "$sample.cpp" -o unsized-control
+            timeout 5 ./unsized-control || { echo "Unsized aligned rollback $compiler returned $?"; exit 1; }
+            echo "Unsized aligned rollback $compiler OK"
+        fi
+        if test "$status" != 0; then echo "$sample $compiler returned $status"; exit "$status"; fi
     done
     "$compiler" -std=c++17 "$@" -c replace-lib.cpp -o replace-lib.o
     "$compiler" -std=c++17 "$@" -c replace-main.cpp -o replace-main.o
@@ -3920,6 +3932,15 @@ done
 cc -fsanitize=address -no-pie aligned-new.o -o aligned-new-asan
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 timeout 10 ./aligned-new-asan
 echo 'C++17 over-aligned new, placement fallback and constructor rollback OK'
+
+cp "$root"/tests/cxx17/delete-aligned* .
+"$tcpp" -std=c++17 -I "$root/include" -I "$root/libcxx/include" -c delete-aligned-lib.cpp -o delete-lib.o
+"$tcpp" -std=c++17 -c delete-aligned-main.cpp -o delete-main.o
+for order in 'delete-main.o delete-lib.o' 'delete-lib.o delete-main.o'; do
+    "$tcpp" $order -o delete-aligned
+    timeout 5 ./delete-aligned || { echo "Qualified delete $order returned $?"; exit 1; }
+done
+echo 'Qualified delete with dynamic alignment and throwing virtual destructor OK'
 
 cp "$root"/tests/cxx17/allocation.cpp .
 for compiler in g++ clang++; do

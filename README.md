@@ -12,7 +12,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [对齐查询](tests/cxx17/align-query.cpp) 演示如何使用 `std::alignment_of_v<T>` 和 `decltype(alignof(T))`。精简的 `<type_traits>` 也支持常量对象的值转换和调用。向省略号传入 `nullptr` 或 `decltype(nullptr)` 对象时，接收方可用 `va_arg(ap, void *)` 取值，见[跨文件示例](tests/abi/va-arg.cpp)。
 
-对齐超过 16 字节的类可以按值跨文件传递，也可用 `new` 或 `new[]` 分配。运行 `tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-aligned.cpp` 检查普通分配、`std::nothrow`、定位构造和构造失败后的释放。两套 Linux 运行时均提供 [aligned_alloc](tests/abi/aligned-alloc.cpp)，对齐须为不超过 4096 的正二次幂，大小须为对齐值的整数倍。省略号实参和抛出的对象仍限 16 字节对齐。
+对齐超过 16 字节的类可以按值跨文件传递，也可用 `new` 或 `new[]` 分配。运行 `tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-aligned.cpp` 检查普通分配、`std::nothrow`、定位构造和构造失败后的释放。两套 Linux 运行时均提供 [aligned_alloc](tests/abi/aligned-alloc.cpp)，对齐须为不超过 4096 的正二次幂，大小须为对齐值的整数倍。[多继承示例](tests/cxx17/delete-aligned-main.cpp) 展示如何通过带虚析构的基类指针调用 `::delete`，按最派生对象的对齐释放。省略号实参和抛出的对象仍限 16 字节对齐。
 
 用 `tcpp -std=c++17 -run tests/pp/locations/main.cpp` 运行[源码定位示例](tests/pp/locations/main.cpp)。代码生成器可以插入 `#line 42 "sensor.schema"`，让下一行的 `__LINE__`、`__FILE__` 和语法诊断指向原始输入。相对包含和依赖文件继续使用实际路径。当前目标提供 `__STDC_HOSTED__=0` 和 `__STDCPP_DEFAULT_NEW_ALIGNMENT__=16UL`。
 
