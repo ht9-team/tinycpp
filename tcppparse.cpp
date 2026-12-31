@@ -22269,7 +22269,10 @@ static bool parse_fragment(TCPPState *state, Source source, Unit *unit) {
 }
 
 bool parse_unit(TCPPState *state, Source source, Unit *unit) {
-    if (!parse_fragment(state, source, unit)) return false;
+    if (!parse_fragment(state, source, unit)) {
+        source_location(state, source, unit->origins);
+        return false;
+    }
     // Extern members remain usable for constant evaluation while parsing.
     // At the ELF boundary they are ordinary unresolved external references.
     for (Symbol *s = unit->symbols; s; s = s->next) {
@@ -23984,6 +23987,13 @@ static bool decode(Token token, ObjectImage *bytes, Type *element) {
     write_unit(bytes->data, &length, width, 0);
     bytes->size = length;
     return true;
+}
+
+// The presumed filename uses the same narrow literal escapes as source code.
+bool decode_filename(Token token, ObjectImage *text) {
+    return token.kind == TK_QUOTED && token.length >= 2 && token.text[0] == '"' &&
+           token.text[token.length - 1] == '"' && decode(token, text, &char_type) &&
+           !memchr(text->data, 0, text->size - 1);
 }
 
 Node *Parser::number_literal(Node *arg) {

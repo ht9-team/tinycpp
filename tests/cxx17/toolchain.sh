@@ -11,6 +11,7 @@ cp -R cmake include libcxx examples "$pkg/"
 # spaces and it is never mentioned by a source-level include directive.
 policy="$pkg/examples/records/build policy.h"
 printf 'static_assert(__cplusplus == 201703L);\n' >"$policy"
+printf '#line 42 "build-policy.schema"\nstatic_assert(__LINE__ == 42);\n' >>"$policy"
 cat >>"$pkg/examples/records/CMakeLists.txt" <<'CMAKE'
 target_compile_options(records PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/build policy.h")
 CMAKE

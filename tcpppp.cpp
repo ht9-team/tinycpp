@@ -1,6 +1,86 @@
 #include "tcpp.h"
 #include <string.h>
 
+// Store only changes of source line or column bias. The parser keeps its
+// original compact tokens and lookup costs nothing on successful parses.
+struct SourcePoint {
+    uint32_t offset, line, column;
+};
+
+struct SourceMap {
+    SourceMap *previous;
+    const char *file;
+    int count;
+    SourcePoint points[64];
+};
+
+static void diagnostic_file(TCPPState *state, const char *path) {
+    if (!path) return;
+    size_t i = 0;
+    for (; i + 1 < sizeof(state->error_file) && path[i]; ++i) {
+        unsigned char c = (unsigned char)path[i];
+        state->error_file[i] = c < 32 || c == 127 ? '?' : path[i];
+    }
+    state->error_file[i] = 0;
+}
+
+// Resolve a diagnostic once, after tentative parses and overload resolution
+// have finished. Treat CRLF in an expanded raw string like the lexer does.
+void source_location(TCPPState *state, Source source, SourceMap *map) {
+    Location at = state->error.at;
+    if (!map || !at.line || !at.column) return;
+    size_t offset = 0;
+    for (size_t line = 1; line < at.line && offset < source.size;) {
+        char c = source.data[offset++];
+        if (c == '\r' && offset < source.size && source.data[offset] == '\n') ++offset;
+        if (c == '\n' || c == '\r') ++line;
+    }
+    if (at.column - 1 > source.size - offset) return;
+    offset += at.column - 1;
+    while (map && map->points[0].offset > offset) map = map->previous;
+    if (!map) return;
+    int index = map->count - 1;
+    while (index && map->points[index].offset > offset) --index;
+    SourcePoint point = map->points[index];
+    state->error.at = {point.line, point.column + offset - point.offset};
+    diagnostic_file(state, map->file);
+}
+
+// Tokens are grouped into directives by joined lines. Their source
+// positions still count each physical newline, including removed ones.
+struct FilePosition {
+    Source input;
+    size_t physical, logical;
+    Location cursor;
+    size_t first, number;
+
+    Location seek(size_t end) {
+        while (physical < input.size) {
+            char c = input.data[physical];
+            bool splice = c == 92 && physical + 1 < input.size &&
+                          (input.data[physical + 1] == '\n' || input.data[physical + 1] == '\r');
+            if (logical >= end && !splice) break;
+            if (splice) c = input.data[++physical];
+            else ++logical;
+            ++physical;
+            if (c == '\r' || c == '\n') {
+                if (c == '\r' && physical < input.size && input.data[physical] == '\n') {
+                    if (!splice) ++logical;
+                    ++physical;
+                }
+                ++cursor.line;
+                cursor.column = 1;
+            } else ++cursor.column;
+        }
+        return cursor;
+    }
+
+    Location presumed(Location pos) {
+        pos.line = number + (pos.line - first);
+        return pos;
+    }
+};
+
 struct Item {
     Token token;
     Item *next;
@@ -67,21 +147,17 @@ struct Preprocessor {
     Macro *macros;
     SavedMacro *saved_macros;
     Once *once;
-    const char *path;
+    const char *path, *display;
     Location at;
+    Token date, clock, quoted_file;
+    const char *quoted_path;
     size_t budget;
     bool macros_only;
 
     bool error(const char *message) {
         if (!state->error.message) {
             state->error = {at, message};
-            if (path) {
-                size_t n = strlen(path);
-                if (n >= sizeof(state->error_file))
-                    n = sizeof(state->error_file) - 1;
-                memcpy(state->error_file, path, n);
-                state->error_file[n] = 0;
-            }
+            diagnostic_file(state, display ? display : path);
         }
         return false;
     }
@@ -119,15 +195,144 @@ struct Preprocessor {
         }
     }
 
+    bool mark(size_t offset, Location source);
+    bool filename(const char *value);
+    bool line_control(Item *arg, FilePosition *position, size_t following);
+    bool predefined(Item *i, Token *value);
     bool macro_stack(Item *arg);
     bool define(Item *i, bool command_line);
     bool expand(Item *i, ObjectImage *out, int depth, bool condition, Item ***tokens = nullptr);
     Item *stringify(Argument *arg);
     bool paste(Item *left, Item *right);
-    bool substitute(Macro *m, Argument *args, int depth, Item **replacement);
+    bool substitute(Macro *m, Argument *args, int depth, Location caller, Item **replacement);
     bool include(Item *i, ObjectImage *out, int depth, bool *present = nullptr);
     bool file(IncludeFile input, ObjectImage *out, int depth, bool command_line = false);
 };
+
+bool Preprocessor::mark(size_t offset, Location source) {
+    if (!unit) return true;
+    SourceMap *map = unit->origins;
+    if (map && map->file == display && map->count) {
+        SourcePoint last = map->points[map->count - 1];
+        if (last.line == source.line && last.column + offset - last.offset == source.column)
+            return true;
+    }
+    if (!map || map->file != display || map->count == 64) {
+        map = (SourceMap *)unit->persistent.alloc(sizeof(SourceMap));
+        if (!map) return error("out of memory");
+        map->file = display;
+        map->previous = unit->origins;
+        unit->origins = map;
+    }
+    if (source.line > UINT32_MAX || source.column > UINT32_MAX) return error("source position too large");
+    map->points[map->count++] = {(uint32_t)offset, (uint32_t)source.line, (uint32_t)source.column};
+    return true;
+}
+
+bool Preprocessor::filename(const char *value) {
+    // Header paths can be borrowed from the preprocessing arena. Retain
+    // only their names, never the complete header or its token list.
+    if (!value) value = "<buffer>";
+    size_t size = strlen(value) + 1;
+    Arena *storage = unit ? &unit->persistent : &arena;
+    char *name = (char *)storage->alloc(size);
+    if (!name) return error("out of memory");
+    memcpy(name, value, size);
+    display = name;
+    return true;
+}
+
+bool Preprocessor::line_control(Item *arg, FilePosition *position, size_t following) {
+    Item *expanded = nullptr;
+    Item **tail = &expanded;
+    if (!expand(arg, nullptr, 0, false, &tail)) return false;
+    if (!expanded || expanded->token.kind != TK_DECIMAL)
+        return error("expected decimal line number");
+    Token token = expanded->token;
+    size_t number = 0;
+    for (size_t i = 0; i < token.length; ++i) {
+        char c = token.text[i];
+        if (c < '0' || c > '9' || number > (2147483647u - (unsigned)(c - '0')) / 10)
+            return error("invalid #line number");
+        number = number * 10 + (c - '0');
+    }
+    if (!number) return error("invalid #line number");
+    if (expanded->next) {
+        ObjectImage text = {};
+        if (expanded->next->next || !decode_filename(expanded->next->token, &text))
+            return error("expected one narrow filename after #line number");
+        if (!filename((const char *)text.data)) return false;
+    }
+    position->first = following;
+    position->number = number;
+    return true;
+}
+
+static bool dynamic_macro(Item *i) {
+    return match(i, "__FILE__") || match(i, "__LINE__") || match(i, "__DATE__") || match(i, "__TIME__");
+}
+
+bool Preprocessor::predefined(Item *i, Token *value) {
+    Location site = i->token.at;
+    if (match(i, "__LINE__")) {
+        char *digits = (char *)arena.alloc(24);
+        if (!digits) return error("out of memory");
+        size_t n = site.line, begin = 24;
+        do {
+            digits[--begin] = (char)('0' + n % 10);
+            n /= 10;
+        } while (n);
+        *value = {TK_DECIMAL, site, digits + begin, 24 - begin};
+    } else if (match(i, "__FILE__")) {
+        if (display == quoted_path && quoted_file.length) {
+            *value = quoted_file;
+            value->at = site;
+            return true;
+        }
+        size_t size = strlen(display);
+        if (size > 16777215) return error("filename too long");
+        char *text = (char *)arena.alloc(4 * size + 2);
+        if (!text) return error("out of memory");
+        size_t length = 0;
+        text[length++] = '"';
+        for (size_t j = 0; j < size; ++j) {
+            unsigned char c = (unsigned char)display[j];
+            if (c < 32 || c == 127) {
+                text[length++] = 92;
+                text[length++] = (char)('0' + (c >> 6));
+                text[length++] = (char)('0' + ((c >> 3) & 7));
+                text[length++] = (char)('0' + (c & 7));
+            } else {
+                if (c == 92 || c == '"') text[length++] = 92;
+                text[length++] = (char)c;
+            }
+        }
+        text[length++] = '"';
+        *value = {TK_QUOTED, site, text, length};
+        quoted_path = display;
+        quoted_file = *value;
+    } else {
+        if (!date.length) {
+            const char *stamp = state->pp.timestamp;
+            if (!stamp || strlen(stamp) != 19) stamp = "1970-01-01 00:00:00";
+            int month = (stamp[5] - '0') * 10 + stamp[6] - '0';
+            if (month < 1 || month > 12) return error("invalid translation timestamp");
+            char *text = (char *)arena.alloc(23);
+            if (!text) return error("out of memory");
+            memcpy(text, "\"Jan  1 1970\"\"00:00:00\"", 23);
+            memcpy(text + 1, "JanFebMarAprMayJunJulAugSepOctNovDec" + (month - 1) * 3, 3);
+            text[5] = stamp[8] == '0' ? ' ' : stamp[8];
+            text[6] = stamp[9];
+            memcpy(text + 8, stamp, 4);
+            memcpy(text + 14, stamp + 11, 8);
+            date = {TK_QUOTED, site, text, 13};
+            clock = {TK_QUOTED, site, text + 13, 10};
+        }
+        *value = match(i, "__DATE__") ? date : clock;
+        value->at = site;
+    }
+    return true;
+}
 
 bool Preprocessor::macro_stack(Item *arg) {
     if (!match(arg->next, "(")) return error("expected '(' after macro pragma");
@@ -163,6 +368,7 @@ bool Preprocessor::macro_stack(Item *arg) {
 bool Preprocessor::define(Item *i, bool command_line) {
     if (!word(i))
         return error("expected macro name");
+    if (dynamic_macro(i)) return error("cannot redefine predefined source macro");
     Macro *m = (Macro *)arena.alloc(sizeof(Macro));
     if (!m)
         return error("out of memory");
@@ -275,7 +481,7 @@ bool Preprocessor::paste(Item *left, Item *right) {
     return true;
 }
 
-bool Preprocessor::substitute(Macro *m, Argument *args, int depth, Item **replacement) {
+bool Preprocessor::substitute(Macro *m, Argument *args, int depth, Location caller, Item **replacement) {
     Item **tail = replacement;
     Item *last = nullptr;
     bool join = false;
@@ -291,6 +497,7 @@ bool Preprocessor::substitute(Macro *m, Argument *args, int depth, Item **replac
         Item *part = nullptr;
         if (quote) {
             if (!arg || !(part = stringify(arg))) return false;
+            part->token.at = caller;
         } else if (arg) {
             Item *raw = nullptr;
             Item **end = &raw;
@@ -308,12 +515,14 @@ bool Preprocessor::substitute(Macro *m, Argument *args, int depth, Item **replac
         } else {
             part = copy(b->token);
             if (!part) return false;
+            part->token.at = caller;
         }
         if (part) part->spaced = b->spaced;
         // Empty paste operands act as placemarkers; never merge a token
         // preceding the empty operand with the following argument.
         if (join && last && part) {
             if (!paste(last, part)) return false;
+            last->token.at = caller;
             part = part->next;
         } else if (!part && !join) {
             last = nullptr;
@@ -335,6 +544,7 @@ bool Preprocessor::expand(Item *i, ObjectImage *out, int depth, bool condition, 
     if (depth > 64)
         return error("macro expansion too deep");
     while (i) {
+        at = i->token.at;
         if (condition && match(i, "__has_include")) {
             if (!match(i->next, "(")) return error("expected '(' after __has_include");
             i = i->next->next;
@@ -365,7 +575,7 @@ bool Preprocessor::expand(Item *i, ObjectImage *out, int depth, bool condition, 
                 i = i->next;
             if (!word(i))
                 return error("expected identifier after defined");
-            bool present = match(i, "__has_include") || find(i->token) != nullptr;
+            bool present = match(i, "__has_include") || dynamic_macro(i) || find(i->token) != nullptr;
             i = i->next;
             if (paren) {
                 if (!match(i, ")"))
@@ -378,13 +588,16 @@ bool Preprocessor::expand(Item *i, ObjectImage *out, int depth, bool condition, 
         }
         Macro *m = word(i) ? find(i->token) : nullptr;
         if (!m || m->active || (m->function && !match(i->next, "("))) {
-            bool zero = condition && word(i) && !match(i, "true") && !match(i, "false");
+            Token value = i->token;
+            if (word(i) && dynamic_macro(i) && !predefined(i, &value)) return false;
+            bool zero = condition && value.kind == TK_WORD && !match(i, "true") && !match(i, "false");
             if (tokens) {
-                **tokens = copy(i->token);
+                **tokens = copy(value);
                 if (!**tokens) return false;
                 (**tokens)->spaced = i->spaced;
                 *tokens = &(**tokens)->next;
-            } else if (!append(out, zero ? "0" : i->token.text, zero ? 1 : i->token.length) ||
+            } else if ((!condition && !mark(out->size, value.at)) ||
+                       !append(out, zero ? "0" : value.text, zero ? 1 : value.length) ||
                        !append(out, " ", 1))
                 return error("preprocessed output too large");
             i = i->next;
@@ -394,6 +607,7 @@ bool Preprocessor::expand(Item *i, ObjectImage *out, int depth, bool condition, 
             return error("macro expansion limit exceeded");
         --budget;
         bool spaced = i->spaced;
+        Location caller = i->token.at;
         i = i->next;
         Item *replacement = nullptr;
         Argument *args = nullptr;
@@ -426,7 +640,7 @@ bool Preprocessor::expand(Item *i, ObjectImage *out, int depth, bool condition, 
                 return error("macro argument count mismatch");
             i = i->next;
         }
-        if (!substitute(m, args, depth, &replacement)) return false;
+        if (!substitute(m, args, depth, caller, &replacement)) return false;
         if (replacement) {
             replacement->spaced = spaced;
             // A replacement ending in a function macro can consume the
@@ -508,8 +722,11 @@ bool Preprocessor::file(IncludeFile input, ObjectImage *out, int depth, bool com
     for (Once *o = once; o; o = o->next)
         if (input.path && !strcmp(o->path, input.path))
             return true;
-    const char *saved = path;
+    const char *saved = path, *old_display = display;
+    Location saved_at = at;
     path = input.path;
+    display = path;
+    if (!command_line && !filename(path)) return false;
     Guard guards[64] = {};
     int level = 0;
     bool active = true;
@@ -534,29 +751,35 @@ bool Preprocessor::file(IncludeFile input, ObjectImage *out, int depth, bool com
             joined[length++] = source.data[i];
         }
     }
+    FilePosition position = {source, 0, 0, {1, 1}, 1, 1};
     Splices lines = {source, 0, 0, &arena, nullptr};
     if (joined) source = {joined, length};
     Lexer lexer = {source, 0, {1, 1}};
     Token tok = {};
     Diagnostic diag = {};
     if (!next_pp_token(&lexer, &tok, &diag, joined ? &lines : nullptr)) {
-        at = diag.at;
+        at = joined ? position.seek((size_t)(lines.start - source.data)) : diag.at;
         return error(diag.message);
     }
     if (command_line && tok.kind == TK_END)
         return error("empty macro name");
     while (tok.kind != TK_END) {
-        at = tok.at;
         Item *line = nullptr;
         Item **tail = &line;
-        size_t logical = at.line;
+        size_t logical = tok.at.line;
+        size_t last_line = logical;
         int invocation = 0;
         Macro *previous = nullptr;
         const char *prior_end = nullptr;
         while (tok.kind != TK_END && (tok.at.line == logical || invocation ||
                (previous && tok.length == 1 && tok.text[0] == '('))) {
             logical = lexer.at.line;
-            *tail = copy(tok);
+            Token input_token = tok;
+            Location physical = joined ? position.seek((size_t)(lines.start - source.data)) : tok.at;
+            input_token.at = position.presumed(physical);
+            last_line = joined ? position.seek(lexer.offset).line : logical;
+            if (!line) at = input_token.at;
+            *tail = copy(input_token);
             if (!*tail)
                 return false;
             (*tail)->spaced = prior_end && prior_end != (joined ? lines.start : tok.text);
@@ -569,7 +792,14 @@ bool Preprocessor::file(IncludeFile input, ObjectImage *out, int depth, bool com
             }
             tail = &(*tail)->next;
             if (!next_pp_token(&lexer, &tok, &diag, joined ? &lines : nullptr)) {
-                at = diag.at;
+                // Finish a preceding directive before reporting a lexical
+                // failure on the next line (it might change the filename).
+                if (diag.at.line > logical && !invocation) {
+                    tok.kind = TK_END;
+                    break;
+                }
+                if (joined) diag.at = position.seek((size_t)(lines.start - source.data));
+                at = position.presumed(diag.at);
                 return error(diag.message);
             }
         }
@@ -605,7 +835,7 @@ bool Preprocessor::file(IncludeFile input, ObjectImage *out, int depth, bool com
                 if (match(dir, "ifdef") || match(dir, "ifndef")) {
                     if (!word(arg) || arg->next)
                         return error("expected one macro name");
-                    active = (match(arg, "__has_include") || find(arg->token) != nullptr) != match(dir, "ifndef");
+                    active = (match(arg, "__has_include") || dynamic_macro(arg) || find(arg->token) != nullptr) != match(dir, "ifndef");
                 } else {
                     ObjectImage expression = {};
                     if (!expand(arg, &expression, 0, true) ||
@@ -631,7 +861,15 @@ bool Preprocessor::file(IncludeFile input, ObjectImage *out, int depth, bool com
             } else if (match(dir, "undef")) {
                 if (!word(arg) || arg->next)
                     return error("expected macro name");
+                if (dynamic_macro(arg)) return error("cannot undefine predefined source macro");
                 remove(arg->token);
+            } else if (match(dir, "line")) {
+                if (joined) {
+                    size_t end = (size_t)(prior_end - source.data);
+                    while (end < source.size && source.data[end] != '\r' && source.data[end] != '\n') ++end;
+                    last_line = position.seek(end).line;
+                }
+                if (!line_control(arg, &position, last_line + 1)) return false;
             } else if (match(dir, "include")) {
                 if (!include(arg, out, depth))
                     return false;
@@ -667,9 +905,19 @@ bool Preprocessor::file(IncludeFile input, ObjectImage *out, int depth, bool com
             }
         }
     }
-    if (level)
-        return error("missing #endif");
+    if (diag.message) {
+        if (joined) diag.at = position.seek((size_t)(lines.start - source.data));
+        at = position.presumed(diag.at);
+        return error(diag.message);
+    }
+    if (level) return error("missing #endif");
+    if (!depth && !command_line) {
+        Location end = joined ? position.seek(source.size) : tok.at;
+        if (end.line >= position.first && !mark(out->size, position.presumed(end))) return false;
+    }
     path = saved;
+    display = old_display;
+    at = saved_at;
     return true;
 }
 
@@ -682,7 +930,8 @@ bool preprocess(TCPPState *state, Source source, ObjectImage *out, Unit *unit) {
     state->error_file[0] = 0;
     out->size = 0;
     // The target is LP64 even when the host compiler uses LLP64.
-    const char *builtins[] = {"__cplusplus=201703L", "__UINTPTR_TYPE__=unsigned long",
+    const char *builtins[] = {"__cplusplus=201703L", "__STDC_HOSTED__=0", "__STDCPP_DEFAULT_NEW_ALIGNMENT__=16UL",
+                              "__UINTPTR_TYPE__=unsigned long",
                               "__SIZE_TYPE__=unsigned long", "__PTRDIFF_TYPE__=long",
                               "__INTPTR_TYPE__=long", "__cpp_fold_expressions=201603L",
                               "__cpp_unicode_characters=201411L", "__cpp_unicode_literals=200710L",

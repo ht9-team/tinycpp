@@ -654,8 +654,13 @@ int main(int argc, char **argv) {
         return 2;
     }
     TCPPState state = {};
+    time_t moment = time(nullptr);
+    tm calendar = {};
+    char timestamp[32] = {};
+    if (moment != (time_t)-1 && localtime_r(&moment, &calendar))
+        strftime(timestamp, sizeof(timestamp), "%Y-%m-%d %H:%M:%S", &calendar);
     state.pp = {nullptr, opt.defines, opt.define_count, &opt, read_header, opt.undefines,
-                opt.forced, opt.forced_count};
+                opt.forced, opt.forced_count, timestamp};
     if (opt.stats || opt.layout) {
 #ifdef TCPP_WITH_PASSES
         state.pass = opt.layout ? &layout_pass : &stats_pass;

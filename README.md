@@ -8,6 +8,10 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+用 `tcpp -std=c++17 -run tests/pp/locations/main.cpp` 运行[源码定位示例](tests/pp/locations/main.cpp)。代码生成器可以插入 `#line 42 "sensor.schema"`，让下一行的 `__LINE__`、`__FILE__` 和语法诊断指向原始输入。相对包含和依赖文件继续使用实际路径。当前目标提供 `__STDC_HOSTED__=0` 和 `__STDCPP_DEFAULT_NEW_ALIGNMENT__=16UL`。
+
+CLI 每次启动时为 `__DATE__`、`__TIME__` 取一次时间，独立版使用 UTC。内存编译接口默认文件名为 `<buffer>`，未提供时间时使用 `Jan  1 1970` 和 `00:00:00`。直接编译可保留源码位置，单独导出的 `-E` 文本没有行标记。
+
 函数模板可以先声明 `template<class T> auto field(T &x) -> decltype((x.value));`，在定义前调用，再用不同的形参名定义。[尾置返回类型](tests/cxx17/trailing-results.cpp) 演示如何保留引用和 noexcept，[重载选择](tests/cxx17/trailing-overloads.cpp) 演示怎样移除返回类型替换失败的候选。运行 `tcpp -std=c++17 -run tests/cxx17/trailing-results.cpp`。仍有限制，详见[架构](docs/architecture.md#函数模板的尾置返回类型)。
 
 普通全局对象支持 `Pair p = Pair{40, 2};` 和空类的值初始化。可直接写入目标文件的字段无需启动函数，含有运行时调用的初值按声明次序执行。[静态初值](tests/cxx17/global-prvalues.cpp) 和[动态初值](tests/cxx17/global-effects.cpp) 分别检查地址重定位和副作用次数。

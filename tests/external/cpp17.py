@@ -235,6 +235,11 @@ for row in query_rows:
             before, found, _ = (checkout / name).read_text().partition(marker)
             if not found:
                 raise SystemExit(f"missing diagnostic boundary in {name}")
+            line = before.count("\n") + 1
+            reason = "overload" if key == "decltype2" else "not a class"
+            for label, message in zip(labels[2:], row["diagnostics"][2:]):
+                if f"{name}:{line}:" not in message or reason not in message:
+                    query_errors.append(f"{name} expected line {line} from {label}: {message}")
             for suffix, end, expected in (("prefix", "", 0), ("first-error", marker, 1)):
                 probe = checkout / f"{suffix}-{name}"
                 probe.write_text(before + end + "\n")
@@ -244,9 +249,8 @@ for row in query_rows:
                                        capture_output=True, text=True, timeout=10)
                     print("GCC decltype boundary", name, suffix, labels[i], p.returncode,
                           p.stderr.strip()[:250], flush=True)
-                    reason = "overload" if key == "decltype2" else "not a class"
-                    if p.returncode != expected or (i >= 2 and expected and
-                            ("[ERROR]" not in p.stderr or reason not in p.stderr)):
+                    if (p.returncode != expected or (expected and f"{probe.name}:{line}:" not in p.stderr)
+                            or (i >= 2 and expected and ("[ERROR]" not in p.stderr or reason not in p.stderr))):
                         query_errors.append(f"{name} {suffix} {labels[i]}: {p.returncode} {p.stderr[:250]}")
         continue
     source = checkout / name

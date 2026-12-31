@@ -10,6 +10,17 @@ int main(void) {
     const size_t len = sizeof(source) - 1;
     unsigned char data[1024] = {0};
     TCPPResult result;
+    const char mapped[] = "#define V 42\n#line 77 \"mapped.cpp\"\nint f(){return V\n  }\n";
+    if (tcpp_compile_buffer(mapped, sizeof(mapped)-1, data, sizeof(data), &result)
+            != TCPP_SOURCE_ERROR || result.line != 78 || result.column != 3 ||
+            !result.message || data[0])
+        return 10;
+    const char anonymous[] = "static_assert(sizeof(__FILE__) == 9 && __LINE__ == 1);\n"
+                             "static_assert(sizeof(__DATE__) == 12 && sizeof(__TIME__) == 9);\n"
+                             "int main(){return __LINE__ != 3;}";
+    if (tcpp_compile_buffer(anonymous, sizeof(anonymous)-1, NULL, 0, &result)
+            != TCPP_BUFFER_TOO_SMALL)
+        return 11;
     const char with_include[] = "#include <not-allowed.h>\n";
     const char probe[] = "#if __has_include(\"/etc/passwd\") || __has_include(<stdio.h>)\n"
                          "#error filesystem access\n#endif\nint main(){return 0;}";

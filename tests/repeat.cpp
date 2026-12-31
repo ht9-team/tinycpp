@@ -911,5 +911,28 @@ int main() {
                       {global_value_error, sizeof(global_value_error)-1}, 288);
     if (status) { printf("global prvalue failure %d\n", status); return 1; }
     puts("1000 global prvalue failure/recovery cycles, identical ELF objects OK");
+    const char valid[] = "static_assert(__LINE__==1);\nint main(){return __LINE__;}";
+    const char mapped[] = "#line 38 \"sensor.schema\"\n#define VALUE 42\nint f(){return VALUE\n  }\n";
+    const char directive[] = "#line 25 \"table.schema\"\n#line 2147483648\n";
+    if (!tcpp_compile(&plain, {valid, sizeof(valid)-1}, &b) || !b.size) return 1;
+    for (int category = 0; category < 2; ++category) {
+        const char *source = category ? directive : mapped;
+        for (int i = 0; i < 1000; ++i) {
+            if (tcpp_compile(&enabled, {source, strlen(source)}, &a) || a.size ||
+                enabled.stats.functions || !enabled.error.message ||
+                strcmp(enabled.error_file, category ? "table.schema" : "sensor.schema") ||
+                enabled.error.at.line != (category ? 25u : 40u) ||
+                (!category && enabled.error.at.column != 3)) {
+                printf("wrong source position %s:%zu:%zu\n", enabled.error_file,
+                       enabled.error.at.line, enabled.error.at.column);
+                return 1;
+            }
+            if (!tcpp_compile(&enabled, {valid, sizeof(valid)-1}, &a) ||
+                enabled.error_file[0] || enabled.error.message || !enabled.stats.functions ||
+                a.size != b.size || memcmp(a.data, b.data, a.size)) return 1;
+        }
+        printf("1000 %s failure/recovery cycles, identical ELF objects OK\n",
+               category ? "line directive" : "source mapping");
+    }
     return 0;
 }

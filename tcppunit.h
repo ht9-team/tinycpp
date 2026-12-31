@@ -132,8 +132,10 @@ struct WeakName {
     WeakName *next;
 };
 
+struct SourceMap;
 struct Unit {
     Arena persistent;
+    SourceMap *origins;
     WeakName *weak_names;
     Symbol *storage_ops[8]; // requested global scalar, array and nothrow operators
     Symbol *exceptions; // shared pending and currently caught object pointers

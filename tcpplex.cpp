@@ -130,6 +130,7 @@ bool next_pp_token(Lexer *l, Token *token, Diagnostic *error, Splices *lines) {
                 advance(l);
         } else if (c == '/' && peek(l, 1) == '*') {
             Location start = l->at;
+            if (lines) lines->start = l->source.data + l->offset;
             advance(l);
             advance(l);
             while (peek(l) && !(peek(l) == '*' && peek(l, 1) == '/'))

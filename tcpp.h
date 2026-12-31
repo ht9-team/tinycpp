@@ -33,6 +33,7 @@ struct PPOptions {
     const bool *undefines;
     const ForcedHeader *forced;
     size_t forced_count;
+    const char *timestamp; // optional driver snapshot, YYYY-MM-DD HH:MM:SS
 };
 
 struct TCPPState {
@@ -47,6 +48,8 @@ struct TCPPState {
 };
 
 bool preprocess(TCPPState *state, Source source, ObjectImage *out, Unit *unit = nullptr);
+bool decode_filename(Token token, ObjectImage *text);
+void source_location(TCPPState *state, Source source, SourceMap *map);
 bool condition_value(Source source, bool *value);
 bool parse_unit(TCPPState *state, Source source, Unit *unit);
 bool tcpp_compile(TCPPState *state, Source source, ObjectImage *out);

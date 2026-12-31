@@ -44,6 +44,10 @@ jobs:
         run: |
           test -x build/plain/tcpp || exit 0
           set +e
+          sh tests/pp/locations.sh "$GITHUB_WORKSPACE/build/plain/tcpp" "$GITHUB_WORKSPACE/tests/pp"
+          for src in tcpp.cpp tcpppp.cpp tcpplex.cpp tcppparse.cpp; do
+            timeout 30 build/plain/tcpp -I include -std=c++17 -fsyntax-only "$src"
+          done
           for sample in replace lambda-members methods-cv exception exception-objects exception-rtti exception-allocation typeid dynamic virtual virtual-base virtual-delete virtual-destroy; do
             files=("tests/cxx17/$sample-lib.cpp" "tests/cxx17/$sample-main.cpp")
             if [[ "$sample" = virtual-delete || "$sample" = virtual-destroy ]]; then files=("tests/cxx17/$sample.cpp"); fi
@@ -247,7 +251,8 @@ jobs:
           cp build/stage3/tcpp dist/tcpp-stage3
           cp build/standalone/tcpp2 dist/tcpp-standalone
           cp -R libc libcxx examples cmake dist/
-          mkdir -p dist/tests/{abi,libcxx,cxx17}
+          mkdir -p dist/tests/{abi,libcxx,cxx17,pp}
+          cp -R tests/pp/locations dist/tests/pp/
           cp tests/cxx17/extern-class* dist/tests/cxx17/
           cp tests/cxx17/{trailing-results,trailing-overloads,global-prvalues,global-effects,decltype-base,decltype-values,decltype-lookup,inherited-diamond,inherited-shared,inherited-copy,inherited-omission,inherited-ctors,inherited-templates,inherited-lifetime,using-templates,mixed-templates,using-template-ops,visitor-generic,lambda-patterns,lambda-targets,using-mixed,using-address,value-prefix,value-patterns,value-functions,callback-fields,callback-overloads,visitor-packs,outside-lifetime,outside-operators,outside-return,function-types,template-models,template-deduction,template-members,nested-methods,nested-packs,template-friends,constant-dispatch,constant-layout,lambda-scope,constant-table,constant-receivers,member-instantiation,list-elements,direct-variables,constant-links,method-values,method-specializations,mixed-packs,paired-types,ellipsis,lambda-folds,fold-parameters,parameter-substitution,value-expressions,forwarding,nested-types,zip-types,tuple-pack,binding-cv,decltype-forward,null-extensions,qualified-types,pointer-query,deduction-values,deduction-pairs,deduction-models,replace-lib,replace-main,using-operators,array-packs,allocation-overloads,allocation-late,allocation,protected,special-members,constant-constructors,range-lifetime,iterators,value-abi-main,value-abi-lib}.cpp tests/cxx17/value-abi.h dist/tests/cxx17/
           cp tests/cxx17/exception-{lib,main}.cpp tests/cxx17/exception.h tests/cxx17/exception-objects* tests/cxx17/exception-rtti* tests/cxx17/exception-allocation* tests/cxx17/allocation-failure.cpp dist/tests/cxx17/
@@ -264,6 +269,8 @@ jobs:
           cp tests/embed.c dist/tests/
           cp README.md dist/
           cd dist
+          timeout 10 ./tcpp-standalone -std=c++17 -run tests/pp/locations/main.cpp
+          echo 'Packaged C++17 source locations OK'
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/extern-class-lib.cpp -run tests/cxx17/extern-class-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/methods-lib.cpp -run tests/cxx17/methods-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -run tests/cxx17/methods-template.cpp

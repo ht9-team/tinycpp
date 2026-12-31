@@ -2,6 +2,16 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## 预处理与源码定位
+
+依据 C++17 草案的[行控制](https://timsong-cpp.github.io/cppwp/n4659/cpp.line)和[预定义宏](https://timsong-cpp.github.io/cppwp/n4659/cpp.predefined)，预处理器按拼接后的逻辑行识别指令，同时用 FilePosition 计算原始行列。反斜杠续行会增加物理行号。宏体使用调用点，代入的实参保留各自位置。展开 `#line` 的参数后，从下一行起应用十进制行号和可选的窄字符串文件名。当前接受 1 至 2147483647，拒绝含 NUL 的文件名。日志将控制字符替换为问号。
+
+IncludeFile.path 供包含搜索、单次包含和依赖输出使用。display 供 `__FILE__` 和诊断使用，返回上层文件时恢复。CLI 通过 PPOptions.timestamp 提供一次时间快照，独立运行时使用 UTC。没有驱动时间时内核固定使用 1970 年元旦零时。内存输入采用 `<buffer>`，C 接口沿用 TCPPResult 的行和列。目标为独立环境，默认分配对齐为 16 字节。
+
+编译时 Unit 在自己的存储区保留文件名和分块的 SourceMap。每条记录保存输出偏移、行号和字节列号。源行和列偏移连续时复用前一条，解析原始翻译单元失败时才反查。此表随本次编译释放。单独的 `-E` 输出不附带行标记。当前报告一个出错位置，尚无完整宏展开栈或内部合成代码的位置映射。
+
+运行 `tcpp -std=c++17 -run tests/pp/locations/main.cpp` 检查嵌套头文件、字符串化与行控制。[回归脚本](../tests/pp/locations.sh) 核对错误列、CRLF 和真实依赖。安装测试中的强制包含文件使用虚拟名称，修改真实头后由 Ninja 和 Unix Makefiles 验证增量重建。
+
 ## 函数模板的尾置返回类型
 
 解析 `template<class T> auto field(T &x) -> decltype((x.value));` 时，skip_trailing_result 保存箭头后的起止位置，把参数名按位置编码，保留成员名。声明和定义可以分别使用 x 与 item。圆括号内的 `T{}` 属于类型查询，顶层分号、删除说明或函数体才结束扫描。模板实例的内部符号包含返回类型模式，升级后应重编相关静态库及客户端。

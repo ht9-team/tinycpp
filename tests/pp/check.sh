@@ -2,6 +2,7 @@
 set -eu
 tcpp=${TCPP_PLAIN:-$PWD/build/plain/tcpp}
 root=$PWD/tests/pp
+sh "$root/locations.sh" "$tcpp" "$root"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
