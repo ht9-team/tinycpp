@@ -14,6 +14,12 @@ dependent_receiver 通过实参对应的形参模式识别依赖模板实例。�
 
 目前固定模板实参只覆盖一个一元类型模板以及既有的整数模板函数参数。暂不涵盖多个独立模板实参、任意形参表匹配、对别名模板做逆向推导或全部依赖限定名。模板参数包仍走原有展开流程。
 
+## 普通成员的显式实例化
+
+[第二轮对照](https://github.com/ht9-team/tinycpp/actions/runs/52926518196) 发现 rtti/typeid3.C 的显式成员实例化仅匹配签名，漏掉了函数体中的非法操作数。explicit_instantiation 现在区分已保存的定义与已生成的代码。显式定义立即通过 instantiate_member 重放已选成员的定义上下文，其余未用成员保留延迟解析。普通成员的 extern template 声明在使用内联函数时允许检查函数体及常量求值，省去该函数的机器码。若同一翻译单元随后提供显式定义，则复用保存的声明上下文。parse_unit 结束时，仍需由外部提供的成员在 ELF 中保留为未定义符号。
+
+[双文件示例](../tests/cxx17/explicit-main.cpp) 由 check.sh 对照 12 个函数模板实例和 3 个普通成员的导入与弱定义，检验非空代码和两种链接顺序。仍不支持整类的 extern template 声明，构造、析构和转换函数的显式实例化语法也待扩展。
+
 ## 类模板的成员函数模板与友元
 
 类外定义形如 `template<class A> template<class B> bool Range<A>::allows(B n) const`。nested_definition 保存内层模板头，class_member_definition 核对主模板参数顺序、成员名和定义边界。attach_member 处理已经出现及以后生成的主模板实例，按位置绑定类型、整数和参数包。各个定义使用独立的包元素别名。member_qualifier 只跳过已核对的类限定，其余声明和实际调用都复用现有成员模板匹配和替换流程。声明和定义间发生的调用在合并后重新处理。尚未实例化时只做部分检查，不支持任意偏特化的类外定义。

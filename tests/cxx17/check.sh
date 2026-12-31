@@ -488,6 +488,7 @@ for compiler in "$tcpp" g++ clang++; do
     fi
 done
 for code in 'struct X; int f(){return typeid(X)==typeid(int);}' \
+            'template<class>struct B{};template<template<class>class C>struct A{void f(){typeid(C).name();}};template void A<B>::f();' \
             'int f(){return typeid(int[2][])==typeid(int);}' \
             'int f(){return typeid(void[])==typeid(int);}' \
             'int f(){return typeid(int[0])==typeid(int);}' \
@@ -2318,6 +2319,13 @@ if test "$(wc -l <imports)" -ne 12; then
 fi
 test "$(grep -Fc 'rank$KM$' imports)" -eq 2
 cmp imports exports
+readelf -sW explicit-main.o | awk '$7=="UND" && /Select.*(3get|5bonus)E/ {print $8}' | sort >member-imports
+readelf -sW explicit-lib.o | awk '$5=="WEAK" && $7!="UND" && $3>0 && /Select.*(3get|5bonus)E/ {print $8}' | sort >member-exports
+if test "$(wc -l <member-imports)" -ne 3 || ! cmp member-imports member-exports; then
+    readelf -sW explicit-main.o explicit-lib.o >&2
+    exit 1
+fi
+echo "Explicit ordinary members: two ref-qualified definitions and one constexpr import OK"
 "$tcpp" explicit-main.o explicit-lib.o -o explicit
 timeout 5 ./explicit
 "$tcpp" explicit-lib.o explicit-main.o -o explicit
@@ -2332,6 +2340,10 @@ for code in \
     'struct A{template<class T> void f(T){} }; template void A::f<int>(long);' \
     'struct A{template<class T> void f(T){} }; template void A::f(int); template void A::f<int>(int);' \
     'template<class T> struct A{void f(T) & {} }; template void A<int>::f(int) &&;' \
+    'template<class T>struct A{int bad()const{return T::missing;}};template int A<int>::bad()const;' \
+    'template<class T>struct A{int bad()const;};template<class X>int A<X>::bad()const{return X::missing;}template int A<int>::bad()const;' \
+    'template<class T>struct A{int f(){return 1;}};template int A<int>::f();template int A<int>::f();' \
+    'template<class T>struct A{int f(){return 1;}};extern template long A<int>::f();' \
     'template<class T> T f(T t){return t;} template int f<int>(long);' \
     'template<class T> T &f(T &t){return t;} template int *f(int &);' \
     'template<class T> T f(T t){return t;} template long f(int);' \
@@ -2343,7 +2355,7 @@ do
     echo "$code" >bad.cpp
     reject_source "$code"
 done
-echo 'Explicit class, member and function instantiations, extern templates and ten ELF imports OK'
+echo 'Explicit class, member and function instantiations, extern templates and fifteen ELF imports OK'
 
 cp "$root/tests/cxx17/template-addresses.cpp" .
 if ! "$tcpp" -std=c++17 -I "$root/libcxx/include" template-addresses.cpp -o template-addresses; then

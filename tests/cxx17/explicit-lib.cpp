@@ -23,3 +23,4 @@ template int Select<int>::rank<int>(int) const;
 template int Select<int>::rank<int>(int *) const;
 template int Select<int>::get() const &;
 template int Select<int>::get() &&;
+template int Select<int>::bonus(int);

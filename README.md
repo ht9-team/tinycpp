@@ -485,7 +485,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 [函数模板前置声明](tests/cxx17/template-forward.cpp) 支持先调用后定义。调用方也可以只包含[声明头文件](tests/cxx17/explicit.h)，把定义和显式实例化集中在独立的源文件里。暂不支持只有占位返回类型的前置声明。
 
-[显式实例化](tests/cxx17/explicit-lib.cpp) 支持 `template struct Box<int>;` 和函数实例化定义。可在[调用方](tests/cxx17/explicit-main.cpp) 用 `extern template int twice(int);` 引用另一翻译单元的定义。成员函数模板也可用 `extern template int Select<int>::pick<int>(const int &) &;`。显式定义与声明需要匹配对象限定。跨文件模板符号目前只适用于 TinyCPP 自身，尚不兼容 GCC 或 Clang 的模板名称编码。
+[显式实例化](tests/cxx17/explicit-lib.cpp) 支持 `template struct Box<int>;` 和函数实例化定义。可在[调用方](tests/cxx17/explicit-main.cpp) 用 `extern template int twice(int);` 引用另一翻译单元的定义。成员函数模板也可用 `extern template int Select<int>::pick<int>(const int &) &;`。普通成员也可分别写 `extern template int Select<int>::get() const &;` 和 `template int Select<int>::get() const &;`。显式定义会立即检查函数体，即使当前源文件没有调用。声明与定义需要匹配对象限定。跨文件模板符号目前只适用于 TinyCPP 自身，尚不兼容 GCC 或 Clang 的模板名称编码。
 
 [指针模板参数](tests/cxx17/template-addresses.cpp) 支持全局对象地址、数组名、函数地址、指针包和显式指针类型的 `nullptr` 默认值。可写 `template<class T, T *P>` 或 `template<int (*F)(int)>`。数据成员指针支持 `template<auto M>`、`template<class C, int C::*M>`、默认空值和参数包。同一声明类的成员函数地址可用作显式或自动推导的模板实参。暂不支持通用地址常量表达式。
 

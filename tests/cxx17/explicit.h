@@ -18,4 +18,6 @@ template<class T> struct Select {
     template<int N> static int add(int n) { return n + N; }
     int get() const & { return value; }
     int get() && { return -value; }
+    static constexpr int bonus(T n) { return n + 2; }
+    int never() const { return T::missing; }
 };

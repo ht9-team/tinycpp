@@ -790,6 +790,7 @@ struct Parser {
     PackScope *leading_scope, *capture_source;
     PackItem *capture_item;
     bool implicit_constexpr, constructor_handler, defer_method;
+    Symbol *check_only_member; // inline body of an extern template declaration
     Symbol *initializing_record;
     Node *cleanups, *loop_base, *break_base;
     Node *current_switch, *member_receiver;
@@ -5797,8 +5798,11 @@ bool Parser::explicit_instantiation(bool external) {
         Type *type = instantiate(g);
         if (!type || !semi()) return false;
         if (union_type(type) != overlap) return fail("union instantiation tag mismatch");
-        for (Symbol *m = unit->symbols; m; m = m->next)
-            if (m->owner == type && m->deferred_body && !instantiate_member(m)) return false;
+        for (Symbol *m = unit->symbols; m; m = m->next) {
+            if (m->owner != type || !m->deferred_body) continue;
+            m->extern_template = false;
+            if (!instantiate_member(m)) return false;
+        }
         for (ExplicitClass *item = explicit_classes; item; item = item->next)
             if (item->type == type) return fail("duplicate explicit class instantiation");
         ExplicitClass *entry = (ExplicitClass *)unit->persistent.alloc(sizeof(ExplicitClass));
@@ -5824,14 +5828,24 @@ bool Parser::explicit_instantiation(bool external) {
         Generic *method = member_template(owner, name);
         next();
         if (method) return template_call(method, &request) && semi();
-        if (!primary || dependent || external) return fail("expected member template");
+        if (!primary || dependent) return fail("expected member template");
         Type *signature = instance_signature(&request, true);
         if (!signature || !semi()) return false;
         for (Symbol *s = lookup(name, owner); s; s = s->overload) {
             if (!matches_instance(signature, s)) continue;
-            if (!s->defined || s->explicit_definition)
-                return fail("missing or repeated member definition");
+            if (s->explicit_definition || s->deleted) return fail("invalid or repeated member instantiation");
+            if (external) {
+                if (s->defined && !s->deferred_body) return fail("late extern member instantiation");
+                s->extern_template = true;
+                return true;
+            }
+            if (!s->defined) return fail("missing member definition");
+            // A saved in-class definition sets defined before its body has
+            // been checked. An explicit definition must force that body now.
+            s->extern_template = false;
+            if (s->deferred_body && !instantiate_member(s)) return false;
             s->explicit_definition = true;
+            s->is_inline = true;
             return true;
         }
         return fail("no matching member for explicit instantiation");
@@ -12376,7 +12390,12 @@ bool Parser::instantiate_member(Symbol *method) {
     child.unit = unit;
     child.state = state;
     child.template_depth = template_depth + 1;
-    child.restore_context(method->deferred_body);
+    DefaultExpression *body = method->deferred_body;
+    if (method->extern_template) {
+        if ((!method->is_inline && !method->is_constexpr) || method->extern_checked) return true;
+        child.check_only_member = method;
+    }
+    child.restore_context(body);
     method->deferred_body = nullptr;
     if (method->arity < 0) {
         child.class_scope = method->owner;
@@ -12384,7 +12403,14 @@ bool Parser::instantiate_member(Symbol *method) {
                                 false, false, false, false, false, true, false, false, false, true) &&
                child.semi() && child.finish_pending();
     }
-    return child.definition(method) && child.finish_pending();
+    if (!child.definition(method) || !child.finish_pending()) return false;
+    if (method->extern_template) {
+        // Keep the declaration context in case an explicit definition
+        // follows in this very translation unit.
+        method->deferred_body = body;
+        method->extern_checked = true;
+    }
+    return true;
 }
 
 Node *Parser::default_expression(DefaultExpression *saved, Node *object, Node *dest) {
@@ -20944,7 +20970,7 @@ bool Parser::definition(Symbol *sym) {
     fn.body = leave_scope(fn.body, nullptr);
     if (!fn.body)
         return false;
-    if (!emit_function(&fn)) return false;
+    if (sym != check_only_member && !emit_function(&fn)) return false;
     if (sym->is_constexpr || (sym->constructor && sym->defaulted && !sym->defaulted_late &&
                               sym->arity == 1 && literal_record(sym->owner))) {
         sym->constant_body = fn.body;
@@ -20989,6 +21015,13 @@ static bool parse_fragment(TCPPState *state, Source source, Unit *unit) {
 
 bool parse_unit(TCPPState *state, Source source, Unit *unit) {
     if (!parse_fragment(state, source, unit)) return false;
+    // Extern members remain usable for constant evaluation while parsing.
+    // At the ELF boundary they are ordinary unresolved external references.
+    for (Symbol *s = unit->symbols; s; s = s->next) {
+        if (!s->extern_template || !s->deferred_body) continue;
+        s->deferred_body = nullptr;
+        s->defined = s->internal = false;
+    }
     int order[8] = {6, 7, 4, 5, 2, 3, 0, 1};
     for (int i = 0; i < 8; ++i) {
         int index = order[i];

@@ -347,6 +347,9 @@ static const char mixed_pack_error[] = MIXED_CASES "int test(){return f(S<2,3>{}
 #define REPEATED_CASES "template<class...>struct L{};template<class... A,class... B>int f(L<A...>,L<A...>,B...){return sizeof...(A);}"
 static const char repeated_pack_ok[] = REPEATED_CASES "int test(){return f(L<int>{},L<int>{},1,2);}";
 static const char repeated_pack_error[] = REPEATED_CASES "int test(){return f(L<int>{},L<long>{},1,2);}";
+#define FORCE_MEMBER "template<class T>struct A{int ok(){return 42;}int bad(){return T::missing;}};"
+static const char force_member_ok[] = FORCE_MEMBER "extern template int A<int>::ok();template int A<int>::ok();";
+static const char force_member_error[] = FORCE_MEMBER "template int A<int>::bad();";
 #define EXTRA_TYPES "template<class A,class B,class C> C f(A a,B b,C c,C d){return a+b+c+d;}"
 static const char extra_types_ok[] = EXTRA_TYPES "long g(){return f(1,2,3L,36L);}";
 static const char extra_types_error[] = EXTRA_TYPES "long g(){return f(1,2,3L,36);}";
@@ -708,5 +711,9 @@ int main() {
                       {extra_types_error, sizeof(extra_types_error)-1}, 210);
     if (status) return status;
     puts("1000 extended function type failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {force_member_ok, sizeof(force_member_ok)-1},
+                      {force_member_error, sizeof(force_member_error)-1}, 213);
+    if (status) return status;
+    puts("1000 explicit member body failure/recovery cycles, identical ELF objects OK");
     return 0;
 }
