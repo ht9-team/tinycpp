@@ -86,7 +86,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **结果**　[工作流](.github/workflows/ci.yml) 交付纯静态 Linux CLI 和三个宿主平台的静态内核包。支持 `--version`、`--verison`、`-h`、`-d` 和 `-color`。
 - **实现**　普通版和扩展版独立构建。Linux 发布型 CLI 超过 20 MiB 时才使用 UPX，随后执行校验和回归。检测构建独立启用 ASan、LeakSanitizer、UBSan。
-- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 88 类各 1,000 轮失败恢复测试，包含引入成员函数模板的调用与取址、泛型访问者与回调目标、导入重载调用与取址、多值前缀、值包偏特化、显式值形参函数、回调字段初始化、回调重载、单项偏特化、偏特化歧义、双包长度错误、依赖形参替换失败、无效模板表达式、捕获包长度冲突、空包折叠失败、双包折叠及重复推导冲突。CI 另检查 ELF 重定位和关闭系统 C++ 头文件时的 utility、string 与 map。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
+- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 90 类各 1,000 轮失败恢复测试，包含继承构造与构造模板、引入成员函数模板的调用与取址、泛型访问者与回调目标、导入重载调用与取址、多值前缀、值包偏特化、显式值形参函数、回调字段初始化、回调重载、单项偏特化、偏特化歧义、双包长度错误、依赖形参替换失败、无效模板表达式、捕获包长度冲突、空包折叠失败、双包折叠及重复推导冲突。CI 另检查 ELF 重定位和关闭系统 C++ 头文件时的 utility、string 与 map。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
 
 ### F12 外部测试集与差分验证 · implemented
 
@@ -96,8 +96,8 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
-- **验收进度**　[0.271.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52959818496) 中，767 份 GCC 源码有 518 份共同接受、202 份共同拒绝、38 份参考分歧、9 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 520 份必过项，分别通过 355 份运行样例。350 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **继承构造函数（待验收）**　[普通构造](tests/cxx17/inherited-ctors.cpp)、[模板与基类包](tests/cxx17/inherited-templates.cpp) 和[生命周期](tests/cxx17/inherited-lifetime.cpp) 检查原始构造权限、默认实参、隐藏、异常清理与多层转发。新增 18 个反例、两组恢复循环、安装后 C2 符号检查和 13 份 GCC 原例。
+- **验收进度**　[0.272.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52963341572) 中，780 份 GCC 源码有 526 份共同接受、207 份共同拒绝、38 份参考分歧、9 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 528 份必过项，分别通过 363 份运行样例。358 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **继承构造函数（已验证子集）**　[普通构造](tests/cxx17/inherited-ctors.cpp)、[模板与基类包](tests/cxx17/inherited-templates.cpp) 和[生命周期](tests/cxx17/inherited-lifetime.cpp) 检查原始构造权限、默认实参、隐藏、异常清理与多层转发。新增 18 个反例、两组恢复循环、安装后 C2 符号检查和 13 份 GCC 原例。共享虚基类的多路径、完整隐式异常说明与 C 风格变参转发仍有限制。
 - **成员函数模板引入（已验证子集）**　[多层 using](tests/cxx17/using-templates.cpp)、[混合静态与非静态重载](tests/cxx17/mixed-templates.cpp) 和[运算符](tests/cxx17/using-template-ops.cpp) 覆盖权限、隐藏、模板偏序、取址与结构化绑定。另有 22 个反例、两组失败恢复和安装后静态库符号对照。[G++ 访问权限差异](docs/architecture.md#取址时的访问权限差异)单独记录。
 - **泛型 Lambda 重载（已验证子集）**　[访问者](tests/cxx17/visitor-generic.cpp)、[指针参数](tests/cxx17/lambda-patterns.cpp) 和[函数指针目标](tests/cxx17/lambda-targets.cpp) 检查候选替换、偏序、混合捕获和重载回调。另有 18 个反例、两组恢复循环、重定位及安装后归档检查。
 - **成员重载导入（已验证子集）**　[调用](tests/cxx17/using-mixed.cpp)、[取址](tests/cxx17/using-address.cpp) 和[闭包](tests/cxx17/visitor-packs.cpp) 覆盖多层引入、虚派发、静态与实例候选、混合捕获、空基类重叠、访问和对象限定。另有 15 个反例、两组失败恢复和安装后的归档导入检查。
@@ -218,6 +218,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+
+- 2026-12-31　0.272.0 增加直接基类构造函数继承、构造模板和基类包转发。[提交 `57a452c` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52963341572)。三个程序通过 TinyCPP、G++ 和 Clang++ 运行对照及独立版打包检查，18 个反例通过拒绝测试。Ninja 与 Unix Makefiles 均核对 Origin 基类构造入口的定义与客户端引用，完成安装后运行。[Linux 制品](https://github.com/ht9-team/tinycpp/actions/runs/52963341572/artifacts/18329663022) 普通静态版增加 4 KiB 至 1,491,112 字节，独立版增加 16 KiB 至 2,138,112 字节，均未压缩。stage2 与 stage3 逐字节一致，独立种子及两代重建逐字节一致。[对照报告](https://github.com/ht9-team/tinycpp/actions/runs/52963341572/artifacts/18330665171) 新增 8 份四方运行通过及 5 份共同拒绝的 GCC 继承构造用例。两代 TinyCPP 各通过 528 份必过语法和 363 份运行样例。内存检测通过 30 万次编译和 90 类各千轮失败恢复。制品保留至 2027-03-31。
 
 - 2026-12-31　0.271.0 支持 using 引入基类成员函数模板、混合静态和非静态重载、目标指针推导及结构化绑定。[提交 `f054bc4` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52959818496)。TinyCPP 与 Clang++ 均通过三个程序和 22 个反例。G++ 在两份程序中拒绝公开引入的 protected 模板取址，公开基类对照运行通过，另接受两个私有引入反例。Ninja 与 Unix Makefiles 均核对两个 Threshold::normalize 弱定义和对应客户端导入，完成安装后运行。[Linux 制品](https://github.com/ht9-team/tinycpp/actions/runs/52959818496/artifacts/18327428617) 普通静态版仍为 1,487,016 字节，独立版增加 12 KiB 至 2,121,728 字节，均未压缩。stage2 与 stage3 逐字节一致，独立种子及两代重建逐字节一致。[对照报告](https://github.com/ht9-team/tinycpp/actions/runs/52959818496/artifacts/18328780333) 确认两版各通过 520 份必过语法和 355 份运行样例。内存检测通过 30 万次编译和 88 类各千轮失败恢复。制品保留至 2027-03-31。
 
