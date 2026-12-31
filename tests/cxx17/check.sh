@@ -54,6 +54,13 @@ reject_source() {
 binding_errors=0
 sh "$root/tests/cxx17/bindings.sh" "$root" "$tcpp" || binding_errors=1
 for code in \
+    'template<class T>struct A{int f(){return T::missing;}};int h(){A<int> a;return a.f();}' \
+    'template<class T>struct A{int f(){return T::missing;}};auto p=&A<int>::f;' \
+    'template<class T>struct A{int f(){return T::missing;}};template struct A<int>;' \
+    'template<class T>struct A{A():n(T::missing){} int n;};A<int> a;' \
+    'template<class T>struct A{};template<>struct A<int>{int f(){return unknown;}};' \
+    'auto v(1,2);' 'auto v{1,2};' 'template<int N> auto v(N,2);int x=v<3>;' \
+    'struct A{decltype(nullptr) n;constexpr A(){}}; constexpr A a;' \
     'template<class C,void(C::*M)()=nullptr>struct S{}; S<int> s;' \
     'struct A{int f();}; template<class C,int(C::*M)() const>struct S{}; S<A,&A::f> s;' \
     'struct A{int f();}; template<class C,int(C::*M)() noexcept>struct S{}; S<A,&A::f> s;' \
@@ -490,14 +497,20 @@ template<class T> struct Box {
     Box() { unused_member(); }
     Box(T source) : item(source) { used_member(); }
 };
-int probe() { Box<Part> b{Part{42}}; return b.item.x; }
+template<class T> struct Plain {
+    Plain() { unused_member(); }
+    Plain(T) {}
+    static void skip() { unused_member(); }
+    void run() { used_member(); }
+};
+int probe() { Plain<int> p(1); p.run(); Box<Part> b{Part{42}}; return b.item.x; }
 CPP
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 -c emit-members.cpp -o emit-members.o
     readelf -rW emit-members.o >member-relocs
     grep -wq used_member member-relocs
     if grep -wq unused_member member-relocs; then
-        echo "unused constructor emitted by $compiler" >&2
+        echo "unused constructor or method emitted by $compiler" >&2
         exit 1
     fi
 done

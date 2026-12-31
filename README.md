@@ -8,6 +8,10 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[类模板成员](tests/cxx17/member-instantiation.cpp) 可以等到实际调用或取地址时再实例化。这样 `Pointer<Item>` 能在 Item 的定义里声明，等 Item 布局完成后再计算 `ptr + 1`。显式实例化整个类仍检查已有的成员定义。运行 `tcpp -std=c++17 -run tests/cxx17/member-instantiation.cpp`。
+
+[变量模板](tests/cxx17/direct-variables.cpp) 支持 `template<auto N> auto add([](auto x) { return N + x; });`。圆括号和直接花括号初始化的 auto 只接受一个初值。`std::initializer_list<T>` 可用嵌套花括号逐个构造具有平凡复制与析构的类元素，见[列表样例](tests/cxx17/list-elements.cpp)。
+
 [成员函数指针模板实参](tests/cxx17/method-values.cpp) 可以使用前面的类和返回类型，例如 `template<class C, class R, R(C::*M)(int) const = nullptr>`。实例化时按完整签名选择重载。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/method-specializations.cpp` 可检查同名方法在不同签名下的[偏特化选择](tests/cxx17/method-specializations.cpp)。仍有限制，见[成员指针声明](docs/architecture.md#成员指针声明)。
 
 [整数包和类型包](tests/cxx17/mixed-packs.cpp) 可以由同一次调用分别推导。例如 `dot(Order<2,3>{}, 6, 10L)` 将两个系数和两个实参相乘再相加，结果为 42。支持显式给出前缀，从 std::index_sequence 推导下标，或将[两组类型](tests/cxx17/paired-types.cpp)逐项组合。只有同一个展开式同时使用两个包时才要求长度相等。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/mixed-packs.cpp`。
@@ -511,9 +515,9 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 349 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 352 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 510 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 513 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 

@@ -1,0 +1,6 @@
+#ifndef TCPP_NULLPTR_TYPE
+#define TCPP_NULLPTR_TYPE
+namespace std {
+    using nullptr_t = decltype(nullptr);
+}
+#endif

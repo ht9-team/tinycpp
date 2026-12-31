@@ -1,7 +1,7 @@
 #pragma once
 #include <stddef.h>
+#include <__tc_nullptr>
 namespace std {
-    using nullptr_t = decltype(nullptr);
     using size_t = unsigned long;
     using ptrdiff_t = long;
 }

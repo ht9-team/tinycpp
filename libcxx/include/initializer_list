@@ -1,5 +1,6 @@
 #ifndef TCPP_INITIALIZER_LIST
 #define TCPP_INITIALIZER_LIST
+#include <__tc_nullptr>
 namespace std {
 template<class Element> class initializer_list {
     const Element *first{};

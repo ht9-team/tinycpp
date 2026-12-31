@@ -268,7 +268,7 @@ struct ConstantObject {
             }
             // A method is emitted alongside relocations, not as a scalar.
             if (method_pointer(f->type)) continue;
-            if (f->type->kind >= VOID_TYPE && f->type->kind != POINTER) return false;
+            if (f->type->kind >= VOID_TYPE && f->type->kind != NULLPTR_TYPE && f->type->kind != POINTER) return false;
             ConstantCell *c = fields;
             while (c && (c->slot != pos || c->key != (f->bit_width || union_type(type) ? f : nullptr))) c = c->next;
             if (!c) continue;
@@ -324,7 +324,7 @@ static bool integer_record(Type *type, int depth = 0) {
     for (Field *f = type->fields; f; f = f->next) {
         // An inactive array has no elements to evaluate or serialize.
         Type *part = f->type;
-        if (scalar_array(part) || (!union_type(type) && method_pointer(part))) continue;
+        if (part->kind == NULLPTR_TYPE || scalar_array(part) || (!union_type(type) && method_pointer(part))) continue;
         if (!union_type(type) && record_element(part)) {
             if (!integer_record(record_element(part), depth + 1)) return false;
             continue;
@@ -421,6 +421,15 @@ struct Import {
     bool directive;
 };
 
+struct PackItem;
+// A separately bound pack can be supplied by the function template
+// itself or by the lexical parent of a generic lambda.
+struct PackScope {
+    Token pack_type, pack_argument;
+    PackItem *pack;
+    int pack_size;
+};
+
 // Nonconstant defaults must be evaluated at each use, with names from
 // the declaration and storage from the caller's frame.
 struct DefaultExpression {
@@ -434,6 +443,7 @@ struct DefaultExpression {
     Generic *generics, *lexical, *instantiating;
     Type *owner;
     Symbol *callback;
+    PackScope bindings;
 };
 
 struct QualifiedRecord {
@@ -685,14 +695,6 @@ struct CaptureInit {
     Field *field;
     Node *value;
     CaptureInit *next;
-};
-
-// A separately bound pack can be supplied by the function template
-// itself or by the lexical parent of a generic lambda.
-struct PackScope {
-    Token pack_type, pack_argument;
-    PackItem *pack;
-    int pack_size;
 };
 
 struct Closure {
@@ -1364,6 +1366,7 @@ struct Parser {
     bool data_address(Symbol *global, int offset, Symbol *target, int addend);
     bool method_data(Symbol *global, int offset, Symbol *target, int64_t adjustment);
     Node *init_value(Type *type, int slot, Symbol *global, int offset, Node *n, Field *variant = nullptr);
+    bool direct_initializer(Generic *head = nullptr);
     bool direct_global(Type *type);
     bool lifetime_function(Symbol *global, Node *action, bool finish);
     Node *dynamic_initializer(Symbol *global, Node *value);
@@ -4533,7 +4536,8 @@ bool Parser::function_template(Generic *g) {
     g->overload = prior;
     g->name = function_name;
     if (!g->literal_template && !g->operator_template && !g->conversion_template) next();
-    if (is("=") || is("{") || is(";")) {
+    if (is("=") || is("{") || is(";") ||
+        (g->placeholder_result && !g->owner && !g->operator_template && direct_initializer(g))) {
         if (g->owner || prior || ordinary || g->trailing_type.length || g->leading) return fail("conflicting variable template declaration");
         if (g->first_default && g->second.length && !g->second_default)
             return fail("missing trailing template default");
@@ -10156,12 +10160,10 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             Token following = tok;
             Type *outer_check = checking_defaults;
             checking_defaults = class_scope = t;
-            bool lazy = false;
             for (PendingDefault *d = defaults; d; d = d->next) {
                 if (d->dependent) {
                     d->field->initializer = save_context(d->cursor, d->first, d->end);
                     if (!d->field->initializer) return nullptr;
-                    lazy = true;
                     continue;
                 }
                 lexer = d->cursor;
@@ -10172,25 +10174,30 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     return nullptr;
                 }
             }
-            // The default can be ill-formed for this specialization but
-            // unused by the selected constructor. Keep its overload set,
-            // instantiate each body only if selected or explicitly required.
-            if (lazy) {
-                PendingBody **link = &pending;
-                while (*link != outer_bodies) {
-                    PendingBody *body = *link;
-                    Symbol *method = body->symbol;
-                    if (method->owner == t && method->constructor) {
-                        method->deferred_body = save_context(body->lexer, body->first, 0);
-                        if (!method->deferred_body) return nullptr;
-                        *link = body->next;
-                    } else link = &body->next;
-                }
-            }
             checking_defaults = outer_check;
             class_scope = enclosing;
             lexer = resume;
             tok = following;
+        }
+        // An implicit class instantiation requires member declarations,
+        // not all definitions. Preserve the declaration environment, including
+        // a method's own parameter-pack name, until an actual use. A full
+        // specialization has no template parameters and is a concrete class.
+        if (!local_tag && instantiating && !instantiating->function && instantiating->parameter.length) {
+            PendingBody **link = &pending;
+            while (*link != outer_bodies) {
+                PendingBody *body = *link;
+                Symbol *method = body->symbol;
+                if (method->owner != t || method->virtual_slot || method->body_requested ||
+                    method->defaulted || method->destructor || method->infer_return) {
+                    link = &body->next;
+                    continue;
+                }
+                method->deferred_body = save_context(body->lexer, body->first, 0);
+                if (!method->deferred_body) return nullptr;
+                method->deferred_body->bindings.pack_argument = body->pack_argument;
+                *link = body->next;
+            }
         }
         if (local_tag && !local_methods(outer_bodies)) return nullptr;
     }
@@ -11551,7 +11558,7 @@ bool Parser::arguments(Node **out, const char *end, Symbol *sym, Parameter *hint
                     if (item && same(first, pack_type)) tok = item->type_name;
                     if (item && same(first, pack_argument)) tok = item->argument;
                 }
-                if (sym && sym->overload && is("{"))
+                if (sym && sym->overload && !element && is("{"))
                     return fail("overloaded braced argument is unsupported");
                 // Array clauses share one target, even when a single
                 // pattern expands to several braced class initializers.
@@ -11683,7 +11690,24 @@ Node *Parser::construct(Symbol *ctor, Node *object, bool copy, bool base, Node *
         raw = input ? input : expr();
         if (!raw) return nullptr;
     } else if (braces || parens) {
-        if (!arguments(&raw, braces ? "}" : ")", ctor, ctor ? ctor->params->next : nullptr)) return nullptr;
+        // Each inner braced clause initializes an element of the backing
+        // array, not the initializer_list descriptor itself.
+        Type *element = nullptr;
+        if (braces) {
+            for (Symbol *s = ctor; s; s = s->overload) {
+                Parameter *p = s->params->next;
+                if (!p || !initializer_list_type(p->type) || (p->next && !p->next->has_default)) continue;
+                Field *data = p->type->fields;
+                if (!data || data->type->kind != POINTER || element) {
+                    element = nullptr;
+                    break;
+                }
+                element = data->type->base;
+            }
+            if (element && element->kind != RECORD) element = nullptr;
+        }
+        if (!arguments(&raw, braces ? "}" : ")", ctor, ctor ? ctor->params->next : nullptr,
+                       nullptr, element)) return nullptr;
     }
     return constructor_args(ctor, object, copy, base, raw, braces, parens);
 }
@@ -11869,7 +11893,8 @@ DefaultExpression *Parser::save_context(Lexer start, Token first, size_t end) {
         return nullptr;
     }
     *saved = {start, first, area, instance_name, end, aliases, enumerators,
-              names, imports, generics, lexical, instantiating, class_scope, nullptr};
+              names, imports, generics, lexical, instantiating, class_scope, nullptr,
+              {pack_type, pack_argument, pack, pack_size}};
     return saved;
 }
 
@@ -11885,6 +11910,10 @@ void Parser::restore_context(DefaultExpression *saved) {
     instantiating = saved->instantiating;
     instance_name = saved->instance;
     area = saved->area;
+    pack_type = saved->bindings.pack_type;
+    pack_argument = saved->bindings.pack_argument;
+    pack = saved->bindings.pack;
+    pack_size = saved->bindings.pack_size;
 }
 
 bool Parser::instantiate_member(Symbol *method) {
@@ -16249,7 +16278,9 @@ static bool initializer_list_type(Type *type) {
 Node *Parser::list_literal(Type *list, bool deferred) {
     if (!take("{")) return bad("expected an initializer list");
     Node *values = nullptr;
-    if (!arguments(&values, "}")) return nullptr;
+    Field *data = list ? list->fields : nullptr;
+    Type *element = data && data->type->kind == POINTER ? data->type->base : nullptr;
+    if (!arguments(&values, "}", nullptr, nullptr, nullptr, element)) return nullptr;
     return list_values(list, values, deferred);
 }
 
@@ -16274,8 +16305,11 @@ Node *Parser::list_values(Type *list, Node *values, bool deferred) {
         data->next->next || data->offset != 0 || data->next->offset != 8 || list->size != 16)
         return bad("invalid initializer_list layout");
     Type *element = data->type->base;
-    if (!element->size || nontrivial(element, 0) || element->kind == ARRAY)
-        return bad("expected a complete trivial list element");
+    // A user-defined converting constructor does not make copying or
+    // destruction non-trivial. Static backing arrays still require constants.
+    if (!element->size || element->kind == ARRAY || indirect_parameter(element, 0) ||
+        static_destructor(element, 0) || (deferred && nontrivial(element, 0)))
+        return bad("expected a complete list element with trivial copy and destruction");
     int count = 0;
     for (Node *v = values; v; v = v->next)
         if (++count > (16777216 - fn.frame) / element->size) return bad("initializer list too large");
@@ -18734,11 +18768,20 @@ bool Parser::enumeration() {
 // A parenthesized expression after a global class object can call its
 // constructor. Keep empty lists and parameter declarations as functions.
 bool Parser::direct_global(Type *type) {
-    if (!is("(") || (!special(type, true) && !constructor_template(type))) return false;
+    return is("(") && (special(type, true) || constructor_template(type)) && direct_initializer();
+}
+
+// An unbound type parameter can start a function parameter declaration.
+// A leading lambda, literal or value argument starts a direct initializer.
+bool Parser::direct_initializer(Generic *head) {
+    if (!is("(")) return false;
     Lexer saved = lexer;
     Token first = tok;
     next();
-    bool direct = !is(")") && !is("...") && (!starts_type() || type_expression());
+    bool dependent = head && ((!head->value_parameter && same(tok, head->parameter)) ||
+                              (head->has_other_type() && same(tok, head->other_type())) ||
+                              (head->pack.length && !head->pack_values() && same(tok, head->pack)));
+    bool direct = !is(")") && !is("...") && (!(dependent || starts_type()) || type_expression());
     lexer = saved;
     tok = first;
     return direct;
@@ -18880,20 +18923,27 @@ bool Parser::top_level() {
                    global_reference(target, var, source, internal, nullptr, 0, shared, required);
         }
         if (matches(var, "operator") && !free_operator_name(&var)) return false;
-        if (is("(")) {
+        bool parens = !matches(var, "operator") && direct_initializer();
+        bool braces = !exact && is("{");
+        if (is("(") && !parens) {
             if (specified || read_only || vol) return fail("invalid deduced return type");
             return declarator(&void_type, var, nullptr, false, false, internal, external,
                               c_linkage, false, required, shared || required, true, false, exact);
         }
-        if (!is("=")) return fail("expected auto initializer");
+        if (!is("=") && !parens && !braces) return fail("expected auto initializer");
         Lexer saved = lexer;
         Token mark = tok;
         next();
         bool ref = false;
-        bool list = !exact && is("{");
+        bool list = !exact && !parens && !braces && is("{");
         global_expression = true;
-        Node *value = list ? list_literal(nullptr, true) : expr();
+        Node *value = list ? list_literal(nullptr, true) : expr(1);
         global_expression = false;
+        if (parens && !close()) return false;
+        if (braces) {
+            take(",");
+            if (!expect("}", "expected one initializer for auto")) return false;
+        }
         Type *type = exact ? expression_type(value, &ref) : deduce(value, read_only || required, false, false, vol);
         if (ref) return fail("global references are unsupported");
         if (required) type = qualified_type(type, true);
@@ -20296,8 +20346,8 @@ bool Parser::definition(Symbol *sym) {
             if (sym->delegates_to || union_type(sym->owner)) break;
             ++index;
             if (field->sharing < 0 || (field->sharing > 0 && abstract_object(sym->owner))) continue;
-            bool required = sym->is_constexpr && (field->type->kind < VOID_TYPE || scalar_array(field->type) ||
-                            record_element(field->type) || anonymous_union(field));
+            bool required = sym->is_constexpr && (field->type->kind < VOID_TYPE || field->type->kind == NULLPTR_TYPE ||
+                            scalar_array(field->type) || record_element(field->type) || anonymous_union(field));
             if (!required && !field->reference && !reference_fields(field->type)) continue;
             Node *entry = initial->left;
             while (entry && entry->value != index) entry = entry->next;
@@ -20671,7 +20721,7 @@ bool ConstantEvaluation::initialize(ConstantObject *object, Arena *storage, Node
         cell->value = value;
         return true;
     }
-    if (dest->type->kind >= VOID_TYPE && dest->type->kind != POINTER) return false;
+    if (dest->type->kind >= VOID_TYPE && dest->type->kind != NULLPTR_TYPE && dest->type->kind != POINTER) return false;
     if (object_pointer(dest->type) && !dest->variant) {
         Arena scratch = {};
         bool null_value = false;
@@ -20825,6 +20875,17 @@ ConstantObject *ConstantEvaluation::array_position(Node *n, int64_t *index, Aren
             (literal->type->kind < FLOAT_TYPE || object_pointer(literal->type))) {
             *null_value = true;
             return nullptr;
+        }
+    }
+    if (n->kind == DEREF && object_pointer(n->type)) {
+        // Reading a pointer through T const& must retain the original
+        // symbolic range, including an interior position and null state.
+        ConstantCell *referent = dereference(n);
+        if (referent) {
+            if (referent->target || (referent->array && referent->array->root_array()->expired)) return nullptr;
+            *index = referent->value;
+            if (!referent->array && null_value) *null_value = true;
+            return referent->array;
         }
     }
     if (n->kind == DEREF && scalar_pointer(n->type)) {
@@ -21088,6 +21149,13 @@ bool ConstantEvaluation::bind_address(Node *n, ConstantCell *cell, Arena *storag
     ConstantCell *target = (ConstantCell *)storage->alloc(sizeof(ConstantCell));
     if (!target) return false;
     cell->target = target;
+    if (n->kind == ADDR && n->left->kind == VAR && n->left->constant_address &&
+        object_pointer(n->left->type)) {
+        bool empty = false;
+        target->array = array_position(n->left, &target->value, storage, &empty);
+        target->immutable = true;
+        return target->array || empty;
+    }
     if (n->kind == ADDR && n->left->kind == VAR && n->left->constant_value) {
         target->value = *n->left->constant_value;
         target->immutable = true;
@@ -21096,6 +21164,11 @@ bool ConstantEvaluation::bind_address(Node *n, ConstantCell *cell, Arena *storag
     if (n->kind != TEMPORARY || n->left->kind != EXPR || n->left->left->kind != ASSIGN)
         return false;
     Node *init = n->left->left;
+    if (object_pointer(init->left->type)) {
+        bool empty = false;
+        target->array = array_position(init->right, &target->value, storage, &empty);
+        return target->array || empty;
+    }
     if (!expression(init->right, &target->value)) return false;
     target->value = narrowed(init->left->type, target->value);
     return true;
@@ -21135,7 +21208,7 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
         bool zero_only = n->value_initialized && !has_defaults(sym->owner, false);
         for (Field *f = sym->owner->fields; f; f = f->next) {
             if (f->has_default) continue;
-            if ((f->type->kind < VOID_TYPE || f->type->kind == POINTER || scalar_array(f->type)) &&
+            if ((f->type->kind < VOID_TYPE || f->type->kind == NULLPTR_TYPE || f->type->kind == POINTER || scalar_array(f->type)) &&
                 !zero_only) return false;
         }
     }
@@ -21232,7 +21305,7 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
     }
     if (sym->constructor && n->value_initialized && !union_type(sym->owner)) {
         for (Field *f = sym->owner->fields; f; f = f->next) {
-            if (f->type->kind >= VOID_TYPE) continue;
+            if (f->type->kind >= VOID_TYPE && f->type->kind != NULLPTR_TYPE) continue;
             if (!target->store(storage, f->offset, 0, f->bit_width ? f : nullptr)) return false;
         }
     }
@@ -21500,7 +21573,7 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
         *result = 1;
         return true;
     }
-    if (dest->type->kind >= VOID_TYPE) return false;
+    if (dest->type->kind >= VOID_TYPE && dest->type->kind != NULLPTR_TYPE) return false;
     ConstantObject *owner = nullptr;
     Arena *storage = frame->construction;
     if (dest->kind == MEMBER && frame->receiver && (storage || frame->receiver->live_closure)) {
@@ -21676,7 +21749,7 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
         }
         return false;
     }
-    if (n->kind == DEREF && n->type->kind < VOID_TYPE) {
+    if (n->kind == DEREF && (n->type->kind < VOID_TYPE || n->type->kind == NULLPTR_TYPE)) {
         if (n->constant_value) {
             *result = *n->constant_value;
             return true;
@@ -21712,7 +21785,7 @@ bool ConstantEvaluation::expression(Node *n, int64_t *result) {
         return true;
     }
     if (n->kind == CALL) return invoke(n, result);
-    if (n->kind == MEMBER && n->type->kind < VOID_TYPE) {
+    if (n->kind == MEMBER && (n->type->kind < VOID_TYPE || n->type->kind == NULLPTR_TYPE)) {
         if (n->mutable_member) return false;
         Arena storage = {};
         ConstantObject *o = object(n->left, &storage);

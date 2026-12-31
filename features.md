@@ -92,11 +92,12 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **范围**　引入 Writing a C Compiler 前九章与 GCC 14.2 的六个 C++ 回归用例。记录正例、反例、参考编译器差异和不支持的输入。
 - **验收**　tests/external/run.py 对照 GCC、Clang，比较普通版与独立版对象，运行并核对结果。上游源码仅供 CI 测试。[第一轮修复后的 Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/52485617863/job/162370727894) 对照通过 270 个正例与 186 个反例。后续增加 6 个 C++ 专属反例、64 个模板组合及布局版复验。
-- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 767 份源码，其中 349 份要求运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
+- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 767 份源码，其中 352 份要求运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
 
 ### F13 自研 C++17 语法与构建 · in progress
 
 - **验收进度**　[0.259.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52905424947) 中，767 份 GCC 源码有 508 份共同接受、202 份共同拒绝、38 份参考分歧、19 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 510 份必过项，分别通过 349 份运行样例。344 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **类模板按需实例化和直接初始化（待验证）**　[普通成员](tests/cxx17/member-instantiation.cpp)、[列表元素](tests/cxx17/list-elements.cpp)、[变量模板](tests/cxx17/direct-variables.cpp) 和[常量引用](tests/cxx17/constant-links.cpp) 覆盖声明与调用分离、闭包实例和嵌套初始化。后续补充返回类型推导与非平凡列表元素。
 - **成员函数指针模板实参（已验证子集）**　[默认值与重载](tests/cxx17/method-values.cpp)、[偏特化与推导](tests/cxx17/method-specializations.cpp) 和[静态库显式实例](examples/adapters) 检查依赖类型的成员指针。仍需扩展混合形参顺序和偏特化排序。
 - **函数模板双包（已验证子集）**　[独立的值包和类型包](tests/cxx17/mixed-packs.cpp)、[两组类型包](tests/cxx17/paired-types.cpp)、[可变实参](tests/cxx17/ellipsis.cpp) 和[静态库](examples/weights) 覆盖显式前缀、按位置配对、重复推导、实例身份与 C 可变参数。更多非尾部形参包待补。
 - **折叠表达式（已验证子集）**　[闭包配对](tests/cxx17/lambda-folds.cpp)、[折叠形参](tests/cxx17/fold-parameters.cpp) 和 [跨文件显式实例](examples/adapters) 覆盖等长展开、短路、整数折叠和列表初始化。后续补充更多层次的包与列表重载决议。

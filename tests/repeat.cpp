@@ -347,6 +347,12 @@ static const char mixed_pack_error[] = MIXED_CASES "int test(){return f(S<2,3>{}
 #define REPEATED_CASES "template<class...>struct L{};template<class... A,class... B>int f(L<A...>,L<A...>,B...){return sizeof...(A);}"
 static const char repeated_pack_ok[] = REPEATED_CASES "int test(){return f(L<int>{},L<int>{},1,2);}";
 static const char repeated_pack_error[] = REPEATED_CASES "int test(){return f(L<int>{},L<long>{},1,2);}";
+#define LAZY_MEMBER "template<class T>struct A{int f(){return T::missing;} int get(){return 42;}};"
+static const char lazy_method_ok[] = LAZY_MEMBER "int read(){A<int> a;return a.get();}";
+static const char lazy_method_error[] = LAZY_MEMBER "int read(){A<int> a;return a.f();}";
+static const char direct_variable_ok[] = "template<int N>auto n(N);int f(){return n<42>;}";
+static const char direct_variable_error[] = "template<int N>auto n(N,1);int f(){return n<42>;}";
+
 #define METHOD_VALUE "struct G{int read() const{return 42;} int read(int){return 0;}};" \
     "template<class C,int(C::*M)() const=nullptr>struct Getter{static int get(C& c){return M?(c.*M)():0;}};"
 static const char method_value_ok[] = METHOD_VALUE "int f(){G g;return Getter<G,&G::read>::get(g);}";
@@ -637,5 +643,13 @@ int main() {
                       {typed_method_error, sizeof(typed_method_error)-1}, 180);
     if (status) return status;
     puts("1000 member pointer result failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {lazy_method_ok, sizeof(lazy_method_ok)-1},
+                      {lazy_method_error, sizeof(lazy_method_error)-1}, 183);
+    if (status) return status;
+    puts("1000 delayed method failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {direct_variable_ok, sizeof(direct_variable_ok)-1},
+                      {direct_variable_error, sizeof(direct_variable_error)-1}, 186);
+    if (status) return status;
+    puts("1000 direct variable failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

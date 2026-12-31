@@ -139,12 +139,14 @@ cpp0x/nullptr16.C
 cpp0x/nullptr18.C
 cpp0x/nullptr20.C
 cpp0x/nullptr21.C
+cpp0x/nullptr23.C
 cpp0x/nullptr24.C
 cpp0x/nullptr25.C
 cpp0x/nullptr26.C
 cpp0x/nullptr27.C
 cpp0x/nullptr28.C
 cpp0x/nullptr29.C
+cpp0x/nullptr30.C
 cpp0x/nullptr32.C
 cpp0x/nullptr33.C
 cpp0x/nullptr34.C
@@ -407,6 +409,7 @@ cpp1z/nontype-auto21.C
 cpp1z/nontype-auto22.C
 cpp1z/nontype-auto4.C
 cpp1z/nontype-auto5.C
+cpp1z/nontype-auto7.C
 cpp1z/nontype-auto8.C
 cpp1z/range-for1.C
 cpp1z/using-variadic3.C

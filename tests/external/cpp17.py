@@ -870,6 +870,7 @@ value_drivers = {
     1: "R n = 42; return sizeof(n) != sizeof(long) || n != 42;",
     2: "V n = 42; return sizeof(n) != sizeof(sizeof 0) || n != 42;",
     5: "i = 42; t1 = &i; t2 = &p; *t2 = t1; return *p != 42;",
+    7: "foo(); constexpr_string<42>(42L); return 0;",
     8: "meow<'a'> other; return sizeof(other) != sizeof(m);",
     10: "A<0>::B<42> b; return sizeof(b) != 1;",
     11: "Outer<0>::Inner<1> x; return sizeof(x) != 1;",
@@ -1511,6 +1512,8 @@ null_drivers = {
     "nullptr01.C": "int main(){return cp1 || cp2 || cp3 || cp4;}",
     "nullptr02.C": "int main(){return np1!=np9 || np2!=np8 || np3!=np7 || np4!=np6 || np5!=nullptr;}",
     "nullptr05.C": "int main(){return pmf1!=nullptr || pmf2!=nullptr || pmf3!=nullptr || pmf4!=nullptr;}",
+    "nullptr30.C": "int main(){return l1.head[0]!='m' || l1.tail.head!=123.4 || "
+                   "l1.tail.tail.head.head!=1 || l1.tail.tail.head.tail!=2 || l1.tail.tail.tail.head!=nullptr;}",
     "nullptr29.C": "int main(){decltype(nullptr) n=nullptr;f(n);return n!=nullptr;}",
     "nullptr14.C": "char *f(char *p){return p;} int f(int n){return n;} long f(long n){return n;} int main(){test_f();}",
     "nullptr16.C": "template<class T> T h(T t){return t;} int main(){test_h();}",
@@ -1525,7 +1528,7 @@ for row in null_cases:
     if name in {"nullptr03.C", "nullptr07.C", "nullptr10.C", "nullptr31.C",
                 "nullptr36.C", "nullptr37.C", "nullptr46.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"expected invalid null conversion or operation: {row}")
-    if name not in null_drivers and name not in {"nullptr13.C", "nullptr20.C", "nullptr21.C", "nullptr28.C", "nullptr32.C",
+    if name not in null_drivers and name not in {"nullptr13.C", "nullptr20.C", "nullptr21.C", "nullptr23.C", "nullptr28.C", "nullptr32.C",
                     "nullptr33.C", "nullptr34.C", "nullptr35.C", "nullptr42.C", "nullptr45.C"}:
         continue
     if row["status"] != "accepted":
@@ -1642,7 +1645,7 @@ if len(syntax) != 767 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 510 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 513 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1697,7 +1700,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 349 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 352 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

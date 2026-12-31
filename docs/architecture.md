@@ -2,6 +2,14 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## 类模板成员的实例化时机
+
+实例化类模板时先建立成员声明、布局和重载集合。类结束后将尚未使用的普通构造函数和返回类型已知的非虚方法保存在 Symbol::deferred_body 中。保存的声明上下文包含模板实参、名字查找环境、参数包及对应的形参名。调用和取地址走 instantiate_member，重放前先清除保存的入口，递归调用复用当前符号。显式实例化定义要求重放已有定义。全特化、虚方法、析构、显式默认化及需要推导返回类型的成员仍走原路径。用例见 [member-instantiation.cpp](../tests/cxx17/member-instantiation.cpp)，另用 readelf 检查未使用的函数不会留下重定位。
+
+这个顺序允许在 T 尚未完整时声明 `std::initializer_list<T>`。构造函数的唯一列表候选提供内层花括号的元素类型，list_values 按源顺序初始化局部后备数组。允许元素自定义构造，暂不支持有非平凡复制或析构的元素，静态后备数组仍要求常量。cstddef 和 initializer_list 通过 __tc_nullptr 共用 std::nullptr_t。
+
+命名空间作用域的 auto 声明和变量模板复用 direct_initializer 区分函数形参和直接初值。保留 lambda 的单次解析，避免为同一个初始化表达式构造多个闭包类型。常量求值对经 const 引用传递的对象指针保留原始数组和偏移，记录中的 nullptr_t 占用目标类型的实际空间。见[指针与空值](../tests/cxx17/constant-links.cpp)。
+
 ## 成员指针声明
 
 `template<class C, class R, R(C::*M)() = nullptr>` 先保存声明位置和按类型形参位置编码的签名。实例化时 resolve_value_declarator 在原声明作用域绑定类型，再复用成员指针和函数原型解析。template_value 用它作为取地址的目标类型，显式实参和默认值遵守相同的重载选择和常量检查。实例身份包含实际类型和目标符号，空成员指针没有目标符号。声明和定义使用不同形参名时仍可在[静态库示例](../examples/adapters)中链接。
