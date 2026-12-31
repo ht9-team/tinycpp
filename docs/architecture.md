@@ -4,7 +4,7 @@
 
 ## 多态类的常量构造与静态链接
 
-C++17 允许字面类型含有普通虚函数。literal_record 分开检查虚基类、析构和可用的常量构造函数。对没有用户提供构造函数的多态类，constant_default 递归检查基类和字段是否具备默认初值。虚调用仍不能用于常量表达式。构造调用照常检查参数和用户代码。
+C++17 允许字面类型含有普通虚函数。literal_record 分开检查虚基类、析构和可用的常量构造函数。对没有用户提供构造函数的多态类，constant_default 递归检查基类和字段是否具备默认初值。虚调用仍不能用于常量表达式。构造调用照常检查参数和用户代码。[首轮对照](https://github.com/ht9-team/tinycpp/actions/runs/52917632034) 发现 G++ 在严格 C++17 模式下接受省略 virtual 关键字的 constexpr 覆写声明。测试逐项记录三方结果，要求 TinyCPP 给出虚函数声明诊断，Clang++ 也须拒绝。
 
 install_table 为运行期生成的虚表写入块设置 table_install 标记。常量求值跳过这些内部写入。constant_definition 写完用户字段后，constant_tables 按完整对象的最终布局为每张表写入一条 ELF 数据重定位。目标是 table_group 的符号加上对应的 address_point。基类沿用整个对象的表组，具名类成员和数组元素各用自己的表组。自动对象仍执行正常的构造代码。当前不支持虚基类的常量构造、非平凡析构或编译期虚调用。
 

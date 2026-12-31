@@ -44,6 +44,14 @@ reject_source() {
             echo 'G++ accepts a deleted catch copy after an empty try block'
             continue
         fi
+        if test "$extension" = constexpr-override; then
+            echo "C++17 constexpr override $compiler status=$status"
+            if test "$compiler" = g++ && test "$status" = 0; then continue; fi
+            if test "$compiler" = "$tcpp" && ! grep -Fq 'invalid virtual member function' log; then
+                cat log >&2
+                exit 1
+            fi
+        fi
         if test "$status" -ne 1; then
             cat log >&2
             echo "unexpected exit $status from $compiler for $description" >&2
@@ -53,9 +61,13 @@ reject_source() {
 }
 binding_errors=0
 sh "$root/tests/cxx17/bindings.sh" "$root" "$tcpp" || binding_errors=1
+# G++ accepts the C++20 form without an explicit virtual keyword,
+# even with -pedantic-errors. TinyCPP and Clang must reject the override.
+code='struct A{virtual int f()const{return 1;}};struct B:A{constexpr int f()const override{return 2;}};'
+echo "$code" >bad.cpp
+(reject_source "$code" constexpr-override) || binding_errors=1
 for code in \
     'struct A{virtual int f()const{return 1;}};constexpr A a{};static_assert(a.f()==1);' \
-    'struct A{virtual int f()const{return 1;}};struct B:A{constexpr int f()const override{return 2;}};' \
     'struct A{virtual ~A()=default;};constexpr A a{};' \
     'struct A{virtual ~A()=default;};struct B:A{int n=2;};constexpr B b{};' \
     'struct A{virtual int f()const{return 1;}int n;};constexpr A a;' \
@@ -164,7 +176,6 @@ do
     echo "$code" >bad.cpp
     (reject_source "$code") || binding_errors=1
 done
-test "$binding_errors" = 0
 # Only the final address points belong in .data. Base construction must
 # not add duplicate relocations or a dynamic initialization function.
 for sample in constant-dispatch constant-layout; do
@@ -185,6 +196,7 @@ for sample in constant-dispatch constant-layout; do
     ' relocations || { cat relocations; exit 1; }
     echo "$sample $expected constant vptr relocations without startup code OK"
 done
+test "$binding_errors" = 0
 echo 'Binding cv, incomplete prvalue and null conversion diagnostics OK'
 
 sh "$root/tests/cxx17/forward.sh" "$root" "$tcpp"
