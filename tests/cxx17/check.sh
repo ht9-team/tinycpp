@@ -33,6 +33,12 @@ reject_source() {
             echo 'G++ accepts a literal operator declaration with a default argument'
             continue
         fi
+        # Clang accepts this mismatched declaration in syntax-only mode.
+        # Keep both TinyCPP's type check and GCC's rejection mandatory.
+        if test "$compiler" = clang++ && test "$description" = 'template<class T>struct A{static T n;};extern template long A<int>::n;' && test "$status" = 0; then
+            echo 'Clang++ accepts a mismatched static data instantiation declaration'
+            continue
+        fi
         # C++17 [dcl.fct.def.delete] requires deletion on the first declaration.
         if test "$compiler" = g++ && test "$description" = 'template<class T> void f(T); template<class U> void f(U)=delete;' && test "$status" = 0; then
             echo 'G++ accepts a deleted function template after a prior declaration'
