@@ -29,7 +29,7 @@ def compiler_flags(index, name):
     flags = ["-std=c++17"]
     if index >= 2 and name in {"init-statement6.C", "nullptr13.C", "nullptr23.C", "new5.C", "new11.C"}:
         flags += ["-I", root / "libcxx/include", "-I", root / "include"]
-    if index >= 2 and name in {"eval-order2.C", "udlit-raw-op.C", "nullptr20.C", "virtual8.C"}:
+    if index >= 2 and name in {"inh-ctor6.C", "eval-order2.C", "udlit-raw-op.C", "nullptr20.C", "virtual8.C"}:
         flags += ["-I", root / "include", "-I", root / "libcxx/include", "-DTCPP_FREESTANDING"]
     if index >= 2 and (name.startswith(("udlit-", "constexpr-initlist", "typeid", "nsdmi12")) or
                        name in {"ref-qual19.C", "ref-qual20.C", "utf8.C", "alignof7.C", "alignof8.C", "fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
@@ -161,7 +161,8 @@ def survey(suite, cases, report, includes=()):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = {"member-pointers.json": "cpp0x member pointers", "nullptr.json": "cpp0x nullptr", "constant-addresses.json": "cpp0x constant addresses and objects",
+    label = {"inherited-constructors.json": "cpp0x inherited constructors",
+             "member-pointers.json": "cpp0x member pointers", "nullptr.json": "cpp0x nullptr", "constant-addresses.json": "cpp0x constant addresses and objects",
              "delegating.json": "cpp0x constexpr delegating constructors",
              "constexpr-arrays.json": "cpp0x constexpr arrays and pointers",
              "enum-forward.json": "cpp0x enum forward declarations",
@@ -190,6 +191,40 @@ def survey(suite, cases, report, includes=()):
         raise SystemExit(f"Incomplete or inconsistent C++17 survey, see {report}")
     return rows
 
+
+# Exercise the original main functions, plus small drivers for compile-only
+# cases. Definitions supplied by the drivers make the selected C2 call visible.
+inherited_drivers = {
+    4: """int total;
+          B1::B1(int n) { total += n; }
+          B2::B2(int n, int m) { total += n + m; }
+          int main() { return total != 52; }""",
+    6: "int value; A::A(int n) { value = n; } int main() { return value != 42; }",
+    12: None, 14: "int main() { B b{}; return 0; }", 16: None,
+    20: "int main() { B local(moveonly{}); return 0; }",
+    21: None, 23: None,
+}
+inherited_invalid = {5, 8, 9, 13, 15}
+inherited_rows = survey("cpp0x", [f"inh-ctor{i}" for i in sorted(set(inherited_drivers) | inherited_invalid)],
+                        "inherited-constructors.json")
+checkout = sources / "cpp0x"
+for row in inherited_rows:
+    name = row["name"]
+    number = int(name[8:-2])
+    expected = "all-rejected" if number in inherited_invalid else "accepted"
+    if row["status"] != expected:
+        raise SystemExit(f"unexpected inherited constructor result: {row}")
+    if number in inherited_invalid:
+        continue
+    source = checkout / name
+    body = inherited_drivers[number]
+    if body:
+        source = checkout / f"driver-{name}"
+        source.write_text(f'#include "{name}"\n{body}\n')
+    for i in range(len(compilers)):
+        extra = [root / "libc/linux.cpp"] if number == 6 and i >= 2 else []
+        exercise(i, name, checkout / f"inherit-ctor-{number}-{i}", source, extra)
+    print("GCC inherited constructor runtime OK", name, flush=True)
 
 # alignof8 includes alignof7, which must already be present during inspection.
 alignment_cases = [f"alignas{i}" for i in range(1, 21)] + ["alignof"] + [
@@ -1653,13 +1688,13 @@ for suite, cases, drivers in [
             exercise(i, name, checkout / f"execute-{name}-{i}", source)
         print("GCC function address runtime OK", name, flush=True)
 
-if len(syntax) != 767 or not runtime.keys() <= syntax.keys():
+if len(syntax) != 780 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 520 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 528 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1714,7 +1749,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 355 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 363 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

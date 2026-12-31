@@ -8,6 +8,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[继承构造函数](tests/cxx17/inherited-ctors.cpp) 支持 `struct View : Source { using Source::Source; int extra = value + 1; };`。初始化 `View v(40);` 时先按 Source 的声明检查权限并补齐默认参数，构造 Source 后再计算 extra。另见[构造模板与基类包](tests/cxx17/inherited-templates.cpp)。运行 `tcpp -std=c++17 -run tests/cxx17/inherited-lifetime.cpp` 检查参数求值、成员初始化、异常清理和虚调用。继承的 C 风格变参构造暂不支持额外的省略号参数，虚基类多路径和隐式异常说明仍有缺口。
+
 用 `using Base::f;` 可把基类的成员函数模板和普通函数引入派生类。[多层引入](tests/cxx17/using-templates.cpp) 演示显式实参、同签名隐藏和访问权限。[静态与实例重载](tests/cxx17/mixed-templates.cpp) 展示如何通过函数指针和成员函数指针选择实现。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/using-template-ops.cpp` 检查运算符与结构化绑定的 `get<I>()`。成员函数指针保留原声明类。G++ 对改变权限后取址的处理见[对照说明](docs/architecture.md#取址时的访问权限差异)。模板偏序和继承构造函数仍有缺口。
 
 [泛型访问者](tests/cxx17/visitor-generic.cpp) 可将 `[](int x) { return x + 2; }` 和 `[bias](auto x) { return x + bias; }` 放在同一重载集中。传入 int 时普通重载优先，传入 long 时泛型重载能避免缩窄转换。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/visitor-generic.cpp` 检查推导指引、返回类型替换和多层引入。[指针参数](tests/cxx17/lambda-patterns.cpp) 支持 `auto *`、`auto *&` 和 `const auto *... p`。[回调重载](tests/cxx17/lambda-targets.cpp) 演示按多个候选目标推导无捕获泛型 Lambda。暂不支持显式指定 Lambda 调用运算符的模板实参、取泛型闭包的成员函数指针或任意层次的指针声明符。
@@ -227,7 +229,7 @@ tcpp -std=c++17 -run tests/cxx17/methods-address.cpp
 
 [默认成员初值示例](tests/cxx17/member-defaults.cpp) 覆盖标量常量初值、引用成员的绑定与复制、`mutable`、构造函数覆盖、嵌套数组和静态存储。支持数组和类类型字段的默认初值，包括多维数组、字符数组、聚合列表以及直接和复制初始化。支持在构造函数初始化列表中用花括号覆盖数组默认值。成员为 std::initializer_list 时暂不支持保存其底层数组。[运行时标量初值](tests/cxx17/runtime-members.cpp) 在类布局确定后查找名字，可调用后声明的方法、使用 sizeof(当前类) 或绑定后声明字段的地址及引用。引用还可绑定静态成员、基类字段、数组元素和返回引用的方法结果。非变参类模板的首个类型参数直接用作类类型字段时，按选中的构造函数实例化该字段的默认初值。初始化仍按声明顺序执行，不应读取尚未初始化的字段。显式初始化跳过对应默认表达式，复制时保留原有指针值。用 `tcpp -std=c++17 -run tests/cxx17/runtime-members.cpp` 运行。
 
-[继承示例](tests/cxx17/inheritance-main.cpp) 使用 public、protected 和 private 非虚单继承与多重继承。class 默认私有继承，struct 默认公开继承。基类路径的可访问性不会改变 is_base_of 的结果。支持[基类构造与析构](tests/cxx17/base-life-main.cpp)、模板基类、空基类布局、继承成员、按值切片、指针与引用转换、显式向下转换，以及所有数据成员来自同一类时的结构化绑定。精简 type_traits 提供 `is_base_of` 和 `is_base_of_v`。基类按声明顺序构造、逆序析构。[受保护成员示例](tests/cxx17/protected.cpp) 展示派生类通过自身和下级派生对象访问 protected 成员，包含基类限定调用、友元、Lambda 和数据成员指针。[基类参数包示例](tests/cxx17/base-packs.cpp) 展示 `T...`、`Box<T>...`、`Index<N>...` 及构造函数初始化列表中的 `Box<T>(values)...`。[类内 using 示例](tests/cxx17/member-using.cpp) 支持单独公开基类字段、类型、静态成员与普通成员函数，支持逗号分隔的声明和 `using Bases::operator()...;` 等重载合并，也可引入返回引用的 `operator[]`。支持 `using Handler<T>::operator()...;`、逐层重新引入基类成员和公开嵌套类模板与别名模板。静态成员函数取址后可用普通函数指针调用，指针调用须显式传递原声明中有默认值的参数。暂不支持继承构造函数、虚基类及非平凡派生对象按值传递。
+[继承示例](tests/cxx17/inheritance-main.cpp) 使用 public、protected 和 private 非虚单继承与多重继承。class 默认私有继承，struct 默认公开继承。基类路径的可访问性不会改变 is_base_of 的结果。支持[基类构造与析构](tests/cxx17/base-life-main.cpp)、模板基类、空基类布局、继承成员、按值切片、指针与引用转换、显式向下转换，以及所有数据成员来自同一类时的结构化绑定。精简 type_traits 提供 `is_base_of` 和 `is_base_of_v`。基类按声明顺序构造、逆序析构。[受保护成员示例](tests/cxx17/protected.cpp) 展示派生类通过自身和下级派生对象访问 protected 成员，包含基类限定调用、友元、Lambda 和数据成员指针。[基类参数包示例](tests/cxx17/base-packs.cpp) 展示 `T...`、`Box<T>...`、`Index<N>...` 及构造函数初始化列表中的 `Box<T>(values)...`。[类内 using 示例](tests/cxx17/member-using.cpp) 支持单独公开基类字段、类型、静态成员与普通成员函数，支持逗号分隔的声明和 `using Bases::operator()...;` 等重载合并，也可引入返回引用的 `operator[]`。支持 `using Handler<T>::operator()...;`、逐层重新引入基类成员和公开嵌套类模板与别名模板。静态成员函数取址后可用普通函数指针调用，指针调用须显式传递原声明中有默认值的参数。继承构造函数和虚基类的适用范围见上方示例，非平凡派生对象的按值传递仍有限制。
 
 ## 下载与选择
 
@@ -529,7 +531,7 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 ## 外部测试
 
-从 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml) 下载 `tinycpp-comparison`。GCC 专项调查选择了 767 份源码，涵盖正例、反例和编译器扩展。以下数字不能换算为 C++17 标准覆盖率。
+从 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml) 下载 `tinycpp-comparison`。GCC 专项调查选择了 780 份源码，涵盖正例、反例和编译器扩展。以下数字不能换算为 C++17 标准覆盖率。
 
 | 报告 | 用途 |
 |---|---|
@@ -537,13 +539,13 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 355 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 363 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 520 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 528 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
-767 份源码中的首组 125 个 GCC cpp1z 原始文件用于 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 26 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C、decomp29.C、decomp31.C 与 decomp34.C 另补入口或缺失函数，decomp57.C 直接链接运行，decomp17.C 仅做语法检查。这 33 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
+780 份源码中的首组 125 个 GCC cpp1z 原始文件用于 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 26 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C、decomp29.C、decomp31.C 与 decomp34.C 另补入口或缺失函数，decomp57.C 直接链接运行，decomp17.C 仅做语法检查。这 33 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
 
 返回值专项见 `move-return.json`。move-return1.C 和 elision_conv.C 附加调用入口，move-return3.C 使用原有 main，G++ 和两代 TinyCPP 必须直接链接原例。Clang++ 的驱动给原例缺失的 X(const T &) 增加一个返回退出码 93 的定义，若选中则单列为 `reference-const-copy`，不计入成功。move-return5.C 检查被删除的移动构造不能回退到复制。ref-qual19.C 与 ref-qual20.C 使用原有 main，在两代 TinyCPP 上包含自研 `<utility>`，比较隐式移动和 std::move 的结果。
 
@@ -598,6 +600,8 @@ GCC cpp1z 另选 class-deduction1 至 30，结果见 deduction.json。第 5、6 
 函数取址对照见 template-addresses.json 和 overload-addresses.json。overload3.C、overload5.C、overload8.C 和 pmf2.C 另附驱动或补足定义，overload10.C 要求四方拒绝歧义，ref-qual-mangle1.C 用原入口运行。constexpr-pmf1.C 含无效地址解引用，只做语法检查。
 
 转换函数模板的 12 份 GCC 原例见 conversion-templates.json。conv2.C、conv3.C 和 conv19.C 用原始入口运行，conv14.C 另附构造入口。conv1.C、conv10.C 检查转换函数取址，conv6.C、conv9.C 检查目标类型推导，conv4.C、conv11.C、conv12.C、conv13.C 必须拒绝。
+
+GCC 的 13 份继承构造用例见 `inherited-constructors.json`。其中 5 份要求四方拒绝，8 份保留原始入口或另附驱动运行。覆盖默认实参、模板、访问权限、不可复制参数和构造异常。
 
 另有 3 份 GCC 常量委托构造原例，见 delegating.json。三份均附加运行入口。第二份检查从静态数组引用和类模板参数包构造的两个对象，确认指针指向同一数组且首尾数值正确。constant-addresses.json 收录 8 份空指针、常量对象及地址比较原例。constexpr-nullptr-1.C 附入口运行原例的三个测试函数。全部 GCC 专项调查共 767 份，gcc-summary.json 逐文件列出分类及总数，互有分歧的参考结果单列。
 

@@ -1,6 +1,8 @@
 #include <measure.h>
 #include "calibration.h"
 
+Origin::Origin(int n, int bias) : value(n + bias) {}
+
 Reading read_samples(std::va_list args) {
     Channel channel = va_arg(args, Channel);
     double input = va_arg(args, double);

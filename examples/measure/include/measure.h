@@ -7,6 +7,17 @@ Reading read_samples(std::va_list args);
 int classify(Reading value);
 int classify(int value);
 
+// The constructor body lives in the archive. The client initializes
+// the derived field only after construction of the base subobject.
+struct Origin {
+    int value;
+    explicit Origin(int n, int bias = 1);
+};
+struct SampleWindow : Origin {
+    using Origin::Origin;
+    int end = value + 1;
+};
+
 // The archive owns the explicit int instances. Other types are instantiated by the caller.
 struct Threshold {
     int limit;

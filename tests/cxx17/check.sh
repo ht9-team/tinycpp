@@ -90,6 +90,24 @@ do
     (reject_source "$code" private-template-address) || binding_errors=1
 done
 for code in \
+    'struct A{A(int);};struct B{using A::A;};' \
+    'struct A{A(int);};struct B:A{};struct C:B{using A::A;};' \
+    'struct A{A(int);};struct B:A{using A::A;using A::A;};' \
+    'struct A{A(int);};struct B:A{using A::A;};B b;' \
+    'struct A{explicit A(int);};struct B:A{using A::A;};B b=1;' \
+    'struct A{explicit A(int);};struct B:A{using A::A;};B b={1};' \
+    'struct A{A(int);};struct B:A{using A::A;};B b{1.5};' \
+    'class A{A(int);public:A(long);};struct B:A{using A::A;};B b(1);' \
+    'struct A{protected:A(int);};struct B:A{using A::A;};struct C:B{using B::B;};C c(1);' \
+    'struct A{A(int)=delete;A(long);};struct B:A{using A::A;};B b(1);' \
+    'struct A{A(int);};struct B{B(int);};struct C:A,B{using A::A,B::B;};C c(1);' \
+    'struct A{A(int);};struct B{B()=delete;};struct C:B,A{using A::A;};C c(1);' \
+    'struct A{A(int);};struct B:A{using A::A;int &ref;};B b(1);' \
+    'struct A{A(const A&);};struct B:A{using A::A;};void f(A& a){B b(a);}' \
+    'struct A{template<class T>explicit A(T);};struct B:A{using A::A;};B b=42;' \
+    'class A{template<class T>A(T){}};struct B:A{using A::A;};B b(42);' \
+    'struct A{template<class T>A(T*){}};struct B:A{using A::A;};B b(42);' \
+    'struct A{template<class T>A(T){}};struct B:A{using A::A;B(int)=delete;};B b(42);' \
     'struct A{template<class T>int f(T);template<class U>static int f(U);};' \
     'struct A{template<class T>static int f(T);template<class U>int f(U)const;};' \
     'struct A{template<class T>static int f(T);template<class T>int f(T*);};int g(int *p){return A::f(p);}' \

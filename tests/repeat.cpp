@@ -360,6 +360,14 @@ static const char value_pattern_error[] = VALUE_PATTERN "int f(){return V<20L,21
 #define VALUE_FUNCTION "template<auto A,auto B,int... R>int f(){return A+B+(0+...+R);}"
 static const char value_function_ok[] = VALUE_FUNCTION "int g(){return f<20,21,1>();}";
 static const char value_function_error[] = VALUE_FUNCTION "int g(){return f<20>();}";
+#define INHERITED_CTOR "struct A{A(int n):x(n){}int x;};struct B:A{using A::A;int y=x+2;};"
+static const char inherited_ok[] = INHERITED_CTOR "int g(){B b(40);return b.y;}";
+static const char inherited_error[] = INHERITED_CTOR "int g(){B b;return b.y;}";
+#undef INHERITED_CTOR
+#define INHERITED_MODEL "struct A{template<class T>A(T*p):x(*p){}int x;};struct B:A{using A::A;};"
+static const char inherited_model_ok[] = INHERITED_MODEL "int g(int*p){B b(p);return b.x;}";
+static const char inherited_model_error[] = INHERITED_MODEL "int g(int n){B b(n);return b.x;}";
+#undef INHERITED_MODEL
 #define IMPORT_TEMPLATE "struct A{template<class T>static int f(T n){return n*2;}" \
     "template<class T>int f(T*p)const{return *p;}};struct B:A{using A::f;};"
 static const char template_call_ok[] = IMPORT_TEMPLATE "int g(B& b,int*p){return b.f(p);}";
@@ -844,5 +852,13 @@ int main() {
                       {template_pointer_error, sizeof(template_pointer_error)-1}, 264);
     if (status) { printf("imported template pointer failure %d\n", status); return 1; }
     puts("1000 imported template pointer failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {inherited_ok, sizeof(inherited_ok)-1},
+                      {inherited_error, sizeof(inherited_error)-1}, 267);
+    if (status) { printf("inherited constructor failure %d\n", status); return 1; }
+    puts("1000 inherited constructor failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {inherited_model_ok, sizeof(inherited_model_ok)-1},
+                      {inherited_model_error, sizeof(inherited_model_error)-1}, 270);
+    if (status) { printf("inherited constructor template failure %d\n", status); return 1; }
+    puts("1000 inherited constructor template failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

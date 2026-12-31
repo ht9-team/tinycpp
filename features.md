@@ -97,6 +97,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 ### F13 自研 C++17 语法与构建 · in progress
 
 - **验收进度**　[0.271.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52959818496) 中，767 份 GCC 源码有 518 份共同接受、202 份共同拒绝、38 份参考分歧、9 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 520 份必过项，分别通过 355 份运行样例。350 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **继承构造函数（待验收）**　[普通构造](tests/cxx17/inherited-ctors.cpp)、[模板与基类包](tests/cxx17/inherited-templates.cpp) 和[生命周期](tests/cxx17/inherited-lifetime.cpp) 检查原始构造权限、默认实参、隐藏、异常清理与多层转发。新增 18 个反例、两组恢复循环、安装后 C2 符号检查和 13 份 GCC 原例。
 - **成员函数模板引入（已验证子集）**　[多层 using](tests/cxx17/using-templates.cpp)、[混合静态与非静态重载](tests/cxx17/mixed-templates.cpp) 和[运算符](tests/cxx17/using-template-ops.cpp) 覆盖权限、隐藏、模板偏序、取址与结构化绑定。另有 22 个反例、两组失败恢复和安装后静态库符号对照。[G++ 访问权限差异](docs/architecture.md#取址时的访问权限差异)单独记录。
 - **泛型 Lambda 重载（已验证子集）**　[访问者](tests/cxx17/visitor-generic.cpp)、[指针参数](tests/cxx17/lambda-patterns.cpp) 和[函数指针目标](tests/cxx17/lambda-targets.cpp) 检查候选替换、偏序、混合捕获和重载回调。另有 18 个反例、两组恢复循环、重定位及安装后归档检查。
 - **成员重载导入（已验证子集）**　[调用](tests/cxx17/using-mixed.cpp)、[取址](tests/cxx17/using-address.cpp) 和[闭包](tests/cxx17/visitor-packs.cpp) 覆盖多层引入、虚派发、静态与实例候选、混合捕获、空基类重叠、访问和对象限定。另有 15 个反例、两组失败恢复和安装后的归档导入检查。

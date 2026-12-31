@@ -24,6 +24,8 @@ struct DispatchTable {
     Type *region, *view; // virtual storage owner and static vptr layout
 };
 
+struct ConstructorSet;
+
 struct ClassInfo {
     DispatchTable primary;
     Symbol *table, *descriptor;
@@ -31,6 +33,7 @@ struct ClassInfo {
     int virtual_count, nonvirtual_size, contexts;
     bool sealed, local, is_union, anonymous;
     int bit_extent; // occupied bytes, including unnamed padding fields
+    ConstructorSet *constructors; // populated only for using Base::Base
 };
 
 struct Type {

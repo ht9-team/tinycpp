@@ -17,6 +17,8 @@ int main() {
     static_assert(sizeof(Reading) == 8 && sizeof(Channel) == 1);
     if (weighted<2, 4, 8, 12>(4) != 42 || weighted<2, 4L, 8, 12>(4) != 46) return 13;
     if (visit_sample(40, 2) != 42) return 15;
+    SampleWindow window(40);
+    if (window.value != 41 || window.end != 42) return 17;
     Monitor monitor{};
     monitor.limit = 40;
     int input = 2;

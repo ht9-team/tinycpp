@@ -126,6 +126,14 @@ for generator in Ninja 'Unix Makefiles'; do
     # though their object contains no strong, non-template definitions.
     provider="$lib/CMakeFiles/measure.dir/threshold.cpp.o"
     consumer="$client/CMakeFiles/reader.dir/reader.cpp.o"
+    readelf -sW "$lib/CMakeFiles/measure.dir/measure.cpp.o" |
+        awk '$5=="GLOBAL" && $7!="UND" && $3>0 && /OriginC2Eii$/ {print $8}' >exports
+    readelf -sW "$consumer" | awk '$7=="UND" && /OriginC2Eii$/ {print $8}' >imports
+    if test "$(wc -l <imports)" -ne 1 || ! cmp imports exports; then
+        cat imports exports >&2
+        exit 1
+    fi
+    echo "Installed inherited base constructor with $generator OK"
     readelf -sW "$provider" >provider.symbols
     if grep -Eq 'GLOBAL +DEFAULT +[0-9]+' provider.symbols; then exit 1; fi
     awk '$5=="WEAK" && $7!="UND" && /above[$]KM[$]/ {print $8}' provider.symbols | sort >exports

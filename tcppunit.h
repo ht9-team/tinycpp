@@ -81,6 +81,8 @@ struct Symbol {
     ConstantAddress *constant_address;
     ConstantObject *constant_object;
     Symbol *overload, *base_variant;
+    Symbol *inherited_target; // direct base constructor called by a synthesized body
+    bool implicit_default;
     Symbol *delegates_to; // sole target of a delegating constructor, if any
     FriendAccess *friends;
     bool hidden_friend;
