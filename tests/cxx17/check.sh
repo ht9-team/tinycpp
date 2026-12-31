@@ -54,6 +54,14 @@ reject_source() {
 binding_errors=0
 sh "$root/tests/cxx17/bindings.sh" "$root" "$tcpp" || binding_errors=1
 for code in \
+    'template<class C,void(C::*M)()=nullptr>struct S{}; S<int> s;' \
+    'struct A{int f();}; template<class C,int(C::*M)() const>struct S{}; S<A,&A::f> s;' \
+    'struct A{int f();}; template<class C,int(C::*M)() noexcept>struct S{}; S<A,&A::f> s;' \
+    'struct A{int f();}; struct B{}; template<class C,class R,R(C::*M)()>struct S{}; S<B,int,&A::f> s;' \
+    'template<class C,class R,R(C::*R)()>struct S{};' \
+    'template<class C,class R=int,R(C::*M)()>struct S{};' \
+    'template<class C,class T,T N>struct S{}; S<int,char,999> s;' \
+    'template<class C,class R>void f(R(C::*)());struct A{int g(int);};void h(){f(&A::g);}' \
     'template<int... I,class... T>struct Wrong{};' \
     'template<class... A,class... B>using Wrong=int;' \
     'template<int... I,class... T>int wrong=42;' \

@@ -347,6 +347,14 @@ static const char mixed_pack_error[] = MIXED_CASES "int test(){return f(S<2,3>{}
 #define REPEATED_CASES "template<class...>struct L{};template<class... A,class... B>int f(L<A...>,L<A...>,B...){return sizeof...(A);}"
 static const char repeated_pack_ok[] = REPEATED_CASES "int test(){return f(L<int>{},L<int>{},1,2);}";
 static const char repeated_pack_error[] = REPEATED_CASES "int test(){return f(L<int>{},L<long>{},1,2);}";
+#define METHOD_VALUE "struct G{int read() const{return 42;} int read(int){return 0;}};" \
+    "template<class C,int(C::*M)() const=nullptr>struct Getter{static int get(C& c){return M?(c.*M)():0;}};"
+static const char method_value_ok[] = METHOD_VALUE "int f(){G g;return Getter<G,&G::read>::get(g);}";
+static const char method_value_error[] = METHOD_VALUE "Getter<int> wrong;";
+#define TYPED_METHOD "struct G{int read(){return 42;}};template<class C,class R,R(C::*M)()>struct Bind{};"
+static const char typed_method_ok[] = TYPED_METHOD "Bind<G,int,&G::read> good;";
+static const char typed_method_error[] = TYPED_METHOD "Bind<G,long,&G::read> wrong;";
+
 #define WRAPPER_CASES "template<class,class>struct P{};template<class>struct F{};" \
     "template<class T>struct F<P<T,int>>{static constexpr int value=42;};" \
     "template<class T>struct F<P<long,T>>{};"
@@ -621,5 +629,13 @@ int main() {
                       {repeated_pack_error, sizeof(repeated_pack_error)-1}, 174);
     if (status) return status;
     puts("1000 repeated pack failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {method_value_ok, sizeof(method_value_ok)-1},
+                      {method_value_error, sizeof(method_value_error)-1}, 177);
+    if (status) return status;
+    puts("1000 member pointer owner failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {typed_method_ok, sizeof(typed_method_ok)-1},
+                      {typed_method_error, sizeof(typed_method_error)-1}, 180);
+    if (status) return status;
+    puts("1000 member pointer result failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

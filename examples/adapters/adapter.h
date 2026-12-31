@@ -18,3 +18,6 @@ template<class C, class T> int relay(C &counter, T &&amount) {
 template<int N> struct Capacity { int used; };
 template<int... Sizes> int available(Capacity<(0 + ... + Sizes)> block);
 extern template int available<16, 32>(Capacity<48>);
+
+template<class C, int(C::*M)(int &)> int apply_member(C &counter, int n);
+extern template int apply_member<Counter, &Counter::add>(Counter &, int);

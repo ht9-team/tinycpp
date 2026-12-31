@@ -151,6 +151,8 @@ cpp0x/nullptr34.C
 cpp0x/nullptr35.C
 cpp0x/nullptr38.C
 cpp0x/nullptr39.C
+cpp0x/nullptr40.C
+cpp0x/nullptr41.C
 cpp0x/nullptr42.C
 cpp0x/nullptr43.C
 cpp0x/nullptr44.C
@@ -383,6 +385,7 @@ cpp1z/noexcept-type18.C
 cpp1z/noexcept-type2.C
 cpp1z/noexcept-type20.C
 cpp1z/noexcept-type22.C
+cpp1z/noexcept-type24.C
 cpp1z/noexcept-type25.C
 cpp1z/noexcept-type26.C
 cpp1z/noexcept-type27.C

@@ -365,7 +365,7 @@ exception_rows = survey("cpp1z", exception_cases, "noexcept.json")
 for row in exception_rows:
     if row["name"] in {"noexcept-type2.C", "noexcept-type5.C", "noexcept-type11.C", "noexcept-type11a.C",
                        "noexcept-type12.C", "noexcept-type13.C", "noexcept-type15.C", "noexcept-type16.C", "noexcept-type18.C",
-                       "noexcept-type17.C", "noexcept-type22.C", "noexcept-type25.C", "noexcept-type26.C", "noexcept-type27.C"} and row["status"] != "accepted":
+                       "noexcept-type17.C", "noexcept-type22.C", "noexcept-type24.C", "noexcept-type25.C", "noexcept-type26.C", "noexcept-type27.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost exception specification: {row}")
     if row["name"] in {"noexcept-type1.C", "noexcept-type3.C", "noexcept-type4.C", "noexcept-type6.C",
                        "noexcept-type7.C"} and row["status"] != "all-rejected":
@@ -375,12 +375,13 @@ exception_drivers = {
     12: 'void g(int) {} void h(int) noexcept {}',
     13: 'int main(){ static_assert(noexcept(foo())); baz(); decl(); }',
     15: 'int main(){ return foo<int()>::value || !foo<int() noexcept>::value; }',
+    24: 'int main(){Class c;return c.address();}',
     26: 'template<class U> void f(...) {}',
     25: 'void f() noexcept {} void g() {} int main(){return !h(f) || h(g);}',
     22: 'int calls; void t() noexcept { ++calls; } '
         'int main(){static_assert(noexcept(t())); t(); return calls!=1;}',
 }
-for number in (2, 5, 8, 12, 13, 15, 16, 17, 18, 22, 25, 26, 27):
+for number in (2, 5, 8, 12, 13, 15, 16, 17, 18, 22, 24, 25, 26, 27):
     name = f"noexcept-type{number}.C"
     source = checkout / name
     if number in exception_drivers:
@@ -1515,6 +1516,8 @@ null_drivers = {
     "nullptr16.C": "template<class T> T h(T t){return t;} int main(){test_h();}",
     "nullptr18.C": "char *j(char *p){return p;} bool j(bool b){return b;} int main(){test_j();}",
     "nullptr39.C": "int main(){return foo();}",
+    "nullptr40.C": "void A::bar(){} int main(){A a; a.bar(); return 0;}",
+    "nullptr41.C": "void A::bar(){} int main(){A a; a.bar(); return 0;}",
     "nullptr44.C": "int main(){foo<(void*)0>(nullptr);foo<nullptr>();return 0;}",
 }
 for row in null_cases:
@@ -1639,7 +1642,7 @@ if len(syntax) != 767 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 507 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 510 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1694,7 +1697,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 346 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 349 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:
