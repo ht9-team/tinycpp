@@ -8,6 +8,10 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[泛型 Lambda](tests/cxx17/lambda-folds.cpp) 可以把外层函数的参数包和自身形参包按位置配对。例如 `[&](auto&... ys) { ((ys += xs), ...); }` 把每个 xs 加到对应的 ys 上。同时展开的包必须等长，单独用 sizeof... 查询长度时没有这个要求。运行 `tcpp -std=c++17 -run tests/cxx17/lambda-folds.cpp`。
+
+[非类型参数包](tests/cxx17/fold-parameters.cpp) 可以在函数形参类型里折叠。例如 [静态库](examples/adapters) 中 `available<16, 32>({6})` 先得到 Capacity<48>，再用 6 初始化已用容量，结果为 42。当前支持单个整数实参的类模板。首个实参为花括号列表时，需要唯一的函数模板候选，并能从显式模板实参和默认值确定形参类型。
+
 [函数模板形参替换](tests/cxx17/parameter-substitution.cpp) 支持从其他实参推导 T，再检查 `typename T::type`、`decltype(T::flag)` 或 `std::enable_if_t<条件, int>`。即使调用方省略了带默认值的形参，也会检查其类型。尚不支持任意依赖声明符和完整的表达式 SFINAE。
 
 [非类型模板实参](tests/cxx17/value-expressions.cpp) 支持相等、位运算、左移和条件表达式。大于和右移需要括号，例如 `Value<(84 >> 1)>`。精简 utility 的 [move 和 forward](tests/cxx17/forwarding.cpp) 支持显式转发临时对象。分发精简头文件时请保留内部头文件 `__tc_reference`。升级后请用同版头文件重编译依赖 utility 的库和程序。
@@ -501,9 +505,9 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 344 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 345 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 504 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 506 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
@@ -513,7 +517,7 @@ GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/
 
 另从 GCC cpp0x 目录选取 23 份成员函数引用限定样例和 3 份右值样例，同样按 C++17 模式检查，结果单列于 `references.json`。ref-qual12.C 直接运行原入口，覆盖类外定义的两种成员模板引用限定。ref-qual13.C 另附入口验证函数类型偏特化与未匹配时的回退。自研 [Cell 示例](tests/cxx17/rvalue.h) 通过 TinyCPP、G++ 和 Clang++ 交叉编译调用端与实现端，验证符号兼容性与重载结果。
 
-GCC 14.2 的 19 份 C++17 折叠表达式样例独立记录在 `folds.json`。其中 `fold1.C` 和 `fold-lambda.C` 还用四个编译器分别编译并运行，TinyCPP 使用自带的精简 `<cassert>`。该头文件支持 NDEBUG 和失败终止，尚未输出断言源码信息。
+GCC 14.2 的 19 份 C++17 折叠表达式样例独立记录在 `folds.json`。`fold-mangle.C` 仅检查语法，不核对 GCC 专用符号拼写。其中 `fold1.C`、`fold-lambda.C` 和 `fold-lambda4.C` 还用四个编译器分别编译并运行，TinyCPP 使用自带的精简 `<cassert>`。该头文件支持 NDEBUG 和失败终止，尚未输出断言源码信息。
 
 GCC cpp0x 目录下的 32 份变参模板原始样例按 C++17 模式单独统计在 `variadic.json`，包括 variadic1 至 variadic20、五份 sizeof 样例及空包、值参数、常量表达式和显式实参案例。`variadic11.C` 通过数组长度检查递归计数。该组还运行原始的 constexpr-variadic.C、variadic-init.C 和 variadic-init2.C。variadic-init2.C 验证空实参包和只移动成员。variadic-value1.C 用定位构造检查标量成员的空包初始化。variadic-init.C 用类和成员模板的两组实参同步展开，初始化函数内的静态数组。variadic12.C 和 variadic13.C 通过附加入口检查类型逆序和嵌套包相等性生成的数组长度。variadic18.C、variadic19.C 和 variadic-sizeof1.C 检查类型变换、模板包推导和计数。constexpr-initlist4.C 另用独立驱动检查基类列表初始化与受保护字段。
 

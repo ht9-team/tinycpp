@@ -14,3 +14,7 @@ extern template int adjust<Counter>(Counter &, int);
 template<class C, class T> int relay(C &counter, T &&amount) {
     return counter.add(std::forward<T>(amount));
 }
+
+template<int N> struct Capacity { int used; };
+template<int... Sizes> int available(Capacity<(0 + ... + Sizes)> block);
+extern template int available<16, 32>(Capacity<48>);

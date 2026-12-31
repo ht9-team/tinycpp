@@ -86,17 +86,18 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **结果**　[工作流](.github/workflows/ci.yml) 交付纯静态 Linux CLI 和三个宿主平台的静态内核包。支持 `--version`、`--verison`、`-h`、`-d` 和 `-color`。
 - **实现**　普通版和扩展版独立构建。Linux 发布型 CLI 超过 20 MiB 时才使用 UPX，随后执行校验和回归。检测构建独立启用 ASan、LeakSanitizer、UBSan。
-- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 54 类各 1,000 轮失败恢复测试，包含偏特化歧义、双包长度错误、依赖形参替换失败和无效模板表达式。CI 另检查 ELF 重定位和关闭系统 C++ 头文件时的 utility、string 与 map。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
+- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 56 类各 1,000 轮失败恢复测试，包含偏特化歧义、双包长度错误、依赖形参替换失败、无效模板表达式、捕获包长度冲突和空包折叠失败。CI 另检查 ELF 重定位和关闭系统 C++ 头文件时的 utility、string 与 map。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
 
 ### F12 外部测试集与差分验证 · implemented
 
 - **范围**　引入 Writing a C Compiler 前九章与 GCC 14.2 的六个 C++ 回归用例。记录正例、反例、参考编译器差异和不支持的输入。
 - **验收**　tests/external/run.py 对照 GCC、Clang，比较普通版与独立版对象，运行并核对结果。上游源码仅供 CI 测试。[第一轮修复后的 Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/52485617863/job/162370727894) 对照通过 270 个正例与 186 个反例。后续增加 6 个 C++ 专属反例、64 个模板组合及布局版复验。
-- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 767 份源码，其中 344 份要求运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
+- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 767 份源码，其中 345 份要求运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
 
 ### F13 自研 C++17 语法与构建 · in progress
 
 - **验收进度**　[0.256.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52895898947) 中，767 份 GCC 源码有 502 份共同接受、202 份共同拒绝、38 份参考分歧、25 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 504 份必过项，分别通过 344 份运行样例。339 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **折叠表达式（待验证）**　[闭包配对](tests/cxx17/lambda-folds.cpp)、[折叠形参](tests/cxx17/fold-parameters.cpp) 和 [跨文件显式实例](examples/adapters) 覆盖等长展开、短路、整数折叠和列表初始化。后续补充更多层次的包与列表重载决议。
 - **函数形参替换（已验证子集）**　[依赖类型](tests/cxx17/parameter-substitution.cpp)、[模板实参表达式](tests/cxx17/value-expressions.cpp)、[移动与转发](tests/cxx17/forwarding.cpp) 和[静态库](examples/adapters) 验证非推导上下文、候选淘汰、显式实例和跨文件链接。
 - **嵌套偏特化和双包展开（已验证子集）**　[模式匹配](tests/cxx17/nested-types.cpp)、[成对展开](tests/cxx17/zip-types.cpp)、[自定义分解](tests/cxx17/tuple-pack.cpp) 和[跨文件实例](examples/weights) 覆盖整数索引、引用保留、重复类型、固定长度重载与空包。后续扩展多层模式和偏序。
 - **限定绑定与静态库弱符号（已验证子集）**　[结构化绑定](tests/cxx17/binding-cv.cpp) 覆盖数组、位域、mutable 和引用成员。[首轮对照](https://github.com/ht9-team/tinycpp/actions/runs/52871444910) 发现按值分解数组丢失元素限定，已修正推导与断言并加入二维数组和非法写入用例。[返回类型查询](tests/cxx17/decltype-forward.cpp) 验证未完成类型。[静态库示例](examples/hooks) 验证可选函数和强定义覆盖。后续扩展条件表达式与复杂声明。
@@ -200,6 +201,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+
+- 2026-12-31　0.257.0 新增泛型 Lambda 捕获包同步展开、整数折叠形参替换和显式模板调用的类列表实参。将 GCC fold-lambda4.C、fold-mangle.C 纳入必过清单，新增两类同进程失败恢复。等待集中验证。
 
 - 2026-12-31　0.256.0 补充函数模板非推导上下文、非类型实参表达式、移动与转发。新增两组失败恢复和 GCC nullptr44.C、constexpr-array-ptr8.C。[首轮对照](https://github.com/ht9-team/tinycpp/actions/runs/52895321787) 发现三方均拒绝的歧义重载以及宿主对类型内建函数的依赖，已把歧义用例列为反例并拆出引用特征。[提交 `d84093d` 七项复验通过](https://github.com/ht9-team/tinycpp/actions/runs/52895898947)。普通版 1,446,056 字节，独立版 1,978,368 字节，均为未压缩静态文件。stage2 与 stage3 一致，独立种子和两代重建也逐字节一致。Ninja 和 Unix Makefiles 均完成了静态库显式实例化及客户端链接。两版各通过 504 份语法必过项和 344 份运行用例。同进程 30 万次编译、54 类各千轮恢复以及精简库转发和容器内存检查通过。
 

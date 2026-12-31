@@ -349,6 +349,8 @@ cpp1z/fold-ice1.C
 cpp1z/fold-lambda.C
 cpp1z/fold-lambda2.C
 cpp1z/fold-lambda3.C
+cpp1z/fold-lambda4.C
+cpp1z/fold-mangle.C
 cpp1z/fold1.C
 cpp1z/fold11.C
 cpp1z/fold2.C

@@ -54,6 +54,12 @@ reject_source() {
 binding_errors=0
 sh "$root/tests/cxx17/bindings.sh" "$root" "$tcpp" || binding_errors=1
 for code in \
+    'template<class... T>void f(T... x){[&](auto... y){((x+=y),...);}(1);} void g(){f(1,2);}' \
+    'void sink(int,int); template<class... T>void f(T... x){[&](auto... y){sink((x+y)...);}(1,2);} void g(){f(1);}' \
+    'template<class... T>void f(T... x){[&](auto... y){return (x+...+y);}(1);} void g(){f(1);}' \
+    'template<int>struct V{}; template<int... I>void f(V<(I+...)>){} void g(){f<>({});}' \
+    'template<int>struct V{}; template<int... I>void f(V<(I+...)>){} void g(){f<1,2>(V<4>{});}' \
+    'template<int>struct V{}; template<int I>void f(V<2*I>){} void g(){f(V<4>{});}' \
     'struct A{using type=int;}; template<class T>void f(typename T::type){} void g(){f(42);}' \
     'struct A{}; template<class T>void f(T,typename T::bad * =nullptr){} void g(){f(A{});}' \
     'struct A{using type=int&;}; template<class T>void f(T,typename T::type *){} void g(){f(A{},nullptr);}' \

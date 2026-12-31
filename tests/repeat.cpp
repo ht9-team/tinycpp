@@ -335,6 +335,12 @@ static const char dependent_error[] = DEPENDENT_CASES "int test(){return f(B{},4
 #define VALUE_CASES "template<int N>struct V{static constexpr int n=N;};"
 static const char expression_ok[] = VALUE_CASES "int f(){return V<4==4?42:0>::n;}";
 static const char expression_error[] = VALUE_CASES "int i;int f(){return V<i==4?42:0>::n;}";
+#define CAPTURED_CASES "template<class... T>int f(T... x){return [&](auto... y){return ((x+y)+...);}(10,20);}"
+static const char captured_ok[] = CAPTURED_CASES "int test(){return f(5,7);}";
+static const char captured_error[] = CAPTURED_CASES "int test(){return f(5);}";
+#define FOLD_CASES "template<int>struct A{};template<int... I>int f(A<(I+...)>){return (I+...);}"
+static const char fold_ok[] = FOLD_CASES "int test(){return f<20,22>({});}";
+static const char fold_error[] = FOLD_CASES "int test(){return f<>({});}";
 #define WRAPPER_CASES "template<class,class>struct P{};template<class>struct F{};" \
     "template<class T>struct F<P<T,int>>{static constexpr int value=42;};" \
     "template<class T>struct F<P<long,T>>{};"
@@ -593,5 +599,13 @@ int main() {
                       {expression_error, sizeof(expression_error)-1}, 162);
     if (status) return status;
     puts("1000 template expression failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {captured_ok, sizeof(captured_ok)-1},
+                      {captured_error, sizeof(captured_error)-1}, 165);
+    if (status) return status;
+    puts("1000 captured pack failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {fold_ok, sizeof(fold_ok)-1},
+                      {fold_error, sizeof(fold_error)-1}, 168);
+    if (status) return status;
+    puts("1000 fold substitution failure/recovery cycles, identical ELF objects OK");
     return 0;
 }
