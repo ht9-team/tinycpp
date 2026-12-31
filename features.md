@@ -92,11 +92,12 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **范围**　引入 Writing a C Compiler 前九章与 GCC 14.2 的六个 C++ 回归用例。记录正例、反例、参考编译器差异和不支持的输入。
 - **验收**　tests/external/run.py 对照 GCC、Clang，比较普通版与独立版对象，运行并核对结果。上游源码仅供 CI 测试。[第一轮修复后的 Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/52485617863/job/162370727894) 对照通过 270 个正例与 186 个反例。后续增加 6 个 C++ 专属反例、64 个模板组合及布局版复验。
-- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 767 份源码，其中 343 份要求运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
+- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 767 份源码，其中 344 份要求运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
 
 ### F13 自研 C++17 语法与构建 · in progress
 
 - **验收进度**　[0.255.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52877725491) 中，767 份 GCC 源码有 500 份共同接受、202 份共同拒绝、38 份参考分歧、27 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 502 份必过项，分别通过 343 份运行样例。338 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **函数形参替换（待验证）**　[依赖类型](tests/cxx17/parameter-substitution.cpp)、[模板实参表达式](tests/cxx17/value-expressions.cpp)、[移动与转发](tests/cxx17/forwarding.cpp) 和[静态库](examples/adapters) 验证非推导上下文、候选淘汰、显式实例和跨文件链接。
 - **嵌套偏特化和双包展开（已验证子集）**　[模式匹配](tests/cxx17/nested-types.cpp)、[成对展开](tests/cxx17/zip-types.cpp)、[自定义分解](tests/cxx17/tuple-pack.cpp) 和[跨文件实例](examples/weights) 覆盖整数索引、引用保留、重复类型、固定长度重载与空包。后续扩展多层模式和偏序。
 - **限定绑定与静态库弱符号（已验证子集）**　[结构化绑定](tests/cxx17/binding-cv.cpp) 覆盖数组、位域、mutable 和引用成员。[首轮对照](https://github.com/ht9-team/tinycpp/actions/runs/52871444910) 发现按值分解数组丢失元素限定，已修正推导与断言并加入二维数组和非法写入用例。[返回类型查询](tests/cxx17/decltype-forward.cpp) 验证未完成类型。[静态库示例](examples/hooks) 验证可选函数和强定义覆盖。后续扩展条件表达式与复杂声明。
 - **前置声明与限定名（已验证子集）**　[跨文件计价](examples/forward) 覆盖回调、按值参数和返回、九种交叉链接及静态库构建。[类型查询](tests/cxx17/pointer-query.cpp) 覆盖延迟展开和后续完整使用。已覆盖 decltype 直接查询不完整的按值结果。其他不求值表达式仍需逐项验证。
@@ -199,6 +200,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+
+- 2026-12-31　0.256.0 补充函数模板非推导上下文、非类型实参表达式、移动与转发。新增两组失败恢复和 GCC nullptr44.C、constexpr-array-ptr8.C，等待集中验收。
 
 - 2026-12-31　0.255.0 增加嵌套模板类型推导、索引加类型包和成对展开，纳入 GCC variadic9.C 与 decomp28.C。[首轮](https://github.com/ht9-team/tinycpp/actions/runs/52875458245) 在后者的 tuple<T> 函数形参处失败，补充固定长度匹配与重载偏序后，[七项复验全部通过](https://github.com/ht9-team/tinycpp/actions/runs/52877725491)。提交 `74b44cf` 的普通版为 1,441,960 字节，独立版为 1,970,176 字节，均未使用 UPX。stage2 与 stage3 一致，独立种子与两代重建结果也逐字节一致。Ninja 和 Unix Makefiles 验证了跨静态库的实例共享与隔离，同进程 30 万次编译和 52 类各千轮恢复通过。两版均通过 502 份必过语法样例及 343 份运行样例，调查中尚不支持的样例从 29 份降至 27 份。
 

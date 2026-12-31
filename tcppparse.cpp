@@ -475,7 +475,7 @@ struct Pattern {
     bool callback_pack, callback_noexcept, type_pair;
     bool callback_const, callback_volatile, callback_variadic, is_volatile;
     char callback_ref;
-    ResultPattern *condition;
+    ResultPattern *condition, *nondeduced;
     Type *fixed;
     Token name;
     Pattern *next;
@@ -544,6 +544,7 @@ struct FunctionBinding {
     FunctionBinding *next;
     bool value_ref;
     Generic *model;
+    Parameter *resolved;
 };
 
 struct Guide {
@@ -776,7 +777,9 @@ struct Parser {
                            Type *first_value = nullptr, int64_t number = 0, Symbol *target = nullptr, bool target_ref = false,
                            PackItem *prior_types = nullptr);
     bool array_redeclaration(Generic *owner, Generic *head, Type *element);
-    bool save_result(Generic *g);
+    bool save_type_pattern(Generic *g, ResultPattern **out, bool read_only);
+    bool parameter_type_pattern(Generic *g, Pattern *p);
+    bool resolve_parameters(Generic *g, FunctionBinding *args);
     bool fixed_type_case(Generic *prior, Generic *g, bool first);
     bool function_template(Generic *g);
     bool template_parameters(Generic *g);
@@ -1249,7 +1252,7 @@ struct Parser {
     Node *scalar(Node *input, Type *target, bool direct = false);
     Node *convert(Type *to, Node *value);
     Node *binary(Kind kind, Node *a, Node *b);
-    Node *expr(int minimum = 1, Type *expected = nullptr);
+    Node *expr(int minimum = 1, Type *expected = nullptr, bool template_argument = false);
     Node *query_operand(int minimum, bool decltype_context = false);
     Node *implicit_member(Type *type, Token name);
     bool signature_parameter(Parameter *param);
@@ -3514,7 +3517,9 @@ static bool matching_terms(IntegralPattern *a, IntegralPattern *b) {
 
 static bool matching_pattern(Pattern *a, Pattern *b) {
     while (a && b) {
-        if (!matching_terms(a->integral, b->integral) || (!a->condition != !b->condition) || (a->condition && !same(a->condition->key, b->condition->key)) ||
+        if ((!a->nondeduced != !b->nondeduced) ||
+            (a->nondeduced && !same(a->nondeduced->key, b->nondeduced->key)) ||
+            !matching_terms(a->integral, b->integral) || (!a->condition != !b->condition) || (a->condition && !same(a->condition->key, b->condition->key)) ||
             a->member_class != b->member_class || a->class_parameter != b->class_parameter ||
             a->type_pair != b->type_pair || a->wrapper != b->wrapper || a->dependent != b->dependent || a->second != b->second ||
             a->reference != b->reference || a->forwarding != b->forwarding ||
@@ -3651,14 +3656,19 @@ bool Parser::template_parameters(Generic *g) {
             }
             Pattern *p = (Pattern *)unit->persistent.alloc(sizeof(Pattern));
             if (!p) return fail("out of memory");
+            Token start_type = tok;
+            Lexer start_cursor = lexer;
             if (!qualifiers(&p->read_only, &p->is_volatile)) return false;
             p->expansion = g->pack.length && !g->pack_values() && same(tok, g->pack);
             p->second = g->has_other_type() && same(tok, g->other_type());
             p->dependent = p->expansion || p->second || (!g->value_parameter && !g->only_model() && same(tok, g->parameter));
             if (p->dependent) next();
             else if (!nested_pattern(g, p)) {
-                p->fixed = base_type();
-                if (!p->fixed) return false;
+                if (!parameter_type_pattern(g, p)) return false;
+                if (!p->nondeduced) {
+                    p->fixed = base_type();
+                    if (!p->fixed) return false;
+                }
             }
             if (!qualifiers(&p->read_only, &p->is_volatile)) return false;
             Lexer probe = lexer;
@@ -3685,6 +3695,13 @@ bool Parser::template_parameters(Generic *g) {
                 p->pointer = !p->array_bound && take("*");
                 p->forwarding = !p->array_bound && take("&&");
                 p->reference = p->forwarding || take("&");
+            }
+            if (p->nondeduced) {
+                if (p->array_bound || p->member_class || p->class_parameter)
+                    return fail("unsupported dependent parameter declarator");
+                p->nondeduced->first = start_type;
+                p->nondeduced->cursor = start_cursor;
+                p->nondeduced->end = lexer.offset;
             }
             if (p->expansion) {
                 if (!expect("...", "unexpanded type parameter pack")) return false;
@@ -3799,18 +3816,20 @@ bool Parser::array_redeclaration(Generic *owner, Generic *head, Type *element) {
 
 // Capture a qualified type or template-id without binding its arguments.
 // Normalize parameter names and nested closing brackets for redeclarations.
-bool Parser::save_result(Generic *g) {
+bool Parser::save_type_pattern(Generic *g, ResultPattern **out, bool read_only) {
     Token first = tok;
     Lexer cursor = lexer;
-    Token key = {TK_WORD, tok.at, g->result.read_only ? "K" : "D", 1};
+    Token key = {TK_WORD, tok.at, read_only ? "K" : "D", 1};
     bool dependent = false, qualified = false;
     bool named = take("typename");
     for (;;) {
-        if (!identifier()) return fail("expected return type name");
+        bool query = is("decltype");
+        if (!query && !identifier()) return fail("expected type name");
         int depth = 0, parens = 0;
+        Token prior = {};
         do {
-            if (tok.kind == TK_END || state->error.message || is(";") || is("{"))
-                return fail("unterminated template return type");
+            if (tok.kind == TK_END || state->error.message || is(";") || (!parens && is("{")))
+                return fail("unterminated dependent type");
             Token part = tok;
             if (same(tok, g->parameter)) part = {TK_WORD, tok.at, "$T", 2};
             else if (same(tok, g->second)) part = {TK_WORD, tok.at, "$U", 2};
@@ -3820,17 +3839,23 @@ bool Parser::save_result(Generic *g) {
             if (part.text != tok.text) dependent = true;
             if (is("(")) ++parens;
             if (is(")")) --parens;
-            if (!parens && is("<")) ++depth;
+            // In a non-type argument, N < 3 is a comparison. It must not
+            // consume the closing angle belonging to the containing type.
+            if (!parens && is("<") && (!depth ||
+                (prior.kind == TK_WORD && !(g->value_parameter && same(prior, g->parameter)) &&
+                 !(g->extent && same(prior, g->second)) && !matches(prior, "true") &&
+                 !matches(prior, "false")))) ++depth;
             if (!parens && is(">")) --depth;
             if (!parens && is(">>")) {
                 depth -= 2;
                 part.length = 1;
                 if (!combine(&key, key, part)) return false;
             }
-            if (depth < 0 || parens < 0) return fail("invalid template return type");
+            if (depth < 0 || parens < 0) return fail("invalid dependent type");
             if (!combine(&key, key, part)) return false;
+            prior = tok;
             next();
-        } while (depth || is("<"));
+        } while (depth || parens || is("<") || (query && matches(prior, "decltype") && is("(")));
         if (!take("::")) break;
         qualified = true;
         take("template");
@@ -3844,8 +3869,22 @@ bool Parser::save_result(Generic *g) {
     ResultPattern *pattern = (ResultPattern *)unit->persistent.alloc(sizeof(ResultPattern));
     if (!pattern) return fail("out of memory");
     *pattern = {first, key, cursor, 0};
-    g->result_pattern = pattern;
+    *out = pattern;
     return true;
+}
+
+// A qualified dependent name and the operand of decltype are non-deduced
+// contexts. Aliases of those forms retain the same property after expansion.
+bool Parser::parameter_type_pattern(Generic *g, Pattern *p) {
+    if (!is("typename") && !is("decltype")) {
+        Generic *alias = generic(tok);
+        if (!alias || !alias->alias_template) return true;
+        Lexer probe = alias->cursor;
+        Token start;
+        if (!next_token(&probe, &start, &state->error)) return false;
+        if (!matches(start, "typename") && !matches(start, "decltype")) return true;
+    }
+    return save_type_pattern(g, &p->nondeduced, false);
 }
 
 // Probe a primary template qualifier without instantiating it. The
@@ -4112,7 +4151,8 @@ bool Parser::function_template(Generic *g) {
             result->dependent = true;
             result->second = g->extent;
         } else {
-            if ((is("typename") || generic(tok)) && !save_result(g)) return false;
+            if ((is("typename") || is("decltype") || generic(tok)) &&
+                !save_type_pattern(g, &g->result_pattern, result->read_only)) return false;
             if (!g->result_pattern) {
                 result->fixed = base_type();
                 if (!result->fixed) return false;
@@ -4444,6 +4484,11 @@ static bool static_address(Node *arg, Symbol **address) {
         *address = arg->constant_address->target;
         return true;
     }
+    if (arg->kind == CONVERT && arg->type->kind == POINTER &&
+        (arg->left->zero_literal || (arg->left->kind == NUM && arg->left->type->kind == NULLPTR_TYPE))) {
+        *address = nullptr;
+        return true;
+    }
     if (arg->kind == VAR && arg->type->kind == NULLPTR_TYPE) {
         *address = nullptr;
         return true;
@@ -4520,7 +4565,7 @@ bool Parser::check_deduced_value(Generic *g, Type *first, bool ref, Type *actual
 static Type *expression_type(Node *value, bool *reference, bool *rvalue = nullptr);
 
 Type *Parser::template_value(Generic *g, Type *first, bool reference, int64_t *value, Symbol **address, bool *by_ref) {
-    Node *arg = expr(11, g->dependent_value ? first : g->value_type);
+    Node *arg = expr(2, g->dependent_value ? first : g->value_type, true);
     if (!arg) return nullptr;
     Type *type = g->dependent_value ? first :
                  g->automatic_value ? qualified_type(arg->type, false) : g->value_type;
@@ -4995,6 +5040,39 @@ bool Parser::prepare_function(Parser &child, Generic *g, FunctionBinding *args) 
     return true;
 }
 
+// Substitute after deduction, including parameters omitted at the call
+// site. Keep the resolved types on this binding, never on a shared pattern.
+bool Parser::resolve_parameters(Generic *g, FunctionBinding *args) {
+    Parser child = {};
+    if (!prepare_function(child, g, args)) return false;
+    child.class_scope = g->owner;
+    Parameter **tail = &args->resolved;
+    for (Pattern *p = g->parameters; p; p = p->next) {
+        ResultPattern *saved = p->nondeduced;
+        if (!saved) continue;
+        child.tok = saved->first;
+        child.lexer = saved->cursor;
+        bool ref = false, rv = false;
+        Type *type = child.declaration_type(&ref, &rv);
+        if (!type) return false;
+        if (child.lexer.offset != saved->end || type->kind == VOID_TYPE)
+            return child.fail("invalid substituted parameter type");
+        if (ref || type->kind == FUNCTION_TYPE) type = pointer(type);
+        else if (type->kind == ARRAY) type = pointer(type->base);
+        else type = qualified_type(type, false);
+        if (!type) return false;
+        Parameter *param = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
+        if (!param) return fail("out of memory");
+        param->type = type;
+        param->reference = ref;
+        param->rvalue = rv;
+        param->has_default = p->has_default;
+        *tail = param;
+        tail = &param->next;
+    }
+    return true;
+}
+
 // Only the immediate result type participates in substitution. Parsing a
 // losing candidate's body here would turn unrelated errors into SFINAE.
 bool Parser::valid_result(Generic *g, FunctionBinding *args) {
@@ -5213,7 +5291,7 @@ bool Parser::explicit_arguments(Generic *g, FunctionBinding *args) {
         } else if (!expect(">", "expected '>' after template argument")) return false;
     } else if (g->variable) return fail("expected variable template arguments");
     *args = {{}, type, second, value_type, ref, rv, second_ref, second_rv,
-             items, count, value, address, nullptr, value_ref, model};
+             items, count, value, address, nullptr, value_ref, model, nullptr};
     return true;
 }
 
@@ -5253,7 +5331,7 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
         if (!combine(key, *key, part) || (result->fixed && !type_key(result->fixed, key))) return false;
     }
     for (Pattern *p = g->conversion_template ? &g->result : g->parameters; p; p = p->next) {
-        head[0] = p->fixed ? 'F' : p->nested_pack ? 'N' : p->type_pair ? (p->second ? 'Y' : 'X') : p->wrapper ? (p->second ? 'W' : 'C') :
+        head[0] = p->nondeduced ? 'D' : p->fixed ? 'F' : p->nested_pack ? 'N' : p->type_pair ? (p->second ? 'Y' : 'X') : p->wrapper ? (p->second ? 'W' : 'C') :
                   p->second ? 'U' : 'T';
         head[1] = p->exception_bound ? 'E' : p->array_bound ? 'A' : p->pointer ? 'P' : '_';
         head[2] = p->forwarding ? 'O' : p->reference ? 'R' : '_';
@@ -5267,6 +5345,7 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
                            p->member_class ? 1u : 2u};
             if (!combine(key, *key, owner) || (p->member_class && !type_key(p->member_class, key))) return false;
         }
+        if (p->nondeduced && !combine(key, *key, p->nondeduced->key)) return false;
         if (p->condition && !combine(key, *key, p->condition->key)) return false;
         if (p->callback_pack && (p->member_class || p->class_parameter || p->callback_variadic)) {
             head[0] = p->callback_volatile ? (p->callback_const ? 'B' : 'V') : p->callback_const ? 'K' : '_';
@@ -5732,8 +5811,11 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
     if (g->pack.length && !pack_key(g, items, &unique)) return false;
     if (model && !combine(&unique, unique, model->name)) return false;
     *args = {unique, type, second, value_type, ref, rv, second_ref, second_rv,
-             items, count, value, address, nullptr, value_ref, model};
-    return !g->result_pattern || valid_result(g, args);
+             items, count, value, address, nullptr, value_ref, model, nullptr};
+    if (g->result_pattern && !valid_result(g, args)) return false;
+    for (Pattern *part = g->parameters; part; part = part->next)
+        if (part->nondeduced) return resolve_parameters(g, args);
+    return true;
 }
 
 // Construct just the type needed for overload ranking. The selected
@@ -5776,7 +5858,21 @@ bool Parser::candidate_signature(CallCandidate *choice) {
     Parameter **tail = &view->params;
     PackItem *item = args->items;
     Pattern *p = choice->source->parameters;
+    Parameter *resolved = args->resolved;
     while (p && (!p->expansion || item)) {
+        if (p->nondeduced) {
+            if (!resolved) return false;
+            Parameter *param = (Parameter *)temporary.alloc(sizeof(Parameter));
+            if (!param) return fail("out of memory");
+            *param = *resolved;
+            param->next = nullptr;
+            *tail = param;
+            tail = &param->next;
+            ++view->arity;
+            resolved = resolved->next;
+            p = p->next;
+            continue;
+        }
         Type *type = p->fixed;
         bool ref = false, rv = false;
         if (p->nested_pack) {
@@ -5935,7 +6031,9 @@ static bool covers(Pattern *broad, Pattern *narrow, Node *raw) {
             if ((broad->read_only && !narrow->read_only) || (broad->is_volatile && !narrow->is_volatile)) return false;
             if (!broad->forwarding && narrow->forwarding && lvalue(raw)) return false;
         }
-        if (broad->fixed) {
+        if (broad->nondeduced) {
+            if (!narrow->nondeduced || !same(broad->nondeduced->key, narrow->nondeduced->key)) return false;
+        } else if (broad->fixed) {
             if (!narrow->fixed || broad->pointer != narrow->pointer ||
                 !same_type(broad->fixed, narrow->fixed)) return false;
         } else if (!broad->expansion) {
@@ -14828,11 +14926,15 @@ Node *Parser::class_prvalue(Node *object, Node *init) {
     return value;
 }
 
-Node *Parser::expr(int minimum, Type *expected) {
+Node *Parser::expr(int minimum, Type *expected, bool template_argument) {
     if (++depth > 192)
         return bad("expression nesting limit exceeded");
     Node *lhs = minimum <= 1 && take("throw") ? raise_expression() : unary(expected);
     while (lhs && tok.kind == TK_PUNCT) {
+        // Only unparenthesized closing angles terminate a template argument.
+        // Recursive binary operands share this boundary. A grouped expression
+        // or the arguments of a call get their own normal expression context.
+        if (template_argument && (is(">") || is(">>"))) break;
         const Operator *op = operator_token(tok);
         if (!op || op->precedence < minimum)
             break;
@@ -14844,10 +14946,10 @@ Node *Parser::expr(int minimum, Type *expected) {
             lhs = scalar(lhs, &bool_type, true);
             if (!lhs) return nullptr;
             if (lhs->type->kind == SCOPED_ENUM) return bad("scoped enum is not a condition");
-            Node *yes = expr(0);
+            Node *yes = expr(0, nullptr, template_argument);
             if (!yes || !expect(":", "expected ':'"))
                 return nullptr;
-            Node *no = expr();
+            Node *no = expr(1, nullptr, template_argument);
             if (!no)
                 return nullptr;
             Closure *left = lambda_type(yes->type);
@@ -14941,7 +15043,7 @@ Node *Parser::expr(int minimum, Type *expected) {
             if (op->kind == ASSIGN && lhs->type->kind == RECORD && is("{")) {
                 rhs = temporary_record(lhs->type);
             } else {
-                rhs = expr(op->precedence + !assignment, assignment ? lhs->type : nullptr);
+                rhs = expr(op->precedence + !assignment, assignment ? lhs->type : nullptr, template_argument);
             }
             if (!rhs)
                 return nullptr;

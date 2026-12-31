@@ -13,6 +13,7 @@ cpp0x/constexpr-array-ptr2.C
 cpp0x/constexpr-array-ptr3.C
 cpp0x/constexpr-array-ptr4.C
 cpp0x/constexpr-array-ptr5.C
+cpp0x/constexpr-array-ptr8.C
 cpp0x/constexpr-array-ptr9.C
 cpp0x/constexpr-array.C
 cpp0x/constexpr-array10.C
@@ -152,6 +153,7 @@ cpp0x/nullptr38.C
 cpp0x/nullptr39.C
 cpp0x/nullptr42.C
 cpp0x/nullptr43.C
+cpp0x/nullptr44.C
 cpp0x/nullptr45.C
 cpp0x/ref-qual-mangle1.C
 cpp0x/ref-qual1.C

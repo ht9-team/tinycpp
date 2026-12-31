@@ -1,0 +1,16 @@
+#pragma once
+#include <utility>
+
+struct Counter {
+    using value_type = int;
+    int value;
+    int add(int &amount) { value += amount; return value; }
+    int add(int &&amount) { value += 2 * amount; return value; }
+};
+
+template<class C> int adjust(C &counter, typename C::value_type amount);
+extern template int adjust<Counter>(Counter &, int);
+
+template<class C, class T> int relay(C &counter, T &&amount) {
+    return counter.add(std::forward<T>(amount));
+}

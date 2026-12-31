@@ -54,6 +54,32 @@ reject_source() {
 binding_errors=0
 sh "$root/tests/cxx17/bindings.sh" "$root" "$tcpp" || binding_errors=1
 for code in \
+    'struct A{using type=int;}; template<class T>void f(typename T::type){} void g(){f(42);}' \
+    'struct A{}; template<class T>void f(T,typename T::bad * =nullptr){} void g(){f(A{});}' \
+    'struct A{using type=int&;}; template<class T>void f(T,typename T::type *){} void g(){f(A{},nullptr);}' \
+    'struct A{}; template<class T>void f(T,decltype(T::bad)){} void g(){f(A{},1);}' \
+    'struct A{using type=void;}; template<class T>void f(T,typename T::type){} void g(){f(A{},1);}' \
+    'template<class T>void f(T,std::enable_if_t<std::is_integral_v<T>,int> =0){} void g(){f(1.5);}' \
+    'void g(){int n=2; std::forward(n);}' \
+    'void g(){std::forward<int&>(42);}' \
+    'template<int>struct V{}; int n; V<n == 1> a;' \
+    'template<int>struct V{}; V<1 << > a;' \
+    'template<void *>struct V{}; V<(void*)1> a;'
+do
+    printf '#include <utility>\n#include <type_traits>\n%s\n' "$code" >bad.cpp
+    (reject_source "$code") || binding_errors=1
+done
+for compiler in "$tcpp" g++ clang++; do
+    set -- -std=c++17
+    if test "$compiler" = "$tcpp"; then set -- "$@" -I "$root/libcxx/include"
+    else set -- "$@" -pedantic-errors; fi
+    status=0
+    timeout 15 "$compiler" "$@" "$root/examples/adapters/adapter.cpp" "$root/examples/adapters/main.cpp" -o adapted || status=$?
+    if test "$status" = 0; then timeout 5 ./adapted || status=$?; fi
+    echo "Dependent explicit instantiation $compiler exit $status"
+    if test "$status" != 0; then binding_errors=1; fi
+done
+for code in \
     'template<class>struct B{}; template<class>struct F{}; template<class T>struct F<B<T>>{}; template<class U>struct F<B<U>>{};' \
     'template<class>struct B{}; template<class>struct F{}; template<class T,class U>struct F<B<T>>{};' \
     'template<class,class>struct P{}; template<class>struct F{}; template<class T>struct F<P<T,int>>{}; template<class T>struct F<P<long,T>>{}; F<P<long,int>> f;' \

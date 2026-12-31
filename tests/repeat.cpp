@@ -329,6 +329,12 @@ static const char forward_error[] = FORWARD_CASE "void test(F f){f();}";
 static const char query_ok[] = QUERY_CASE "read()); struct R{int value;};int test(){T a{42};return a.value;}";
 static const char query_error[] = QUERY_CASE "(read(),0));";
 #undef QUERY_CASE
+#define DEPENDENT_CASES "struct A{using type=int;};struct B{};template<class T>int f(T,typename T::type x){return x;}"
+static const char dependent_ok[] = DEPENDENT_CASES "int test(){return f(A{},42);}";
+static const char dependent_error[] = DEPENDENT_CASES "int test(){return f(B{},42);}";
+#define VALUE_CASES "template<int N>struct V{static constexpr int n=N;};"
+static const char expression_ok[] = VALUE_CASES "int f(){return V<4==4?42:0>::n;}";
+static const char expression_error[] = VALUE_CASES "int i;int f(){return V<i==4?42:0>::n;}";
 #define WRAPPER_CASES "template<class,class>struct P{};template<class>struct F{};" \
     "template<class T>struct F<P<T,int>>{static constexpr int value=42;};" \
     "template<class T>struct F<P<long,T>>{};"
@@ -579,5 +585,13 @@ int main() {
                       {zip_error, sizeof(zip_error)-1}, 156);
     if (status) return status;
     puts("1000 paired expansion failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {dependent_ok, sizeof(dependent_ok)-1},
+                      {dependent_error, sizeof(dependent_error)-1}, 159);
+    if (status) return status;
+    puts("1000 dependent parameter failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {expression_ok, sizeof(expression_ok)-1},
+                      {expression_error, sizeof(expression_error)-1}, 162);
+    if (status) return status;
+    puts("1000 template expression failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

@@ -1312,7 +1312,7 @@ for row in array_rows:
             raise SystemExit(f"unexpected class array diagnostic: {diagnosis.stderr}")
         print("Clang reports unknown array bound during class instantiation", flush=True)
         clang_array_bound = True
-    elif row["name"] in {"constexpr-array-ptr3.C", "constexpr-array14.C", "constexpr-array-ptr9.C", "constexpr-array27.C", "constexpr-array28.C"} and row["status"] != "accepted":
+    elif row["name"] in {"constexpr-array-ptr3.C", "constexpr-array-ptr8.C", "constexpr-array14.C", "constexpr-array-ptr9.C", "constexpr-array27.C", "constexpr-array28.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost array reference and callback coverage: {row}")
 checkout = sources / "cpp0x"
 name = "constexpr-array-ptr3.C"
@@ -1513,6 +1513,7 @@ null_drivers = {
     "nullptr16.C": "template<class T> T h(T t){return t;} int main(){test_h();}",
     "nullptr18.C": "char *j(char *p){return p;} bool j(bool b){return b;} int main(){test_j();}",
     "nullptr39.C": "int main(){return foo();}",
+    "nullptr44.C": "int main(){foo<(void*)0>(nullptr);foo<nullptr>();return 0;}",
 }
 for row in null_cases:
     name = row["name"]
@@ -1636,7 +1637,7 @@ if len(syntax) != 767 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 502 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 504 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1691,7 +1692,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 343 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 344 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:
