@@ -10,6 +10,10 @@
 
 [归档客户端](../examples/measure/client/reader.cpp) 通过 Monitor 取静态 normalize 的地址，并在实例上调用指针版本。两者的符号仍属于 Threshold。[安装验证](../tests/cxx17/toolchain.sh) 对照两个弱定义与两个未定义引用，再以 Ninja 和 Unix Makefiles 分别构建和运行安装后的客户端。
 
+### 取址时的访问权限差异
+
+[C++17 草案的 using 规则](https://timsong-cpp.github.io/cppwp/n4659/namespace.udecl) 区分普通成员与构造函数。普通成员先在引入位置检查权限，此后通过派生类名称使用时按引入处权限检查。[首次对照](https://github.com/ht9-team/tinycpp/actions/runs/52959173831) 中，G++ 对公开引入的 protected 成员模板取址报告原类权限错误，对私有引入的 public 成员模板取址却接受。测试保留原程序，要求 TinyCPP 和 Clang++ 执行正例并拒绝反例。仅当 G++ 的编译错误全部为上述 protected 诊断时，另将两个样例的基类成员改为 public 运行对照。超时、其他错误和运行失败仍然阻止验收。
+
 ## 泛型 Lambda 的候选与实例
 
 [泛型访问者](../tests/cxx17/visitor-generic.cpp) 使用类模板推导指引构造对象。每个 Lambda 形参借用函数模板的 Pattern，每个 auto 有独立的位置，引用、指针、cv 限定和尾包分别记录。MemberUsing 对泛型闭包保存声明。member_group 用实际的对象和实参生成临时签名，先做转换排序，平局时优先普通重载，两个泛型候选再通过 covers 比较参数模式。替换失败的尾置返回类型移出候选集，未选中函数的实现不参与调用。选中后才解析函数体和分配 ABI 形参位置。无捕获闭包仍在排序时检查 const 和 mutable。

@@ -9,7 +9,24 @@ for sample in using-templates mixed-templates using-template-ops visitor-generic
         if test "$compiler" = "$tcpp"; then set -- "$@" -I "$root/libcxx/include"
         else set -- "$@" -pedantic-errors; fi
         status=0
-        timeout 15 "$compiler" "$@" "$root/tests/cxx17/$sample.cpp" -o binding || status=$?
+        source="$root/tests/cxx17/$sample.cpp"
+        timeout 15 "$compiler" "$@" "$source" -o binding 2>binding.log || status=$?
+        cat binding.log >&2
+        # This G++ can check the original access of an addressed specialization
+        # instead of the using-declaration. Require the exact diagnostic and
+        # run the same program with public base declarations as a control.
+        if test "$compiler" = g++ && test "$status" = 1; then
+            case "$sample" in
+                mixed-templates|using-template-ops)
+                    if grep -q 'error: .*is protected within this context' binding.log &&
+                       ! grep 'error:' binding.log | grep -v 'is protected within this context'; then
+                        echo "G++ rejected public using of protected templates in $sample, running public-base control"
+                        sed 's/^protected:$/public:/' "$source" >public-base.cpp
+                        status=0
+                        timeout 15 "$compiler" "$@" public-base.cpp -o binding || status=$?
+                    fi ;;
+            esac
+        fi
         if test "$status" = 0; then
             timeout 5 ./binding || status=$?
             if test "$compiler" = clang++ && test "$sample" = value-patterns && test "$status" = 77; then

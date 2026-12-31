@@ -8,7 +8,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
-用 `using Base::f;` 可把基类的成员函数模板和普通函数引入派生类。[多层引入](tests/cxx17/using-templates.cpp) 演示显式实参、同签名隐藏和访问权限。[静态与实例重载](tests/cxx17/mixed-templates.cpp) 展示如何通过函数指针和成员函数指针选择实现。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/using-template-ops.cpp` 检查运算符与结构化绑定的 `get<I>()`。成员函数指针保留原声明类，模板偏序和继承构造函数仍有缺口。
+用 `using Base::f;` 可把基类的成员函数模板和普通函数引入派生类。[多层引入](tests/cxx17/using-templates.cpp) 演示显式实参、同签名隐藏和访问权限。[静态与实例重载](tests/cxx17/mixed-templates.cpp) 展示如何通过函数指针和成员函数指针选择实现。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/using-template-ops.cpp` 检查运算符与结构化绑定的 `get<I>()`。成员函数指针保留原声明类。G++ 对改变权限后取址的处理见[对照说明](docs/architecture.md#取址时的访问权限差异)。模板偏序和继承构造函数仍有缺口。
 
 [泛型访问者](tests/cxx17/visitor-generic.cpp) 可将 `[](int x) { return x + 2; }` 和 `[bias](auto x) { return x + bias; }` 放在同一重载集中。传入 int 时普通重载优先，传入 long 时泛型重载能避免缩窄转换。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/visitor-generic.cpp` 检查推导指引、返回类型替换和多层引入。[指针参数](tests/cxx17/lambda-patterns.cpp) 支持 `auto *`、`auto *&` 和 `const auto *... p`。[回调重载](tests/cxx17/lambda-targets.cpp) 演示按多个候选目标推导无捕获泛型 Lambda。暂不支持显式指定 Lambda 调用运算符的模板实参、取泛型闭包的成员函数指针或任意层次的指针声明符。
 

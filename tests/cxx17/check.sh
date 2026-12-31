@@ -55,6 +55,10 @@ reject_source() {
             echo 'G++ accepts a deleted catch copy after an empty try block'
             continue
         fi
+        if test "$extension" = private-template-address && test "$compiler" = g++ && test "$status" = 0; then
+            echo "G++ accepts an address through a private using-declaration: $description"
+            continue
+        fi
         if test "$extension" = constexpr-override; then
             echo "C++17 constexpr override $compiler status=$status"
             if test "$compiler" = g++ && test "$status" = 0; then continue; fi
@@ -77,6 +81,14 @@ sh "$root/tests/cxx17/bindings.sh" "$root" "$tcpp" || binding_errors=1
 code='struct A{virtual int f()const{return 1;}};struct B:A{constexpr int f()const override{return 2;}};'
 echo "$code" >bad.cpp
 (reject_source "$code" constexpr-override) || binding_errors=1
+# Paired with the protected-to-public probes in bindings.sh.
+for code in \
+    'struct A{template<class T>static int f(T);};class B:public A{using A::f;};int(*p)(int)=&B::f;' \
+    'struct A{template<class T>int f(T);};class B:public A{using A::f;};int(A::*p)(int)=&B::f<int>;'
+do
+    echo "$code" >bad.cpp
+    (reject_source "$code" private-template-address) || binding_errors=1
+done
 for code in \
     'struct A{template<class T>int f(T);template<class U>static int f(U);};' \
     'struct A{template<class T>static int f(T);template<class U>int f(U)const;};' \
@@ -86,8 +98,6 @@ for code in \
     'struct A{template<class T>int f(T)&&;};struct B:A{using A::f;};int g(B& b){return b.f(1);}' \
     'class A{template<class T>int f(T);};struct B:A{using A::f;};' \
     'struct A{template<class T>int f(T);};class B:public A{using A::f;};int g(B& b){return b.f(1);}' \
-    'struct A{template<class T>static int f(T);};class B:public A{using A::f;};int(*p)(int)=&B::f;' \
-    'struct A{template<class T>int f(T);};class B:public A{using A::f;};int(A::*p)(int)=&B::f<int>;' \
     'struct A{template<class T>int f(T);};struct B:A{using A::f;};int(A::*p)(int)=B::f<int>;' \
     'struct A{template<class T>int f(T);};struct B:A{using A::f;};int(*p)(int)=&B::f;' \
     'struct A{template<class T>static int f(T);};struct B:A{using A::f;};int(A::*p)(int)=&B::f;' \
