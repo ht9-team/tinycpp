@@ -1,2 +1,6 @@
 #pragma once
+#include <cstddef>
 #include <stdlib.h>
+namespace std {
+    using ::malloc, ::calloc, ::aligned_alloc, ::realloc, ::free;
+}

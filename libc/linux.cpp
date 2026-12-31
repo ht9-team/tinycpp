@@ -101,15 +101,27 @@ char *strerror(int code) {
 }
 
 struct Mapping { size_t length, capacity; };
-void *malloc(size_t bytes) {
-    if (bytes > SIZE_MAX - sizeof(Mapping) - 4095) return nullptr;
-    size_t length = (bytes + sizeof(Mapping) + 4095) & ~(size_t)4095;
+// mmap returns a page boundary. A prefix between sizeof(Mapping) and
+// one page keeps the header on the page containing the preceding byte.
+static void *map_bytes(size_t bytes, size_t prefix) {
+    if (!bytes) bytes = 1;
+    if (bytes > SIZE_MAX - prefix - 4095) return nullptr;
+    size_t length = (bytes + prefix + 4095) & ~(size_t)4095;
     long address = os(9, 0, length, 3, 0x22, -1, 0);
     if (address == -1) return nullptr;
     Mapping *m = (Mapping *)address;
     m->length = length;
-    m->capacity = length - sizeof(Mapping);
-    return m + 1;
+    m->capacity = length - prefix;
+    return (unsigned char *)m + prefix;
+}
+void *malloc(size_t bytes) { return map_bytes(bytes, sizeof(Mapping)); }
+void *aligned_alloc(size_t alignment, size_t bytes) {
+    if (!alignment || alignment > 4096 || (alignment & (alignment - 1)) ||
+        (bytes & (alignment - 1))) {
+        errno = EINVAL;
+        return nullptr;
+    }
+    return map_bytes(bytes, alignment < sizeof(Mapping) ? sizeof(Mapping) : alignment);
 }
 void *calloc(size_t count, size_t width) {
     if (count && width > SIZE_MAX / count) return nullptr;
@@ -117,15 +129,15 @@ void *calloc(size_t count, size_t width) {
 }
 void free(void *p) {
     if (!p) return;
-    Mapping *m = (Mapping *)p - 1;
+    Mapping *m = (Mapping *)(((uintptr_t)p - 1) & ~(uintptr_t)4095);
     os(11, (long)m, m->length);
 }
 void *realloc(void *p, size_t bytes) {
     if (!p) return malloc(bytes);
     if (!bytes) { free(p); return nullptr; }
-    Mapping *m = (Mapping *)p - 1;
+    Mapping *m = (Mapping *)(((uintptr_t)p - 1) & ~(uintptr_t)4095);
     if (bytes <= m->capacity) return p;
-    void *out = malloc(bytes);
+    void *out = map_bytes(bytes, m->length - m->capacity);
     if (!out) return nullptr;
     memcpy(out, p, m->capacity);
     free(p);

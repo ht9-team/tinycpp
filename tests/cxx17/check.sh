@@ -1280,6 +1280,7 @@ for host in g++ clang++; do
     done
 done
 for code in 'alignas(1) int x;' 'alignas(8192) char x;' \
+    'struct alignas(8192) S{int n;};' 'struct S{alignas(8192) int n;};' \
     'struct S{alignas(1) static int x;};' \
     'struct S{alignas(32) static int x;}; alignas(64) int S::x;' \
     'struct S{alignas(64) static int x;}; int S::x;' \
@@ -3863,11 +3864,11 @@ for members in 'using B::n; int n;' 'int n; using B::n;'; do
 done
 echo 'Member using-declarations, access changes, overload sets and base pack expansion OK'
 
-cp "$root"/tests/cxx17/replace-*.cpp "$root"/tests/cxx17/allocation-overloads.cpp "$root"/tests/cxx17/allocation-late.cpp .
+cp "$root"/tests/cxx17/replace-*.cpp "$root"/tests/cxx17/allocation-*.cpp .
 for compiler in "$tcpp" g++ clang++; do
     set -- -pedantic-errors
     if test "$compiler" = "$tcpp"; then set -- -I "$root/include" -I "$root/libcxx/include"; fi
-    for sample in allocation-overloads allocation-late; do
+    for sample in allocation-overloads allocation-late allocation-aligned allocation-direct; do
         if ! "$compiler" -std=c++17 "$@" "$sample.cpp" -o "$sample"; then
             if test "$compiler" = "$tcpp"; then "$compiler" "$@" -E "$sample.cpp" | nl -ba; fi
             exit 1
@@ -3895,6 +3896,7 @@ for code in \
     'void operator delete[](int *);' \
     'int operator delete(void *);' \
     'void *operator new(unsigned long &);' \
+    'namespace std{enum class align_val_t:unsigned long;} void *operator new(unsigned long,std::align_val_t); void *operator new(unsigned long,std::align_val_t) noexcept;' \
     'struct X { static void *operator new[](unsigned long, int); }; X *p=new X[1];' \
     'struct X { void *operator new(unsigned long)=delete; }; X *p=new X;' \
     'struct X { void operator delete(void *)=delete; }; void f(X *p){delete p;}' \
@@ -3910,6 +3912,14 @@ do
     reject_source "$code"
 done
 echo 'C++17 scalar and array replacements, sized delete, nothrow and rollback OK'
+
+"$tcpp" -std=c++17 -I "$root/include" -I "$root/libcxx/include" -c allocation-aligned.cpp -o aligned-new.o
+for op in _ZnwmSt11align_val_t _ZnamSt11align_val_t _ZdlPvSt11align_val_t _ZdaPvSt11align_val_t; do
+    nm aligned-new.o | grep -E " W $op$"
+done
+cc -fsanitize=address -no-pie aligned-new.o -o aligned-new-asan
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 timeout 10 ./aligned-new-asan
+echo 'C++17 over-aligned new, placement fallback and constructor rollback OK'
 
 cp "$root"/tests/cxx17/allocation.cpp .
 for compiler in g++ clang++; do

@@ -594,6 +594,19 @@ void Generator::emit_landings(Symbol *symbol) {
     }
 }
 
+// The incoming stack argument area starts at rsp + 8. Its alignment is
+// set by the strongest memory argument, excluding invisible references.
+// The parser only permits unnamed variadic values aligned up to 16.
+static int argument_alignment(Symbol *symbol) {
+    int alignment = 16;
+    if (symbol->stack_words) {
+        for (Parameter *p = symbol->params; p; p = p->next)
+            if (p->abi_slot >= 6 && !p->abi_pointer && p->type->align > alignment)
+                alignment = p->type->align;
+    }
+    return alignment;
+}
+
 void Generator::call(Node *n) {
     int count = n->symbol->registers;
     int stack = n->symbol->stack_words;
@@ -616,15 +629,40 @@ void Generator::call(Node *n) {
             }
         }
     }
-    // C++17 sequences the callee before its arguments. Protect the
-    // address across nested calls and include its slot in stack alignment.
-    if (n->right) {
-        expr(n->right);
-        emit(0x50);
-        ++depth;
+    // C++17 sequences the callee before its arguments. Keep its address
+    // above the outgoing area, safe from nested argument evaluations.
+    if (n->right) expr(n->right);
+    int alignment = argument_alignment(n->symbol);
+    int outer_depth = depth, pad = 0, slots = count + vectors;
+    if (alignment > 16) {
+        // Variable padding belongs *above* the arguments. Save the
+        // original stack pointer there, outside the callee's writable
+        // parameter slots. Exception paths already reset rsp from rbp.
+        pair(0x49, 0x89);
+        emit(0xe3); // mov r11, rsp
+        pair(0x48, 0x81);
+        emit(0xec);
+        word(8 * (stack + (n->right ? 2 : 1)));
+        pair(0x48, 0x81);
+        emit(0xe4); // and rsp, -alignment
+        word(-alignment);
+        pair(0x4c, 0x89);
+        pair(0x9c, 0x24); // mov [rsp+stack*8], r11
+        word(8 * stack);
+        if (n->right) {
+            pair(0x48, 0x89);
+            pair(0x84, 0x24); // mov [rsp+stack*8+8], rax
+            word(8 * (stack + 1));
+        }
+        depth = 0; // count nested pushes from the newly aligned area
+    } else {
+        if (n->right) {
+            emit(0x50);
+            ++depth;
+        }
+        pad = (depth + stack) & 1;
+        slots += stack + pad;
     }
-    int pad = (depth + stack) & 1;
-    int slots = count + vectors + stack + pad;
     if (slots) {
         pair(0x48, 0x81);
         emit(0xec);
@@ -675,7 +713,7 @@ void Generator::call(Node *n) {
     if (n->right) {
         pair(0x4c, 0x8b);
         pair(0x9c, 0x24);
-        word(8 * slots); // mov r11, [rsp + slots*8]
+        word(8 * (slots + (alignment > 16 ? stack + 1 : 0)));
     }
     for (int i = 0; i < count; ++i) {
         if (i >= 4)
@@ -708,6 +746,13 @@ void Generator::call(Node *n) {
     } else {
         emit(0xe8);
         relocate(n->symbol, 4); // R_X86_64_PLT32
+    }
+    if (alignment > 16) {
+        pair(0x48, 0x8b);
+        pair(0xa4, 0x24); // mov rsp, [rsp+stack*8]
+        word(8 * stack);
+        depth += outer_depth;
+        return;
     }
     if (n->right) ++pad;
     if (stack + pad) {
@@ -1522,8 +1567,16 @@ static void virtual_thunk(Generator *g, Node *entry) {
         return;
     }
     int words = target->stack_words;
-    int bytes = (words | 1) * 8;
-    if (!(words & 1)) g->emit(0x50); // 16-byte alignment before call
+    // Entry rsp + 8 already has the alignment required by the override.
+    // Include the thunk's own return address before rounding the area.
+    int bytes = align_to(8 * (words + 1), argument_alignment(target)) - 8;
+    int pad = bytes - 8 * words;
+    if (pad == 8) g->emit(0x50);
+    else if (pad) {
+        g->pair(0x48, 0x81);
+        g->emit(0xec);
+        g->word(pad);
+    }
     if (words) {
         g->pair(0x41, 0xbb); // mov r11d, words
         g->word(words);
@@ -1580,14 +1633,16 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
     } else {
         g.emit(0x55);
         int frame = fn->frame;
-        if (fn->stack_alignment > 16) {
+        int alignment = argument_alignment(symbol);
+        if (fn->stack_alignment > alignment) alignment = fn->stack_alignment;
+        if (alignment > 16) {
             // Keep the pre-alignment frame for incoming stack arguments,
             // va_start and leave. No calls intervene before parameter spills.
             g.pair(0x49, 0x89);
             g.emit(0xe3); // mov r11, rsp
             g.pair(0x48, 0x81);
             g.emit(0xe4); // and rsp, -alignment
-            g.word(-fn->stack_alignment);
+            g.word(-alignment);
             frame = align_to(frame, 8) + 8;
             g.incoming_frame = frame;
         }
@@ -1642,6 +1697,25 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
             else
                 offset = align_to(offset + type->size, type->align);
             if (record && param->abi_slot < 6) words = (register_bytes(type) + 7) / 8;
+            if (record && param->abi_slot >= 6 && type->align > 16) {
+                // A page-aligned record can have hundreds of words.
+                // r11 holds the incoming frame and r10 is free after the
+                // context spill. Keep all later GP and SSE arguments live.
+                g.pair(0x41, 0xba); // mov r10d, words
+                g.word(words);
+                Label copy = {};
+                g.bind(&copy);
+                g.pair(0x41, 0xff);
+                g.emit(0xca); // dec r10d
+                g.pair(0x4b, 0x8b);
+                g.pair(0x84, 0xd3); // mov rax, [r11+r10*8+disp32]
+                g.word(16 + 8 * (param->abi_slot - 6));
+                g.pair(0x4a, 0x89);
+                g.pair(0x84, 0xd5); // mov [rbp+r10*8-offset], rax
+                g.word(-offset);
+                g.jump(&copy, 0x85); // mov preserves the counter's ZF
+                continue;
+            }
             for (int part = 0; part < words; ++part) {
                 int slot = part && param->abi_slot < 6 ? param->abi_tail : param->abi_slot + part;
                 unsigned reg = 0;

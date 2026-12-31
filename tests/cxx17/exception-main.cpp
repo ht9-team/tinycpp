@@ -12,6 +12,45 @@ int recover() noexcept {
     try { return through_call(); }
     catch (int n) { return n + 2; }
 }
+
+struct alignas(64) Packet { int code; };
+int inspect_packet(Packet copy, int mode) {
+    if (reinterpret_cast<unsigned long>(&copy) % 64) return -1;
+    Guard local(6);
+    ++copy.code;
+    if (mode == 1) throw copy.code;
+    if (mode == 2) return check(false);
+    return copy.code;
+}
+
+int aligned_recovery() {
+    Packet original{39};
+    auto inspect = &inspect_packet;
+    events = 0;
+    try {
+        Guard outer(7);
+        inspect(original, 1);
+        return 29;
+    } catch (int code) {
+        if (code != 40 || events != 67 || original.code != 39) return 30;
+    }
+    // The inner call throws through check() in the other translation
+    // unit. Abandon the outer argument area and the pending addition.
+    events = 0;
+    int result = 0;
+    try {
+        Guard outer(8);
+        result = 2 + inspect(original, inspect_packet(original, 2));
+        return 31;
+    } catch (int code) {
+        if (code != 40 || events != 368 || result != 0) return 32;
+    }
+    events = 0;
+    result = 2 + inspect(original, 0);
+    if (result != 42 || events != 6 || original.code != 39) return 33;
+    return 0;
+}
+
 int main() {
     if (check(true) != 42 || events != 3) return 1;
     events = 0;
@@ -75,5 +114,5 @@ int main() {
     try {
         try { throw 31; } catch (double) { return 27; }
     } catch (int n) { if (n != 31) return 28; }
-    return 0;
+    return aligned_recovery();
 }

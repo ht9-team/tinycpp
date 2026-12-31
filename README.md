@@ -12,6 +12,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [对齐查询](tests/cxx17/align-query.cpp) 演示如何使用 `std::alignment_of_v<T>` 和 `decltype(alignof(T))`。精简的 `<type_traits>` 也支持常量对象的值转换和调用。向省略号传入 `nullptr` 或 `decltype(nullptr)` 对象时，接收方可用 `va_arg(ap, void *)` 取值，见[跨文件示例](tests/abi/va-arg.cpp)。
 
+对齐超过 16 字节的类可以按值跨文件传递，也可用 `new` 或 `new[]` 分配。运行 `tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-aligned.cpp` 检查普通分配、`std::nothrow`、定位构造和构造失败后的释放。两套 Linux 运行时均提供 [aligned_alloc](tests/abi/aligned-alloc.cpp)，对齐须为不超过 4096 的正二次幂，大小须为对齐值的整数倍。省略号实参和抛出的对象仍限 16 字节对齐。
+
 用 `tcpp -std=c++17 -run tests/pp/locations/main.cpp` 运行[源码定位示例](tests/pp/locations/main.cpp)。代码生成器可以插入 `#line 42 "sensor.schema"`，让下一行的 `__LINE__`、`__FILE__` 和语法诊断指向原始输入。相对包含和依赖文件继续使用实际路径。当前目标提供 `__STDC_HOSTED__=0` 和 `__STDCPP_DEFAULT_NEW_ALIGNMENT__=16UL`。
 
 CLI 每次启动时为 `__DATE__`、`__TIME__` 取一次时间，独立版使用 UTC。内存编译接口默认文件名为 `<buffer>`，未提供时间时使用 `Jan  1 1970` 和 `00:00:00`。直接编译可保留源码位置，单独导出的 `-E` 文本没有行标记。
@@ -293,7 +295,7 @@ chmod +x tcpp-standalone
 
 [浮点示例](tests/cxx17/float-main.cpp) 展示十进制与十六进制字面量、混合运算、转换、constexpr、负零和无序比较。Linux x86-64 按 SysV ABI 传递和返回 float 与 double 标量。整数复合赋值按运算类型计算后写回，支持不同宽度的操作数。局部函数指针可以直接声明为 `double (*fp)(double) = identity;`。自然对齐的平凡聚合体可混合浮点和整数字段，支持按值传参和返回。需要在 static_assert 中读取浮点变量时应声明为 constexpr。尚不支持 long double 或浮点环境控制。字面量有固定精度工作区，超出范围会诊断。
 
-[局部对齐示例](tests/cxx17/range.cpp) 支持 `alignas(16) char buffer[8];`、`alignas(long) auto x = 42;` 和按值结构化绑定。可指定完整对象类型或整数常量，重复指定取最大值，0 不改变对齐。自动对象最大对齐为 4096 字节。超过 16 字节时，x86-64 后端按函数内最强要求重新对齐栈帧，例如 `alignas(128) int x;`。[全局变量和局部静态标量](tests/cxx17/alignment-lib.cpp) 可要求最高 4096 字节对齐，如 `alignas(64) int counter;`。显式减弱自然对齐会报错。[类及非静态字段](tests/cxx17/alignment.h) 支持最高 16 字节对齐，例如 `struct alignas(16) Row { int x; };`。字段上的对齐只影响布局，不改变字段类型。按值传递没有数据成员的空类时保留实参求值和形参对象，普通空类不占用参数寄存器或栈参数位置。静态数据成员可声明为 `alignas(256) static int number;`，对应的类外定义重复同一对齐。静态存储最高 4096 字节，不影响所属类的大小。引用暂不支持显式对齐。支持 `alignas(Ts...)` 和 `alignas(alignof(Ts)...)` 的类型包展开，空包不附加要求。嵌套成员类模板允许将外层与内层两个等长类型包同步展开，不等长时拒绝。[非单调顺序用例](tests/cxx17/alignment-pack.cpp) 单独记录 G++ 对较弱末项的处理差异。`alignof(int[])` 取元素对齐，标准 `alignof` 仅接受括号包围的类型。[复合类型查询](tests/cxx17/type-queries.cpp) 支持 `sizeof(int (*)[3])`、`alignof(int (&&)[3])` 和函数指针类型。局部声明前也接受 GNU `__attribute__((unused))` 与 `__attribute__((aligned(128)))`。字段类型前后可以指定 GNU aligned，支持使用从基类引入的常量。
+[局部对齐示例](tests/cxx17/range.cpp) 支持 `alignas(16) char buffer[8];`、`alignas(long) auto x = 42;` 和按值结构化绑定。可指定完整对象类型或整数常量，重复指定取最大值，0 不改变对齐。自动对象最大对齐为 4096 字节。超过 16 字节时，x86-64 后端按函数内最强要求重新对齐栈帧，例如 `alignas(128) int x;`。[全局变量和局部静态标量](tests/cxx17/alignment-lib.cpp) 可要求最高 4096 字节对齐，如 `alignas(64) int counter;`。显式减弱自然对齐会报错。[类及非静态字段](tests/cxx17/alignment.h) 支持最高 4096 字节对齐，例如 `struct alignas(64) Row { int x; };`。字段上的对齐只影响布局，不改变字段类型。按值传递没有数据成员的空类时保留实参求值和形参对象，普通空类不占用参数寄存器或栈参数位置。静态数据成员可声明为 `alignas(256) static int number;`，对应的类外定义重复同一对齐。静态存储最高 4096 字节，不影响所属类的大小。引用暂不支持显式对齐。支持 `alignas(Ts...)` 和 `alignas(alignof(Ts)...)` 的类型包展开，空包不附加要求。嵌套成员类模板允许将外层与内层两个等长类型包同步展开，不等长时拒绝。[非单调顺序用例](tests/cxx17/alignment-pack.cpp) 单独记录 G++ 对较弱末项的处理差异。`alignof(int[])` 取元素对齐，标准 `alignof` 仅接受括号包围的类型。[复合类型查询](tests/cxx17/type-queries.cpp) 支持 `sizeof(int (*)[3])`、`alignof(int (&&)[3])` 和函数指针类型。局部声明前也接受 GNU `__attribute__((unused))` 与 `__attribute__((aligned(128)))`。字段类型前后可以指定 GNU aligned，支持使用从基类引入的常量。
 
 [范围循环对象生存期](tests/cxx17/range-lifetime.cpp) 区分临时范围与每轮的值副本。按值结构化绑定会调用对象或数组元素的复制构造，按引用绑定直接访问原对象。Lambda 可按值捕获定长数组，非 mutable 闭包中的元素保持只读。可以运行 `tcpp -run tests/cxx17/range-lifetime.cpp` 验证。
 

@@ -155,6 +155,32 @@ for input in 'void bad(void x);' 'int main(){void x;}' \
     grep -qF '[ERROR]' log
 done
 echo 'Unsigned integers, pointer casts and host libc calls OK'
+
+src="$root/tests/abi/aligned-alloc.cpp"
+timeout 15 "$tcpp" -std=c++17 -I "$root/include" -I "$root/libcxx/include" \
+    -DTCPP_CHECK_ALLOCATOR -run "$src"
+timeout 15 "$tcpp" -std=c++17 -I "$root/include" -I "$root/libcxx/include" \
+    -DTCPP_CHECK_ALLOCATOR -DTCPP_FREESTANDING "$root/libc/linux.cpp" -run "$src"
+for host in g++ clang++; do
+    "$host" -std=c++17 -pedantic-errors "$src" -o host-aligned-alloc
+    timeout 5 ./host-aligned-alloc
+done
+# Link a single allocator reference without malloc or free triggering
+# extraction. A user-supplied free must suppress the entire built-in family.
+cat >allocator-only.cpp <<'CPP'
+#include <stdlib.h>
+int main() { return aligned_alloc(3, 12) != nullptr; }
+CPP
+"$tcpp" -std=c++17 -I "$root/include" -c allocator-only.cpp -o allocator-only.o
+"$tcpp" allocator-only.o -o allocator-only
+timeout 5 ./allocator-only
+printf 'extern "C" void free(void *) {}\n' >custom-free.cpp
+"$tcpp" -std=c++17 -c custom-free.cpp -o custom-free.o
+if "$tcpp" allocator-only.o custom-free.o -o mixed-allocator 2>log; then exit 1; fi
+grep -qF 'undefined symbol' log
+test ! -e mixed-allocator
+echo 'Aligned allocation with both TinyCPP runtimes, G++ and Clang++ OK'
+
 for module in values values-main; do
     src="$root/tests/abi/$module.cpp"
     "$tcpp" -c "$src" -o "$module.o"

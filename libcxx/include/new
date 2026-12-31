@@ -10,6 +10,7 @@ class bad_alloc;
 class bad_array_new_length;
 struct nothrow_t {};
 inline constexpr nothrow_t nothrow{};
+enum class align_val_t : size_t {};
 }
 
 // Declarations alone do not pull in a heap or exception runtime.
@@ -17,6 +18,14 @@ void *operator new(size_t, const std::nothrow_t &) noexcept;
 void *operator new[](size_t, const std::nothrow_t &) noexcept;
 void operator delete(void *, const std::nothrow_t &) noexcept;
 void operator delete[](void *, const std::nothrow_t &) noexcept;
+void *operator new(size_t, std::align_val_t);
+void *operator new[](size_t, std::align_val_t);
+void operator delete(void *, std::align_val_t) noexcept;
+void operator delete[](void *, std::align_val_t) noexcept;
+void *operator new(size_t, std::align_val_t, const std::nothrow_t &) noexcept;
+void *operator new[](size_t, std::align_val_t, const std::nothrow_t &) noexcept;
+void operator delete(void *, std::align_val_t, const std::nothrow_t &) noexcept;
+void operator delete[](void *, std::align_val_t, const std::nothrow_t &) noexcept;
 inline void *operator new(size_t, void *storage) noexcept { return storage; }
 inline void operator delete(void *, void *) noexcept {}
 inline void *operator new[](size_t, void *storage) noexcept { return storage; }

@@ -44,11 +44,15 @@ jobs:
         run: |
           test -x build/plain/tcpp || exit 0
           set +e
+          if test -x build/repeat; then
+            timeout 80 build/repeat
+            echo "Failure recovery status $?"
+          fi
           sh tests/pp/locations.sh "$GITHUB_WORKSPACE/build/plain/tcpp" "$GITHUB_WORKSPACE/tests/pp"
           for src in tcpp.cpp tcpppp.cpp tcpplex.cpp tcppparse.cpp; do
             timeout 30 build/plain/tcpp -I include -std=c++17 -fsyntax-only "$src"
           done
-          for sample in replace lambda-members methods-cv exception exception-objects exception-rtti exception-allocation typeid dynamic virtual virtual-base virtual-delete virtual-destroy; do
+          for sample in alignment replace lambda-members methods-cv exception exception-objects exception-rtti exception-allocation typeid dynamic virtual virtual-base virtual-delete virtual-destroy; do
             files=("tests/cxx17/$sample-lib.cpp" "tests/cxx17/$sample-main.cpp")
             if [[ "$sample" = virtual-delete || "$sample" = virtual-destroy ]]; then files=("tests/cxx17/$sample.cpp"); fi
             for compiler in build/plain/tcpp g++ clang++; do
@@ -57,6 +61,18 @@ jobs:
               timeout 15 "$compiler" "${args[@]}" "${files[@]}" -o build/diagnostic && timeout 5 build/diagnostic
               echo "$sample $compiler status $?"
             done
+          done
+          for sample in allocation-aligned allocation-direct; do
+            for compiler in build/plain/tcpp g++ clang++; do
+              args=(-std=c++17)
+              if test "$compiler" = build/plain/tcpp; then args+=(-I include -I libcxx/include); fi
+              timeout 15 "$compiler" "${args[@]}" "tests/cxx17/$sample.cpp" -o build/diagnostic && timeout 5 build/diagnostic
+              echo "$sample $compiler status $?"
+            done
+          done
+          for runtime in '' '-DTCPP_FREESTANDING libc/linux.cpp'; do
+            timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_CHECK_ALLOCATOR $runtime -run tests/abi/aligned-alloc.cpp
+            echo "Aligned allocation $runtime status $?"
           done
           timeout 15 build/plain/tcpp -std=c++17 -I libcxx/include examples/adapters/adapter.cpp -run examples/adapters/main.cpp
           echo "Adapter link status $?"
@@ -264,7 +280,8 @@ jobs:
           cp tests/cxx17/lambda-members* tests/cxx17/lambda-pointer*.cpp tests/cxx17/constexpr-lambda.cpp tests/cxx17/constexpr-array.cpp tests/cxx17/utf8.cpp dist/tests/cxx17/
           cp tests/cxx17/{tuple,tuple-custom,tuple-global,indexed-specialization}.cpp dist/tests/cxx17/
           cp tests/cxx17/unions* tests/cxx17/bitfields* tests/cxx17/runtime-members.cpp tests/cxx17/typeid* tests/cxx17/dynamic* tests/cxx17/virtual* tests/cxx17/result-abi* tests/cxx17/alignment*.cpp tests/cxx17/alignment.h tests/cxx17/range.cpp dist/tests/cxx17/
-          cp tests/abi/{line-input,buffer-format,storage,library,va-arg,va-arg-main}.cpp tests/abi/va-records.h dist/tests/abi/
+          cp tests/abi/{aligned-alloc,line-input,buffer-format,storage,library,va-arg,va-arg-main}.cpp tests/abi/va-records.h dist/tests/abi/
+          cp tests/cxx17/allocation-{aligned,direct}.cpp dist/tests/cxx17/
           cp tests/libcxx/{main,map,map-order,selection,predicates,string,initializer-list,static-list,placement,traits,sfinae}.cpp dist/tests/libcxx/
           cp tests/embed.c dist/tests/
           cp README.md dist/
@@ -336,6 +353,12 @@ jobs:
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-overloads.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-late.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-failure.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-aligned.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-direct.cpp
+          for runtime in '' '-DTCPP_FREESTANDING libc/linux.cpp'; do
+            timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_CHECK_ALLOCATOR $runtime -run tests/abi/aligned-alloc.cpp
+          done
+          echo 'Packaged aligned allocation and release OK'
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/exception-rtti-lib.cpp -run tests/cxx17/exception-rtti-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/exception-objects-lib.cpp -run tests/cxx17/exception-objects-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/exception-lib.cpp -run tests/cxx17/exception-main.cpp

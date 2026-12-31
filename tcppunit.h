@@ -137,7 +137,8 @@ struct Unit {
     Arena persistent;
     SourceMap *origins;
     WeakName *weak_names;
-    Symbol *storage_ops[8]; // requested global scalar, array and nothrow operators
+    Symbol *storage_ops[16]; // scalar/array, throwing/nothrow, ordinary/aligned
+    Token *alignment_name; // std::align_val_t identity shared by built-in fragments
     Symbol *exceptions; // shared pending and currently caught object pointers
     Symbol *symbols, *bindings; // decomposition names have no separate ELF storage
     Type *records;

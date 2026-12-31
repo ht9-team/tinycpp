@@ -63,3 +63,40 @@ int aligned_recursion(int depth, int seed) {
     int tail = aligned_recursion(depth - 1, seed + 1);
     return kept + tail;
 }
+
+Batch128 original_batch = {7, {11, {6000000000L}}, 13};
+
+Entry64 relabel_entry(Entry64 entry, int key) {
+    if (reinterpret_cast<unsigned long>(&entry) % 64) return Entry64{};
+    entry.key = key;
+    return entry;
+}
+
+// The return buffer consumes the first GP register. The sixth integer
+// and the scalars between records force three different padding gaps.
+Batch128 revise_batch(int a, int b, int c, int d, int e, int f, Sample32 delta,
+                      long stamp, Entry64 replacement, int version, Batch128 batch, int tail) {
+    if (reinterpret_cast<unsigned long>(&delta) % 32 ||
+        reinterpret_cast<unsigned long>(&replacement) % 64 ||
+        reinterpret_cast<unsigned long>(&batch) % 128 ||
+        reinterpret_cast<unsigned long>(&batch.entry) % 128) return Batch128{};
+    if (a + b + c + d + e != 15 || f != 6 || stamp != 7000000000L ||
+        version != 17 || tail != 19 || batch.origin != 7 || batch.entry.key != 11 ||
+        batch.entry.sample.reading != 6000000000L || batch.revision != 13) return Batch128{};
+    batch.entry = replacement;
+    batch.entry.sample.reading += delta.reading;
+    batch.revision = version + tail + f;
+    return batch;
+}
+
+// A memory-class argument does not use up a GP or vector register.
+Sample32 adjusted_sample(Entry64 entry, int key, double scale, Sample32 delta, long stamp, double bias) {
+    if (reinterpret_cast<unsigned long>(&entry) % 64 || reinterpret_cast<unsigned long>(&delta) % 32 ||
+        entry.key != key || stamp != 7000000000L || scale != 1.5 || bias != 0.5) return Sample32{};
+    return Sample32{entry.sample.reading + delta.reading};
+}
+
+int stacked_entry(int a, int b, int c, int d, int e, int f, int g, Entry64 entry, int tail) {
+    if (reinterpret_cast<unsigned long>(&entry) % 64 || entry.sample.reading != 6000000000L) return -1;
+    return a + b + c + d + e + f + g + entry.key + tail;
+}

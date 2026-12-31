@@ -55,22 +55,47 @@ static const char abort_source[] =
 
 // The fallback allocator is linked as a family. A program with its own
 // allocator must supply its matching deallocator. Anonymous pages start zeroed.
+// Keep the header on the page containing p[-1], even for page alignment.
 static const char allocation_source[] =
     "extern \"C\" long __tcpp_syscall(long, long, long, long, long, long, long);\n"
-    "extern \"C\" void *calloc(unsigned long n, unsigned long size) {\n"
-    "  if (n && size > (~0UL - 16) / n) return nullptr;\n"
-    "  unsigned long bytes = n * size + 16;\n"
+    "static void *__tcpp_map(unsigned long size, unsigned long prefix) {\n"
+    "  if (!size) size = 1;\n"
+    "  if (size > ~0UL - prefix) return nullptr;\n"
+    "  unsigned long bytes = size + prefix;\n"
     "  long addr = __tcpp_syscall(9, 0, bytes, 3, 34, -1, 0);\n"
     "  if (addr < 0) return nullptr;\n"
-    "  unsigned long *base = (unsigned long *)addr;\n"
-    "  *base = bytes; return base + 2;\n"
+    "  *(unsigned long *)addr = bytes; return (unsigned char *)addr + prefix;\n"
     "}\n"
-    "extern \"C\" void *malloc(unsigned long size) { return calloc(1, size); }\n"
+    "extern \"C\" void *calloc(unsigned long n, unsigned long size) {\n"
+    "  if (n && size > ~0UL / n) return nullptr;\n"
+    "  return __tcpp_map(n * size, 16);\n"
+    "}\n"
+    "extern \"C\" void *malloc(unsigned long size) { return __tcpp_map(size, 16); }\n"
     "extern \"C\" void free(void *p) {\n"
     "  if (!p) return;\n"
-    "  unsigned long *base = (unsigned long *)p - 2;\n"
+    "  unsigned long *base = (unsigned long *)(((unsigned long)p - 1) & ~4095UL);\n"
     "  __tcpp_syscall(11, (long)base, *base, 0, 0, 0, 0);\n"
-    "}\n";
+    "}\n"
+    "#ifdef TCPP_USE_ALIGNED_ALLOC\n"
+    "extern \"C\" void *aligned_alloc(unsigned long a, unsigned long size) {\n"
+    "  if (!a || a > 4096 || (a & (a - 1)) || (size & (a - 1))) return nullptr;\n"
+    "  return __tcpp_map(size, a < 16 ? 16UL : a);\n"
+    "}\n"
+    "#endif\n"
+    "#ifdef TCPP_USE_REALLOC\n"
+    "extern \"C\" void *realloc(void *p, unsigned long size) {\n"
+    "  if (!p) return malloc(size);\n"
+    "  if (!size) { free(p); return nullptr; }\n"
+    "  unsigned long start = ((unsigned long)p - 1) & ~4095UL;\n"
+    "  unsigned long prefix = (unsigned long)p - start;\n"
+    "  unsigned long capacity = *(unsigned long *)start - prefix;\n"
+    "  if (size <= capacity) return p;\n"
+    "  unsigned char *out = (unsigned char *)__tcpp_map(size, prefix);\n"
+    "  if (!out) return nullptr;\n"
+    "  for (unsigned long i=0; i<capacity; ++i) out[i] = ((unsigned char *)p)[i];\n"
+    "  free(p); return out;\n"
+    "}\n"
+    "#endif\n";
 
 // Compile this source with TinyCPP only when puts is referenced.
 static const char puts_source[] =

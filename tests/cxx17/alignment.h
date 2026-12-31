@@ -48,3 +48,16 @@ struct DataPage {
     alignas(64) static unsigned char bytes[3];
 };
 static_assert(sizeof(DataPage) == 1 && alignof(DataPage) == 1);
+
+struct alignas(32) Sample32 { long reading; };
+struct alignas(64) Entry64 { int key; Sample32 sample; };
+struct Batch128 { int origin; alignas(128) Entry64 entry; int revision; };
+static_assert(alignof(Sample32) == 32 && sizeof(Sample32) == 32);
+static_assert(alignof(Entry64) == 64 && sizeof(Entry64) == 64);
+static_assert(alignof(Batch128) == 128 && sizeof(Batch128) == 256);
+static_assert(alignof(decltype(Batch128::entry)) == 64);
+extern Batch128 original_batch;
+Entry64 relabel_entry(Entry64 entry, int key);
+Batch128 revise_batch(int, int, int, int, int, int, Sample32, long, Entry64, int, Batch128, int);
+Sample32 adjusted_sample(Entry64, int, double, Sample32, long, double);
+int stacked_entry(int, int, int, int, int, int, int, Entry64, int);

@@ -37,5 +37,26 @@ int main() {
         Row made = build_aligned(1, 2, 3, 4, 5, 6000000000L + i, 7);
         if (made.tag != 7 || made.x != 32 || made.y != (int)(6000000007L + i)) return 14;
     }
+    if (reinterpret_cast<Address>(&original_batch) % 128 ||
+        reinterpret_cast<Address>(&original_batch.entry) - reinterpret_cast<Address>(&original_batch) != 128 ||
+        reinterpret_cast<Address>(&original_batch.entry.sample) - reinterpret_cast<Address>(&original_batch) != 160)
+        return 16;
+    Sample32 delta{23};
+    if (reinterpret_cast<Address>(&delta) % 32) return 17;
+    auto revise = &revise_batch;
+    for (int i = 0; i < 4; ++i) {
+        // Keep the indirect target and staged arguments live across a
+        // second call with a different stack alignment and result buffer.
+        Batch128 result = revise(1, 2, 3, 4, 5, 6, delta, 7000000000L,
+                                 relabel_entry(original_batch.entry, 20 + i), 17, original_batch, 19);
+        if (reinterpret_cast<Address>(&result) % 128 || result.origin != 7 ||
+            result.entry.key != 20 + i || result.entry.sample.reading != 6000000023L ||
+            result.revision != 42) return 18;
+    }
+    if (original_batch.entry.key != 11 || original_batch.entry.sample.reading != 6000000000L ||
+        original_batch.revision != 13) return 19;
+    Sample32 adjusted = adjusted_sample(original_batch.entry, 11, 1.5, delta, 7000000000L, 0.5);
+    if (reinterpret_cast<Address>(&adjusted) % 32 || adjusted.reading != 6000000023L) return 20;
+    if (stacked_entry(1, 2, 3, 4, 5, 6, 7, original_batch.entry, 3) != 42) return 21;
     return 0;
 }

@@ -1262,6 +1262,10 @@ struct Parser {
         return nullptr;
     }
 
+    void require_alignment(int alignment) {
+        if (fn.stack_alignment < alignment) fn.stack_alignment = alignment;
+    }
+
     bool add_local(Token name, Type *type, bool parameter = false, int existing = 0, int alignment = 0,
                    Symbol *linkage = nullptr) {
         if (alignment && alignment < type->align) return fail("alignment weaker than natural alignment");
@@ -1270,6 +1274,7 @@ struct Parser {
                 return fail("duplicate local declaration");
         if (!type->size || (!existing && !linkage && type->size > 16777216 - fn.frame))
             return fail("invalid size or excessive stack frame");
+        if (!existing && !linkage) require_alignment(alignment ? alignment : type->align);
         if (parameter && aggregate_abi(type))
             fn.frame = align_to(fn.frame, type->align > 8 ? type->align : 8) + align_to(type->size, 8);
         else if (!existing && !linkage)
@@ -1423,7 +1428,8 @@ struct Parser {
     Node *destroy_named(Node *object, bool qualified);
     Node *storage(bool create, bool global = false);
     Node *destroy_prefix(Node *object, Node *index, Node *count);
-    Symbol *global_storage(Token name);
+    Symbol *global_storage(Token name, bool aligned = false);
+    Node *array_prefix(Type *element);
     Node *deallocate(Type *element, bool global, bool array, Node *ptr, int width, bool rollback = false);
     Node *placement_cleanup(Type *element, bool global, bool array, Node *allocation, Node *ptr);
     bool standard_exceptions();
@@ -10845,10 +10851,6 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
     bool tag = overlap || take("struct") || take("class");
     int requested = 0;
     if (tag && !object_alignment(&requested)) return nullptr;
-    if (requested > 16) {
-        fail("unsupported class alignment");
-        return nullptr;
-    }
     if (tag && is("::")) {
         absolute = true;
         if (!global_name()) return nullptr;
@@ -11147,10 +11149,6 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             // every field in this declaration, without changing the type.
             if (!gnu_alignment(&member_align)) return nullptr;
             if (member_align) aligned_member = true;
-            if (!is_static && member_align > 16) {
-                fail("unsupported field alignment");
-                return nullptr;
-            }
             bool inject = union_type(base) && base->info->anonymous;
             if (inject) {
                 if (is_static || required || shared || mutable_field || !base->fields) {
@@ -13679,6 +13677,7 @@ Node *Parser::default_expression(DefaultExpression *saved, Node *object, Node *d
     if (!arg || child.lexer.offset != saved->end)
         return bad(object ? "invalid default member initializer" : "invalid default argument expression");
     fn.frame = child.fn.frame;
+    require_alignment(child.fn.stack_alignment);
     temporary.absorb(&child.temporary);
     return arg;
 }
@@ -13749,7 +13748,7 @@ struct ArgumentSlots {
             *slot = (mask & 1) ? -(++fp) : gp++;
             if (words == 2) *tail = (mask & 2) ? -(++fp) : gp++;
         } else {
-            if (type->align > 8) stack = align_to(stack, 2);
+            if (type->align > 8) stack = align_to(stack, type->align / 8);
             *slot = 6 + stack;
             stack += (type->size + 7) / 8;
         }
@@ -13934,6 +13933,7 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
             int size = align_to(n->type->size, 8);
             if (!size || size > 16777216 - fn.frame)
                 return bad("invalid record result");
+            require_alignment(n->type->align);
             fn.frame = align_to(fn.frame, n->type->align > 8 ? n->type->align : 8) + size;
             n->result_slot = fn.frame;
             if (sym->indirect_return && nontrivial(n->type, 0)) {
@@ -13965,7 +13965,11 @@ static bool parse_fragment(TCPPState *state, Source source, Unit *unit);
 // synthesizing the standard exceptions also creates deleting destructors.
 static const char *storage_declarations[] = {
     "void *operator new(unsigned long);", "void operator delete(void *) noexcept;",
-    "void *operator new[](unsigned long);", "void operator delete[](void *) noexcept;"
+    "void *operator new[](unsigned long);", "void operator delete[](void *) noexcept;",
+    "namespace std { enum class align_val_t : unsigned long; } void *operator new(unsigned long, std::align_val_t);",
+    "namespace std { enum class align_val_t : unsigned long; } void operator delete(void *, std::align_val_t) noexcept;",
+    "namespace std { enum class align_val_t : unsigned long; } void *operator new[](unsigned long, std::align_val_t);",
+    "namespace std { enum class align_val_t : unsigned long; } void operator delete[](void *, std::align_val_t) noexcept;"
 };
 static const char *storage_definitions[] = {
     "__builtin_tcpp_standard_exceptions;\n"
@@ -13989,29 +13993,69 @@ static const char *storage_definitions[] = {
     "  try { return ::operator new[](n); } catch (...) { return nullptr; }\n"
     "}\n",
     "namespace std { struct nothrow_t; }\n"
-    "inline void operator delete[](void *p, const std::nothrow_t &) noexcept { ::operator delete[](p); }\n"
+    "inline void operator delete[](void *p, const std::nothrow_t &) noexcept { ::operator delete[](p); }\n",
+    "__builtin_tcpp_standard_exceptions;\n"
+    "namespace std { enum class align_val_t : unsigned long; class bad_alloc; }\n"
+    "extern \"C\" void *aligned_alloc(unsigned long, unsigned long);\n"
+    "inline void *operator new(unsigned long n, std::align_val_t tag) {\n"
+    "  unsigned long a = (unsigned long)tag;\n"
+    "  if (!a || a > 4096 || (a & (a-1)) || n > ~0UL - (a-1)) throw std::bad_alloc();\n"
+    "  void *p = aligned_alloc(a, n ? (n+a-1) & ~(a-1) : a);\n"
+    "  if (!p) throw std::bad_alloc(); return p;\n"
+    "}\n",
+    "namespace std { enum class align_val_t : unsigned long; }\n"
+    "extern \"C\" void free(void *);\n"
+    "inline void operator delete(void *p, std::align_val_t) noexcept { free(p); }\n",
+    "namespace std { enum class align_val_t : unsigned long; }\n"
+    "void *operator new(unsigned long, std::align_val_t);\n"
+    "inline void *operator new[](unsigned long n, std::align_val_t a) { return ::operator new(n,a); }\n",
+    "namespace std { enum class align_val_t : unsigned long; }\n"
+    "void operator delete(void *, std::align_val_t) noexcept;\n"
+    "inline void operator delete[](void *p, std::align_val_t a) noexcept { ::operator delete(p,a); }\n",
+    "namespace std { enum class align_val_t : unsigned long; struct nothrow_t; }\n"
+    "inline void *operator new(unsigned long n, std::align_val_t a, const std::nothrow_t &) noexcept {\n"
+    "  try { return ::operator new(n,a); } catch (...) { return nullptr; }\n"
+    "}\n",
+    "namespace std { enum class align_val_t : unsigned long; struct nothrow_t; }\n"
+    "inline void operator delete(void *p, std::align_val_t a, const std::nothrow_t &) noexcept { ::operator delete(p,a); }\n",
+    "namespace std { enum class align_val_t : unsigned long; struct nothrow_t; }\n"
+    "inline void *operator new[](unsigned long n, std::align_val_t a, const std::nothrow_t &) noexcept {\n"
+    "  try { return ::operator new[](n,a); } catch (...) { return nullptr; }\n"
+    "}\n",
+    "namespace std { enum class align_val_t : unsigned long; struct nothrow_t; }\n"
+    "inline void operator delete[](void *p, std::align_val_t a, const std::nothrow_t &) noexcept { ::operator delete[](p,a); }\n"
 };
 
 static int storage_index(Token name) {
     return matches(name, "@nw") ? 0 : matches(name, "@dl") ? 1 : matches(name, "@na") ? 2 : 3;
 }
 
+static bool alignment_parameter(Parameter *p) {
+    return p && !p->reference && p->type->kind == SCOPED_ENUM &&
+           matches(*p->type->name, "std$align_val_t");
+}
+
 static void request_storage(Unit *unit, Symbol *sym) {
-    if (sym->owner || sym->defined || (!allocation_name(sym->name) && !deallocation_name(sym->name))) return;
+    if (sym->owner || sym->defined || !sym->params ||
+        (!allocation_name(sym->name) && !deallocation_name(sym->name))) return;
     int index = storage_index(sym->name);
-    if (sym->arity == 2) {
-        Parameter *tag = sym->params->next;
-        if (!tag->reference || tag->rvalue || !tag->type->base->read_only ||
+    Parameter *tag = sym->params->next;
+    if (alignment_parameter(tag)) {
+        index += 8;
+        tag = tag->next;
+    }
+    if (tag) {
+        if (tag->next || !tag->reference || tag->rvalue || !tag->type->base->read_only ||
             !tag->type->base->name || !matches(*tag->type->base->name, "std$nothrow_t")) return;
         index += 4;
-    } else if (sym->arity != 1) return;
+    }
     unit->storage_ops[index] = sym;
 }
 
-Symbol *Parser::global_storage(Token name) {
+Symbol *Parser::global_storage(Token name, bool aligned) {
     for (Symbol *s = lookup(name); s; s = s->overload)
-        if (s->arity == 1) return s;
-    const char *code = storage_declarations[storage_index(name)];
+        if (aligned ? s->arity == 2 && alignment_parameter(s->params->next) : s->arity == 1) return s;
+    const char *code = storage_declarations[storage_index(name) + (aligned ? 4 : 0)];
     if (!parse_fragment(state, {code, strlen(code)}, unit)) return nullptr;
     return lookup(name);
 }
@@ -14022,16 +14066,17 @@ static const char storage_source[] =
     "static unsigned long __tcpp_array_bound(unsigned long n, unsigned long required) noexcept {\n"
     "  return n < required ? ~0UL : n;\n"
     "}\n"
-    "static unsigned long __tcpp_capacity(unsigned long count, unsigned long width) noexcept {\n"
-    "  return count > ((~0UL >> 1) - 16) / width ? 0UL : 16 + count * width;\n"
+    "static unsigned long __tcpp_capacity(unsigned long count, unsigned long width, unsigned long prefix) noexcept {\n"
+    "  return count > ((~0UL >> 1) - prefix) / width ? 0UL : prefix + count * width;\n"
     "}\n"
-    "static void *__tcpp_array_data(void *p, unsigned long n) noexcept {\n"
-    "  if (!p) return nullptr; *(unsigned long *)p = n; return (unsigned long *)p + 2;\n"
+    "static void *__tcpp_array_data(void *p, unsigned long n, unsigned long prefix) noexcept {\n"
+    "  if (!p) return nullptr; unsigned char *q = (unsigned char *)p + prefix;\n"
+    "  *((unsigned long *)q - 2) = n; return q;\n"
     "}\n"
     "static unsigned long __tcpp_count(const void *p) noexcept {\n"
     "  if (!p) return 0; return *((const unsigned long *)p - 2);\n"
     "}\n"
-    "static void *__tcpp_raw(void *p) noexcept { return (unsigned long *)p - 2; }\n"
+    "static void *__tcpp_raw(void *p, unsigned long prefix) noexcept { return (unsigned char *)p - prefix; }\n"
     "static void __tcpp_zero(void *p, unsigned long bytes) noexcept {\n"
     "  if (p) for (unsigned long i=0; i<bytes; ++i) ((unsigned char *)p)[i]=0;\n"
     "}\n";
@@ -14315,37 +14360,62 @@ Node *Parser::placement_cleanup(Type *element, bool global, bool array, Node *al
     return node(EXPR, release);
 }
 
-// For a class-specific delete prefer the unsized form. A sized delete
-// receives the complete object size, or the original array request size.
+Node *Parser::array_prefix(Type *element) {
+    Node *prefix = node(NUM);
+    if (prefix) {
+        prefix->type = &ulong_type;
+        prefix->value = element->align > 16 ? element->align : 16;
+    }
+    return prefix;
+}
+
+// Prefer a matching alignment signature before comparing sized/unsized
+// forms. Class lookup may have hidden the aligned global operators.
 Node *Parser::deallocate(Type *element, bool global, bool array, Node *ptr, int width, bool rollback) {
     Token key = {TK_WORD, tok.at, array ? "@da" : "@dl", 3};
     Symbol *head = global ? nullptr : member_symbol(element, key);
     Symbol *release = nullptr;
+    bool aligned = element->align > 16;
     if (head) {
         if (!check_base(element, head->owner)) return nullptr;
+        int best = -1;
         for (Symbol *s = head; s; s = s->overload) {
-            if (s->arity == 1) {
+            Parameter *p = s->params->next;
+            bool sized = p && !p->reference && p->type->kind == ULONG_TYPE;
+            if (sized) p = p->next;
+            if (p && (p->next || !alignment_parameter(p))) continue;
+            int rank = ((p != nullptr) == aligned ? 2 : 0) + (sized ? 0 : 1);
+            if (rank > best) {
                 release = s;
-                break;
+                best = rank;
             }
-            if (s->arity == 2 && !s->params->next->reference && s->params->next->type->kind == ULONG_TYPE)
-                release = s;
         }
         if (!release) return rollback ? nullptr : bad("no usual class deallocation function");
         if (release->deleted) return bad("deleted deallocation function");
         if (!accessible(release->owner, release->access)) return nullptr;
-    } else if (ptr) release = global_storage(key);
+    } else if (ptr) release = global_storage(key, aligned);
     if (!ptr || !release) return nullptr;
-    Node *arg = node(CONVERT, array ? runtime_call("__tcpp_raw", ptr) : ptr);
+    Node *arg = node(CONVERT, array ? runtime_call("__tcpp_raw", ptr, array_prefix(element)) : ptr);
     if (!arg || !arg->left) return nullptr;
     arg->type = release->params->type;
-    if (release->arity == 2) {
+    Parameter *p = release->params->next;
+    Node *tail = arg;
+    if (p && p->type->kind == ULONG_TYPE) {
         Node *bytes = node(NUM);
         if (!bytes) return nullptr;
         bytes->type = &ulong_type;
         bytes->value = width;
-        arg->next = array ? runtime_call("__tcpp_capacity", runtime_call("__tcpp_count", ptr), bytes) : bytes;
+        arg->next = array ? runtime_call("__tcpp_capacity", runtime_call("__tcpp_count", ptr),
+                                         bytes, array_prefix(element)) : bytes;
         if (!arg->next) return nullptr;
+        tail = arg->next;
+        p = p->next;
+    }
+    if (p) {
+        tail->next = node(NUM);
+        if (!tail->next) return nullptr;
+        tail->next->type = p->type;
+        tail->next->value = element->align;
     }
     return finish_call(release, nullptr, arg, false, false, true);
 }
@@ -14407,8 +14477,9 @@ Node *Parser::storage(bool create, bool global) {
             if (!element) return nullptr;
         }
         int64_t extent;
+        int prefix = element->align > 16 ? element->align : 16;
         if (array && evaluate(length, &extent) &&
-            (uint64_t)extent > (((uint64_t)-1 >> 1) - 16) / (uint64_t)result_type->base->size)
+            (uint64_t)extent > (((uint64_t)-1 >> 1) - prefix) / (uint64_t)result_type->base->size)
             return bad("array allocation exceeds target object size");
         value_init = array && (is("(") || is("{"));
         if (array && take("(")) {
@@ -14441,7 +14512,9 @@ Node *Parser::storage(bool create, bool global) {
         Token key = {TK_WORD, tok.at, array ? "@na" : "@nw", 3};
         Symbol *allocate = global ? nullptr : member_symbol(element, key);
         if (allocate && !check_base(element, allocate->owner)) return nullptr;
-        if (!allocate) allocate = placement ? lookup(key) : global_storage(key);
+        Symbol *aligned = element->align > 16 ? global_storage(key, true) : nullptr;
+        if (element->align > 16 && !aligned) return nullptr;
+        if (!allocate) allocate = placement ? lookup(key) : aligned ? aligned : global_storage(key);
         if (!allocate) return bad("no matching allocation function");
         width->type = &ulong_type;
         // Resolve overloads before deciding whether this is the standard
@@ -14452,6 +14525,19 @@ Node *Parser::storage(bool create, bool global) {
         if (!argument) return nullptr;
         argument->type = &ulong_type;
         argument->next = placement;
+        if (aligned) {
+            // [expr.new] Retry without the implicit alignment only if
+            // there is no viable overload, including for placement new.
+            Node *tag = node(NUM);
+            if (!tag) return nullptr;
+            tag->type = aligned->params->next->type;
+            tag->value = element->align;
+            tag->next = placement;
+            argument->next = tag;
+            Symbol *candidate = allocate;
+            while (candidate && !viable(candidate, nullptr, argument)) candidate = candidate->overload;
+            if (!candidate) argument->next = placement;
+        }
         allocation = finish_call(allocate, nullptr, argument, false, false, !placement && !allocate->owner);
         if (!allocation) return nullptr;
         value = allocation;
@@ -14463,18 +14549,15 @@ Node *Parser::storage(bool create, bool global) {
             rows = hidden(&ulong_type);
             if (!rows) return nullptr;
             Node *count = binary(ASSIGN, rows, length);
-            Node *capacity = runtime_call("__tcpp_capacity", rows, width);
+            Node *capacity = runtime_call("__tcpp_capacity", rows, width, array_prefix(element));
             if (!count || !capacity) return nullptr;
             if (!op->nonthrowing) capacity = runtime_call("__tcpp_checked_size", capacity);
             Node *save = binary(ASSIGN, bytes, capacity);
             if (!save) return nullptr;
             if (borrowed) {
-                Node *overhead = node(NUM);
-                if (!overhead) return nullptr;
-                overhead->value = 16;
-                argument->left = binary(SUB, bytes, overhead);
+                argument->left = binary(SUB, bytes, array_prefix(element));
                 if (!argument->left) return nullptr;
-            } else value = runtime_call("__tcpp_array_data", allocation, rows);
+            } else value = runtime_call("__tcpp_array_data", allocation, rows, array_prefix(element));
             if (!value) return nullptr;
             if (op->nonthrowing) {
                 value = node(CHOOSE, bytes, value);
@@ -14656,7 +14739,8 @@ Node *Parser::storage(bool create, bool global) {
         Node *cleanup_ptr = body->left->next ? ptr : nullptr;
         Node *release = nullptr;
         if (placement) {
-            if (cleanup_ptr && array && !borrowed) cleanup_ptr = runtime_call("__tcpp_raw", ptr);
+            if (cleanup_ptr && array && !borrowed)
+                cleanup_ptr = runtime_call("__tcpp_raw", ptr, array_prefix(element));
             release = placement_cleanup(element, global, array, allocation, cleanup_ptr);
         } else {
             Node *call = deallocate(element, global, array, cleanup_ptr, ptr->type->base->size, true);
@@ -16465,7 +16549,8 @@ Node *Parser::unary(Type *expected) {
             next();
             Token name = keyword;
             if (!operator_name(&name)) return nullptr;
-            if ((allocation_name(name) || deallocation_name(name)) && !global_storage(name)) return nullptr;
+            if ((allocation_name(name) || deallocation_name(name)) &&
+                (!global_storage(name) || (unit->alignment_name && !global_storage(name, true)))) return nullptr;
             Symbol *op = lookup(name);
             return op ? postfix(function_use(op, expected)) : bad("unknown global operator");
         }
@@ -16833,7 +16918,8 @@ Node *Parser::unary(Type *expected) {
         next();
         if (starts_type()) return postfix(named_conversion(lexical_object()));
         if (!operator_name(&name)) return nullptr;
-        if ((allocation_name(name) || deallocation_name(name)) && !global_storage(name)) return nullptr;
+        if ((allocation_name(name) || deallocation_name(name)) &&
+            (!global_storage(name) || (unit->alignment_name && !global_storage(name, true)))) return nullptr;
         Generic *model = nullptr;
         Symbol *function = operator_lookup(name, &model);
         if (model && (model->operator_template || is("<") || !function)) n = template_call(model);
@@ -18188,7 +18274,9 @@ Node *Parser::binding(Type *type, Token name, Node *value, bool reference, bool 
 Node *Parser::hidden(Type *type, int alignment) {
     if (!type || !type->size || fn.frame > 16777216 - type->size)
         return bad("invalid hidden object size");
-    fn.frame = align_to(fn.frame + type->size, alignment ? alignment : type->align);
+    if (alignment < type->align) alignment = type->align;
+    require_alignment(alignment);
+    fn.frame = align_to(fn.frame + type->size, alignment);
     Node *var = node(VAR);
     if (var) {
         var->type = type;
@@ -18253,6 +18341,7 @@ Node *Parser::list_values(Type *list, Node *values, bool deferred) {
         literal->value = count;
         return literal;
     }
+    require_alignment(element->align);
     fn.frame = align_to(fn.frame + count * element->size, element->align);
     int backing = fn.frame;
     Node *object = hidden(list), *group = node(BLOCK);
@@ -19373,7 +19462,7 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop, in
     bool persistent = take("static");
     bool required = take("constexpr"), read_only = false, vol = false;
     if (!persistent && required) persistent = take("static");
-    if (!persistent && alignment > fn.stack_alignment) fn.stack_alignment = alignment;
+    if (!persistent) require_alignment(alignment);
     if (persistent && fn.symbol->is_constexpr) return bad("static local in constexpr function");
     if (persistent) implicit_constexpr = false;
     bool exact = exact_placeholder(), base_reference = false;
@@ -20564,6 +20653,13 @@ bool Parser::enum_specifier(bool scoped, bool local, Type *owner, int access) {
         tag->name = name;
         tag->type = {kind, base->size, base->align, base, &tag->name,
                      nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
+        // Each on-demand operator definition has a separate parser and
+        // namespace table. All see the same opaque library enum type.
+        if (!local && !owner && matches(name, "std$align_val_t")) {
+            if (!scoped || base->kind != ULONG_TYPE) return fail("invalid std::align_val_t declaration");
+            if (!unit->alignment_name) unit->alignment_name = &tag->name;
+            tag->type.name = unit->alignment_name;
+        }
         tag->defined = false;
         tag->next = *head;
         *head = tag;
@@ -21618,7 +21714,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             return fail("invalid allocation or deallocation function");
         Type *address = allocation ? type : params->type;
         if (address->kind != POINTER || address->base->kind != VOID_TYPE || address->base->read_only ||
-            address->base->is_volatile || (!owner && allocation && arity == 1 && nonthrowing) ||
+            address->base->is_volatile || (!owner && allocation && nonthrowing &&
+              (arity == 1 || (arity == 2 && alignment_parameter(params->next)))) ||
             (allocation ? params->type->kind != ULONG_TYPE : type->kind != VOID_TYPE))
             return fail("invalid allocation function signature");
     } else {
@@ -22523,8 +22620,8 @@ bool parse_unit(TCPPState *state, Source source, Unit *unit) {
         s->deferred_body = nullptr;
         s->defined = s->internal = false;
     }
-    int order[8] = {6, 7, 4, 5, 2, 3, 0, 1};
-    for (int i = 0; i < 8; ++i) {
+    int order[16] = {14, 15, 12, 13, 10, 11, 8, 9, 6, 7, 4, 5, 2, 3, 0, 1};
+    for (int i = 0; i < 16; ++i) {
         int index = order[i];
         Symbol *sym = unit->storage_ops[index];
         if (!sym || sym->defined) continue;
@@ -24828,6 +24925,7 @@ bool Parser::lifetime_function(Symbol *global, Node *action, bool finish) {
     Function fn_init = {};
     fn_init.symbol = entry;
     fn_init.frame = fn.frame;
+    fn_init.stack_alignment = fn.stack_alignment;
     fn_init.body = node(BLOCK, action);
     if (!fn_init.body || !emit_function(&fn_init))
         return fail("cannot emit global lifetime function");
