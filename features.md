@@ -96,8 +96,8 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
-- **验收进度**　[0.257.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52898902424) 中，767 份 GCC 源码有 504 份共同接受、202 份共同拒绝、38 份参考分歧、23 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 506 份必过项，分别通过 345 份运行样例。340 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **函数模板双包（待验证）**　[独立的值包和类型包](tests/cxx17/mixed-packs.cpp)、[两组类型包](tests/cxx17/paired-types.cpp)、[可变实参](tests/cxx17/ellipsis.cpp) 和[静态库](examples/weights) 覆盖显式前缀、按位置配对、重复推导、实例身份与 C 可变参数。更多非尾部形参包待补。
+- **验收进度**　[0.258.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52902300431) 中，767 份 GCC 源码有 505 份共同接受、202 份共同拒绝、38 份参考分歧、22 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 507 份必过项，分别通过 346 份运行样例。341 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **函数模板双包（已验证子集）**　[独立的值包和类型包](tests/cxx17/mixed-packs.cpp)、[两组类型包](tests/cxx17/paired-types.cpp)、[可变实参](tests/cxx17/ellipsis.cpp) 和[静态库](examples/weights) 覆盖显式前缀、按位置配对、重复推导、实例身份与 C 可变参数。更多非尾部形参包待补。
 - **折叠表达式（已验证子集）**　[闭包配对](tests/cxx17/lambda-folds.cpp)、[折叠形参](tests/cxx17/fold-parameters.cpp) 和 [跨文件显式实例](examples/adapters) 覆盖等长展开、短路、整数折叠和列表初始化。后续补充更多层次的包与列表重载决议。
 - **函数形参替换（已验证子集）**　[依赖类型](tests/cxx17/parameter-substitution.cpp)、[模板实参表达式](tests/cxx17/value-expressions.cpp)、[移动与转发](tests/cxx17/forwarding.cpp) 和[静态库](examples/adapters) 验证非推导上下文、候选淘汰、显式实例和跨文件链接。
 - **嵌套偏特化和双包展开（已验证子集）**　[模式匹配](tests/cxx17/nested-types.cpp)、[成对展开](tests/cxx17/zip-types.cpp)、[自定义分解](tests/cxx17/tuple-pack.cpp) 和[跨文件实例](examples/weights) 覆盖整数索引、引用保留、重复类型、固定长度重载与空包。后续扩展多层模式和偏序。
@@ -203,7 +203,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 
 ## 变更记录
 
-- 2026-12-31　0.258.0 增加函数模板双包、类型列表和数组按位置展开，以及省略逗号的 C 可变参数。新增 GCC fold10.C 的语法和执行对照，以及两组错误恢复。等待集中验证。
+- 2026-12-31　0.258.0 增加函数模板双包、类型列表和数组按位置展开，以及省略逗号的 C 可变参数。新增 GCC fold10.C 的语法和执行对照，以及两组错误恢复。[提交 `bc7fd40` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52902300431)。未压缩普通静态版 1,450,152 字节，独立版 1,990,656 字节。stage2 与 stage3 逐字节一致，独立种子和两代重建逐字节一致。Ninja 与 Unix Makefiles 均通过静态库和客户端验证。两版各通过 507 份语法必过项和 346 份运行样例，同进程 30 万次编译与 58 类各千轮错误恢复通过。
 
 - 2026-12-31　0.257.0 新增泛型 Lambda 捕获包同步展开、整数折叠形参替换和显式模板调用的类列表实参。将 GCC fold-lambda4.C、fold-mangle.C 纳入必过清单，新增两类同进程失败恢复。[提交 `8cc1a2c` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52898902424)。未压缩的普通静态版 1,446,056 字节，独立版 1,982,464 字节。stage2 与 stage3 逐字节一致，独立种子和两代重建逐字节一致。Ninja 与 Unix Makefiles 的静态库和客户端测试通过。两版各通过 506 份语法必过项与 345 份运行样例，同进程 30 万次编译及 56 类各千轮恢复通过。
 
