@@ -329,6 +329,15 @@ static const char forward_error[] = FORWARD_CASE "void test(F f){f();}";
 static const char query_ok[] = QUERY_CASE "read()); struct R{int value;};int test(){T a{42};return a.value;}";
 static const char query_error[] = QUERY_CASE "(read(),0));";
 #undef QUERY_CASE
+#define WRAPPER_CASES "template<class,class>struct P{};template<class>struct F{};" \
+    "template<class T>struct F<P<T,int>>{static constexpr int value=42;};" \
+    "template<class T>struct F<P<long,T>>{};"
+static const char wrapper_ok[] = WRAPPER_CASES "int f(){return F<P<char,int>>::value;}";
+static const char wrapper_error[] = WRAPPER_CASES "F<P<long,int>> f;";
+#define ZIP_CASES "template<class,class>struct P{};template<class...>struct L{};" \
+    "template<class... A>struct X{template<class... B>struct Y{using type=L<P<A,B>...>;};};"
+static const char zip_ok[] = ZIP_CASES "int f(){return sizeof(X<int>::Y<long>::type);}";
+static const char zip_error[] = ZIP_CASES "X<int>::Y<long,char>::type t;";
 static const char weak_ok[] = "extern \"C\" int choose(){return 42;}";
 static const char weak_error[] = "#pragma weak choose\nextern \"C\" int choose(){return ;}";
 
@@ -562,5 +571,13 @@ int main() {
                       {weak_error, sizeof(weak_error)-1}, 150);
     if (status) return status;
     puts("1000 weak pragma failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {wrapper_ok, sizeof(wrapper_ok)-1},
+                      {wrapper_error, sizeof(wrapper_error)-1}, 153);
+    if (status) return status;
+    puts("1000 nested specialization failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {zip_ok, sizeof(zip_ok)-1},
+                      {zip_error, sizeof(zip_error)-1}, 156);
+    if (status) return status;
+    puts("1000 paired expansion failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

@@ -27,6 +27,15 @@ for generator in Ninja 'Unix Makefiles'; do
         if grep -Eq 'INTERP|NEEDED' headers; then exit 1; fi
     done
     echo "Weak hooks static library with $generator OK"
+    weights="$tmp/weights $generator"
+    cmake -G "$generator" -S "$pkg/examples/weights" -B "$weights" \
+        -DCMAKE_TOOLCHAIN_FILE="$pkg/cmake/TinyCPP.cmake"
+    cmake --build "$weights"
+    test -s "$weights/libweights.a"
+    ctest --test-dir "$weights" --output-on-failure
+    readelf -lWd "$weights/samples" >headers
+    if grep -Eq 'INTERP|NEEDED' headers; then exit 1; fi
+    echo "Indexed template static library with $generator OK"
     forward="$tmp/forward $generator"
     cmake -G "$generator" -S "$pkg/examples/forward" -B "$forward" \
         -DCMAKE_TOOLCHAIN_FILE="$pkg/cmake/TinyCPP.cmake"

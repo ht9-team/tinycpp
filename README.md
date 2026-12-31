@@ -8,6 +8,10 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[嵌套类模板偏特化](tests/cxx17/nested-types.cpp) 支持从 `Trait<Pair<T,T>>` 检查重复类型，从 `Select<0,Types<H,T...>>` 取出首项。[双包展开](tests/cxx17/zip-types.cpp) 用 `List<Link<A,B>...>` 按位置配对两个等长类型包。[自定义结构化绑定](tests/cxx17/tuple-pack.cpp) 使用带整数索引和类型包的 get。当前仅支持一层这样的依赖类模板模式、最多两个独立类型形参和一个尾包。
+
+[静态库累加示例](examples/weights) 在库和主程序中分别推导和显式指定模板实参。相同实例共享局部静态变量，不同整数或类型序列分别累加。运行 `tcpp -std=c++17 examples/weights/weights.cpp -run examples/weights/main.cpp`。
+
 [结构化绑定与限定符](tests/cxx17/binding-cv.cpp) 支持 volatile 和 const volatile 修饰的数组、类对象、位域和范围循环。数组按值分解也保留元素的 const 和 volatile。mutable 成员保留 volatile，引用成员保持原来的引用类型。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/binding-cv.cpp`。精简 std::tuple 没有 volatile get。
 
 [尚未定义的返回类型](tests/cxx17/decltype-forward.cpp) 可用于 `decltype(fetch(7))`，包括函数指针和成员调用。用在中间表达式、sizeof 或实际调用时仍需完整类型。
@@ -491,9 +495,9 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 341 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 343 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 500 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 502 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 

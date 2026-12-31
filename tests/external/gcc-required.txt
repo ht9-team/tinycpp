@@ -206,6 +206,7 @@ cpp0x/variadic5.C
 cpp0x/variadic6.C
 cpp0x/variadic7.C
 cpp0x/variadic8.C
+cpp0x/variadic9.C
 cpp1y/lambda-init.C
 cpp1y/lambda-init1.C
 cpp1y/lambda-init10.C
@@ -303,6 +304,7 @@ cpp1z/decomp19.C
 cpp1z/decomp20.C
 cpp1z/decomp23.C
 cpp1z/decomp27.C
+cpp1z/decomp28.C
 cpp1z/decomp29.C
 cpp1z/decomp31.C
 cpp1z/decomp33.C

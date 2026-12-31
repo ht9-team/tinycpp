@@ -423,7 +423,7 @@ variadic_cases = [f"variadic{i}" for i in range(1, 21)] + [
 variadic_rows = survey("cpp0x", variadic_cases, "variadic.json")
 for row in variadic_rows:
     name = row["name"]
-    if name in {"variadic-init.C", "variadic-init2.C", "variadic-value1.C", "constexpr-variadic.C", "variadic1.C", "variadic3.C", "variadic4.C", "variadic5.C", "variadic6.C", "variadic7.C", "variadic8.C",
+    if name in {"variadic-init.C", "variadic-init2.C", "variadic-value1.C", "constexpr-variadic.C", "variadic1.C", "variadic3.C", "variadic4.C", "variadic5.C", "variadic6.C", "variadic7.C", "variadic8.C", "variadic9.C",
                 "variadic18.C", "variadic19.C", "variadic-sizeof1.C", "variadic12.C", "variadic13.C", "variadic14.C", "variadic15.C", "variadic16.C", "variadic17.C", "variadic-sizeof4.C", "variadic-sizeof4a.C", "variadic11.C", "variadic-sizeof2.C", "variadic-sizeof3.C", "variadic-explicit2.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost variadic coverage for {name}: {row['diagnostics']}")
     if name == "variadic2.C" and row["status"] != "all-rejected":
@@ -439,6 +439,7 @@ for name in ("variadic-init.C", "variadic-init2.C", "variadic-value1.C"):
         exercise(i, name, checkout / f"{name}-{i}", checkout / name)
     print("GCC cpp0x runtime OK", name, flush=True)
 for number, driver in {
+    9: "int main(){return sizeof(a0)+sizeof(a1)+sizeof(a2)+sizeof(a3)!=4*sizeof(int);}",
     12: "int main(){return sizeof(a0)+sizeof(a1)+sizeof(a2)+sizeof(a3)!=4*sizeof(int);}",
     18: "int main(){return sizeof(a0)+sizeof(a1)+sizeof(a2)+sizeof(a3)!=4*sizeof(int);}",
     19: "int main(){return sizeof(a0)+sizeof(a1)+sizeof(a2)+sizeof(a3)+sizeof(a4)!=5*sizeof(int);}",
@@ -553,7 +554,7 @@ runtime_cases = ["constexpr-if20.C", "constexpr-if27.C", "constexpr-if24.C", "co
 # with real stdin and an initialized pointer in the library suite.
 required.update(runtime_cases)
 required.update({"decomp13.C", "decomp15.C", "decomp34.C", "decomp31.C", "decomp17.C", "decomp23.C", "decomp29.C"})
-required.update({"constexpr-if33.C", "decomp41.C"})
+required.update({"constexpr-if33.C", "decomp28.C", "decomp41.C"})
 limited = {f"constexpr-if{i}.C" for i in (4, 5, 8, 9)}
 for row in rows:
     name = row["name"]
@@ -632,6 +633,17 @@ for name in runtime_cases + ["auto1.C", "fold1.C", "fold8.C", "fold-lambda.C", "
         support = [root / "libc/linux.cpp"] if i >= 2 and name == "eval-order2.C" else extra
         exercise(i, name, program, source, support)
     print("GCC cpp1z runtime OK", name)
+
+# Keep the original main. Exercise both templates through baz before entry.
+source = checkout / "execute-decomp28.cpp"
+source.write_text('#include "decomp28.C"\n'
+                  'namespace std { int seen; int cell;\n'
+                  'template<int I,typename... T> int& get(tuple<T...>){seen+=1+I;return cell;} }\n'
+                  'int check(){std::tuple<int> t;baz(t);if(std::seen!=2)__builtin_abort();return 0;}\n'
+                  'int checked=check();\n')
+for i in range(len(compilers)):
+    exercise(i, "decomp28.C", checkout / f"tuple-28-{i}", source)
+print("GCC cpp1z decomposition runtime OK decomp28.C", flush=True)
 
 # decomp17 binds a reference to a temporary and is syntax-only.
 for name, body in [
@@ -1628,7 +1640,7 @@ if len(syntax) != 767 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 500 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 502 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1683,7 +1695,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 341 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 343 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

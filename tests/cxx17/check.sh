@@ -54,6 +54,15 @@ reject_source() {
 binding_errors=0
 sh "$root/tests/cxx17/bindings.sh" "$root" "$tcpp" || binding_errors=1
 for code in \
+    'template<class>struct B{}; template<class>struct F{}; template<class T>struct F<B<T>>{}; template<class U>struct F<B<U>>{};' \
+    'template<class>struct B{}; template<class>struct F{}; template<class T,class U>struct F<B<T>>{};' \
+    'template<class,class>struct P{}; template<class>struct F{}; template<class T>struct F<P<T,int>>{}; template<class T>struct F<P<long,T>>{}; F<P<long,int>> f;' \
+    'template<class...>struct L{}; template<class,class>struct P{}; template<class... A>struct X{template<class... B>struct Y{using type=L<P<A,B>...>;};}; X<int>::Y<>::type t;' \
+    'template<class...>struct L{}; template<class,class>struct P{}; template<class... A>struct X{template<class... B>struct Y{using type=L<P<A,B>...>;};}; X<>::Y<int>::type t;' \
+    'template<class...>struct L{}; template<int,class>struct F; template<class T,class... U>struct F<0,L<T,U...>>{}; F<1,L<int>> x;' \
+    'template<int I,class... T>struct X{}; X<int,long> x;' \
+    'template<int I,class... T>struct X{}; X<1,2> x;' \
+    'template<int I,class... T>int f(T...){return I;} int g(){return f(1);}' \
     'struct R{int n;}; void f(R &r){volatile auto &[a]=r; int *p=&a;}' \
     'struct R{int n;}; void f(R &r){const volatile auto &[a]=r; a=2;}' \
     'struct R{int n;}; void f(R &r){volatile auto &&[a]=r;}' \
