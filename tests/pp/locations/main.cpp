@@ -6,7 +6,6 @@
 #endif
 static_assert(__cplusplus == 201703L);
 static_assert(__STDCPP_DEFAULT_NEW_ALIGNMENT__ == 16);
-static_assert(sizeof(__STDCPP_DEFAULT_NEW_ALIGNMENT__) == sizeof(__SIZE_TYPE__));
 static_assert(sizeof(__DATE__) == 12 && sizeof(__TIME__) == 9);
 
 #define STRINGIFY(x) #x
@@ -38,8 +37,7 @@ const char *same_path = __FILE__;
 #line 83 "ignored"
 #endif
 static_assert(__LINE__ == 705);
-#line 800 \
-    "expanded.hpp"
+#line 800 "expanded.hpp"
 static_assert(__LINE__ == 800);
 static_assert( \
     __LINE__ == 802);

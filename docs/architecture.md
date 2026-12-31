@@ -12,6 +12,8 @@ IncludeFile.path 供包含搜索、单次包含和依赖输出使用。display �
 
 运行 `tcpp -std=c++17 -run tests/pp/locations/main.cpp` 检查嵌套头文件、字符串化与行控制。[回归脚本](../tests/pp/locations.sh) 核对错误列、CRLF 和真实依赖。安装测试中的强制包含文件使用虚拟名称，修改真实头后由 Ninja 和 Unix Makefiles 验证增量重建。
 
+[首轮对照](https://github.com/ht9-team/tinycpp/actions/runs/52987258225/job/164060718285) 中，G++ 的默认对齐宏为 int 字面量，Clang++ 对跨行的 \`#line 800\` 从 801 开始计数。回归脚本将这两项单独对照，要求 TinyCPP 使用目标 size_t 类型并从 800 开始。共同样例继续验证普通行控制和表达式续行。
+
 ## 函数模板的尾置返回类型
 
 解析 `template<class T> auto field(T &x) -> decltype((x.value));` 时，skip_trailing_result 保存箭头后的起止位置，把参数名按位置编码，保留成员名。声明和定义可以分别使用 x 与 item。圆括号内的 `T{}` 属于类型查询，顶层分号、删除说明或函数体才结束扫描。模板实例的内部符号包含返回类型模式，升级后应重编相关静态库及客户端。

@@ -320,7 +320,8 @@ bool Preprocessor::predefined(Item *i, Token *value) {
             char *text = (char *)arena.alloc(23);
             if (!text) return error("out of memory");
             memcpy(text, "\"Jan  1 1970\"\"00:00:00\"", 23);
-            memcpy(text + 1, "JanFebMarAprMayJunJulAugSepOctNovDec" + (month - 1) * 3, 3);
+            const char *months = "JanFebMarAprMayJunJulAugSepOctNovDec";
+            memcpy(text + 1, &months[(month - 1) * 3], 3);
             text[5] = stamp[8] == '0' ? ' ' : stamp[8];
             text[6] = stamp[9];
             memcpy(text + 8, stamp, 4);

@@ -7,6 +7,20 @@ trap 'rm -rf "$work"' EXIT
 cd "$work"
 cp -R "$root/locations" project
 failed=0
+# N4659 specifies a size_t literal and the first line following the
+# complete directive. Measure both independently of the shared example.
+cat >boundaries.cpp <<'CPP'
+constexpr bool correct_type(__SIZE_TYPE__) { return true; }
+constexpr bool correct_type(int) { return false; }
+constexpr int alignment = correct_type(__STDCPP_DEFAULT_NEW_ALIGNMENT__) ? 0 : 1;
+#line 800 \
+    "expanded.hpp"
+constexpr int offset = __LINE__ - 800;
+static_assert((offset == 0 || offset == 1) && __LINE__ == 801 + offset);
+static_assert( \
+    __LINE__ == 803 + offset);
+int main(){return alignment + 2 * offset;}
+CPP
 for compiler in "$tcpp" g++ clang++; do
     set -- -std=c++17
     if test "$compiler" != "$tcpp"; then set -- "$@" -pedantic-errors; fi
@@ -17,6 +31,14 @@ for compiler in "$tcpp" g++ clang++; do
         "$compiler" "$@" -E project/main.cpp | head -100
         failed=1
     fi
+    timeout 10 "$compiler" "$@" boundaries.cpp -o boundaries
+    status=0
+    timeout 5 ./boundaries || status=$?
+    echo "Source location differences $compiler exit $status (1=int alignment, 2=continued directive +1)"
+    case "$compiler:$status" in
+        *:0|g++:1|clang++:2) ;;
+        *) failed=1 ;;
+    esac
 done
 "$tcpp" -std=c++17 -E project/main.cpp -o generated.ii
 timeout 10 "$tcpp" -std=c++17 -run generated.ii || failed=1
