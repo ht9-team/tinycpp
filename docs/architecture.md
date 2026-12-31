@@ -2,6 +2,14 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## 类模板的成员函数模板与友元
+
+类外定义形如 `template<class A> template<class B> bool Range<A>::allows(B n) const`。nested_definition 保存内层模板头，class_member_definition 核对主模板参数顺序、成员名和定义边界。attach_member 处理已经出现及以后生成的主模板实例，按位置绑定类型、整数和参数包。各个定义使用独立的包元素别名。member_qualifier 只跳过已核对的类限定，其余声明和实际调用都复用现有成员模板匹配和替换流程。声明和定义间发生的调用在合并后重新处理。尚未实例化时只做部分检查，不支持任意偏特化的类外定义。
+
+类模板友元记录授权类和带命名空间的模板声明。只由友元引入的名字不加入普通查找。permitted 以当前所属类的特化键查找主模板，匹配后才能访问授权类的非公开成员。派生类不继承友元资格。运行 `tcpp -std=c++17 -run tests/cxx17/template-friends.cpp` 检查主模板、偏特化、显式特化和闭包访问。该机制尚未扩展到所有友元函数模板。
+
+[measure](../examples/measure) 的公共头以 extern template 抑制客户端实例化，静态库单独提供定义。CI 用 Ninja 和 Unix Makefiles 安装库、构建独立客户端，并用 readelf 对照弱定义与未定义符号。
+
 ## 多态类的常量构造与静态链接
 
 C++17 允许字面类型含有普通虚函数。literal_record 分开检查虚基类、析构和可用的常量构造函数。对没有用户提供构造函数的多态类，constant_default 递归检查基类和字段是否具备默认初值。虚调用仍不能用于常量表达式。构造调用照常检查参数和用户代码。[首轮对照](https://github.com/ht9-team/tinycpp/actions/runs/52917632034) 发现 G++ 在严格 C++17 模式下接受省略 virtual 关键字的 constexpr 覆写声明。测试逐项记录三方结果，要求 TinyCPP 给出虚函数声明诊断，Clang++ 也须拒绝。

@@ -14,6 +14,7 @@ struct EnumTag;
 struct MemberUsing;
 struct Generic;
 struct ClassArguments;
+struct TemplateFriend;
 struct QualifiedRecord;
 struct ConstantObject;
 struct DefaultExpression;
@@ -141,6 +142,7 @@ struct Unit {
     ConversionFunction *conversions;
     Generic *member_templates, *member_type_templates, *conversion_templates;
     ClassArguments *class_arguments;
+    TemplateFriend *template_friends;
     QualifiedRecord *incomplete;
     Closure *closures;
     unsigned closure_count, unnamed_count, initializer_count, finalizer_count;

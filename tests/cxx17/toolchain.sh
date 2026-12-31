@@ -132,6 +132,11 @@ for generator in Ninja 'Unix Makefiles'; do
     readelf -sW "$consumer" | awk '$7=="UND" && /above[$]KM[$]/ {print $8}' | sort >imports
     if test "$(wc -l <imports)" -ne 2; then cat imports exports >&2; exit 1; fi
     cmp imports exports
+    awk '$5=="WEAK" && $7!="UND" && /allows[$]KM[$]/ {print $8}' provider.symbols >exports
+    readelf -sW "$consumer" | awk '$7=="UND" && /allows[$]KM[$]/ {print $8}' >imports
+    if test "$(wc -l <imports)" -ne 1; then cat imports exports >&2; exit 1; fi
+    cmp imports exports
+    echo "Installed class template member instance with $generator OK"
     echo "Installed member template overloads with $generator OK"
     readelf -lWd "$client/reader" >headers
     if grep -Eq 'INTERP|NEEDED' headers; then exit 1; fi

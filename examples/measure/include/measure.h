@@ -15,3 +15,9 @@ struct Threshold {
 };
 extern template bool Threshold::above<int>(int) const;
 extern template bool Threshold::above<int>(int *) const;
+
+template<class T> struct Range {
+    T limit;
+    template<class U> bool allows(U value) const;
+};
+extern template bool Range<int>::allows<long>(long) const;

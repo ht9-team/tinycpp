@@ -26,6 +26,8 @@ jobs:
           timeout 15 build/plain/tcpp -std=c++17 -fsyntax-only build/constexpr-lambda27.C
           curl --retry 3 --max-time 20 -fsSL "https://raw.githubusercontent.com/gcc-mirror/gcc/$revision/gcc/testsuite/g++.dg/cpp0x/constexpr-virtual3.C" -o build/constexpr-virtual3.C
           timeout 15 build/plain/tcpp -std=c++17 -fsyntax-only build/constexpr-virtual3.C
+          curl --retry 3 --max-time 20 -fsSL "https://raw.githubusercontent.com/gcc-mirror/gcc/$revision/gcc/testsuite/g++.dg/inherit/protected1.C" -o build/protected1.C
+          timeout 15 build/plain/tcpp -std=c++17 -fsyntax-only build/protected1.C
       - name: Verify native CMake toolchain integration with Ninja and Make
         run: sh tests/cxx17/toolchain.sh build/plain/tcpp
       - name: Rebuild the selected production compiler modules with TinyCPP and exercise the hybrid compiler
@@ -60,7 +62,7 @@ jobs:
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run "tests/libcxx/$sample.cpp"
             echo "libcxx/$sample status $?"
           done
-          for sample in constant-dispatch constant-layout lambda-scope constant-table constant-receivers member-instantiation list-elements direct-variables constant-links method-values method-specializations mixed-packs paired-types ellipsis lambda-folds fold-parameters parameter-substitution value-expressions forwarding nested-types zip-types tuple-pack binding-cv decltype-forward null-extensions qualified-types pointer-query deduction-values deduction-pairs deduction-models prototypes member-spelling using-operators array-packs allocation-overloads allocation-late allocation-failure allocation class-patterns methods-constant methods-address methods-packs operator-templates conversion-templates conversion-qualified conversion-arguments conversion-bool conversion-return; do
+          for sample in nested-methods nested-packs template-friends constant-dispatch constant-layout lambda-scope constant-table constant-receivers member-instantiation list-elements direct-variables constant-links method-values method-specializations mixed-packs paired-types ellipsis lambda-folds fold-parameters parameter-substitution value-expressions forwarding nested-types zip-types tuple-pack binding-cv decltype-forward null-extensions qualified-types pointer-query deduction-values deduction-pairs deduction-models prototypes member-spelling using-operators array-packs allocation-overloads allocation-late allocation-failure allocation class-patterns methods-constant methods-address methods-packs operator-templates conversion-templates conversion-qualified conversion-arguments conversion-bool conversion-return; do
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_CHECK_SHORT_BOUND -run "tests/cxx17/$sample.cpp"
             code=$?
             echo "$sample status $code"
@@ -93,15 +95,16 @@ jobs:
           echo "Parser bootstrap syntax status $?"
           timeout 15 build/plain/tcpp -std=c++17 examples/weights/weights.cpp -run examples/weights/main.cpp
           echo "Indexed template link status $?"
-          for sample in cpp0x/constexpr-virtual3 cpp1z/constexpr-lambda27 cpp0x/nullptr23 cpp0x/nullptr30 cpp1z/nontype-auto7 cpp0x/nullptr40 cpp0x/nullptr41 cpp1z/noexcept-type24 cpp1z/fold10 cpp1z/fold-lambda4 cpp1z/fold-mangle cpp0x/nullptr44 cpp0x/constexpr-array-ptr8 cpp0x/variadic9 cpp1z/decomp28 cpp1z/decomp41 cpp0x/nullptr{01,02,05,29} inherit/virtual4 inherit/covariant9 inherit/thunk10 rtti/typeid-complete1; do
+          for sample in inherit/protected1 cpp0x/constexpr-virtual3 cpp1z/constexpr-lambda27 cpp0x/nullptr23 cpp0x/nullptr30 cpp1z/nontype-auto7 cpp0x/nullptr40 cpp0x/nullptr41 cpp1z/noexcept-type24 cpp1z/fold10 cpp1z/fold-lambda4 cpp1z/fold-mangle cpp0x/nullptr44 cpp0x/constexpr-array-ptr8 cpp0x/variadic9 cpp1z/decomp28 cpp1z/decomp41 cpp0x/nullptr{01,02,05,29} inherit/virtual4 inherit/covariant9 inherit/thunk10 rtti/typeid-complete1; do
             url="https://raw.githubusercontent.com/gcc-mirror/gcc/$revision/gcc/testsuite/g++.dg/$sample.C"
             if curl -fsSL --max-time 12 "$url" -o build/probe.cpp; then
               timeout 15 build/plain/tcpp -std=c++17 -I libcxx/include -fsyntax-only build/probe.cpp
               echo "$sample syntax status $?"
               case "$sample" in
-                cpp0x/constexpr-virtual3|cpp1z/constexpr-lambda27|cpp0x/nullptr23|cpp0x/nullptr30|cpp1z/nontype-auto7)
+                inherit/protected1|cpp0x/constexpr-virtual3|cpp1z/constexpr-lambda27|cpp0x/nullptr23|cpp0x/nullptr30|cpp1z/nontype-auto7)
                   build/plain/tcpp -std=c++17 -I libcxx/include -E build/probe.cpp | nl -ba | tail -75
                   case "$sample" in
+                    inherit/protected1) echo 'int main(){ A<int> x{}; A<H> y{}; return !(x == y); }' >>build/probe.cpp ;;
                     cpp0x/constexpr-virtual3) echo 'int main(){const A::Base2 *a=&A::der;const B::Base2 *b=&B::der;return dynamic_cast<const A::Derived*>(a)!=&A::der || dynamic_cast<const B::Derived*>(b)!=&B::der;}' >>build/probe.cpp ;;
                     cpp1z/constexpr-lambda27) echo "int main(){return g.c!=1 || D::d['A']!=1 || D::d['J']!=0 || D{}.foo('J').c!=0;}" >>build/probe.cpp ;;
                     cpp0x/nullptr30) echo 'int main(){return l1.tail.tail.head.tail!=2 || l1.tail.tail.tail.head!=nullptr;}' >>build/probe.cpp ;;
@@ -224,7 +227,7 @@ jobs:
           cp build/standalone/tcpp2 dist/tcpp-standalone
           cp -R libc libcxx examples cmake dist/
           mkdir -p dist/tests/{abi,libcxx,cxx17}
-          cp tests/cxx17/{constant-dispatch,constant-layout,lambda-scope,constant-table,constant-receivers,member-instantiation,list-elements,direct-variables,constant-links,method-values,method-specializations,mixed-packs,paired-types,ellipsis,lambda-folds,fold-parameters,parameter-substitution,value-expressions,forwarding,nested-types,zip-types,tuple-pack,binding-cv,decltype-forward,null-extensions,qualified-types,pointer-query,deduction-values,deduction-pairs,deduction-models,replace-lib,replace-main,using-operators,array-packs,allocation-overloads,allocation-late,allocation,protected,special-members,constant-constructors,range-lifetime,iterators,value-abi-main,value-abi-lib}.cpp tests/cxx17/value-abi.h dist/tests/cxx17/
+          cp tests/cxx17/{nested-methods,nested-packs,template-friends,constant-dispatch,constant-layout,lambda-scope,constant-table,constant-receivers,member-instantiation,list-elements,direct-variables,constant-links,method-values,method-specializations,mixed-packs,paired-types,ellipsis,lambda-folds,fold-parameters,parameter-substitution,value-expressions,forwarding,nested-types,zip-types,tuple-pack,binding-cv,decltype-forward,null-extensions,qualified-types,pointer-query,deduction-values,deduction-pairs,deduction-models,replace-lib,replace-main,using-operators,array-packs,allocation-overloads,allocation-late,allocation,protected,special-members,constant-constructors,range-lifetime,iterators,value-abi-main,value-abi-lib}.cpp tests/cxx17/value-abi.h dist/tests/cxx17/
           cp tests/cxx17/exception-{lib,main}.cpp tests/cxx17/exception.h tests/cxx17/exception-objects* tests/cxx17/exception-rtti* tests/cxx17/exception-allocation* tests/cxx17/allocation-failure.cpp dist/tests/cxx17/
           cp tests/cxx17/enum.h tests/cxx17/enum.cpp tests/cxx17/enum-main.cpp tests/cxx17/enum-local.cpp tests/cxx17/enum-member.cpp tests/cxx17/enum-inferred.cpp dist/tests/cxx17/
           cp tests/cxx17/function-specializations.cpp tests/cxx17/template-references.cpp tests/cxx17/decltype-pack.cpp dist/tests/cxx17/
@@ -245,7 +248,7 @@ jobs:
           timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/methods-address.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -run tests/cxx17/methods-packs.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/methods-cv-lib.cpp -run tests/cxx17/methods-cv-main.cpp
-          for sample in constant-dispatch constant-layout lambda-scope constant-table constant-receivers member-instantiation list-elements direct-variables constant-links method-values method-specializations mixed-packs paired-types ellipsis lambda-folds fold-parameters parameter-substitution value-expressions forwarding nested-types zip-types tuple-pack binding-cv decltype-forward null-extensions qualified-types pointer-query deduction-values deduction-pairs deduction-models; do
+          for sample in nested-methods nested-packs template-friends constant-dispatch constant-layout lambda-scope constant-table constant-receivers member-instantiation list-elements direct-variables constant-links method-values method-specializations mixed-packs paired-types ellipsis lambda-folds fold-parameters parameter-substitution value-expressions forwarding nested-types zip-types tuple-pack binding-cv decltype-forward null-extensions qualified-types pointer-query deduction-values deduction-pairs deduction-models; do
             timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -run "tests/cxx17/$sample.cpp"
             echo "Packaged $sample OK"
           done

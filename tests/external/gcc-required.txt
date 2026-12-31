@@ -444,6 +444,7 @@ inherit/covariant7.C
 inherit/covariant8.C
 inherit/covariant9.C
 inherit/override1.C
+inherit/protected1.C
 inherit/thunk1.C
 inherit/thunk10.C
 inherit/thunk2.C

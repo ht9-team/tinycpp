@@ -518,6 +518,12 @@ struct PackItem {
     Generic *model;
 };
 
+struct TemplateFriend {
+    Type *grantor;
+    Generic *declaration;
+    TemplateFriend *next;
+};
+
 // Preserve the primary arguments independently of whichever class
 // partial specialization supplied the fields and methods.
 struct ClassArguments {
@@ -622,7 +628,7 @@ struct Generic {
     ValueDeclarator *declarator;
     Generic *method_cases;
     Generic *class_members;
-    bool class_data, class_callback, class_conversion;
+    bool class_data, class_callback, class_conversion, class_template_method;
     Generic *equal_types, *nonempty, *value_tail;
     Generic *leading; // the explicitly addressable pack before a deduced type pack
     // Qualifier masks are const=1, volatile=2. A pointer pattern fixes
@@ -790,7 +796,10 @@ struct Parser {
     bool expose_unnamed(Token child);
     bool using_list();
     Generic *generic(Token name, bool function = false);
-    bool generic_definition(Type *owner = nullptr, int access = 0);
+    bool generic_definition(Type *owner = nullptr, int access = 0, Generic *outside = nullptr);
+    bool friend_template(Type *owner, Generic *g);
+    bool nested_definition(Generic *head);
+    bool member_qualifier(Generic *g);
     bool function_specialization();
     Generic *member_template(Type *owner, Token name);
     Generic *member_type_template(Type *owner, Token name);
@@ -3056,13 +3065,58 @@ bool Parser::template_head(Generic *g) {
     return true;
 }
 
-bool Parser::generic_definition(Type *owner, int access) {
+static bool same_template_head(Generic *a, Generic *b);
+
+static bool same_friend_template(Generic *a, Generic *b) {
+    if (b->owner || b->alias_template || !same_template_head(a, b) ||
+        matches(a->first, "union") != matches(b->first, "union")) return false;
+    TypeParameter *x = a->extra_types, *y = b->extra_types;
+    while (x && y) {
+        x = x->next;
+        y = y->next;
+    }
+    return !x && !y;
+}
+
+// A friend class template grants access to its entire specialization
+// family. Keep the namespace-qualified primary name across redeclarations.
+bool Parser::friend_template(Type *owner, Generic *g) {
+    if (g->first_default || g->second_default || (!is("class") && !is("struct") && !is("union")))
+        return fail("expected friend class template");
+    for (TypeParameter *p = g->extra_types; p; p = p->next)
+        if (p->fallback) return fail("default argument on friend template");
+    g->first = tok;
+    g->cursor = lexer;
+    next();
+    if (!identifier() || !qualify() || record(tok)) return fail("invalid friend class template name");
+    g->name = tok;
+    g->name_end = lexer.offset;
+    Generic *prior = generic(tok);
+    g->owner = nullptr;
+    g->enclosing = nullptr;
+    if (prior && !same_friend_template(g, prior)) return fail("mismatched friend class template");
+    // A first declaration in a friend does not expose the name to
+    // ordinary lookup. Check it when a namespace declaration appears.
+    for (TemplateFriend *f = unit->template_friends; f; f = f->next)
+        if (same(f->declaration->name, tok) && !same_friend_template(f->declaration, g))
+            return fail("conflicting friend class templates");
+    next();
+    if (!semi()) return false;
+    TemplateFriend *grant = (TemplateFriend *)unit->persistent.alloc(sizeof(TemplateFriend));
+    if (!grant) return fail("out of memory");
+    *grant = {owner, g, unit->template_friends};
+    unit->template_friends = grant;
+    return true;
+}
+
+bool Parser::generic_definition(Type *owner, int access, Generic *outside) {
     if (!take("<")) return fail("expected template parameter list");
     Generic *g = (Generic *)unit->persistent.alloc(sizeof(Generic));
     if (!g) return fail("out of memory");
     g->owner = owner;
     if (owner) {
-        g->enclosing = instantiating;
+        g->outside = outside != nullptr;
+        g->enclosing = outside ? outside : instantiating;
         g->enclosing_items = pack;
         g->enclosing_count = pack_size;
     }
@@ -3105,6 +3159,7 @@ bool Parser::generic_definition(Type *owner, int access) {
     g->first = tok;
     g->area = area;
     g->cursor = lexer;
+    if (!owner && is("template")) return nested_definition(g);
     if (owner) {
         for (Generic *outer = g->enclosing; outer; outer = outer->enclosing) {
             Token inner[7] = {param, g->second, g->leading ? g->leading->pack : g->pack, g->exception_parameter,
@@ -3129,6 +3184,9 @@ bool Parser::generic_definition(Type *owner, int access) {
                     if (same(p->name, t->name)) return fail("member template shadows enclosing template parameter");
             }
         }
+        if (!outside && take("friend")) return friend_template(owner, g);
+        if (outside && (g->first_default || g->second_default || is("static") || is("explicit")))
+            return fail("invalid out-of-class member template specifier or default");
         if (!is("using") && !is("class") && !is("struct") && !is("union")) return function_template(g);
     }
     Generic **table = owner ? &unit->member_type_templates : &generics;
@@ -3183,6 +3241,11 @@ bool Parser::generic_definition(Type *owner, int access) {
                   matches(prior->first, "union") != matches(g->first, "union")))
         return fail("conflicting class template or access");
     next();
+    if (!owner && !is("<")) {
+        for (TemplateFriend *f = unit->template_friends; f; f = f->next)
+            if (same(f->declaration->name, g->name) && !same_friend_template(f->declaration, g))
+                return fail("class template conflicts with friend declaration");
+    }
     if (g->inner_bound.length && !is("<")) return fail("expected indexed partial specialization");
     if (g->exception_parameter.length && (!is("<") || !prior || prior->value_parameter ||
         prior->pack.length || prior->second.length || g->first_pack))
@@ -4200,19 +4263,66 @@ bool Parser::parameter_type_pattern(Generic *g, Pattern *p) {
 // definition parser checks the parameter names and their exact order.
 static bool class_member_name(Lexer *scan, Token *part, Diagnostic *error) {
     if (!next_token(scan, part, error) || !matches(*part, "<")) return false;
-    while (next_token(scan, part, error) && (part->kind == TK_WORD || matches(*part, ","))) {}
+    while (next_token(scan, part, error) &&
+           (part->kind == TK_WORD || matches(*part, ",") || matches(*part, "..."))) {}
     return matches(*part, ">") && next_token(scan, part, error) && matches(*part, "::") &&
            next_token(scan, part, error) && part->kind == TK_WORD;
 }
 
-// An ordinary member of a class template has no function template
-// arguments. Keep the declaration context and bind its enclosing class
-// arguments by position, including specializations already seen.
+// Save the inner head verbatim. It may refer to an outer type that is
+// available only when the primary class is instantiated. Locate the
+// declarator, not a template-id in the return type or a decltype operand.
+bool Parser::nested_definition(Generic *head) {
+    head->class_template_method = true;
+    next();
+    if (!take("<") || is(">")) return fail("expected member template parameters");
+    int angles = 1, parens = 0;
+    while (angles) {
+        if (tok.kind == TK_END || is(";") || is("{") || state->error.message)
+            return fail("unterminated member template head");
+        if (is("(")) ++parens;
+        if (is(")") && --parens < 0) return fail("unbalanced member template head");
+        if (!parens && is("<")) ++angles;
+        if (!parens && is(">")) --angles;
+        if (!parens && is(">>")) angles -= 2;
+        if (angles < 0) return fail("invalid member template head");
+        next();
+    }
+    bool result = false;
+    while (tok.kind != TK_END && !is(";") && !is("{") && !state->error.message) {
+        Generic *primary = tok.kind == TK_WORD && !parens ? generic(tok) : nullptr;
+        Lexer probe = lexer;
+        Token name, open;
+        if (primary && class_member_name(&probe, &name, &state->error) &&
+            (matches(name, "operator") || (next_token(&probe, &open, &state->error) && matches(open, "(")))) {
+            head->class_conversion = !result && matches(name, "operator");
+            return class_member_definition(head, primary);
+        }
+        if (is("(")) ++parens;
+        if (is(")") && --parens < 0) break;
+        if (!is("inline") && !is("constexpr")) result = true;
+        next();
+    }
+    return fail("expected qualified member template definition");
+}
+
+// The two heads bind independently. Bypass exactly the checked owner
+// qualifier during both signature matching and later body substitution.
+bool Parser::member_qualifier(Generic *g) {
+    Generic *outer = g->enclosing;
+    if (!g->outside || !outer || !outer->class_template_method || lexer.offset != outer->name_end)
+        return false;
+    lexer = outer->member_body;
+    next();
+    return true;
+}
+
 bool Parser::class_member_definition(Generic *head, Generic *primary) {
-    if (primary->alias_template || primary->forward || primary->owner || primary->pack.length ||
-        primary->value_parameter || primary->extent || !same_template_head(primary, head) ||
+    if (primary->alias_template || primary->forward || primary->owner || primary->model_pack ||
+        primary->two_values() || !same_template_head(primary, head) ||
         head->first_default || head->second_default || head->placeholder_result)
         return fail("mismatched class template member definition");
+    head->name_end = lexer.offset;
     next();
     if (!take("<") || !same(tok, head->parameter)) return fail("expected primary template argument");
     next();
@@ -4227,11 +4337,25 @@ bool Parser::class_member_definition(Generic *head, Generic *primary) {
         next();
         original = original->next;
     }
-    if (original || !take(">") || !take("::") || !identifier())
-        return fail("expected class template member");
+    if (head->pack.length) {
+        if (!head->first_pack) {
+            if (!take(",") || !same(tok, head->pack)) return fail("expected class template pack");
+            next();
+        }
+        if (!take("...")) return fail("expected class template pack expansion");
+    }
+    if (original || !take(">") || !is("::")) return fail("expected class template member");
+    head->member_body = lexer;
+    next();
+    if (!identifier()) return fail("expected class template member name");
     head->name = tok;
     head->after_pattern = lexer;
     next();
+    Token op = tok;
+    if (head->class_template_method && matches(head->name, "operator") && !head->class_conversion) {
+        Token key = head->name;
+        if (!operator_name(&key)) return false;
+    }
     if (head->class_conversion) {
         // The target type is dependent. Save its spelling and resolve
         // the conversion key separately for each enclosing class.
@@ -4244,23 +4368,26 @@ bool Parser::class_member_definition(Generic *head, Generic *primary) {
         }
     }
     head->class_data = head->class_callback || !is("(");
+    if (head->class_template_method && head->class_data) return fail("expected member template parameter list");
     // Check the member name even if no use requests this specialization.
     Lexer scan = primary->member_body;
     Token part = {};
     int nesting = 1;
-    bool declared = false, storage = false;
+    bool declared = false, storage = false, templated = false;
     while (nesting && next_token(&scan, &part, &state->error) && part.kind != TK_END) {
         if (matches(part, "{")) ++nesting;
         if (matches(part, "}")) --nesting;
-        if (nesting == 1 && matches(part, ";")) storage = false;
+        if (nesting == 1 && (matches(part, ";") || matches(part, "}"))) storage = templated = false;
         if (nesting == 1 && matches(part, "static")) storage = true;
-        if (nesting == 1 && same(part, head->name)) {
+        if (nesting == 1 && matches(part, "template")) templated = true;
+        if (nesting == 1 && (!head->class_template_method || templated) && same(part, head->name)) {
             Lexer probe = scan;
             Token open;
             if (!next_token(&probe, &open, &state->error)) return false;
             if (head->class_data ? storage && (matches(open, ")") || matches(open, ";") ||
                 matches(open, ",") || matches(open, "=") || matches(open, "{")) :
-                head->class_conversion ? open.kind == TK_WORD : matches(open, "(")) {
+                head->class_conversion ? open.kind == TK_WORD :
+                matches(head->name, "operator") ? same(open, op) : matches(open, "(")) {
                 declared = true;
                 break;
             }
@@ -4296,6 +4423,9 @@ bool Parser::class_member_definition(Generic *head, Generic *primary) {
         if (!qualifiers(&read_only, &vol)) return false;
         if (!take("&")) take("&&");
         if (!skip_exception_spec()) return false;
+        if (head->class_template_method && same(head->name, primary->name) && !skip_member_initializers())
+            return false;
+        if (head->class_template_method && !skip_trailing_result()) return false;
         bool handlers = take("try");
         if (!take("{")) return fail("expected class template member body");
         nesting = 1;
@@ -4327,7 +4457,29 @@ bool Parser::attach_member(Generic *head, ClassArguments *args) {
     child.enumerators = head->captured_values;
     child.lexical = head;
     child.template_depth = template_depth + 1;
-    if (!child.type_alias(head->parameter, args->first, args->reference, args->rvalue)) return false;
+    if (args->first && !child.type_alias(head->parameter, args->first, args->reference, args->rvalue)) return false;
+    if (args->value_type) {
+        Enumerator *e = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
+        if (!e) return fail("out of memory");
+        Token name = head->extent ? head->second : head->parameter;
+        *e = {name, args->value, child.enumerators, args->value_type, args->address, args->value_ref};
+        child.enumerators = e;
+    }
+    if (head->pack.length) {
+        int count = 0;
+        // bind_pack assigns private aliases using the written pack name.
+        // Leave the primary and previously attached definitions intact.
+        PackItem *items = nullptr, **tail = &items;
+        for (PackItem *p = args->items; p; p = p->next) {
+            PackItem *copy = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
+            if (!copy) return fail("out of memory");
+            *copy = *p;
+            *tail = copy;
+            tail = &copy->next;
+            ++count;
+        }
+        if (!child.bind_pack(head, items, count)) return false;
+    }
     if (args->second) {
         PackItem second = {};
         second.type = args->second;
@@ -4340,6 +4492,11 @@ bool Parser::attach_member(Generic *head, ClassArguments *args) {
     child.instance_name = args->key;
     child.tok = head->first;
     child.lexer = head->cursor;
+    if (head->class_template_method) {
+        child.class_scope = args->primary_instance;
+        child.next();
+        return child.generic_definition(args->primary_instance, 0, head) && child.finish_pending();
+    }
     while (child.take("inline") || child.take("constexpr")) {}
     bool ref = false, rv = false;
     if (head->class_conversion) {
@@ -4394,6 +4551,7 @@ bool Parser::function_template(Generic *g) {
         else return fail("duplicate template specifier");
     }
     g->constant_function = required;
+    member_qualifier(g);
     Pattern *result = &g->result;
     // A primary class template's conversion operator has no leading
     // return type. Recognize the owner before parsing a dependent result.
@@ -4479,6 +4637,7 @@ bool Parser::function_template(Generic *g) {
             suffix.text = result->forwarding ? "O" : result->reference ? "R" : "_";
             if (!combine(&pattern->key, pattern->key, suffix)) return false;
         }
+        member_qualifier(g);
         if (!g->owner && record(tok)) {
             Lexer look = lexer;
             Token sep;
@@ -5316,7 +5475,7 @@ bool Parser::member_instance(Generic *g) {
     bool reference = false, rv = false;
     Type *result = infer ? &void_type : declaration_type(&reference, &rv);
     if (reference && result) result = pointer(result);
-    if (g->outside) {
+    if (g->outside && !member_qualifier(g)) {
         if (!same(tok, *g->owner->name)) return fail("expected member template owner");
         next();
         if (!expect("::", "expected qualified template name")) return false;
@@ -10616,6 +10775,18 @@ static bool grants_access(Type *scope, Type *owner, int access, Type *object) {
 
 bool Parser::permitted(Type *owner, int access, Type *object) {
     if (!access) return true;
+    for (TemplateFriend *grant = unit->template_friends; grant; grant = grant->next) {
+        if (grant->grantor->name != owner->name) continue;
+        for (ClassArguments *a = unit->class_arguments; a; a = a->next) {
+            if (!same(a->primary, grant->declaration->name)) continue;
+            Type *scope = fn.symbol ? fn.symbol->owner : nullptr;
+            if ((scope && scope->name && same(*scope->name, a->key)) ||
+                (class_scope && class_scope->name && same(*class_scope->name, a->key)) ||
+                (active_lambda && active_lambda->context && active_lambda->context->name &&
+                 same(*active_lambda->context->name, a->key)))
+                return true;
+        }
+    }
     if (fn.symbol) {
         for (FriendAccess *f = fn.symbol->friends; f; f = f->next)
             if (grants_access(f->grantor, owner, access, object)) return true;

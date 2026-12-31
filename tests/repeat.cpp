@@ -347,6 +347,12 @@ static const char mixed_pack_error[] = MIXED_CASES "int test(){return f(S<2,3>{}
 #define REPEATED_CASES "template<class...>struct L{};template<class... A,class... B>int f(L<A...>,L<A...>,B...){return sizeof...(A);}"
 static const char repeated_pack_ok[] = REPEATED_CASES "int test(){return f(L<int>{},L<int>{},1,2);}";
 static const char repeated_pack_error[] = REPEATED_CASES "int test(){return f(L<int>{},L<long>{},1,2);}";
+#define NESTED_METHOD "template<class T>struct A{template<class U>T f(U)const;};A<int>a;template<class X>template<class Y>X A<X>::f(Y y)"
+static const char nested_method_ok[] = NESTED_METHOD "const{return y;}int read(){return a.f(42L);}";
+static const char nested_method_error[] = NESTED_METHOD "{return y;}";
+#define FRIEND_FAMILY "template<class>struct F;class A{template<class>friend struct F;int n;};"
+static const char friend_family_ok[] = FRIEND_FAMILY "template<class T>struct F{static int get(A&a){return a.n;}};int read(A&a){return F<int>::get(a);}";
+static const char friend_family_error[] = FRIEND_FAMILY "template<class T>struct G{static int get(A&a){return a.n;}};int read(A&a){return G<int>::get(a);}";
 #define POLY_CONSTANT "struct A{int n;constexpr A(int v):n(v){} virtual int get()const{return n;}};constexpr A a(42);"
 static const char poly_constant_ok[] = POLY_CONSTANT "static_assert(a.n==42);int read(const A& r){return r.get();}";
 static const char poly_constant_error[] = POLY_CONSTANT "static_assert(a.get()==42);";
@@ -672,5 +678,13 @@ int main() {
                       {poly_constant_error, sizeof(poly_constant_error)-1}, 195);
     if (status) return status;
     puts("1000 constant dispatch failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {nested_method_ok, sizeof(nested_method_ok)-1},
+                      {nested_method_error, sizeof(nested_method_error)-1}, 198);
+    if (status) return status;
+    puts("1000 nested template definition failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {friend_family_ok, sizeof(friend_family_ok)-1},
+                      {friend_family_error, sizeof(friend_family_error)-1}, 201);
+    if (status) return status;
+    puts("1000 friend template failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

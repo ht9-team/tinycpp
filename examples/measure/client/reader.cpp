@@ -15,6 +15,8 @@ Reading sample(int id, ...) {
 
 int main() {
     static_assert(sizeof(Reading) == 8 && sizeof(Channel) == 1);
+    Range<int> range{42};
+    if (!range.allows(42L) || range.allows(43L)) return 7;
     Threshold threshold{41};
     int reading = 42;
     if (!threshold.above(reading) || !threshold.above(&reading)) return 4;

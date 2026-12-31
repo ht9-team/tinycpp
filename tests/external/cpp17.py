@@ -286,7 +286,7 @@ inheritance_cases = [f"access{i}" for i in range(1, 10)] + ["protected1"] + [
     f"using{i}" for i in range(1, 9)]
 inheritance = survey("inherit", inheritance_cases, "inheritance.json")
 for row in inheritance:
-    if row["name"] in {"access1.C", "access3.C", "access4.C", "access7.C", "access9.C", "using1.C", "using7.C", "using8.C"} and row["status"] != "accepted":
+    if row["name"] in {"access1.C", "access3.C", "access4.C", "access7.C", "access9.C", "protected1.C", "using1.C", "using7.C", "using8.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost inherited member lookup: {row}")
     if row["name"] in {"access2.C", "access6.C", "using4.C", "using5.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid inherited member access: {row}")
@@ -298,6 +298,7 @@ for name, body in [
                       "int main(){ INetContentTypeParameterList x; x.Clear(); return calls!=1; }"),
         ("access7.C", "int calls; void B::f(){++calls;} int main(){ h(); return calls!=1; }"),
         ("access9.C", "int BaseClass::x=3; int main(){ DerivedB b; return 0; }"),
+        ("protected1.C", "int main(){ A<int> x{}; A<H> y{}; return !(x == y); }"),
         ("using1.C", None),
         ("using8.C", "int calls; template<class U> void D::doIt(S<U>&){++calls;} "
                      "int main(){ D d; B::S<int> a; D::S<long> b; d.doIt(a); d.doIt(b); return calls!=2; }")]:
@@ -1658,7 +1659,7 @@ if len(syntax) != 767 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 515 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 516 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1713,7 +1714,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 354 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 355 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

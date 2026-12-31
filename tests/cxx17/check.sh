@@ -67,6 +67,18 @@ code='struct A{virtual int f()const{return 1;}};struct B:A{constexpr int f()cons
 echo "$code" >bad.cpp
 (reject_source "$code" constexpr-override) || binding_errors=1
 for code in \
+    'template<class T>struct A{template<class U>int f(U)const;};template<class T>template<class U>int A<T>::f(U){return 1;} A<int> a;' \
+    'template<class T>struct A{template<class U>int f(U)&;};template<class T>template<class U>int A<T>::f(U)&&{return 1;} A<int> a;' \
+    'template<class T>struct A{template<class U>int f(U*);};template<class T>template<class U>int A<T>::f(U){return 1;} A<int> a;' \
+    'template<class T>struct A{template<class U>int f(U){return 2;}};template<class T>template<class U>int A<T>::f(U){return 1;} A<int> a;' \
+    'template<class T,class U>struct A{template<class V>int f(V);};template<class T,class U>template<class V>int A<U,T>::f(V){return 1;}' \
+    'template<class T>struct A{template<class U>int f(U);};template<class T>template<class T>int A<T>::f(T){return 1;} A<int> a;' \
+    'template<class T>struct A{int f(int);};template<class T>template<class U>int A<T>::f(U){return 1;}' \
+    'template<class>struct F;class A{template<int>friend struct F;};' \
+    'class A{template<class>friend struct F;};template<int>struct F{};' \
+    'class A{template<class>friend struct F;};F<int>*p;' \
+    'template<class>struct F{};class A{template<class>friend struct F;int x;};template<class T>struct G{int get(A&a){return a.x;}};int read(A&a){return G<int>{}.get(a);}' \
+    'template<class>struct F{};class A{template<class>friend struct F;int x;};struct G:F<int>{int get(A&a){return a.x;}};' \
     'struct A{virtual int f()const{return 1;}};constexpr A a{};static_assert(a.f()==1);' \
     'struct A{virtual ~A()=default;};constexpr A a{};' \
     'struct A{virtual ~A()=default;};struct B:A{int n=2;};constexpr B b{};' \
