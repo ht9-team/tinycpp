@@ -96,8 +96,8 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
-- **验收进度**　[0.260.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52911339090) 中，767 份 GCC 源码有 511 份共同接受、202 份共同拒绝、38 份参考分歧、16 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 513 份必过项，分别通过 352 份运行样例。347 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **常量对象和类作用域（待集中验证）**　[静态成员查找](tests/cxx17/lambda-scope.cpp)、[常量查表](tests/cxx17/constant-table.cpp) 和[继承下的字段写回](tests/cxx17/constant-receivers.cpp) 验证闭包上下文、引用返回与复制。下转仅覆盖非虚基类。额外检查闭包内局部字段累加和修改后按值返回基类。另用 [adapters](examples/adapters) 检查静态库链接。
+- **验收进度**　[0.261.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52914571047) 中，767 份 GCC 源码有 512 份共同接受、202 份共同拒绝、38 份参考分歧、15 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 514 份必过项，分别通过 353 份运行样例。348 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **常量对象和类作用域（已验证子集）**　[静态成员查找](tests/cxx17/lambda-scope.cpp)、[常量查表](tests/cxx17/constant-table.cpp) 和[继承下的字段写回](tests/cxx17/constant-receivers.cpp) 验证闭包上下文、引用返回与复制。下转仅覆盖非虚基类。额外检查闭包内局部字段累加和修改后按值返回基类。另用 [adapters](examples/adapters) 检查静态库链接。
 - **类模板按需实例化和直接初始化（已验证子集）**　[普通成员](tests/cxx17/member-instantiation.cpp)、[列表元素](tests/cxx17/list-elements.cpp)、[变量模板](tests/cxx17/direct-variables.cpp) 和[常量引用](tests/cxx17/constant-links.cpp) 覆盖声明与调用分离、按需替换函数默认值、闭包实例、列表初始化和嵌套常量成员的复制与更新。后续补充返回类型推导与非平凡列表元素。
 - **成员函数指针模板实参（已验证子集）**　[默认值与重载](tests/cxx17/method-values.cpp)、[偏特化与推导](tests/cxx17/method-specializations.cpp) 和[静态库显式实例](examples/adapters) 检查依赖类型的成员指针。仍需扩展混合形参顺序和偏特化排序。
 - **函数模板双包（已验证子集）**　[独立的值包和类型包](tests/cxx17/mixed-packs.cpp)、[两组类型包](tests/cxx17/paired-types.cpp)、[可变实参](tests/cxx17/ellipsis.cpp) 和[静态库](examples/weights) 覆盖显式前缀、按位置配对、重复推导、实例身份与 C 可变参数。更多非尾部形参包待补。
@@ -205,6 +205,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+
+- 2026-12-31　0.261.0 支持类内静态初始化的 Lambda 查找、常量查表、临时对象与次基类字段写回，以及非虚基类下转。GCC constexpr-lambda27.C 原例和运行驱动通过。[提交 `fe1899a` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52914571047)。[Linux 制品](https://github.com/ht9-team/tinycpp/actions/runs/52914571047/artifacts/18309865521) 中普通静态版 1,462,440 字节，独立版 2,027,520 字节，均未压缩。stage2 与 stage3 逐字节一致，独立种子和两代重建逐字节一致。Ninja 与 Unix Makefiles 均通过静态库和增量客户端验证。[对照报告](https://github.com/ht9-team/tinycpp/actions/runs/52914571047/artifacts/18308918186) 记录两版各通过 514 份语法必过项和 353 份运行样例。同进程 30 万次编译与 64 类各千轮错误恢复通过。制品链接受 Actions 保留期限制。
 
 - 2026-12-31　0.260.0 增加类模板成员按需实例化、函数模板默认值按需替换、变量模板直接初始化、嵌套列表元素构造和常量子对象复制。GCC nontype-auto7.C、nullptr23.C 与 nullptr30.C 均通过语法和运行验证。[提交 `00c494c` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52911339090)。[Linux 制品](https://github.com/ht9-team/tinycpp/actions/runs/52911339090/artifacts/18307663626) 中普通静态版 1,458,344 字节，独立版 2,019,328 字节，均未压缩。stage2 与 stage3 逐字节一致，独立种子和两代重建逐字节一致。Ninja 与 Unix Makefiles 均通过静态库和客户端验证。[对照报告](https://github.com/ht9-team/tinycpp/actions/runs/52911339090/artifacts/18307448058) 记录两版各通过 513 份语法必过项和 352 份运行样例。同进程 30 万次编译与 62 类各千轮错误恢复通过。制品链接受 Actions 保留期限制。
 
