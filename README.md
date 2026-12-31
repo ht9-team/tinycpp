@@ -8,7 +8,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
-[嵌套类模板偏特化](tests/cxx17/nested-types.cpp) 支持从 `Trait<Pair<T,T>>` 检查重复类型，从 `Select<0,Types<H,T...>>` 取出首项。[双包展开](tests/cxx17/zip-types.cpp) 用 `List<Link<A,B>...>` 按位置配对两个等长类型包。[自定义结构化绑定](tests/cxx17/tuple-pack.cpp) 使用带整数索引和类型包的 get。当前仅支持一层这样的依赖类模板模式、最多两个独立类型形参和一个尾包。
+[嵌套类模板偏特化](tests/cxx17/nested-types.cpp) 支持从 `Trait<Pair<T,T>>` 检查重复类型，从 `Select<0,Types<H,T...>>` 取出首项。函数重载可以按类型数量区分 `Types<T>`、`Types<A,B>` 和 `Types<T...>`。[双包展开](tests/cxx17/zip-types.cpp) 用 `List<Link<A,B>...>` 按位置配对两个等长类型包。[自定义结构化绑定](tests/cxx17/tuple-pack.cpp) 使用带整数索引和类型包的 get。当前仅支持一层这样的依赖类模板模式、最多两个独立类型形参和一个尾包。
 
 [静态库累加示例](examples/weights) 在库和主程序中分别推导和显式指定模板实参。相同实例共享局部静态变量，不同整数或类型序列分别累加。运行 `tcpp -std=c++17 examples/weights/weights.cpp -run examples/weights/main.cpp`。
 

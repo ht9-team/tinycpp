@@ -60,6 +60,10 @@ for code in \
     'template<class...>struct L{}; template<class,class>struct P{}; template<class... A>struct X{template<class... B>struct Y{using type=L<P<A,B>...>;};}; X<int>::Y<>::type t;' \
     'template<class...>struct L{}; template<class,class>struct P{}; template<class... A>struct X{template<class... B>struct Y{using type=L<P<A,B>...>;};}; X<>::Y<int>::type t;' \
     'template<class...>struct L{}; template<int,class>struct F; template<class T,class... U>struct F<0,L<T,U...>>{}; F<1,L<int>> x;' \
+    'template<class...>struct L{}; template<class T>void f(L<T>){} void g(){L<> x; f(x);}' \
+    'template<class...>struct L{}; template<class T>void f(L<T>){} void g(){L<int,long> x; f(x);}' \
+    'template<class...>struct L{}; template<class T,class U>void f(L<T,U>){} void g(){L<int> x; f(x);}' \
+    'template<class...>struct L{}; template<class T>void f(L<T>,L<T>){} void g(){L<int> x; L<int&> y; f(x,y);}' \
     'template<int I,class... T>struct X{}; X<int,long> x;' \
     'template<int I,class... T>struct X{}; X<1,2> x;' \
     'template<int I,class... T>int f(T...){return I;} int g(){return f(1);}' \

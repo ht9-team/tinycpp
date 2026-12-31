@@ -15,6 +15,11 @@ jobs:
           persist-credentials: false
       - name: Build and exercise static CLI variants
         run: make -j2 check CXXFLAGS="-Os -g -Werror" LDFLAGS="-static -s"
+      - name: Check tuple deduction and delayed get definitions before bootstrap
+        run: |
+          revision=04696df09633baf97cdbbdd6e9929b9d472161d3
+          curl --retry 3 --max-time 20 -fsSL "https://raw.githubusercontent.com/gcc-mirror/gcc/$revision/gcc/testsuite/g++.dg/cpp1z/decomp28.C" -o build/decomp28.C
+          timeout 15 build/plain/tcpp -std=c++17 -I build -run tests/external/tuple-driver.cpp
       - name: Verify native CMake toolchain integration with Ninja and Make
         run: sh tests/cxx17/toolchain.sh build/plain/tcpp
       - name: Rebuild the selected production compiler modules with TinyCPP and exercise the hybrid compiler
@@ -78,6 +83,10 @@ jobs:
               timeout 15 build/plain/tcpp -std=c++17 -I libcxx/include -fsyntax-only build/probe.cpp
               echo "$sample syntax status $?"
               case "$sample" in
+                cpp1z/decomp28)
+                  cp build/probe.cpp build/decomp28.C
+                  timeout 15 build/plain/tcpp -std=c++17 -I build -run tests/external/tuple-driver.cpp
+                  echo "$sample driver status $?" ;;
                 inherit/covariant9|rtti/typeid-complete1)
                   timeout 15 build/plain/tcpp -std=c++17 -I libcxx/include -run build/probe.cpp
                   echo "$sample runtime status $?" ;;

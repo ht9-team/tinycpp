@@ -636,11 +636,7 @@ for name in runtime_cases + ["auto1.C", "fold1.C", "fold8.C", "fold-lambda.C", "
 
 # Keep the original main. Exercise both templates through baz before entry.
 source = checkout / "execute-decomp28.cpp"
-source.write_text('#include "decomp28.C"\n'
-                  'namespace std { int seen; int cell;\n'
-                  'template<int I,typename... T> int& get(tuple<T...>){seen+=1+I;return cell;} }\n'
-                  'int check(){std::tuple<int> t;baz(t);if(std::seen!=2)__builtin_abort();return 0;}\n'
-                  'int checked=check();\n')
+source.write_text((root / "tests/external/tuple-driver.cpp").read_text())
 for i in range(len(compilers)):
     exercise(i, "decomp28.C", checkout / f"tuple-28-{i}", source)
 print("GCC cpp1z decomposition runtime OK decomp28.C", flush=True)

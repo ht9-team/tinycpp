@@ -22,6 +22,11 @@ template<int I, class... T> struct Code { static constexpr int value = I + sizeo
 template<int I, class... T> int total(T... v) { return I + (0 + ... + v); }
 template<int I, class... T> int grade(Types<T...>) { return I + sizeof...(T); }
 
+template<class... T> int rank_list(Types<T...>) { return 0; }
+template<class T> int rank_list(Types<T>) { return std::is_same_v<T,int&> ? 1 : 2; }
+template<class A, class B> int rank_list(Types<B,A>) { return sizeof(B) * 10 + sizeof(A); }
+template<class T> int one(Types<T>) { return sizeof(T); }
+
 static_assert(Trait<int>::value == 0);
 static_assert(std::is_same_v<Trait<Box<int&>>::type, int&>);
 static_assert(std::is_same_v<Trait<Box<const int&&>>::type, const int&&>);
@@ -40,6 +45,12 @@ int main() {
     Trait<Box<int>> complete;
     pending = &complete;
     Types<int,long> two;
+    Types<> zero;
+    Types<int&> ref;
+    Types<short> single;
+    Types<int,long,char> many;
+    if (rank_list(zero) || rank_list(many) || rank_list(ref) != 1) return 1;
+    if (rank_list(single) != 2 || rank_list(two) != 48 || one(single) != 2) return 2;
     return total<40>(1,1L) != 42 || total<42>() != 42 ||
            total<39,int,long>(1,2L) != 42 || grade<40>(two) != 42;
 }

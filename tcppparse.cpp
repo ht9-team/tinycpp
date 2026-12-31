@@ -3384,14 +3384,15 @@ bool Parser::nested_pattern(Generic *g, Pattern *p) {
     // even if it was made visible through a using-declaration.
     if (!g->value_parameter && !g->pack.length && container &&
         !container->alias_template && !container->value_parameter &&
-        !container->pack.length && !container->extent && !container->extra_types) {
+        (!container->pack.length || (container->first_pack && !container->model_pack)) &&
+        !container->extent && !container->extra_types) {
         Lexer look = lexer;
         Token angle, param, end;
         if (next_token(&look, &angle, &state->error) && matches(angle, "<") &&
             next_token(&look, &param, &state->error) &&
             (same(param, g->parameter) || (g->has_other_type() && same(param, g->other_type()))) &&
             next_token(&look, &end, &state->error)) {
-            if (container->second.length) {
+            if (container->second.length || (container->first_pack && matches(end, ","))) {
                 // Pair<T,U> and Pair<U,T> bind both primary arguments.
                 Token other;
                 if (!g->has_other_type() || !matches(end, ",") ||
@@ -5514,27 +5515,33 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
                 p = p->next;
                 continue;
             }
-            Type **inner = p->second ? &second : &type;
-            bool *inner_ref = p->second ? &second_ref : &ref;
-            bool *inner_rv = p->second ? &second_rv : &rv;
-            if (!list || list->source != p->wrapper || !list->first ||
-                (*inner && (*inner_ref != list->reference || *inner_rv != list->rvalue ||
-                            !same_type(*inner, list->first))))
-                return fail("inconsistent class template argument");
-            *inner = list->first;
-            *inner_ref = list->reference;
-            *inner_rv = list->rvalue;
-            if (p->type_pair) {
-                inner = p->second ? &type : &second;
-                inner_ref = p->second ? &ref : &second_ref;
-                inner_rv = p->second ? &rv : &second_rv;
-                if (!list->second || (*inner && (*inner_ref != list->second_ref ||
-                    *inner_rv != list->second_rv || !same_type(*inner, list->second))))
-                    return fail("inconsistent second class template argument");
-                *inner = list->second;
-                *inner_ref = list->second_ref;
-                *inner_rv = list->second_rv;
+            if (!list || !same_wrapper(list->source, p->wrapper))
+                return fail("incompatible class template argument");
+            // List<T> and List<T,U> specify an exact arity even if List
+            // itself is variadic. Keep references inside the list intact.
+            PackItem *part = list->items;
+            for (int i = 0; i < (p->type_pair ? 2 : 1); ++i) {
+                bool use_second = i ? !p->second : p->second;
+                Type **inner = use_second ? &second : &type;
+                bool *inner_ref = use_second ? &second_ref : &ref;
+                bool *inner_rv = use_second ? &second_rv : &rv;
+                Type *element = i ? list->second : list->first;
+                bool element_ref = i ? list->second_ref : list->reference;
+                bool element_rv = i ? list->second_rv : list->rvalue;
+                if (p->wrapper->first_pack) {
+                    if (!part) return fail("missing class template argument");
+                    element = part->type;
+                    element_ref = part->reference;
+                    element_rv = part->rvalue;
+                    part = part->next;
+                }
+                if (!element || (*inner && (*inner_ref != element_ref || *inner_rv != element_rv ||
+                    !same_type(*inner, element)))) return fail("inconsistent class template argument");
+                *inner = element;
+                *inner_ref = element_ref;
+                *inner_rv = element_rv;
             }
+            if (p->wrapper->first_pack && part) return fail("too many class template arguments");
             p = p->next;
             continue;
         }
@@ -5825,6 +5832,19 @@ bool Parser::candidate_signature(CallCandidate *choice) {
                 if (!inner.second) return false;
             }
             if (!inner.type) return false;
+            if (p->wrapper->first_pack) {
+                PackItem **append = &inner.items;
+                for (int i = 0; i < (p->type_pair ? 2 : 1); ++i) {
+                    PackItem *part = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
+                    if (!part) return fail("out of memory");
+                    part->type = i ? inner.second : inner.type;
+                    part->reference = i ? inner.second_ref : inner.ref;
+                    part->rvalue = i ? inner.second_rv : inner.rv;
+                    *append = part;
+                    append = &part->next;
+                    ++inner.count;
+                }
+            }
             type = instantiate(p->wrapper, nullptr, nullptr, nullptr, nullptr, &inner);
         } else if (p->expansion) {
             type = item->type;
@@ -5904,7 +5924,8 @@ static bool covers(Pattern *broad, Pattern *narrow, Node *raw) {
                     return false;
             }
         }
-        if (broad->wrapper && (broad->wrapper != narrow->wrapper || broad->type_pair != narrow->type_pair)) return false;
+        if (broad->wrapper && (broad->wrapper != narrow->wrapper ||
+            (!broad->nested_pack && (narrow->nested_pack || broad->type_pair != narrow->type_pair)))) return false;
         if (broad->member_class && broad->member_class != narrow->member_class) return false;
         if (broad->class_parameter && !narrow->member_class && !narrow->class_parameter) return false;
         if (broad->pointer && !narrow->pointer) return false;
