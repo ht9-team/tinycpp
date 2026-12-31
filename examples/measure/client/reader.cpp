@@ -17,6 +17,11 @@ int main() {
     static_assert(sizeof(Reading) == 8 && sizeof(Channel) == 1);
     if (weighted<2, 4, 8, 12>(4) != 42 || weighted<2, 4L, 8, 12>(4) != 46) return 13;
     if (visit_sample(40, 2) != 42) return 15;
+    Monitor monitor{};
+    monitor.limit = 40;
+    int input = 2;
+    int (*normalize)(int) = &Monitor::normalize;
+    if (normalize(21) != 42 || monitor.normalize(&input) != 42) return 16;
     Meter meter{};
     meter.offset = 40;
     int (*convert)(int) = &Meter::convert;

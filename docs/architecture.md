@@ -2,9 +2,17 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## 引入基类的成员函数模板
+
+[多层引入](../tests/cxx17/using-templates.cpp) 通过 MemberUsing 的 methods 引用原 Generic 声明。hidden_template 沿 source 逐层检查同签名隐藏。member_candidates 为每个可见模板单独读取显式实参，结构化绑定则由 tuple_get 提供索引。member_group 只解析一次调用实参，bind_candidate 推导签名，排除替换失败的候选。prefer_import 比较转换序列，平局时优先普通函数，再用 covers 比较模板形参模式。只有胜者进入函数体实例化。访问权限按引入路径检查，非静态调用还要定位基类子对象。
+
+[取址](../tests/cxx17/mixed-templates.cpp) 按目标指针签名选择声明，显式模板实参排除普通重载。`&View::slot<int>(n)` 先调用再取地址。[运算符](../tests/cxx17/using-template-ops.cpp) 覆盖下标、加法、调用和泛型闭包混合重载。未实现完整偏序、全部继承构造规则或泛型闭包的成员指针。
+
+[归档客户端](../examples/measure/client/reader.cpp) 通过 Monitor 取静态 normalize 的地址，并在实例上调用指针版本。两者的符号仍属于 Threshold。[安装验证](../tests/cxx17/toolchain.sh) 对照两个弱定义与两个未定义引用，再以 Ninja 和 Unix Makefiles 分别构建和运行安装后的客户端。
+
 ## 泛型 Lambda 的候选与实例
 
-[泛型访问者](../tests/cxx17/visitor-generic.cpp) 使用类模板推导指引构造对象。每个 Lambda 形参借用函数模板的 Pattern，每个 auto 有独立的位置，引用、指针、cv 限定和尾包分别记录。MemberUsing 对泛型闭包保存声明。introduced_call 用实际的对象和实参生成临时签名，先做转换排序，平局时优先普通重载，两个泛型候选再通过 covers 比较参数模式。替换失败的尾置返回类型移出候选集，未选中函数的实现不参与调用。选中后才解析函数体和分配 ABI 形参位置。无捕获闭包仍在排序时检查 const 和 mutable。
+[泛型访问者](../tests/cxx17/visitor-generic.cpp) 使用类模板推导指引构造对象。每个 Lambda 形参借用函数模板的 Pattern，每个 auto 有独立的位置，引用、指针、cv 限定和尾包分别记录。MemberUsing 对泛型闭包保存声明。member_group 用实际的对象和实参生成临时签名，先做转换排序，平局时优先普通重载，两个泛型候选再通过 covers 比较参数模式。替换失败的尾置返回类型移出候选集，未选中函数的实现不参与调用。选中后才解析函数体和分配 ABI 形参位置。无捕获闭包仍在排序时检查 const 和 mutable。
 
 [函数指针转换](../tests/cxx17/lambda-targets.cpp) 由 lambda_entry 根据目标签名构造一组只携带类型和值类别的参数，lambda_method 检查参数、异常说明和返回类型。显式返回类型可直接比较，推导返回时需要实例化函数体。相同特化在两个不同 noexcept 目标下的转换可继续比较。CI 通过 readelf 检查未选中的显式返回函数体没有留下对 unlinked_target 和 unlinked_visitor 的重定位。
 
@@ -12,11 +20,11 @@
 
 ## 通过 using 合并成员重载
 
-[混合调用](../tests/cxx17/using-mixed.cpp) 以 `using Engine::apply;` 引入静态函数和实例方法。MemberUsing 保留原始声明和前一层引入记录。hidden_overload 逐层按显式参数及对象限定排除被覆盖的方法。introduced_call 对全部可见候选比较一次解析得到的实参。缺少实际对象时，用假设的左值排序，若实例方法获胜则拒绝调用。显式限定的调用关闭虚派发。通过对象调用静态函数时，sequence_receiver 保留对象表达式的一次求值。
+[混合调用](../tests/cxx17/using-mixed.cpp) 以 `using Engine::apply;` 引入静态函数和实例方法。MemberUsing 保留原始声明和前一层引入记录。hidden_overload 逐层按显式参数及对象限定排除被覆盖的方法。member_group 对全部可见候选比较一次解析得到的实参。缺少实际对象时，用假设的左值排序，若实例方法获胜则拒绝调用。显式限定的调用关闭虚派发。通过对象调用静态函数时，sequence_receiver 保留对象表达式的一次求值。
 
 [取址](../tests/cxx17/using-address.cpp) 复用同一可见集合。member_address 区分函数指针与成员函数指针，后者必须显式写出 `&类名::成员`。选定后按引入层检查权限，成员函数指针保留原始声明类。`&View::slot()` 先调用函数再取返回对象地址。[安装测试](../tests/cxx17/toolchain.sh) 从归档加载 Adjustment 的两个重载，核对两个弱定义及客户端的导入符号。
 
-[闭包组合](../tests/cxx17/visitor-packs.cpp) 通过 bind_member 为无捕获闭包建立仅供排序的带隐式对象形参的签名，保留 mutable 的限制。胜出后仍调用原有的无接收者入口，函数指针转换不受影响。暂不支持取这一入口的成员函数指针和引入普通类的成员函数模板。
+[闭包组合](../tests/cxx17/visitor-packs.cpp) 通过 bind_member 为无捕获闭包建立仅供排序的带隐式对象形参的签名，保留 mutable 的限制。胜出后仍调用原有的无接收者入口，函数指针转换不受影响。暂不支持取这一入口的成员函数指针。
 
 [首轮运行](https://github.com/ht9-team/tinycpp/actions/runs/52951289771) 发现，带数据的基类后面再初始化一个空基类时，按完整对象大小复制会改写前者的首字节。initializer 对直接、嵌套花括号以及包展开的初值保留基类标记。init_value 对平凡空基类只求值一次并检查转换，省去重叠存储上的写入。普通对象和具名成员仍保留自己的存储。
 
@@ -1154,7 +1162,7 @@ Unit 按所属类和名称保存成员模板，Generic 同时记录访问权限�
 
 tests/cxx17/member-templates.cpp 对照 G++ 和 Clang++ 检查实例隔离、引用写回、默认值、静态常量调用、私有成员和尾部包。GCC decomp56.C 原文由四个编译器构建运行，覆盖结构化绑定后的调用。普通类的成员模板在类外定义时，function_template 依照所属类、模板头、形参模式和对象限定找到声明，复用其权限与静态属性，并在原位置补入定义。早于定义的调用保存已推导实参，定义出现后按所属类和实例名补生成函数体。member_instance 在类作用域中重放限定名和具体参数。
 
-成员模板的 `Cell<T>&` 模式记录原始类模板，ClassArguments 保留应用偏特化前的实参。deduce_call 核对模板身份后才绑定 T，避免同名但无关的嵌套类混用。GCC ref-qual12.C 检查类外引用限定重载，inherit/using8.C 另配驱动，使用不同模板参数名称补入定义并检查两次调用。成员模板的实例符号包含归一化的参数模式，避免 rank<int>(int) 与 rank<int>(int*) 共用同一实例。tests/cxx17/explicit.h 的两个重载必须分别解析到提供方的弱定义。与旧版成员模板实例链接前须重编全部相关翻译单元。双层模板头见[类外成员定义](../tests/cxx17/nested-methods.cpp)，混合静态与非静态成员模板仍有限制。
+成员模板的 `Cell<T>&` 模式记录原始类模板，ClassArguments 保留应用偏特化前的实参。deduce_call 核对模板身份后才绑定 T，避免同名但无关的嵌套类混用。GCC ref-qual12.C 检查类外引用限定重载，inherit/using8.C 另配驱动，使用不同模板参数名称补入定义并检查两次调用。成员模板的实例符号包含归一化的参数模式，避免 rank<int>(int) 与 rank<int>(int*) 共用同一实例。tests/cxx17/explicit.h 的两个重载必须分别解析到提供方的弱定义。与旧版成员模板实例链接前须重编全部相关翻译单元。双层模板头见[类外成员定义](../tests/cxx17/nested-methods.cpp)，不同显式形参列表支持混合静态与非静态成员模板。
 
 ### 带对象限定的显式实例化
 
@@ -1432,9 +1440,9 @@ base_list 按 class 或 struct 的默认值分别处理每一个基类说明符�
 
 类内 using 按等号区分别名定义与基类成员引入。引入时先检查基类路径以及原声明的访问级别。引入类型复用 MemberAlias，数据和函数由 Unit 中的 MemberUsing 保存引入类、原声明类、访问级别与字段或符号。普通访问先检查引入类，再按已授权的路径调整 this。原始字段布局、符号与 ELF 重定位不变，公开成员不会公开基类转换。
 
-同名函数来自多个基类或直接基类包时，introduced_call 解析一次实参，跳过被派生类同签名声明覆盖的候选，然后复用 viable 和 better 检查接收对象与参数转换。最后检查胜出声明的权限。tests/cxx17/member-using.cpp 验证非零偏移、const 重载、静态成员接收者求值次数、静态成员取址、依赖类型和空包。调用与下标运算符沿用内部名称，分别以圆括号和方括号读取实参，保留引用结果。indirect_call 在取址完成后只使用函数签名和 ABI 槽，不再检查原类的权限或补齐默认参数。字段重名的两种声明顺序要求 TinyCPP 和 G++ 诊断，Clang 的接受与拒绝单列记录。GCC inherit/using1.C 刻意不定义不应被选中的候选，错误选择会在链接时暴露。
+同名函数来自多个基类或直接基类包时，member_group 解析一次实参，跳过被派生类同签名声明覆盖的候选，然后复用 viable 和 better 检查接收对象与参数转换。最后检查胜出声明的权限。tests/cxx17/member-using.cpp 验证非零偏移、const 重载、静态成员接收者求值次数、静态成员取址、依赖类型和空包。调用与下标运算符沿用内部名称，分别以圆括号和方括号读取实参，保留引用结果。indirect_call 在取址完成后只使用函数签名和 ABI 槽，不再检查原类的权限或补齐默认参数。字段重名的两种声明顺序要求 TinyCPP 和 G++ 诊断，Clang 的接受与拒绝单列记录。GCC inherit/using1.C 刻意不定义不应被选中的候选，错误选择会在链接时暴露。
 
-using_item 和 base_list 共用 base_pattern 定位最外层省略号，逐项重放完整声明符，支持 `using Handler<T>::operator()...;`，空包不引入候选。多级 using 在每一层检查直接可见的声明，由 bind_member 记录原字段和方法。嵌套类模板和别名模板保留引入处的访问级别，instantiate 在校验权限后使用原始模板，因而保留类型身份、默认实参和偏特化。测试通过不同层次的限定名交换相同类型的指针，检查成员写回与多重继承偏移。转换运算符引入见[运算符测试](../tests/cxx17/using-operators.cpp)。继承构造函数与成员函数模板的引入仍有限制。
+using_item 和 base_list 共用 base_pattern 定位最外层省略号，逐项重放完整声明符，支持 `using Handler<T>::operator()...;`，空包不引入候选。多级 using 在每一层检查直接可见的声明，由 bind_member 记录原字段和方法。嵌套类模板和别名模板保留引入处的访问级别，instantiate 在校验权限后使用原始模板，因而保留类型身份、默认实参和偏特化。测试通过不同层次的限定名交换相同类型的指针，检查成员写回与多重继承偏移。转换运算符引入见[运算符测试](../tests/cxx17/using-operators.cpp)。继承构造函数仍有限制。
 
 ## C++17 类模板实参推导
 

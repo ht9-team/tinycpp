@@ -73,7 +73,8 @@ struct MemberUsing {
     Symbol *functions;
     MemberUsing *next, *overload, *source;
     Closure *generic;
-    bool callable() { return generic || (functions && functions->arity >= 0); }
+    Generic *methods;
+    bool callable() { return generic || methods || (functions && functions->arity >= 0); }
 };
 
 struct Enumerator {
@@ -731,6 +732,7 @@ struct ImportedChoice {
     Symbol *signature;
     MemberUsing *via;
     ImportedChoice *next;
+    CallCandidate *model;
 };
 
 // Creation expressions belong to the enclosing function arena. Keep them
@@ -830,6 +832,10 @@ struct Parser {
     bool member_qualifier(Generic *g);
     bool function_specialization();
     Generic *member_template(Type *owner, Token name);
+    Generic *visible_template(Type *owner, Token name);
+    bool hidden_template(MemberUsing *via, Generic *base);
+    bool bind_candidate(CallCandidate *choice, Node *object, Node *raw);
+    CallCandidate *member_candidates(Type *owner, Token name, MemberUsing *entry, int index);
     Generic *member_type_template(Type *owner, Token name);
     MemberAlias *visible_member_alias(Token name);
     bool valid_member_type(Type *owner, Token name);
@@ -1280,7 +1286,8 @@ struct Parser {
     Node *call_receiver(Type *owner);
     bool introduce_member(Type *owner, int access, Type *base, Token name, bool require_type);
     bool prefer_import(ImportedChoice *a, ImportedChoice *b, Node *object, Node *raw);
-    Node *introduced_call(MemberUsing *entry, Node *object, Type *expected = nullptr, Type *qualifier = nullptr);
+    Node *member_group(Type *owner, Token name, Node *object, Type *expected = nullptr,
+                       Type *qualifier = nullptr, bool address = false, int index = -1);
     bool qualified_expression();
     Type *declaration_type(bool *reference, bool *rvalue = nullptr);
     bool exact_placeholder();
@@ -1309,7 +1316,8 @@ struct Parser {
     Node *method_value(Type *type, Symbol *method, Node *source = nullptr);
     Node *method_call(Node *target);
     Node *member_access(Node *object, Node *offset, bool arrow);
-    Node *member_address(Type *owner, Token name, Type *expected, bool address = true);
+    Node *member_address(Type *owner, Token name, Type *expected, bool address = true,
+                         CallCandidate *pending = nullptr, bool written = false);
     Node *method_address(Type *qualifier, Symbol *method, MemberUsing *entry);
     Node *conversion_address(Type *owner, Type *expected);
     Node *null_member(Type *type, Node *source = nullptr);
@@ -4977,9 +4985,10 @@ bool Parser::function_template(Generic *g) {
         function_name = tok;
     }
     Symbol *ordinary = lookup(function_name, g->owner);
-    if (ordinary && !g->constructor && (ordinary->arity < 0 ||
-        (g->owner && !g->outside && ordinary->is_static != g->is_static)))
+    if (ordinary && !g->constructor && ordinary->arity < 0)
         return fail("invalid function template name");
+    MemberUsing *imported = introduced(g->owner, function_name);
+    if (imported && !imported->callable()) return fail("template conflicts with imported data");
     if (g->owner) {
         if (member_alias(g->owner, tok) || member_type_template(g->owner, tok)) return fail("template conflicts with member type");
         for (Field *f = g->owner->fields; f; f = f->next)
@@ -5100,11 +5109,9 @@ bool Parser::function_template(Generic *g) {
                 if (!g->overload) g->overload = other;
                 continue;
             }
-            if (g->is_static != other->is_static)
-                return fail("mixed static and non-static member templates are unsupported");
             if (same_template_head(g, other) && matching_result(g, other) &&
                 matching_pattern(g->parameters, other->parameters) &&
-                ((!other->ref_qualifier != !g->ref_qualifier) ||
+                (g->is_static != other->is_static || (!other->ref_qualifier != !g->ref_qualifier) ||
                  (other->ref_qualifier == g->ref_qualifier && other->is_const == g->is_const && other->is_volatile == g->is_volatile)))
                 return fail("conflicting member function templates");
             if (!g->overload) g->overload = other;
@@ -7539,7 +7546,9 @@ Node *Parser::template_address(CallCandidate *pending_choices, Symbol *ordinary,
     Symbol *sym = materialize_function(winner->source, &winner->binding);
     if (!sym) return nullptr;
     if (signature && !matches_instance(signature, sym, true)) return bad("incompatible function template address");
-    return function_address(sym, qualifier);
+    if (winner->via && sym->is_static && !accessible(winner->via->owner, winner->via->access))
+        return nullptr;
+    return function_address(sym, qualifier, winner->via);
 }
 
 // A synthesized get<I> supplies its index and operand directly. It must
@@ -9431,13 +9440,14 @@ bool Parser::introduce_member(Type *owner, int access, Type *base, Token name, b
     if (!declaring || !check_base(base, declaring)) return fail("unknown base member");
     for (Field *f = owner->fields; f; f = f->next)
         if (same(f->name, name)) return fail("using conflicts with member field");
-    if (member_alias(owner, name) || member_template(owner, name) || member_type_template(owner, name))
+    if (member_alias(owner, name) || member_type_template(owner, name))
         return fail("conflicting member using declaration");
+    Generic *local_methods = member_template(owner, name);
     MemberUsing *prior = introduced(owner, name);
     Symbol *local = lookup(name, owner);
     MemberAlias *alias = member_alias(declaring, name);
     if (alias) {
-        if (local || prior || !accessible(declaring, alias->access))
+        if (local || local_methods || prior || !accessible(declaring, alias->access))
             return fail("cannot introduce base type");
         MemberAlias *m = (MemberAlias *)unit->persistent.alloc(sizeof(MemberAlias));
         if (!m) return fail("out of memory");
@@ -9450,7 +9460,7 @@ bool Parser::introduce_member(Type *owner, int access, Type *base, Token name, b
     }
     Generic *inner = member_type_template(declaring, name);
     if (inner) {
-        if (require_type || prior || local || !accessible(declaring, inner->access))
+        if (require_type || prior || local || local_methods || !accessible(declaring, inner->access))
             return fail("cannot introduce base type template");
         Generic *view = (Generic *)unit->persistent.alloc(sizeof(Generic));
         if (!view) return fail("out of memory");
@@ -9464,6 +9474,7 @@ bool Parser::introduce_member(Type *owner, int access, Type *base, Token name, b
     }
     if (require_type) return fail("expected base member type");
     Symbol *method = lookup(name, declaring);
+    Generic *methods = member_template(declaring, name);
     Field *field = declaring->fields;
     while (field && !same(field->name, name)) field = field->next;
     MemberUsing *source = introduced(declaring, name);
@@ -9471,19 +9482,25 @@ bool Parser::introduce_member(Type *owner, int access, Type *base, Token name, b
         for (; source; source = source->overload) {
             Symbol *visible = source->functions;
             while (visible && hidden_overload(source, visible)) visible = visible->overload;
-            if (!visible && !source->field && !source->generic) continue;
+            Generic *model = source->methods;
+            while (model && hidden_template(source, model)) model = model->overload;
+            if (!visible && !model && !source->field && !source->generic) continue;
             if (!accessible(declaring, source->access, owner) ||
                 !bind_member(owner, access, source->declaring, name, source->field, source->functions, source))
                 return false;
         }
-        if (!method) return true;
+        if (!method && !methods) return true;
     }
-    if (!method && !field && !(matches(name, "@cl") && lambda_type(declaring)))
+    if (!method && !methods && !field && !(matches(name, "@cl") && lambda_type(declaring)))
         return fail("expected base field or function");
     if (field && !accessible(declaring, field->access, owner)) return false;
     for (Symbol *s = method; s; s = s->overload) {
         if (s->constructor || s->destructor) return fail("unsupported inherited special member");
         if (!accessible(declaring, s->access, s->is_static ? nullptr : owner)) return false;
+    }
+    for (Generic *g = methods; g; g = g->overload) {
+        if (g->constructor) return fail("unsupported inherited constructor template");
+        if (!accessible(declaring, g->access, g->is_static ? nullptr : owner)) return false;
     }
     return bind_member(owner, access, declaring, name, field, method);
 }
@@ -9499,8 +9516,10 @@ bool Parser::bind_member(Type *owner, int access, Type *declaring, Token name, F
     MemberUsing *prior = introduced(owner, name);
     Symbol *local = lookup(name, owner);
     Closure *generic = matches(name, "@cl") && !method ? lambda_type(declaring) : nullptr;
-    bool function = generic || (method && method->arity >= 0);
-    if (local && (!function || local->arity < 0)) return fail("conflicting local member");
+    Generic *methods = source ? source->methods : member_template(declaring, name);
+    bool function = generic || methods || (method && method->arity >= 0);
+    if ((local && (!function || local->arity < 0)) || (!function && member_template(owner, name)))
+        return fail("conflicting local member");
     for (MemberUsing *m = prior; m; m = m->overload) {
         if (declaring->name == m->declaring->name || !function || !m->callable())
             return fail("duplicate or conflicting member using declaration");
@@ -9524,7 +9543,7 @@ bool Parser::bind_member(Type *owner, int access, Type *declaring, Token name, F
         view->is_const = !closure->mutable_body;
         method = view;
     }
-    *entry = {owner, declaring, name, access, field, method, unit->member_usings, prior, source, generic};
+    *entry = {owner, declaring, name, access, field, method, unit->member_usings, prior, source, generic, methods};
     unit->member_usings = entry;
     return true;
 }
@@ -10792,7 +10811,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 }
                 Generic *methods = member_template(t, name);
                 if (member_enumerator(t, name) || member_alias(t, name) || member_type_template(t, name) ||
-                    (methods && (!is("(") || methods->is_static != is_static)) ||
+                    (methods && !is("(")) ||
                     (prior && (prior->arity < 0 || !is("(")))) {
                     fail("conflicting member declaration");
                     return nullptr;
@@ -11521,7 +11540,7 @@ Node *Parser::implicit_member(Type *type, Token name) {
         // in an unevaluated operand. Do not invent a receiver for calls.
         Type *owner = member_owner(type, name);
         MemberUsing *via = introduced(owner, name);
-        if (!owner || lookup(name, owner) || (via && via->functions) || member_template(owner, name))
+        if (!owner || lookup(name, owner) || (via && (via->functions || via->callable())) || member_template(owner, name))
             return bad("non-static member function requires an object");
         Node *object = node(VAR);
         if (!object) return nullptr;
@@ -11660,6 +11679,34 @@ Generic *Parser::member_template(Type *owner, Token name) {
     return nullptr;
 }
 
+// Use the declaration in its original class for substitution. Lookup at
+// each using-declaration is still needed for hiding and accessibility.
+bool Parser::hidden_template(MemberUsing *via, Generic *base) {
+    for (; via; via = via->source)
+        for (Generic *g = member_template(via->owner, via->name); g; g = g->overload)
+            if (!g->replaced && g->is_const == base->is_const && g->is_volatile == base->is_volatile &&
+                g->ref_qualifier == base->ref_qualifier && same_template_head(g, base) &&
+                matching_pattern(g->parameters, base->parameters)) return true;
+    return false;
+}
+
+Generic *Parser::visible_template(Type *owner, Token name) {
+    Generic *local = member_template(owner, name);
+    if (local) return local;
+    for (MemberUsing *m = introduced(owner, name); m; m = m->overload)
+        if (m->methods) return m->methods;
+    return nullptr;
+}
+
+static bool mixed_templates(Generic *head, Symbol *ordinary) {
+    if (!head) return false;
+    for (Generic *m = head->overload; m; m = m->overload)
+        if (m->is_static != head->is_static) return true;
+    for (Symbol *s = ordinary; s; s = s->overload)
+        if (s->is_static != head->is_static) return true;
+    return false;
+}
+
 Node *Parser::member_template_call(Generic *g, Node *object, int index) {
     if (!g->is_static && !object) {
         object = receiver();
@@ -11730,7 +11777,7 @@ Node *Parser::member(Node *object, Token name, bool invoke) {
         return sequence_receiver(object, enum_value(item));
     }
     MemberUsing *entry = introduced(owner, name);
-    if (entry && (entry->functions || entry->generic)) return introduced_call(entry, object);
+    if (entry && (entry->functions || entry->callable())) return member_group(owner, name, object);
     if (matches(name, "@cl")) {
         Closure *closure = lambda_type(owner);
         if (closure) {
@@ -11740,8 +11787,9 @@ Node *Parser::member(Node *object, Token name, bool invoke) {
         }
     }
     Generic *g = member_template(owner, name);
-    if (g) return member_template_call(g, object);
     Symbol *method = lookup(name, owner);
+    if (mixed_templates(g, method)) return member_group(owner, name, object);
+    if (g) return member_template_call(g, object);
     if (method) {
         if (is("(") && mixed_members(method)) return mixed_call(method, object);
         if (method->is_static) return static_member(method, object);
@@ -12325,38 +12373,22 @@ Node *Parser::operator_call(const char *code, Node *lhs, Node *rhs, bool assign)
                 c->next = choices;
                 choices = c;
             }
+            for (Generic *g = via ? via->methods : models[i]; g; g = g->overload) {
+                if (g->replaced || !g->operator_template || hidden_template(via, g)) continue;
+                if (template_depth >= 16) return bad("template nesting limit exceeded");
+                CallCandidate *c = (CallCandidate *)temporary.alloc(sizeof(CallCandidate));
+                if (!c) return bad("out of memory");
+                c->source = g;
+                c->via = via;
+                if (!bind_candidate(c, g->owner ? lhs : nullptr, g->owner ? rhs : &args)) {
+                    if (state->error.message) return nullptr;
+                    continue;
+                }
+                c->next = choices;
+                choices = c;
+            }
             via = via ? via->overload : i == 0 ? introduced(owner, key) : nullptr;
         } while (via);
-        for (Generic *g = models[i]; g; g = g->overload) {
-            if (g->replaced || !g->operator_template) continue;
-            if (template_depth >= 16) return bad("template nesting limit exceeded");
-            CallCandidate *c = (CallCandidate *)temporary.alloc(sizeof(CallCandidate));
-            if (!c) return bad("out of memory");
-            c->source = g;
-            Node *raw = g->owner ? rhs : &args;
-            if (!deduce_call(g, &c->binding, raw, nullptr, false) || !candidate_signature(c)) {
-                if (state->error.message && !strcmp(state->error.message, "out of memory")) return nullptr;
-                state->error = {};
-                continue;
-            }
-            Symbol *view = c->signature;
-            if (g->owner) {
-                Parameter *self = (Parameter *)temporary.alloc(sizeof(Parameter));
-                if (!self) return bad("out of memory");
-                self->type = pointer(g->owner);
-                if (!self->type) return nullptr;
-                self->next = view->params;
-                view->params = self;
-                view->owner = g->owner;
-                view->is_const = g->is_const;
-                view->is_volatile = g->is_volatile;
-                view->ref_qualifier = g->ref_qualifier;
-                ++view->arity;
-            }
-            if (!viable(view, g->owner ? lhs : nullptr, raw)) continue;
-            c->next = choices;
-            choices = c;
-        }
     }
     if (!choices) return nullptr;
     CallCandidate *winner = choices;
@@ -12740,40 +12772,150 @@ bool Parser::hidden_overload(MemberUsing *via, Symbol *base) {
     return false;
 }
 
+// The view exists only for conversion ranking. Do not instantiate a body
+// or add an implicit object parameter to a static specialization.
+bool Parser::bind_candidate(CallCandidate *choice, Node *object, Node *raw) {
+    Generic *g = choice->source;
+    if (!deduce_call(g, &choice->binding, raw, nullptr, false) || !candidate_signature(choice)) {
+        if (state->error.message && strcmp(state->error.message, "out of memory")) state->error = {};
+        return false;
+    }
+    Symbol *view = choice->signature;
+    if (g->owner) {
+        view->owner = g->owner;
+        view->is_static = g->is_static;
+        if (!g->is_static) {
+            Parameter *self = (Parameter *)temporary.alloc(sizeof(Parameter));
+            if (!self) return fail("out of memory");
+            self->type = pointer(g->owner);
+            if (!self->type) return false;
+            self->next = view->params;
+            view->params = self;
+            view->is_const = g->is_const;
+            view->is_volatile = g->is_volatile;
+            view->ref_qualifier = g->ref_qualifier;
+            ++view->arity;
+        }
+    }
+    return viable(view, object, raw);
+}
+
+CallCandidate *Parser::member_candidates(Type *owner, Token name, MemberUsing *entry, int index) {
+    Lexer before = lexer, after = lexer;
+    Token first = tok, following = tok;
+    CallCandidate *pending = nullptr;
+    MemberUsing *via = nullptr;
+    do {
+        for (Generic *g = via ? via->methods : member_template(owner, name); g; g = g->overload) {
+            if (g->replaced || hidden_template(via, g)) continue;
+            if (template_depth >= 16) {
+                fail("template nesting limit exceeded");
+                return nullptr;
+            }
+            CallCandidate *c = (CallCandidate *)temporary.alloc(sizeof(CallCandidate));
+            if (!c) {
+                fail("out of memory");
+                return nullptr;
+            }
+            c->source = g;
+            c->via = via;
+            tok = first;
+            lexer = before;
+            if (index >= 0) {
+                Type *target = g->automatic_value ? &ulong_type : g->value_type;
+                if (!g->value_parameter || g->first_pack || !target || target->kind >= FLOAT_TYPE ||
+                    narrowed(target, index) != index) continue;
+                c->binding.value_type = target;
+                c->binding.value = index;
+            } else if (!explicit_arguments(g, &c->binding)) {
+                if (state->error.message && !strcmp(state->error.message, "out of memory")) return nullptr;
+                state->error = {};
+                continue;
+            }
+            after = lexer;
+            following = tok;
+            c->next = pending;
+            pending = c;
+        }
+        via = via ? via->overload : entry;
+    } while (via);
+    lexer = after;
+    tok = following;
+    return pending;
+}
+
+static Pattern *import_pattern(ImportedChoice *item) {
+    if (item->model) return item->model->source->parameters;
+    return item->via && item->via->generic ? item->via->generic->params : nullptr;
+}
+
+static bool imported_template(ImportedChoice *item) {
+    return item->model || (item->via && item->via->generic);
+}
+
 bool Parser::prefer_import(ImportedChoice *a, ImportedChoice *b, Node *object, Node *raw) {
     bool tied = true;
     if (better(a->signature, b->signature, object, raw, &tied)) return true;
-    if (!tied || !b->via || !b->via->generic) return false;
-    if (!a->via || !a->via->generic) return true;
-    Pattern *left = a->via->generic->params, *right = b->via->generic->params;
+    if (!tied || !imported_template(b)) return false;
+    if (!imported_template(a)) return true;
+    Pattern *left = import_pattern(a), *right = import_pattern(b);
     return covers(right, left, raw) && !covers(left, right, raw);
 }
 
-Node *Parser::introduced_call(MemberUsing *entry, Node *object, Type *expected, Type *qualifier) {
-    Symbol *head = entry->functions;
+Node *Parser::member_group(Type *owner, Token name, Node *object, Type *expected, Type *qualifier,
+                           bool address, int index) {
+    MemberUsing *entry = introduced(owner, name);
+    Symbol *head = entry ? entry->functions : nullptr;
     if (head && head->arity < 0) return static_member(head, object, entry);
-    if (!is("(") && !matches(entry->name, "@ix"))
-        return sequence_receiver(object, member_address(qualifier ? qualifier : entry->owner, entry->name, expected, false));
-    Symbol *local = lookup(entry->name, entry->owner);
-    Node *receiver_object = object ? object : call_receiver(qualifier ? qualifier : entry->owner);
+    bool written = index >= 0 || is("<");
+    CallCandidate *pending = member_candidates(owner, name, entry, index);
+    if (state->error.message) return nullptr;
+    if (written && !pending) return bad("no member template accepts these explicit arguments");
+    // Let unary & reparse a call as an expression, including its postfix
+    // operators. The opening parenthesis may follow explicit arguments.
+    if (address && is("(") && name.text[0] != '@') return nullptr;
+    if (address || (index < 0 && !is("(") && !matches(name, "@ix")))
+        return sequence_receiver(object, member_address(qualifier ? qualifier : owner, name, expected, address, pending, written));
+    Symbol *local = lookup(name, owner);
+    Node *receiver_object = object ? object : call_receiver(qualifier ? qualifier : owner);
     Node dummy = {};
     dummy.kind = VAR;
-    dummy.type = entry->owner;
+    dummy.type = owner;
     Node *self = receiver_object ? receiver_object : &dummy;
     Node *raw = nullptr;
-    Parameter *hint = nullptr;
-    if (head && !local && !entry->overload) hint = head->is_static ? head->params : head->params->next;
-    bool index = matches(entry->name, "@ix") && take("[");
     bool expanded = false;
-    if ((!index && !expect("(", "expected member call")) ||
-        !arguments(&raw, index ? "]" : ")", head, hint, &expanded)) return nullptr;
+    if (index < 0) {
+        bool subscript = matches(name, "@ix") && take("[");
+        if (!subscript && !expect("(", "expected member call")) return nullptr;
+        Parameter *hint = nullptr;
+        if (head && !local && !entry->overload && !pending)
+            hint = head->is_static ? head->params : head->params->next;
+        if (is("{") && written && !pending->next) {
+            CallCandidate probe = *pending;
+            if (!deduce_call(probe.source, &probe.binding, nullptr, nullptr, true) ||
+                !candidate_signature(&probe)) return bad("cannot determine braced argument type");
+            hint = probe.signature->params;
+        }
+        if (!arguments(&raw, subscript ? "]" : ")", pending ? nullptr : head, hint, &expanded)) return nullptr;
+    }
     if (discarded && expanded && (instantiating || (active_lambda && active_lambda->generic)))
         return node(NUM);
     // Substitute each generic signature once. A losing candidate must not
     // compile its body or acquire a link name in the translation unit.
     ImportedChoice *choices = nullptr;
+    for (CallCandidate *c = pending; c; c = c->next) {
+        if (!bind_candidate(c, self, raw)) {
+            if (state->error.message) return nullptr;
+            continue;
+        }
+        ImportedChoice *choice = (ImportedChoice *)temporary.alloc(sizeof(ImportedChoice));
+        if (!choice) return bad("out of memory");
+        *choice = {c->signature, c->via, choices, c};
+        choices = choice;
+    }
     MemberUsing *m = nullptr;
     do {
+        if (written) break;
         Symbol *list = m ? m->functions : local;
         if (m && m->generic) {
             list = lambda_method(m->generic, raw, true);
@@ -12786,7 +12928,7 @@ Node *Parser::introduced_call(MemberUsing *entry, Node *object, Type *expected, 
             if ((m && !m->generic && hidden_overload(m, s)) || !viable(s, self, raw)) continue;
             ImportedChoice *choice = (ImportedChoice *)temporary.alloc(sizeof(ImportedChoice));
             if (!choice) return bad("out of memory");
-            *choice = {s, m, choices};
+            *choice = {s, m, choices, nullptr};
             choices = choice;
         }
         m = m ? m->overload : entry;
@@ -12800,7 +12942,10 @@ Node *Parser::introduced_call(MemberUsing *entry, Node *object, Type *expected, 
     Symbol *best = winner->signature;
     MemberUsing *via = winner->via;
     if (!best->is_static && !receiver_object) return bad("non-static member function requires an object");
-    if (via && via->generic) {
+    if (winner->model) {
+        best = materialize_function(winner->model->source, &winner->model->binding);
+        if (!best) return nullptr;
+    } else if (via && via->generic) {
         if (!accessible(via->owner, via->access, access_object(receiver_object))) return nullptr;
         best = lambda_method(via->generic, raw);
         if (!best) return nullptr;
@@ -14678,7 +14823,7 @@ bool Parser::defer_member(PendingDefault *entry, Field *field) {
             else if (angles && (is(">") || is(">>"))) angles -= is(">>") && angles > 1 ? 2 : 1;
         }
         model = !nesting && tok.kind == TK_WORD &&
-                (generic(tok) || generic(tok, true) || member_template(class_scope, tok));
+                (generic(tok) || generic(tok, true) || visible_template(class_scope, tok));
         next();
         if (list && !nesting) break;
     } while (nesting || angles || (!is(",") && !is(";")));
@@ -15027,7 +15172,8 @@ Node *Parser::conversion_address(Type *owner, Type *expected) {
     return method_address(owner, method, via);
 }
 
-Node *Parser::member_address(Type *owner, Token name, Type *expected, bool address) {
+Node *Parser::member_address(Type *owner, Token name, Type *expected, bool address,
+                             CallCandidate *pending, bool written) {
     Type *qualifier = owner;
     owner = member_owner(owner, name);
     if (!owner) return bad("expected non-static data member");
@@ -15036,12 +15182,15 @@ Node *Parser::member_address(Type *owner, Token name, Type *expected, bool addre
     Symbol *local = lookup(name, owner);
     for (MemberUsing *m = entry; m; m = m->overload)
         if (m->generic) return bad("unsupported generic closure member pointer");
-    if (local || (entry && entry->functions)) {
+    if (pending && !written && !address_signature(expected))
+        return bad("overloaded template address requires a target or template-id");
+    if (pending || local || (entry && entry->functions)) {
         // Match the requested pointer type across the whole visible set.
         // A local overload hides only an identical inherited signature.
         Symbol *method = nullptr;
         MemberUsing *selected = nullptr, *via = nullptr;
         do {
+            if (written) break;
             for (Symbol *s = via ? via->functions : local; s; s = s->overload) {
                 if (via && hidden_overload(via, s)) continue;
                 if (!address_result(s)) return nullptr;
@@ -15054,6 +15203,14 @@ Node *Parser::member_address(Type *owner, Token name, Type *expected, bool addre
             }
             via = via ? via->overload : entry;
         } while (via);
+        if (!method && pending) {
+            Node *result = template_address(pending, nullptr, expected, address ? qualifier : nullptr);
+            if (result && address && result->function_designator) {
+                result->function_designator = false;
+                result->declared_type = nullptr;
+            }
+            return result;
+        }
         if (!method) return bad("no matching member function address");
         if (method->is_static) {
             if (selected && !accessible(selected->owner, selected->access)) return nullptr;
@@ -15352,7 +15509,7 @@ Node *Parser::function_address(Symbol *sym, Type *qualifier, MemberUsing *via) {
     if (!unevaluated && !discarded) request_storage(unit, sym);
     if (sym->owner && !sym->is_static) {
         if (!qualifier) return bad("member address requires a qualified name");
-        return method_address(qualifier, sym, nullptr);
+        return method_address(qualifier, sym, via);
     }
     if (sym->owner) {
         if (!via && !accessible(sym->owner, sym->access)) return nullptr;
@@ -15696,13 +15853,22 @@ Node *Parser::unary(Type *expected) {
                     next();
                     if (starts_type()) return conversion_address(type, expected);
                     if (!operator_name(&op, true)) return nullptr;
+                    Type *declaring = member_owner(type, op);
+                    if (visible_template(declaring, op))
+                        return member_group(declaring, op, nullptr, expected, type, true);
                     return member_address(type, op, expected);
                 }
                 bool dependent = take("template");
                 tok = member_spelling(tok);
                 Type *owner = member_owner(type, tok);
-                Generic *model = member_template(owner, tok);
-                if (model && !model->is_static) {
+                Generic *model = visible_template(owner, tok);
+                if (model && (introduced(owner, tok) || mixed_templates(model, lookup(tok, owner)))) {
+                    Token name = tok;
+                    next();
+                    if (dependent && !is("<")) return bad("expected member template-id");
+                    Node *value = member_group(owner, name, nullptr, expected, type, true);
+                    if (value || state->error.message || !is("(")) return value;
+                } else if (model && !model->is_static) {
                     if (!check_base(type, owner, type)) return nullptr;
                     next();
                     if (dependent && !is("<")) return bad("expected member template-id");
@@ -15918,12 +16084,13 @@ Node *Parser::unary(Type *expected) {
             Token member_name = tok;
             Type *declaring = member_owner(type, tok);
             if (declaring && !check_base(type, declaring)) return nullptr;
-            Generic *g = member_template(declaring, tok);
+            Generic *g = visible_template(declaring, tok);
             Symbol *member_sym = declaring ? lookup(tok, declaring) : nullptr;
             next();
             if (disambiguator && (!g || !is("<"))) return bad("expected member template-id");
             MemberUsing *entry = introduced(declaring, member_name);
-            if (entry && entry->functions) n = introduced_call(entry, nullptr, expected, type);
+            if ((entry && (entry->functions || entry->callable())) || mixed_templates(g, member_sym))
+                n = member_group(declaring, member_name, nullptr, expected, type);
             else if (g && g->is_static) n = template_call(g, nullptr, nullptr, -1, nullptr, nullptr, expected);
             else if (g) n = member_template_call(g, nullptr);
             else if (is("(") && mixed_members(member_sym)) {
@@ -16099,7 +16266,8 @@ Node *Parser::unary(Type *expected) {
             Generic *g = member_template(declaring, name);
             Symbol *found = declaring ? lookup(name, declaring) : nullptr;
             MemberUsing *entry = introduced(declaring, name);
-            if (entry && entry->functions) n = introduced_call(entry, nullptr, expected);
+            if ((entry && (entry->functions || entry->callable())) || mixed_templates(g, found))
+                n = member_group(declaring, name, nullptr, expected);
             else if (g && g->is_static) n = template_call(g, nullptr, nullptr, -1, nullptr, nullptr, expected);
             else if (g) n = member_template_call(g, enclosing ? lexical_object() : nullptr);
             else if (is("(") && mixed_members(found)) n = mixed_call(found, nullptr);
@@ -16333,7 +16501,7 @@ Node *Parser::postfix(Node *n) {
                 continue;
             }
             if (!operator_name(&name)) return nullptr;
-            if (disambiguator && (!is("<") || !member_template(member_owner(n->type, name), name)))
+            if (disambiguator && (!is("<") || !visible_template(member_owner(n->type, name), name)))
                 return bad("expected member template-id");
             n = member(n, name);
             if (!n) return nullptr;
@@ -17662,11 +17830,18 @@ Node *Parser::tuple_get(Node *object, int index) {
     Type *type = object->type;
     Type *owner = member_owner(type, get);
     if (state->error.message) return nullptr;
-    for (Generic *m = member_template(owner, get); m; m = m->next) {
-        if (m->owner->name != owner->name || !same(m->name, get) || !m->value_parameter) continue;
-        Node *base = base_object(object, owner);
-        return base ? member_template_call(m, base, index) : nullptr;
-    }
+    MemberUsing *entry = introduced(owner, get), *via = nullptr;
+    do {
+        for (Generic *m = via ? via->methods : member_template(owner, get); m; m = m->overload) {
+            if (!m->value_parameter || hidden_template(via, m)) continue;
+            Node *base = base_object(object, owner);
+            if (!base) return nullptr;
+            if (entry || mixed_templates(member_template(owner, get), lookup(get, owner)))
+                return member_group(owner, get, base, nullptr, nullptr, false, index);
+            return member_template_call(m, base, index);
+        }
+        via = via ? via->overload : entry;
+    } while (via);
     // A specialization's internal key has no namespace entry of its
     // own. Its primary template supplies the associated namespace.
     Token associated = *type->name;

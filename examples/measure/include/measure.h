@@ -7,14 +7,19 @@ Reading read_samples(std::va_list args);
 int classify(Reading value);
 int classify(int value);
 
-// The archive owns the two int instances. Other types are instantiated by the caller.
+// The archive owns the explicit int instances. Other types are instantiated by the caller.
 struct Threshold {
     int limit;
+    template<class T> static int normalize(T n) { return n * 2; }
+    template<class T> int normalize(T *p) const { return limit + *p; }
     template<class T> bool above(T value) const { return value > limit; }
     template<class T> bool above(T *value) const { return value && *value > limit; }
 };
 extern template bool Threshold::above<int>(int) const;
 extern template bool Threshold::above<int>(int *) const;
+extern template int Threshold::normalize<int>(int);
+extern template int Threshold::normalize<int>(int *) const;
+struct Monitor : Threshold { using Threshold::normalize; };
 
 template<class T> struct Range {
     T limit;

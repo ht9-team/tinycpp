@@ -360,6 +360,15 @@ static const char value_pattern_error[] = VALUE_PATTERN "int f(){return V<20L,21
 #define VALUE_FUNCTION "template<auto A,auto B,int... R>int f(){return A+B+(0+...+R);}"
 static const char value_function_ok[] = VALUE_FUNCTION "int g(){return f<20,21,1>();}";
 static const char value_function_error[] = VALUE_FUNCTION "int g(){return f<20>();}";
+#define IMPORT_TEMPLATE "struct A{template<class T>static int f(T n){return n*2;}" \
+    "template<class T>int f(T*p)const{return *p;}};struct B:A{using A::f;};"
+static const char template_call_ok[] = IMPORT_TEMPLATE "int g(B& b,int*p){return b.f(p);}";
+static const char template_call_error[] = IMPORT_TEMPLATE "int g(int*p){return B::f(p);}";
+static const char template_pointer_ok[] = IMPORT_TEMPLATE
+    "int g(A& a,int*n){int(A::*p)(int*)const=&B::f<int>;return (a.*p)(n);}";
+static const char template_pointer_error[] = IMPORT_TEMPLATE
+    "int g(){int(A::*p)(long*)const=&B::f<int>;return 0;}";
+#undef IMPORT_TEMPLATE
 #define GENERIC_VISIT "template<class... F>struct V:F...{using F::operator()...;};" \
     "int g(){auto a=[](auto *p){return *p;};auto b=[](int n){return n;};" \
     "V<decltype(a),decltype(b)> v{a,b};int n=42;"
@@ -827,5 +836,13 @@ int main() {
                       {target_error, sizeof(target_error)-1}, 258);
     if (status) { printf("generic target failure %d\n", status); return 1; }
     puts("1000 generic target failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {template_call_ok, sizeof(template_call_ok)-1},
+                      {template_call_error, sizeof(template_call_error)-1}, 261);
+    if (status) { printf("imported template call failure %d\n", status); return 1; }
+    puts("1000 imported template call failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {template_pointer_ok, sizeof(template_pointer_ok)-1},
+                      {template_pointer_error, sizeof(template_pointer_error)-1}, 264);
+    if (status) { printf("imported template pointer failure %d\n", status); return 1; }
+    puts("1000 imported template pointer failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

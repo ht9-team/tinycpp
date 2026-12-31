@@ -8,6 +8,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+用 `using Base::f;` 可把基类的成员函数模板和普通函数引入派生类。[多层引入](tests/cxx17/using-templates.cpp) 演示显式实参、同签名隐藏和访问权限。[静态与实例重载](tests/cxx17/mixed-templates.cpp) 展示如何通过函数指针和成员函数指针选择实现。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/using-template-ops.cpp` 检查运算符与结构化绑定的 `get<I>()`。成员函数指针保留原声明类，模板偏序和继承构造函数仍有缺口。
+
 [泛型访问者](tests/cxx17/visitor-generic.cpp) 可将 `[](int x) { return x + 2; }` 和 `[bias](auto x) { return x + bias; }` 放在同一重载集中。传入 int 时普通重载优先，传入 long 时泛型重载能避免缩窄转换。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/visitor-generic.cpp` 检查推导指引、返回类型替换和多层引入。[指针参数](tests/cxx17/lambda-patterns.cpp) 支持 `auto *`、`auto *&` 和 `const auto *... p`。[回调重载](tests/cxx17/lambda-targets.cpp) 演示按多个候选目标推导无捕获泛型 Lambda。暂不支持显式指定 Lambda 调用运算符的模板实参、取泛型闭包的成员函数指针或任意层次的指针声明符。
 
 [多个非类型参数](tests/cxx17/value-prefix.cpp) 可以有不同的声明类型。例如 `template<int Base, auto Scale, long Bias, auto... Inputs>` 会把第一和第三项分别转成 int 和 long，其他项各自推导。[值包偏特化](tests/cxx17/value-patterns.cpp) 可以取出前两项，再把剩余项传给另一个模板。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/value-patterns.cpp` 检查递归和特化选择。[函数与变量模板](tests/cxx17/value-functions.cpp) 支持显式写出固定参数及尾包，一个固定值加尾包也支持用一次展开填完。多个固定值后的默认实参和任意表达式偏特化还有缺口。首项类型不匹配时的 Clang++ 差异见[说明](docs/architecture.md#多个非类型参数和尾包)。
@@ -92,7 +94,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [静态常量回调表](tests/cxx17/methods-constant.cpp) 支持在类内用 `static constexpr` 定义字面类对象和对象数组。记录可以包含字符串指针及成员函数指针。在常量表达式中可复制记录、比较回调和调用已知的非虚 constexpr 方法。类外可重复声明相同类型及省略最外层数组长度，不能再次提供初值。C++17 的 constexpr 构造函数必须在成员初始化列表或类内默认值中初始化成员指针。用聚合列表初始化时，省略的成员指针取空值。多层聚合建议显式写出每层花括号。当前仅为简单标量字段构成的记录识别部分省略花括号的写法。
 
-同一个类中，`static int f(int)` 和 `int f() const` 可共用函数名。用 `int (*p)(int) = C::f;` 选择静态函数，用 `int (C::*q)() const = &C::f;` 选择实例方法。调用 `get().f(40)` 时即使选中静态函数也会执行一次 `get()`。用 `using C::f;` 可在派生类中保留这组重载，再增加新签名。[多层导入](tests/cxx17/using-mixed.cpp) 包含虚调用和显式限定调用。[取址示例](tests/cxx17/using-address.cpp) 展示如何用目标指针类型选择不同基类的实现。暂不支持导入成员函数模板。
+同一个类中，`static int f(int)` 和 `int f() const` 可共用函数名。用 `int (*p)(int) = C::f;` 选择静态函数，用 `int (C::*q)() const = &C::f;` 选择实例方法。调用 `get().f(40)` 时即使选中静态函数也会执行一次 `get()`。用 `using C::f;` 可在派生类中保留这组重载，再增加新签名。[多层导入](tests/cxx17/using-mixed.cpp) 包含虚调用和显式限定调用。[取址示例](tests/cxx17/using-address.cpp) 展示如何用目标指针类型选择不同基类的实现。
 
 [重载函数取址](tests/cxx17/methods-address.cpp) 使用目标回调的参数和返回类型选择普通函数或函数模板。例如 `template<class T> T create(); long (*p)() = create;` 会选中 `create<long>`。成员函数指针还会检查 const 和引用限定，支持 `&C::read<int>`、从 `R C::*` 推导成员与所属类型，以及对非虚基类的显式反向转换。无明确目标且候选不唯一时需要补充指针类型或显式转换。暂未支持所有嵌套依赖类型和多个外层重载同时提供不同回调目标的情形。
 
@@ -489,7 +491,7 @@ Actions 的 `make bootstrap` 依次编译全部 11 个源文件生成 stage1、s
 
 [可写变量模板](tests/cxx17/state.h) 支持零初始化、静态初始化和跨文件共享状态。例如 `template<class T> T cell;` 为每个 T 保留独立对象。固定非类型形参后可接另一种类型的值包，如 `template<int Start, unsigned char... Tail>`。
 
-[成员函数模板](tests/cxx17/member-templates.cpp) 支持普通类和类模板内的定义、静态调用、参数推导与显式实参，也可写 `obj.template add<int>(2)` 和 `T::template width<long>()`。支持按对象的 const、& 和 && 限定区分相同参数模式的成员。普通类可以先声明成员函数模板再在类外定义，也可以从 `Cell<T>&` 推导类型，包含由 using 引入的嵌套类模板。非模板成员和同名成员模板可以一起参加重载决议，例如 `dispatcher.choose(0)` 选择同样匹配的普通成员，`dispatcher.choose<int>(0)` 仅考虑模板。也支持静态重载和调用运算符。同名成员模板可以按形参数量、指针模式和对象限定选择，例如 `rank(n)` 与 `rank(&n)`。当前要求同组成员的静态属性一致，模板偏序仍限于已实现的形参模式，暂不支持双层模板头。成员模板实例符号已纳入参数模式，旧版目标文件需要重新编译。
+[成员函数模板](tests/cxx17/member-templates.cpp) 支持普通类和类模板内的定义、静态调用、参数推导与显式实参，也可写 `obj.template add<int>(2)` 和 `T::template width<long>()`。支持按对象的 const、& 和 && 限定区分相同参数模式的成员。普通类可以先声明成员函数模板再在类外定义，也可以从 `Cell<T>&` 推导类型，包含由 using 引入的嵌套类模板。非模板成员和同名成员模板可以一起参加重载决议，例如 `dispatcher.choose(0)` 选择同样匹配的普通成员，`dispatcher.choose<int>(0)` 仅考虑模板。也支持静态重载和调用运算符。同名成员模板可以按形参数量、指针模式和对象限定选择，例如 `rank(n)` 与 `rank(&n)`。静态和非静态成员模板可以用不同的显式形参列表重载，模板偏序仍限于已实现的形参模式。双层模板头见[类外定义](tests/cxx17/nested-methods.cpp)。成员模板实例符号已纳入参数模式，旧版目标文件需要重新编译。
 
 [函数模板前置声明](tests/cxx17/template-forward.cpp) 支持先调用后定义。调用方也可以只包含[声明头文件](tests/cxx17/explicit.h)，把定义和显式实例化集中在独立的源文件里。暂不支持只有占位返回类型的前置声明。
 

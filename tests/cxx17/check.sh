@@ -78,6 +78,28 @@ code='struct A{virtual int f()const{return 1;}};struct B:A{constexpr int f()cons
 echo "$code" >bad.cpp
 (reject_source "$code" constexpr-override) || binding_errors=1
 for code in \
+    'struct A{template<class T>int f(T);template<class U>static int f(U);};' \
+    'struct A{template<class T>static int f(T);template<class U>int f(U)const;};' \
+    'struct A{template<class T>static int f(T);template<class T>int f(T*);};int g(int *p){return A::f(p);}' \
+    'struct A{template<class T>int f(T);};struct B:A{using A::f;};int g(){return B::f(1);}' \
+    'struct A{template<class T>int f(T);};struct B:A{using A::f;};int g(const B& b){return b.f(1);}' \
+    'struct A{template<class T>int f(T)&&;};struct B:A{using A::f;};int g(B& b){return b.f(1);}' \
+    'class A{template<class T>int f(T);};struct B:A{using A::f;};' \
+    'struct A{template<class T>int f(T);};class B:public A{using A::f;};int g(B& b){return b.f(1);}' \
+    'struct A{template<class T>static int f(T);};class B:public A{using A::f;};int(*p)(int)=&B::f;' \
+    'struct A{template<class T>int f(T);};class B:public A{using A::f;};int(A::*p)(int)=&B::f<int>;' \
+    'struct A{template<class T>int f(T);};struct B:A{using A::f;};int(A::*p)(int)=B::f<int>;' \
+    'struct A{template<class T>int f(T);};struct B:A{using A::f;};int(*p)(int)=&B::f;' \
+    'struct A{template<class T>static int f(T);};struct B:A{using A::f;};int(A::*p)(int)=&B::f;' \
+    'struct A{template<class T>int f(T);};struct B:A{using A::f;using A::f;};' \
+    'struct A{template<class T>int f(T);};struct B:A{using A::f;int f;};' \
+    'struct A{int f;};struct B:A{using A::f;template<class T>int f(T);};' \
+    'struct A{int f;};struct B:A{template<class T>int f(T);using A::f;};' \
+    'struct A{template<class T>int f(T);};struct B{template<class T>int f(T);};struct D:A,B{using A::f,B::f;};int g(D& d){return d.f(1);}' \
+    'struct A{template<class T>int f(T);};struct B:A{using A::f;template<class T>int f(T)=delete;};int g(B& b){return b.f(1);}' \
+    'struct A{template<class T>int f(T*);};struct B:A{using A::f;int f(int);};int g(B& b){return b.f<int>(1);}' \
+    'struct A{template<int N>int f();};struct B:A{using A::f;};int g(B& b){return b.f<long>();}' \
+    'struct A{template<class T>int operator+(T)const;};class B:public A{using A::operator+;};int g(B b){return b+1;}' \
     'void g(){auto f=[](auto *x){return x;};f(1);}' \
     'void g(){auto f=[](auto *x){return x;};f(nullptr);}' \
     'void g(){auto f=[](auto *&x){};int n;f(&n);}' \
