@@ -1426,10 +1426,10 @@ struct Parser {
     bool strings(ObjectImage *out, Type **element = nullptr, Token *suffix = nullptr);
     Node *record_operand(Node *object);
     Node *temporary_record(Type *type, bool copy_list = false);
-    Node *initializer(Type *type, int slot, Symbol *global, int offset, int level, ClassInit *parsed = nullptr);
+    Node *initializer(Type *type, int slot, Symbol *global, int offset, int level, ClassInit *parsed = nullptr, bool base_target = false);
     bool data_address(Symbol *global, int offset, Symbol *target, int addend);
     bool method_data(Symbol *global, int offset, Symbol *target, int64_t adjustment);
-    Node *init_value(Type *type, int slot, Symbol *global, int offset, Node *n, Field *variant = nullptr);
+    Node *init_value(Type *type, int slot, Symbol *global, int offset, Node *n, Field *variant = nullptr, bool base = false);
     bool direct_initializer(Generic *head = nullptr);
     bool direct_global(Type *type);
     bool lifetime_function(Symbol *global, Node *action, bool finish);
@@ -23802,7 +23802,7 @@ bool Parser::method_data(Symbol *global, int offset, Symbol *target, int64_t adj
     return true;
 }
 
-Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node *n, Field *variant) {
+Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node *n, Field *variant, bool base) {
     n = scalar(n, type);
     if (type->kind == RECORD) n = class_input(type, n, false);
     if (!n || !accepts(type, n))
@@ -23837,7 +23837,13 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
         if (global) return bad("unsupported static memberwise copy");
         if (n->type->kind == RECORD) n = base_object(n, type);
         if (!n) return nullptr;
-        return copy_part(stored_part(type, slot, nullptr, offset), n, false, false, 0);
+        return copy_part(stored_part(type, slot, nullptr, offset), n, false, base, 0);
+    }
+    // The sizeof byte of an empty class belongs to a complete object.
+    // An empty base may overlap another base that is already initialized.
+    if (base && !global && empty_class(type)) {
+        Node *source = convert(type, n);
+        return source ? node(EXPR, source) : nullptr;
     }
     if (type->kind == RECORD && copies_reference(type, n))
         return bad("copy deleted for rvalue reference member");
@@ -23981,7 +23987,7 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
     return node(EXPR, assign);
 }
 
-Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int level, ClassInit *parsed) {
+Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int level, ClassInit *parsed, bool base_target) {
     if (level > 64)
         return bad("initializer nesting limit exceeded");
     bool aggregate = type->kind == RECORD || type->kind == ARRAY;
@@ -24033,7 +24039,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
             return bad("narrowing character initializer");
         if (level && value && (floating(type) || floating(value->type)) && !list_integer(type, value))
             return bad("narrowing floating-point initializer");
-        return init_value(type, slot, global, offset, value);
+        return init_value(type, slot, global, offset, value, nullptr, base_target);
     }
     ClassInit expanded = {};
     if (!parsed && (type->kind == RECORD || (type->kind == ARRAY && type->base->kind != ARRAY)) &&
@@ -24046,7 +24052,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         Node *first = expanded.args;
         if (type->kind == RECORD && first && !first->next && first->type->kind == RECORD &&
             base_offset(first->type, type) >= 0)
-            return init_value(type, slot, global, offset, first);
+            return init_value(type, slot, global, offset, first, nullptr, base_target);
         parsed = &expanded;
     }
     bool elided = flat || (!parsed && level && type->kind == ARRAY && !string && !is("{"));
@@ -24102,10 +24108,10 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
             input = expr(1, field && address_signature(field->type) ? field->type : nullptr);
             if (!input) return nullptr;
             if (input->type->kind == RECORD && base_offset(input->type, type) >= 0) {
-                if (flat) return init_value(type, slot, global, offset, input);
+                if (flat) return init_value(type, slot, global, offset, input, nullptr, base_target);
                 take(",");
                 if (!expect("}", "expected a single class initializer")) return nullptr;
-                return init_value(type, slot, global, offset, input);
+                return init_value(type, slot, global, offset, input, nullptr, base_target);
             }
         }
         if (has_vptr(type)) return bad("polymorphic class is not an aggregate");
@@ -24215,9 +24221,9 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
                 return bad("narrowing pack initializer");
             if ((floating(element) || floating(input->type)) && !list_integer(element, input))
                 return bad("narrowing floating-point initializer");
-            *tail = init_value(element, slot, global, pos, input);
+            *tail = init_value(element, slot, global, pos, input, nullptr, base);
         } else {
-            *tail = initializer(element, slot, global, pos, level + 1);
+            *tail = initializer(element, slot, global, pos, level + 1, nullptr, base);
         }
         if (!*tail)
             return nullptr;

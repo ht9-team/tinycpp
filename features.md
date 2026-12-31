@@ -97,7 +97,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 ### F13 自研 C++17 语法与构建 · in progress
 
 - **验收进度**　[0.268.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52947318573) 中，767 份 GCC 源码有 518 份共同接受、202 份共同拒绝、38 份参考分歧、9 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 520 份必过项，分别通过 355 份运行样例。350 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **成员重载导入（待验收）**　[调用](tests/cxx17/using-mixed.cpp)、[取址](tests/cxx17/using-address.cpp) 和[闭包](tests/cxx17/visitor-packs.cpp) 覆盖多层引入、虚派发、静态与实例候选、混合捕获、访问和对象限定。另有 15 个反例、两组失败恢复和安装后的归档导入检查。
+- **成员重载导入（待验收）**　[调用](tests/cxx17/using-mixed.cpp)、[取址](tests/cxx17/using-address.cpp) 和[闭包](tests/cxx17/visitor-packs.cpp) 覆盖多层引入、虚派发、静态与实例候选、混合捕获、空基类重叠、访问和对象限定。另有 15 个反例、两组失败恢复和安装后的归档导入检查。
 - **多个固定值与非类型尾包（已验证子集）**　[实参转换](tests/cxx17/value-prefix.cpp)、[偏特化](tests/cxx17/value-patterns.cpp) 和[函数与变量](tests/cxx17/value-functions.cpp) 覆盖异构前缀、尾包、递归和实例区分。新增 GCC nontype-auto9.C 必过门槛、21 个反例、三组失败恢复和两份跨文件显式实例化。
 - **回调字段和闭包重载（已验证子集）**　[直接初始化](tests/cxx17/callback-fields.cpp)、[函数指针重载](tests/cxx17/callback-overloads.cpp) 和[闭包组合](tests/cxx17/visitor-packs.cpp) 覆盖非泛型 Lambda 继承、单项偏特化、类型包后的默认类型和嵌套别名展开。另测静态库中构造并跨文件调用的回调、19 个反例和三组同进程恢复。
 - **类模板类外定义（已验证子集）**　[构造与析构](tests/cxx17/outside-lifetime.cpp)、[重载运算符](tests/cxx17/outside-operators.cpp) 和[延迟推导](tests/cxx17/outside-return.cpp) 覆盖先使用后定义、类外默认化、尾置返回、按目标类型取地址和未选中重载的链接隔离。安装后客户端仅凭声明链接 Interval 的三个成员。

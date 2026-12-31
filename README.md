@@ -10,7 +10,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [多个非类型参数](tests/cxx17/value-prefix.cpp) 可以有不同的声明类型。例如 `template<int Base, auto Scale, long Bias, auto... Inputs>` 会把第一和第三项分别转成 int 和 long，其他项各自推导。[值包偏特化](tests/cxx17/value-patterns.cpp) 可以取出前两项，再把剩余项传给另一个模板。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/value-patterns.cpp` 检查递归和特化选择。[函数与变量模板](tests/cxx17/value-functions.cpp) 支持显式写出固定参数及尾包，一个固定值加尾包也支持用一次展开填完。多个固定值后的默认实参和任意表达式偏特化还有缺口。首项类型不匹配时的 Clang++ 差异见[说明](docs/architecture.md#多个非类型参数和尾包)。
 
-[回调字段](tests/cxx17/callback-fields.cpp) 可以在构造函数里用重载函数或无捕获 Lambda 初始化。运行 `tcpp -std=c++17 -run tests/cxx17/callback-overloads.cpp` 检查按函数签名选择重载。可再运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/visitor-packs.cpp` 查看如何用 `using F::operator()...;` 合并多个 Lambda 的调用运算符。聚合表达式 `Pair{xs...}` 可展开不同类型的实参，缺少的尾部字段使用默认值。可以混合有捕获和无捕获的非泛型 Lambda。对 const 访问者，mutable 闭包的调用运算符不可用。暂不支持导入泛型 Lambda。
+[回调字段](tests/cxx17/callback-fields.cpp) 可以在构造函数里用重载函数或无捕获 Lambda 初始化。运行 `tcpp -std=c++17 -run tests/cxx17/callback-overloads.cpp` 检查按函数签名选择重载。可再运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/visitor-packs.cpp` 查看如何用 `using F::operator()...;` 合并多个 Lambda 的调用运算符。聚合表达式 `Pair{xs...}` 可展开不同类型的实参，缺少的尾部字段使用默认值。可以混合有捕获和无捕获的非泛型 Lambda。聚合初始化中的空基类允许与先前的基类共享地址，初始化表达式仍会求值一次。对 const 访问者，mutable 闭包的调用运算符不可用。暂不支持导入泛型 Lambda。
 
 [类模板的类外定义](tests/cxx17/outside-lifetime.cpp) 支持构造、析构、委托构造、部分默认化特殊成员和[重载运算符](tests/cxx17/outside-operators.cpp)。可把 `template<class U> Parcel<U>::Parcel(U n, U *p) : data(n), output(p) {}` 放进静态库的源文件。运行 `tcpp -std=c++17 tests/cxx17/extern-class-lib.cpp -run tests/cxx17/extern-class-main.cpp` 检查构造、下标写入和析构回写。[返回类型示例](tests/cxx17/outside-return.cpp) 覆盖尾置类型、auto、auto& 和 decltype(auto)。对重载集取地址时，所有候选的占位返回都必须可以推导，只有选中的函数需要提供运行时代码。
 
