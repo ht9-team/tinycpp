@@ -2,6 +2,14 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## 通过 using 合并成员重载
+
+[混合调用](../tests/cxx17/using-mixed.cpp) 以 `using Engine::apply;` 引入静态函数和实例方法。MemberUsing 保留原始声明和前一层引入记录。hidden_overload 逐层按显式参数及对象限定排除被覆盖的方法。introduced_call 对全部可见候选比较一次解析得到的实参。缺少实际对象时，用假设的左值排序，若实例方法获胜则拒绝调用。显式限定的调用关闭虚派发。通过对象调用静态函数时，sequence_receiver 保留对象表达式的一次求值。
+
+[取址](../tests/cxx17/using-address.cpp) 复用同一可见集合。member_address 区分函数指针与成员函数指针，后者必须显式写出 `&类名::成员`。选定后按引入层检查权限，成员函数指针保留原始声明类。`&View::slot()` 先调用函数再取返回对象地址。[安装测试](../tests/cxx17/toolchain.sh) 从归档加载 Adjustment 的两个重载，核对两个弱定义及客户端的导入符号。
+
+[闭包组合](../tests/cxx17/visitor-packs.cpp) 通过 bind_member 为无捕获闭包建立仅供排序的带隐式对象形参的签名，保留 mutable 的限制。胜出后仍调用原有的无接收者入口，函数指针转换不受影响。暂不支持取这一入口的成员函数指针、引入泛型闭包和成员函数模板。
+
 ## 多个非类型参数和尾包
 
 [声明与实参](../tests/cxx17/value-prefix.cpp) 按位置对应。value_parameters 沿 Generic 的 value_tail 链保存每一项的类型、名字、引用和占位符属性。最后一项可以是包。read_pack 每产生一个实参才前进一个固定位置，所以 `Channels<V...>` 可以用一次展开填入多个不同类型的参数。template_value 负责常量求值、范围检查和指针身份。类型和值共同参与实例名，声明处的形参改名不影响链接。
@@ -840,7 +848,7 @@ GCC move-return3.C 有意省略 X(const T &) 的定义。两代 TinyCPP 和 G++ 
 
 ### 回调目标类型与重载取址
 
-静态和非静态普通成员可按不同的显式参数列表重载。declarator 在插入 this 前用 same_parameters 匹配类外定义。mixed_call 和普通调用共用 choose_overload，静态候选的隐式对象不参与优劣比较。没有对象时先用假设的左值排序，若选中非静态函数则报错。只有选中函数才能进入访问检查和调用生成。静态目标通过 sequence_receiver 保留对象表达式副作用。暂不处理通过 using 导入的混合重载集和混合成员模板。GCC 的 template/overload5.C 同时覆盖类内外的非类型模板实参，附加驱动分别调用静态和非静态版本。
+静态和非静态普通成员可按不同的显式参数列表重载。declarator 在插入 this 前用 same_parameters 匹配类外定义。mixed_call 和普通调用共用 choose_overload，静态候选的隐式对象不参与优劣比较。没有对象时先用假设的左值排序，若选中非静态函数则报错。只有选中函数才能进入访问检查和调用生成。静态目标通过 sequence_receiver 保留对象表达式副作用。通过 using 引入的普通函数也按各自的对象要求参与排序。GCC 的 template/overload5.C 同时覆盖类内外的非类型模板实参，附加驱动分别调用静态和非静态版本。
 
 按照 C++17 草案 N4659 的 [over.over](https://github.com/cplusplus/draft/blob/n4659/source/overloading.tex) 和 [temp.deduct.funcaddr](https://github.com/cplusplus/draft/blob/n4659/source/templates.tex)，初始化、赋值、返回、已知形参、显式转换和非类型模板实参将目标类型传到 unary。address_signature 提取原型，select_address 比对普通重载，普通函数指针和成员指针分别筛选。显式模板实参列表会排除普通函数。
 
@@ -1136,7 +1144,7 @@ Unit 按所属类和名称保存成员模板，Generic 同时记录访问权限�
 
 tests/cxx17/member-templates.cpp 对照 G++ 和 Clang++ 检查实例隔离、引用写回、默认值、静态常量调用、私有成员和尾部包。GCC decomp56.C 原文由四个编译器构建运行，覆盖结构化绑定后的调用。普通类的成员模板在类外定义时，function_template 依照所属类、模板头、形参模式和对象限定找到声明，复用其权限与静态属性，并在原位置补入定义。早于定义的调用保存已推导实参，定义出现后按所属类和实例名补生成函数体。member_instance 在类作用域中重放限定名和具体参数。
 
-成员模板的 `Cell<T>&` 模式记录原始类模板，ClassArguments 保留应用偏特化前的实参。deduce_call 核对模板身份后才绑定 T，避免同名但无关的嵌套类混用。GCC ref-qual12.C 检查类外引用限定重载，inherit/using8.C 另配驱动，使用不同模板参数名称补入定义并检查两次调用。成员模板的实例符号包含归一化的参数模式，避免 rank<int>(int) 与 rank<int>(int*) 共用同一实例。tests/cxx17/explicit.h 的两个重载必须分别解析到提供方的弱定义。与旧版成员模板实例链接前须重编全部相关翻译单元。暂不处理双层模板头和同一重载组中的静态与非静态混用。
+成员模板的 `Cell<T>&` 模式记录原始类模板，ClassArguments 保留应用偏特化前的实参。deduce_call 核对模板身份后才绑定 T，避免同名但无关的嵌套类混用。GCC ref-qual12.C 检查类外引用限定重载，inherit/using8.C 另配驱动，使用不同模板参数名称补入定义并检查两次调用。成员模板的实例符号包含归一化的参数模式，避免 rank<int>(int) 与 rank<int>(int*) 共用同一实例。tests/cxx17/explicit.h 的两个重载必须分别解析到提供方的弱定义。与旧版成员模板实例链接前须重编全部相关翻译单元。双层模板头见[类外成员定义](../tests/cxx17/nested-methods.cpp)，混合静态与非静态成员模板仍有限制。
 
 ### 带对象限定的显式实例化
 
@@ -1416,7 +1424,7 @@ base_list 按 class 或 struct 的默认值分别处理每一个基类说明符�
 
 同名函数来自多个基类或直接基类包时，introduced_call 解析一次实参，跳过被派生类同签名声明覆盖的候选，然后复用 viable 和 better 检查接收对象与参数转换。最后检查胜出声明的权限。tests/cxx17/member-using.cpp 验证非零偏移、const 重载、静态成员接收者求值次数、静态成员取址、依赖类型和空包。调用与下标运算符沿用内部名称，分别以圆括号和方括号读取实参，保留引用结果。indirect_call 在取址完成后只使用函数签名和 ABI 槽，不再检查原类的权限或补齐默认参数。字段重名的两种声明顺序要求 TinyCPP 和 G++ 诊断，Clang 的接受与拒绝单列记录。GCC inherit/using1.C 刻意不定义不应被选中的候选，错误选择会在链接时暴露。
 
-using_item 和 base_list 共用 base_pattern 定位最外层省略号，逐项重放完整声明符，支持 `using Handler<T>::operator()...;`，空包不引入候选。多级 using 在每一层检查直接可见的声明，由 bind_member 记录原字段和方法。嵌套类模板和别名模板保留引入处的访问级别，instantiate 在校验权限后使用原始模板，因而保留类型身份、默认实参和偏特化。测试通过不同层次的限定名交换相同类型的指针，检查成员写回与多重继承偏移。暂不支持继承构造函数、在中间类混合自有与引入重载后再次引入、转换运算符与成员函数模板的引入。
+using_item 和 base_list 共用 base_pattern 定位最外层省略号，逐项重放完整声明符，支持 `using Handler<T>::operator()...;`，空包不引入候选。多级 using 在每一层检查直接可见的声明，由 bind_member 记录原字段和方法。嵌套类模板和别名模板保留引入处的访问级别，instantiate 在校验权限后使用原始模板，因而保留类型身份、默认实参和偏特化。测试通过不同层次的限定名交换相同类型的指针，检查成员写回与多重继承偏移。转换运算符引入见[运算符测试](../tests/cxx17/using-operators.cpp)。继承构造函数与成员函数模板的引入仍有限制。
 
 ## C++17 类模板实参推导
 

@@ -46,5 +46,16 @@ int main() {
     auto mul = [scale](long x) { return x * scale; };
     Visitor<decltype(add), decltype(mul)> captured{add, mul};
     if (captured(2) != 42 || captured(21L) != 42) return 5;
+    const Visitor<decltype(add), decltype(b)> mixed{add, b};
+    if (mixed(2) != 42 || mixed(21L) != 42) return 7;
+    Visitor<decltype(a), decltype(mul)> reverse{a, mul};
+    if (reverse(0) != 42 || reverse(21L) != 42) return 8;
+    auto mutable_call = [](int n) mutable { return n - 1; };
+    Visitor<decltype(mutable_call), decltype(mul)> state{mutable_call, mul};
+    if (state(43) != 42) return 9;
+    const auto &fixed = state;
+    if (fixed.operator()(21) != 42) return 10;
+    int (*plain)(int) = a;
+    if (plain(0) != 42) return 11;
     return 0;
 }

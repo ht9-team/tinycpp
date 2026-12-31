@@ -71,7 +71,7 @@ struct MemberUsing {
     int access;
     Field *field;
     Symbol *functions;
-    MemberUsing *next, *overload;
+    MemberUsing *next, *overload, *source;
 };
 
 struct Enumerator {
@@ -1273,9 +1273,11 @@ struct Parser {
     MemberUsing *conversion_import(Type *owner, Symbol *method);
     bool introduce(Type *owner, int access);
     bool using_item(Type *owner, int access, bool require_type);
-    bool bind_member(Type *owner, int access, Type *declaring, Token name, Field *field, Symbol *method);
+    bool bind_member(Type *owner, int access, Type *declaring, Token name, Field *field, Symbol *method, MemberUsing *source = nullptr);
+    bool hidden_overload(MemberUsing *via, Symbol *base);
+    Node *call_receiver(Type *owner);
     bool introduce_member(Type *owner, int access, Type *base, Token name, bool require_type);
-    Node *introduced_call(MemberUsing *entry, Node *object);
+    Node *introduced_call(MemberUsing *entry, Node *object, Type *expected = nullptr, Type *qualifier = nullptr);
     bool qualified_expression();
     Type *declaration_type(bool *reference, bool *rvalue = nullptr);
     bool exact_placeholder();
@@ -1304,7 +1306,7 @@ struct Parser {
     Node *method_value(Type *type, Symbol *method, Node *source = nullptr);
     Node *method_call(Node *target);
     Node *member_access(Node *object, Node *offset, bool arrow);
-    Node *member_address(Type *owner, Token name, Type *expected);
+    Node *member_address(Type *owner, Token name, Type *expected, bool address = true);
     Node *method_address(Type *qualifier, Symbol *method, MemberUsing *entry);
     Node *conversion_address(Type *owner, Type *expected);
     Node *null_member(Type *type, Node *source = nullptr);
@@ -9463,13 +9465,15 @@ bool Parser::introduce_member(Type *owner, int access, Type *base, Token name, b
     while (field && !same(field->name, name)) field = field->next;
     MemberUsing *source = introduced(declaring, name);
     if (source) {
-        if (method) return fail("cannot reintroduce mixed local and imported overloads");
         for (; source; source = source->overload) {
+            Symbol *visible = source->functions;
+            while (visible && hidden_overload(source, visible)) visible = visible->overload;
+            if (!visible && !source->field) continue;
             if (!accessible(declaring, source->access, owner) ||
-                !bind_member(owner, access, source->declaring, name, source->field, source->functions))
+                !bind_member(owner, access, source->declaring, name, source->field, source->functions, source))
                 return false;
         }
-        return true;
+        if (!method) return true;
     }
     if (!method && !field) return fail("expected base field or function");
     if (field && !accessible(declaring, field->access, owner)) return false;
@@ -9487,21 +9491,36 @@ static bool mixed_members(Symbol *head) {
     return false;
 }
 
-bool Parser::bind_member(Type *owner, int access, Type *declaring, Token name, Field *field, Symbol *method) {
+bool Parser::bind_member(Type *owner, int access, Type *declaring, Token name, Field *field, Symbol *method, MemberUsing *source) {
     MemberUsing *prior = introduced(owner, name);
     Symbol *local = lookup(name, owner);
-    if (mixed_members(method) || mixed_members(local))
-        return fail("using a mixed static and non-static overload set is unsupported");
-    if (local && (!method || method->arity < 0 || local->arity < 0 ||
-                  local->is_static != method->is_static)) return fail("conflicting local member");
+    if (local && (!method || method->arity < 0 || local->arity < 0))
+        return fail("conflicting local member");
     for (MemberUsing *m = prior; m; m = m->overload) {
         if (declaring->name == m->declaring->name || !method || !m->functions ||
-            method->arity < 0 || m->functions->arity < 0 || method->is_static != m->functions->is_static)
+            method->arity < 0 || m->functions->arity < 0)
             return fail("duplicate or conflicting member using declaration");
     }
     MemberUsing *entry = (MemberUsing *)unit->persistent.alloc(sizeof(MemberUsing));
     if (!entry) return fail("out of memory");
-    *entry = {owner, declaring, name, access, field, method, unit->member_usings, prior};
+    // The receiver-free lambda entry doubles as a plain function pointer.
+    // Give only the imported candidate its C++17 implicit object parameter.
+    if (method && method->is_static && matches(method->name, "$invoke")) {
+        Closure *closure = lambda_type(declaring);
+        Symbol *view = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+        Parameter *self = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
+        if (!closure || !view || !self) return fail("invalid closure import");
+        *view = *method;
+        self->type = pointer(declaring);
+        if (!self->type) return false;
+        self->next = method->params;
+        view->params = self;
+        ++view->arity;
+        view->is_static = false;
+        view->is_const = !closure->mutable_body;
+        method = view;
+    }
+    *entry = {owner, declaring, name, access, field, method, unit->member_usings, prior, source};
     unit->member_usings = entry;
     return true;
 }
@@ -10763,8 +10782,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     }
                 Symbol *prior = lookup(name, t);
                 MemberUsing *entry = introduced(t, name);
-                if (entry && (!entry->functions || entry->functions->arity < 0 || !is("(") ||
-                              entry->functions->is_static != is_static)) {
+                if (entry && (!entry->functions || entry->functions->arity < 0 || !is("("))) {
                     fail("member conflicts with using declaration");
                     return nullptr;
                 }
@@ -12221,8 +12239,6 @@ static bool associated_friend(Symbol *s, Node *args) {
     return false;
 }
 
-static bool hidden_overload(Symbol *local, Symbol *base);
-
 // Look up ordinary declarations and operators in the namespaces of the
 // operand classes/enums. An empty result permits built-in operators.
 Node *Parser::operator_call(const char *code, Node *lhs, Node *rhs, bool assign) {
@@ -12271,7 +12287,7 @@ Node *Parser::operator_call(const char *code, Node *lhs, Node *rhs, bool assign)
         MemberUsing *via = nullptr;
         do {
             for (Symbol *s = via ? via->functions : sets[i]; s; s = s->overload) {
-                if ((via && hidden_overload(sets[i], s)) || !associated_friend(s, &args) ||
+                if ((via && hidden_overload(via, s)) || !associated_friend(s, &args) ||
                     !viable(s, s->owner ? lhs : nullptr, s->owner ? rhs : &args)) continue;
                 CallCandidate *c = (CallCandidate *)temporary.alloc(sizeof(CallCandidate));
                 if (!c) return bad("out of memory");
@@ -12689,31 +12705,35 @@ static bool same_parameters(Parameter *a, Parameter *b) {
 
 // A declaration in the derived class replaces only a base overload with
 // the same parameter types and implicit-object qualifiers.
-static bool hidden_overload(Symbol *local, Symbol *base) {
-    for (Symbol *s = local; s; s = s->overload) {
-        if (s->is_static != base->is_static || s->arity != base->arity || s->variadic != base->variadic ||
-            s->is_const != base->is_const || s->is_volatile != base->is_volatile || s->ref_qualifier != base->ref_qualifier) continue;
-        Parameter *a = s->params, *b = base->params;
-        if (!s->is_static) {
-            a = a->next;
-            b = b->next;
+bool Parser::hidden_overload(MemberUsing *via, Symbol *base) {
+    if (base->arity < 0) return false;
+    // Each intermediate using-declaration retains the hiding decisions
+    // made at that level. Never resurrect an overridden grandparent.
+    for (; via; via = via->source) {
+        for (Symbol *s = lookup(via->name, via->owner); s; s = s->overload) {
+            if (s->variadic != base->variadic || s->is_const != base->is_const ||
+                s->is_volatile != base->is_volatile || s->ref_qualifier != base->ref_qualifier) continue;
+            Parameter *a = s->is_static ? s->params : s->params->next;
+            Parameter *b = base->is_static ? base->params : base->params->next;
+            if (same_parameters(a, b)) return true;
         }
-        if (same_parameters(a, b)) return true;
     }
     return false;
 }
 
-Node *Parser::introduced_call(MemberUsing *entry, Node *object) {
+Node *Parser::introduced_call(MemberUsing *entry, Node *object, Type *expected, Type *qualifier) {
     Symbol *head = entry->functions;
+    if (head->arity < 0) return static_member(head, object, entry);
+    if (!is("(") && !matches(entry->name, "@ix"))
+        return sequence_receiver(object, member_address(qualifier ? qualifier : entry->owner, entry->name, expected, false));
     Symbol *local = lookup(entry->name, entry->owner);
-    if (head->is_static && (head->arity < 0 || !is("("))) {
-        if (local || entry->overload) return bad("ambiguous static member address");
-        return static_member(head, object, entry);
-    }
-    Node *self = head->is_static ? nullptr : object;
-    if (!head->is_static && !self) return bad("missing member object");
+    Node *receiver_object = object ? object : call_receiver(qualifier ? qualifier : entry->owner);
+    Node dummy = {};
+    dummy.kind = VAR;
+    dummy.type = entry->owner;
+    Node *self = receiver_object ? receiver_object : &dummy;
     Node *raw = nullptr;
-    Parameter *hint = self ? head->params->next : head->params;
+    Parameter *hint = head->is_static ? head->params : head->params->next;
     if (local || entry->overload) hint = nullptr;
     bool index = matches(entry->name, "@ix") && take("[");
     if ((!index && !expect("(", "expected member call")) ||
@@ -12724,7 +12744,7 @@ Node *Parser::introduced_call(MemberUsing *entry, Node *object) {
         MemberUsing *m = nullptr;
         do {
             for (Symbol *s = m ? m->functions : local; s; s = s->overload) {
-                if ((m && hidden_overload(local, s)) || !viable(s, self, raw)) continue;
+                if ((m && hidden_overload(m, s)) || !viable(s, self, raw)) continue;
                 if (!pass) {
                     if (!best || better(s, best, self, raw, nullptr)) {
                         best = s;
@@ -12737,8 +12757,14 @@ Node *Parser::introduced_call(MemberUsing *entry, Node *object) {
         } while (m);
         if (!best) return bad("no viable introduced overload");
     }
-    Node *result = finish_call(best, self, raw, false, false, true, via);
-    return head->is_static ? sequence_receiver(object, result) : result;
+    if (!best->is_static && !receiver_object) return bad("non-static member function requires an object");
+    if (via && matches(best->name, "$invoke")) {
+        Closure *closure = lambda_type(best->owner);
+        if (closure && closure->captureless) best = closure->method;
+    }
+    Node *result = finish_call(best, best->is_static ? nullptr : receiver_object, raw, false, false, true, via);
+    if (result && qualifier) call_target(result)->virtual_slot = 0;
+    return best->is_static ? sequence_receiver(object, result) : result;
 }
 
 // Access is checked when the address is formed. The pointer type carries
@@ -12866,15 +12892,18 @@ Symbol *Parser::choose_overload(Symbol *head, Node *object, Node *raw, bool conv
     return best;
 }
 
+Node *Parser::call_receiver(Type *owner) {
+    Node *object = nullptr;
+    if (member_receiver || (signature_object && unevaluated)) object = receiver();
+    else if (active_lambda && active_lambda->object) object = lexical_object();
+    else if (!active_lambda && fn.symbol && fn.symbol->owner && !fn.symbol->is_static)
+        object = receiver();
+    return object && base_offset(object->type, owner) >= 0 ? object : nullptr;
+}
+
 Node *Parser::mixed_call(Symbol *head, Node *object) {
     Node *explicit_object = object;
-    if (!object) {
-        if (member_receiver || (signature_object && unevaluated)) object = receiver();
-        else if (active_lambda && active_lambda->object) object = lexical_object();
-        else if (!active_lambda && fn.symbol && fn.symbol->owner && !fn.symbol->is_static)
-            object = receiver();
-        if (object && base_offset(object->type, head->owner) < 0) object = nullptr;
-    }
+    if (!object) object = call_receiver(head->owner);
     Node *raw = nullptr;
     if (!expect("(", "expected member call") || !arguments(&raw, ")", head)) return nullptr;
     // With no receiver, rank using a notional lvalue. Never emit it or
@@ -14926,7 +14955,7 @@ Node *Parser::conversion_address(Type *owner, Type *expected) {
     return method_address(owner, method, via);
 }
 
-Node *Parser::member_address(Type *owner, Token name, Type *expected) {
+Node *Parser::member_address(Type *owner, Token name, Type *expected, bool address) {
     Type *qualifier = owner;
     owner = member_owner(owner, name);
     if (!owner) return bad("expected non-static data member");
@@ -14940,11 +14969,11 @@ Node *Parser::member_address(Type *owner, Token name, Type *expected) {
         MemberUsing *selected = nullptr, *via = nullptr;
         do {
             for (Symbol *s = via ? via->functions : local; s; s = s->overload) {
-                if (via && hidden_overload(local, s)) continue;
-                // Only a target member pointer excludes static functions.
-                // With auto the whole overload set must be unambiguous.
+                if (via && hidden_overload(via, s)) continue;
                 if (!address_result(s)) return nullptr;
-                if (method_pointer(expected) && (s->is_static || !matches_instance(expected->base, s, true))) continue;
+                Type *signature = address_signature(expected);
+                if (signature && (s->is_static == method_pointer(expected) ||
+                    !matches_instance(signature, s, true))) continue;
                 if (method) return bad("ambiguous member function address");
                 method = s;
                 selected = via;
@@ -14952,6 +14981,20 @@ Node *Parser::member_address(Type *owner, Token name, Type *expected) {
             via = via ? via->overload : entry;
         } while (via);
         if (!method) return bad("no matching member function address");
+        if (method->is_static) {
+            if (selected && !accessible(selected->owner, selected->access)) return nullptr;
+            Node *result = function_address(method, nullptr, selected);
+            if (result && address) {
+                result->function_designator = false;
+                result->declared_type = nullptr;
+            }
+            return result;
+        }
+        if (!address) return bad("expected a static function address");
+        if (matches(method->name, "$invoke")) {
+            Closure *closure = lambda_type(method->owner);
+            if (closure && closure->captureless) return bad("unsupported closure member pointer");
+        }
         return method_address(qualifier, method, selected);
     }
     Field *fields = entry ? entry->field : owner->fields;
@@ -15595,12 +15638,13 @@ Node *Parser::unary(Type *expected) {
                 if (dependent && !model) return bad("expected member template-id");
                 MemberUsing *entry = introduced(owner, tok);
                 Symbol *found = entry ? entry->functions : owner ? lookup(tok, owner) : nullptr;
-                if (owner && !model && (!found || (!found->is_static && !(found->overload &&
+                if (owner && !model && (!found || (entry && found->arity >= 0) || (!found->is_static && !(found->overload &&
                     address_signature(expected) && !method_pointer(expected))) ||
                     (found->overload && method_pointer(expected)))) {
                     Token name = tok;
                     next();
-                    return member_address(type, name, expected);
+                    // &C::f() takes the address of the call result.
+                    if (!found || !is("(")) return member_address(type, name, expected);
                 }
             }
             tok = first;
@@ -15805,7 +15849,7 @@ Node *Parser::unary(Type *expected) {
             next();
             if (disambiguator && (!g || !is("<"))) return bad("expected member template-id");
             MemberUsing *entry = introduced(declaring, member_name);
-            if (entry && entry->functions && entry->functions->is_static) n = introduced_call(entry, nullptr);
+            if (entry && entry->functions) n = introduced_call(entry, nullptr, expected, type);
             else if (g && g->is_static) n = template_call(g, nullptr, nullptr, -1, nullptr, nullptr, expected);
             else if (g) n = member_template_call(g, nullptr);
             else if (is("(") && mixed_members(member_sym)) {
@@ -15981,7 +16025,7 @@ Node *Parser::unary(Type *expected) {
             Generic *g = member_template(declaring, name);
             Symbol *found = declaring ? lookup(name, declaring) : nullptr;
             MemberUsing *entry = introduced(declaring, name);
-            if (entry && entry->functions && entry->functions->is_static) n = introduced_call(entry, nullptr);
+            if (entry && entry->functions) n = introduced_call(entry, nullptr, expected);
             else if (g && g->is_static) n = template_call(g, nullptr, nullptr, -1, nullptr, nullptr, expected);
             else if (g) n = member_template_call(g, enclosing ? lexical_object() : nullptr);
             else if (is("(") && mixed_members(found)) n = mixed_call(found, nullptr);

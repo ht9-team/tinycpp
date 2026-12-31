@@ -78,6 +78,21 @@ code='struct A{virtual int f()const{return 1;}};struct B:A{constexpr int f()cons
 echo "$code" >bad.cpp
 (reject_source "$code" constexpr-override) || binding_errors=1
 for code in \
+    'struct A{int f(int);static int f(long);};struct B:A{using A::f;};int g(){return B::f(1);}' \
+    'struct A{static int f(long);int f(int);};struct B:A{using A::f;static int g(){return f(1);}};' \
+    'struct A{int f(int);};struct B{static int f(int);};struct D:A,B{using A::f,B::f;};int g(D& d){return d.f(1);}' \
+    'struct A{static int f(int)=delete;int f(long);};struct B:A{using A::f;};int g(B& b){return b.f(1);}' \
+    'struct A{static int f(long);int f(int)=delete;};struct B:A{using A::f;};int g(B& b){return b.f(1);}' \
+    'struct A{static int f(int);int f(long);};class B:public A{using A::f;};int g(){return B::f(1);}' \
+    'struct A{static int f(int);int f(long);};class B:public A{using A::f;};int(*p)(int)=&B::f;' \
+    'struct A{static int f(int);int f(long);};struct B:A{using A::f;};int(*p)(long)=B::f;' \
+    'struct A{static int f(int);int f(long);};struct B:A{using A::f;};int(A::*p)(int)=&B::f;' \
+    'struct A{static int f(int);int f(long);};struct B:A{using A::f;};auto p=&B::f;' \
+    'struct A{static int f(int);int f(long);};struct B:A{using A::f;};int(A::*p)(long)=B::f;' \
+    'struct A{static int f(int);};struct B:A{using A::f;int f(long);};struct C:B{using B::f;};int g(){return C::f(1L);}' \
+    'struct A{static int f(int);int f(long);};struct B:A{using A::f;static int f;};' \
+    'struct A{int f(int);};struct B:A{using A::f;int f(int)=delete;};struct C:B{using B::f;};int g(C& c){return c.f(1);}' \
+    'template<class F>struct V:F{using F::operator();};int g(){auto f=[](int n)mutable{return n;};const V<decltype(f)> v{f};return v.operator()(1);}' \
     'template<auto N>struct X{template<int A,int B,int N>void f();};X<1> a;' \
     'template<int H,int... T>struct X{};template<int... V>using Y=X<V...>;Y<> a;' \
     'template<int A,auto B,long C>struct X{};X<1,2> a;' \

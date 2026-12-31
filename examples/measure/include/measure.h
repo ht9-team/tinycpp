@@ -59,3 +59,11 @@ template<int Offset, auto Scale, auto... Readings>
 long weighted(long input);
 extern template long weighted<2, 4, 8, 12>(long);
 extern template long weighted<2, 4L, 8, 12>(long);
+
+template<class T> struct Adjustment {
+    T offset;
+    static T convert(int);
+    T convert(long) const;
+};
+extern template struct Adjustment<int>;
+struct Meter : Adjustment<int> { using Adjustment<int>::convert; };

@@ -33,3 +33,7 @@ long weighted(long input) {
 }
 template long weighted<2, 4, 8, 12>(long);
 template long weighted<2, 4L, 8, 12>(long);
+
+template<class T> T Adjustment<T>::convert(int n) { return n * 2; }
+template<class T> T Adjustment<T>::convert(long n) const { return offset + n; }
+template struct Adjustment<int>;

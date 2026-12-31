@@ -16,6 +16,10 @@ Reading sample(int id, ...) {
 int main() {
     static_assert(sizeof(Reading) == 8 && sizeof(Channel) == 1);
     if (weighted<2, 4, 8, 12>(4) != 42 || weighted<2, 4L, 8, 12>(4) != 46) return 13;
+    Meter meter{};
+    meter.offset = 40;
+    int (*convert)(int) = &Meter::convert;
+    if (convert(21) != 42 || meter.convert(2L) != 42) return 14;
     Calibration<int> calibration;
     if (calibration.apply(40) != 42) return 12;
     int last = 0;

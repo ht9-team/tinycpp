@@ -10,7 +10,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [多个非类型参数](tests/cxx17/value-prefix.cpp) 可以有不同的声明类型。例如 `template<int Base, auto Scale, long Bias, auto... Inputs>` 会把第一和第三项分别转成 int 和 long，其他项各自推导。[值包偏特化](tests/cxx17/value-patterns.cpp) 可以取出前两项，再把剩余项传给另一个模板。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/value-patterns.cpp` 检查递归和特化选择。[函数与变量模板](tests/cxx17/value-functions.cpp) 支持显式写出固定参数及尾包，一个固定值加尾包也支持用一次展开填完。多个固定值后的默认实参和任意表达式偏特化还有缺口。首项类型不匹配时的 Clang++ 差异见[说明](docs/architecture.md#多个非类型参数和尾包)。
 
-[回调字段](tests/cxx17/callback-fields.cpp) 可以在构造函数里用重载函数或无捕获 Lambda 初始化。运行 `tcpp -std=c++17 -run tests/cxx17/callback-overloads.cpp` 检查按函数签名选择重载。可再运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/visitor-packs.cpp` 查看如何用 `using F::operator()...;` 合并多个 Lambda 的调用运算符。聚合表达式 `Pair{xs...}` 可展开不同类型的实参，缺少的尾部字段使用默认值。当前只支持导入非泛型 Lambda，参与同一组导入的闭包需要全部有捕获或全部无捕获。
+[回调字段](tests/cxx17/callback-fields.cpp) 可以在构造函数里用重载函数或无捕获 Lambda 初始化。运行 `tcpp -std=c++17 -run tests/cxx17/callback-overloads.cpp` 检查按函数签名选择重载。可再运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/visitor-packs.cpp` 查看如何用 `using F::operator()...;` 合并多个 Lambda 的调用运算符。聚合表达式 `Pair{xs...}` 可展开不同类型的实参，缺少的尾部字段使用默认值。可以混合有捕获和无捕获的非泛型 Lambda。对 const 访问者，mutable 闭包的调用运算符不可用。暂不支持导入泛型 Lambda。
 
 [类模板的类外定义](tests/cxx17/outside-lifetime.cpp) 支持构造、析构、委托构造、部分默认化特殊成员和[重载运算符](tests/cxx17/outside-operators.cpp)。可把 `template<class U> Parcel<U>::Parcel(U n, U *p) : data(n), output(p) {}` 放进静态库的源文件。运行 `tcpp -std=c++17 tests/cxx17/extern-class-lib.cpp -run tests/cxx17/extern-class-main.cpp` 检查构造、下标写入和析构回写。[返回类型示例](tests/cxx17/outside-return.cpp) 覆盖尾置类型、auto、auto& 和 decltype(auto)。对重载集取地址时，所有候选的占位返回都必须可以推导，只有选中的函数需要提供运行时代码。
 
@@ -90,7 +90,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [静态常量回调表](tests/cxx17/methods-constant.cpp) 支持在类内用 `static constexpr` 定义字面类对象和对象数组。记录可以包含字符串指针及成员函数指针。在常量表达式中可复制记录、比较回调和调用已知的非虚 constexpr 方法。类外可重复声明相同类型及省略最外层数组长度，不能再次提供初值。C++17 的 constexpr 构造函数必须在成员初始化列表或类内默认值中初始化成员指针。用聚合列表初始化时，省略的成员指针取空值。多层聚合建议显式写出每层花括号。当前仅为简单标量字段构成的记录识别部分省略花括号的写法。
 
-同一个类中，`static int f(int)` 和 `int f() const` 可共用函数名。用 `int (*p)(int) = C::f;` 选择静态函数，用 `int (C::*q)() const = &C::f;` 选择实例方法。调用 `get().f(40)` 时即使选中静态函数也会执行一次 `get()`。暂不支持通过 using 引入这一混合重载集或混合静态与非静态成员模板。
+同一个类中，`static int f(int)` 和 `int f() const` 可共用函数名。用 `int (*p)(int) = C::f;` 选择静态函数，用 `int (C::*q)() const = &C::f;` 选择实例方法。调用 `get().f(40)` 时即使选中静态函数也会执行一次 `get()`。用 `using C::f;` 可在派生类中保留这组重载，再增加新签名。[多层导入](tests/cxx17/using-mixed.cpp) 包含虚调用和显式限定调用。[取址示例](tests/cxx17/using-address.cpp) 展示如何用目标指针类型选择不同基类的实现。暂不支持导入成员函数模板。
 
 [重载函数取址](tests/cxx17/methods-address.cpp) 使用目标回调的参数和返回类型选择普通函数或函数模板。例如 `template<class T> T create(); long (*p)() = create;` 会选中 `create<long>`。成员函数指针还会检查 const 和引用限定，支持 `&C::read<int>`、从 `R C::*` 推导成员与所属类型，以及对非虚基类的显式反向转换。无明确目标且候选不唯一时需要补充指针类型或显式转换。暂未支持所有嵌套依赖类型和多个外层重载同时提供不同回调目标的情形。
 
@@ -209,7 +209,7 @@ tcpp -std=c++17 -run tests/cxx17/methods-address.cpp
 
 [数据成员指针](tests/cxx17/data-members-main.cpp) 支持 `int Point::*p = &Point::x;`、`obj.*p`、`ptr->*p`、空成员指针及折叠表达式。支持通过可访问的非虚继承路径访问基类字段。可用 `constexpr` 成员指针读取常量聚合对象的标量字段。精简 <type_traits> 提供 `is_member_pointer` 和 `is_member_object_pointer` 及其 `_v` 形式。数据成员指针的一般继承转换仍待补齐。
 
-[嵌套模板示例](tests/cxx17/nested-templates.cpp) 支持类内类模板与别名模板、外层实参捕获、默认类型、继承查找和 `typename O::template Rebind<long>`。不同外层实例各自拥有独立的成员类型。支持 `template<auto *P>` 和多级指针值偏特化，匹配时优先选择指针层数更多的可用定义。支持普通类的成员函数模板在类外定义，暂不支持类模板中成员模板的双层模板头。
+[嵌套模板示例](tests/cxx17/nested-templates.cpp) 支持类内类模板与别名模板、外层实参捕获、默认类型、继承查找和 `typename O::template Rebind<long>`。不同外层实例各自拥有独立的成员类型。支持 `template<auto *P>` 和多级指针值偏特化，匹配时优先选择指针层数更多的可用定义。普通类和[类模板的成员函数模板](tests/cxx17/nested-methods.cpp) 均可在类外定义。
 
 [无名类与成员模板](tests/cxx17/member-templates.cpp) 支持 `struct { int n; } a, b;` 和 `typedef struct { int n; } Number;`。在函数模板的 `if constexpr` 舍弃分支中，可跳过依赖形参类型的字段查找和成员调用，例如 `if constexpr (sizeof(T) == 8) return p; else return p.clone();`。对依赖形参及其解引用结果也可跳过未选分支中的下标和调用运算符查找，仍会检查下标和实参中的非依赖名称。
 
@@ -307,7 +307,7 @@ tcpp -std=c++17 -run tests/cxx17/conversion-qualified.cpp
 
 [局部类示例](tests/cxx17/local-classes.cpp) 在函数体中定义构造函数、析构函数、普通方法、静态方法和调用运算符。局部类可用外层类型别名、局部静态变量和部分整型常量。需要访问外层自动对象时，可显式传入引用。局部类类型的跨编译器名称编码尚未实现。
 
-[静态成员示例](tests/cxx17/static-main.cpp) 演示 static constexpr 整数与静态函数、inline static 数据、类外定义及跨文件共享。静态函数可用类名或对象调用。暂不支持静态与非静态同名重载或类静态数据成员的动态初始化。
+[静态成员示例](tests/cxx17/static-main.cpp) 演示 static constexpr 整数与静态函数、inline static 数据、类外定义及跨文件共享。静态函数可用类名或对象调用。静态与非静态函数可用不同的形参列表重载。
 
 [临时对象示例](tests/cxx17/temporary.cpp) 演示标量函数式转换、局部直接初始化、平凡聚合的 T{} 与 T()、成员访问、常引用和结构化绑定。
 
@@ -317,9 +317,9 @@ tcpp -std=c++17 -run tests/cxx17/conversion-qualified.cpp
 
 [函数类型和未求值操作数](tests/cxx17/type-queries.cpp) 支持在 `decltype`、`sizeof` 与 `noexcept` 中查询非静态字段，在函数类型中用前面的形参名构造后续参数类型或异常说明。例如 `using F = int &(int &p) noexcept(noexcept(++p));`。支持类内函数指针 typedef、嵌套回调参数和返回引用的函数指针。尚未覆盖任意层次的括号声明符和完整异常规范实例化。
 
-[noexcept 示例](tests/cxx17/noexcept.cpp) 覆盖函数、成员、Lambda 和函数指针的异常说明，支持常量条件和不执行操作数的 noexcept 查询。目前没有 throw、try/catch 或异常展开运行时。
+[noexcept 示例](tests/cxx17/noexcept.cpp) 覆盖函数、成员、Lambda 和函数指针的异常说明，支持常量条件和不执行操作数的 noexcept 查询。异常传播和栈展开见[跨文件异常示例](tests/cxx17/exception-main.cpp)。
 
-[重载示例](tests/cxx17/overload-main.cpp) 覆盖普通函数、构造函数、const 成员、整数提升、指针与引用。支持成员 `operator()`、`operator[]` 和前后置 `operator++`、`operator--` 的类内声明及类外定义。尚不支持重载集合取地址或重载调用中的无类型花括号实参。
+[重载示例](tests/cxx17/overload-main.cpp) 覆盖普通函数、构造函数、const 成员、整数提升、指针与引用。支持成员 `operator()`、`operator[]` 和前后置 `operator++`、`operator--` 的类内声明及类外定义。可按目标类型从重载集合取地址，多候选重载调用中的无类型花括号实参仍有限制。
 
 [运算符示例](tests/cxx17/operators-main.cpp) 覆盖成员与非成员算术、比较、位运算、复合赋值、取址与解引用、递归箭头、前后置自增自减和重载选择。可用 `tcpp tests/cxx17/operators.cpp -run tests/cxx17/operators-main.cpp`。支持在操作数所属的单层命名空间查找普通非成员运算符。支持按参与运算的类查找隐藏友元。尚未覆盖运算符模板、完整 ADL 和所有内置候选的比较。
 
@@ -441,7 +441,7 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 
 [固定数组与类成员](tests/cpp/subobjects.cpp) 按下标和声明顺序构造，离开作用域时逆序析构。支持局部和全局对象、多维数组、缺省元素补齐、成员初始化列表，例如 `Part grid[2][2] = {{{1}, 2}, {{4}}};`。可运行 `tcpp -run tests/cpp/subobjects.cpp`。每层非平凡数组最多 1024 个元素，暂不支持含非平凡成员的动态分配和异常清理。
 
-[生命周期示例](tests/cpp/lifetime.cpp) 覆盖局部对象的直接构造、标量成员初始化列表和逆序析构，包含提前返回、break、continue 与析构型成员数组。暂不支持带构造函数的数组、异常展开和自定义拷贝语义。
+[生命周期示例](tests/cpp/lifetime.cpp) 覆盖局部对象的直接构造、标量成员初始化列表和逆序析构，包含提前返回、break、continue 与析构型成员数组。参见[构造失败清理](tests/cxx17/exception-allocation-main.cpp)与[特殊成员函数](tests/cxx17/special-members.cpp)。
 
 [函数类型示例](tests/cxx17/function-types-main.cpp) 使用 `typedef int Unary(int)`、`using Safe = int(int) noexcept` 和模板中的 `R(const T &...)`。支持全局回调表、显式取址、函数引用形参、函数类型和函数指针作为模板实参、函数参数调整、引用及省略号回调、`std::is_function_v`。尚未覆盖所有嵌套声明符。
 

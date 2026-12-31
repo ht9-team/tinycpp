@@ -360,6 +360,11 @@ static const char value_pattern_error[] = VALUE_PATTERN "int f(){return V<20L,21
 #define VALUE_FUNCTION "template<auto A,auto B,int... R>int f(){return A+B+(0+...+R);}"
 static const char value_function_ok[] = VALUE_FUNCTION "int g(){return f<20,21,1>();}";
 static const char value_function_error[] = VALUE_FUNCTION "int g(){return f<20>();}";
+#define IMPORT_CALL "struct A{int f(int)const{return 42;}static int f(long){return 1;}};struct B:A{using A::f;};"
+static const char import_call_ok[] = IMPORT_CALL "int g(B &b){return b.f(1);}";
+static const char import_call_error[] = IMPORT_CALL "int g(){return B::f(1);}";
+static const char import_pointer_ok[] = IMPORT_CALL "int g(){int(*p)(long)=&B::f;return p(1);}";
+static const char import_pointer_error[] = IMPORT_CALL "int g(){int(*p)(int)=&B::f;return p(1);}";
 #define CALLBACK_FIELD "struct A{int(*p)(int);A():p("
 static const char callback_field_ok[] = CALLBACK_FIELD "[](auto x){return x+1;}){}};int f(){A a;return a.p(41);}";
 static const char callback_field_error[] = CALLBACK_FIELD "[](auto x){return x+1L;}){}};int f(){A a;return a.p(41);}";
@@ -793,5 +798,13 @@ int main() {
                       {value_function_error, sizeof(value_function_error)-1}, 246);
     if (status) return status;
     puts("1000 value function failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {import_call_ok, sizeof(import_call_ok)-1},
+                      {import_call_error, sizeof(import_call_error)-1}, 249);
+    if (status) return status;
+    puts("1000 imported call failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {import_pointer_ok, sizeof(import_pointer_ok)-1},
+                      {import_pointer_error, sizeof(import_pointer_error)-1}, 252);
+    if (status) return status;
+    puts("1000 imported address failure/recovery cycles, identical ELF objects OK");
     return 0;
 }
