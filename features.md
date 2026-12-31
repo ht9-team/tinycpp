@@ -96,8 +96,8 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
-- **验收进度**　[0.272.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52963341572) 中，780 份 GCC 源码有 526 份共同接受、207 份共同拒绝、38 份参考分歧、9 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 528 份必过项，分别通过 363 份运行样例。358 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **共享基类的继承构造（待验收）**　[菱形继承](tests/cxx17/inherited-diamond.cpp)、[模板路径](tests/cxx17/inherited-shared.cpp)、[复制](tests/cxx17/inherited-copy.cpp) 与[省略求值](tests/cxx17/inherited-omission.cpp) 覆盖共享子对象、异常清理与实参副作用。新增 15 个反例、两组失败恢复、静态库构造入口检查及 15 份 GCC cpp1z 原例。[第二轮对照](https://github.com/ht9-team/tinycpp/actions/runs/52968190267) 发现无参继承构造误拒绝与 inh-ctor30.C 的参考分歧。[首次验收](https://github.com/ht9-team/tinycpp/actions/runs/52967247363) 发现默认成员初值的访问判断问题及 [G++ 模板偏序分歧](docs/architecture.md#虚基类构造模板的偏序差异)。
+- **验收进度**　[0.273.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52970544403) 中，795 份 GCC 源码有 536 份共同接受、211 份共同拒绝、39 份参考分歧、9 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 538 份必过项，分别通过 372 份运行样例。367 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **共享基类的继承构造（已验证子集）**　[菱形继承](tests/cxx17/inherited-diamond.cpp)、[模板路径](tests/cxx17/inherited-shared.cpp)、[复制](tests/cxx17/inherited-copy.cpp) 与[省略求值](tests/cxx17/inherited-omission.cpp) 覆盖共享子对象、异常清理与实参副作用。新增 15 个反例、两组失败恢复、静态库构造入口检查和 15 份 GCC cpp1z 原例。[首次验收](https://github.com/ht9-team/tinycpp/actions/runs/52967247363) 发现默认成员初值的访问判断问题，[第二轮对照](https://github.com/ht9-team/tinycpp/actions/runs/52968190267) 发现无参继承构造误拒绝，两处均已修复。参考分歧见[构造模板偏序](docs/architecture.md#虚基类构造模板的偏序差异)与[无参构造和重载排序](docs/architecture.md#从直接基类继承构造函数)。
 - **继承构造函数（已验证子集）**　[普通构造](tests/cxx17/inherited-ctors.cpp)、[模板与基类包](tests/cxx17/inherited-templates.cpp) 和[生命周期](tests/cxx17/inherited-lifetime.cpp) 检查原始构造权限、默认实参、隐藏、异常清理与多层转发。新增 18 个反例、两组恢复循环、安装后 C2 符号检查和 13 份 GCC 原例。完整隐式异常说明与 C 风格变参转发仍有限制。
 - **成员函数模板引入（已验证子集）**　[多层 using](tests/cxx17/using-templates.cpp)、[混合静态与非静态重载](tests/cxx17/mixed-templates.cpp) 和[运算符](tests/cxx17/using-template-ops.cpp) 覆盖权限、隐藏、模板偏序、取址与结构化绑定。另有 22 个反例、两组失败恢复和安装后静态库符号对照。[G++ 访问权限差异](docs/architecture.md#取址时的访问权限差异)单独记录。
 - **泛型 Lambda 重载（已验证子集）**　[访问者](tests/cxx17/visitor-generic.cpp)、[指针参数](tests/cxx17/lambda-patterns.cpp) 和[函数指针目标](tests/cxx17/lambda-targets.cpp) 检查候选替换、偏序、混合捕获和重载回调。另有 18 个反例、两组恢复循环、重定位及安装后归档检查。
@@ -219,6 +219,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+
+- 2026-12-31　0.273.0 支持共享虚基类的继承构造、无参调用和省略实参求值。[提交 `6a8bdf4` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52970544403)。TinyCPP 和 Clang++ 通过重叠模板原例，G++ 拒绝原例后通过单独的 Root(long) 对照。Ninja 与 Unix Makefiles 安装后均验证普通及共享基类构造。两条自举路径分别逐字节一致。[Linux 制品](https://github.com/ht9-team/tinycpp/actions/runs/52970544403/artifacts/18332218561) 普通静态版增加 4 KiB 至 1,495,208 字节，独立版增加 8 KiB 至 2,146,304 字节，均未压缩。[对照报告](https://github.com/ht9-team/tinycpp/actions/runs/52970544403/artifacts/18332936902) 新增的 15 份 GCC 原例中，10 份共同接受（含 9 份四方运行通过）、4 份共同拒绝，inh-ctor30.C 单列参考分歧。两代 TinyCPP 各通过 538 份必过语法和 372 份运行样例。内存检测通过 30 万次编译和 92 类各千轮失败恢复。制品保留至 2027-03-31。
 
 - 2026-12-31　0.272.0 增加直接基类构造函数继承、构造模板和基类包转发。[提交 `57a452c` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52963341572)。三个程序通过 TinyCPP、G++ 和 Clang++ 运行对照及独立版打包检查，18 个反例通过拒绝测试。Ninja 与 Unix Makefiles 均核对 Origin 基类构造入口的定义与客户端引用，完成安装后运行。[Linux 制品](https://github.com/ht9-team/tinycpp/actions/runs/52963341572/artifacts/18329663022) 普通静态版增加 4 KiB 至 1,491,112 字节，独立版增加 16 KiB 至 2,138,112 字节，均未压缩。stage2 与 stage3 逐字节一致，独立种子及两代重建逐字节一致。[对照报告](https://github.com/ht9-team/tinycpp/actions/runs/52963341572/artifacts/18330665171) 新增 8 份四方运行通过及 5 份共同拒绝的 GCC 继承构造用例。两代 TinyCPP 各通过 528 份必过语法和 363 份运行样例。内存检测通过 30 万次编译和 90 类各千轮失败恢复。制品保留至 2027-03-31。
 
