@@ -11,3 +11,9 @@ struct Calibration {
 };
 
 Calibration *make_sensor(int initial);
+
+// A borrowed reference to a constant, never owned by the client.
+struct SetPoint {
+    virtual int target() const = 0;
+};
+const SetPoint &factory_setting();

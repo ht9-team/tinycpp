@@ -120,3 +120,15 @@ struct Panel : Key, Side {
 bool read_base(Reader &reader, RowBase *expected);
 bool read_row(RowReader &reader, Row *expected);
 bool check_side(Side *side);
+
+// Pass a secondary base of a constant object across the compiler ABI.
+struct ConstantLeft { virtual int left() const { return -1; } };
+struct ConstantRight { virtual int right() const { return -2; } };
+struct ConstantPair : ConstantLeft, ConstantRight {
+    int n;
+    constexpr ConstantPair(int value) : n(value) {}
+    int left() const override { return n; }
+    int right() const override { return n + 2; }
+};
+const ConstantRight *from_constant();
+int via_constant(const ConstantRight &);

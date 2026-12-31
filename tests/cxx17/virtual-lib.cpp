@@ -38,3 +38,8 @@ bool check_side(Side *side) {
     return side->probe(1,2,3,4,5,6) == side && side->probe(0,2,3,4,5,6) == nullptr &&
            &side->view() == side;
 }
+
+constexpr ConstantPair from_library_pair(40);
+static_assert(from_library_pair.n == 40);
+const ConstantRight *from_constant() { return &from_library_pair; }
+int via_constant(const ConstantRight &value) { return value.right(); }

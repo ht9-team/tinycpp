@@ -54,6 +54,14 @@ reject_source() {
 binding_errors=0
 sh "$root/tests/cxx17/bindings.sh" "$root" "$tcpp" || binding_errors=1
 for code in \
+    'struct A{virtual int f()const{return 1;}};constexpr A a{};static_assert(a.f()==1);' \
+    'struct A{virtual int f()const{return 1;}};struct B:A{constexpr int f()const override{return 2;}};' \
+    'struct A{virtual ~A()=default;};constexpr A a{};' \
+    'struct A{virtual ~A()=default;};struct B:A{int n=2;};constexpr B b{};' \
+    'struct A{virtual int f()const{return 1;}int n;};constexpr A a;' \
+    'struct A{virtual int f()const{return 1;}A(){} };constexpr A a;' \
+    'struct A{virtual int f()const=0;};constexpr A a{};' \
+    'struct A{};struct B:virtual A{virtual int f()const{return 2;}};constexpr B b{};' \
     'struct S{int n;static constexpr int k=[]{return n;}();};' \
     'class S{static constexpr int k=7;}; constexpr int n=[]{return S::k;}();' \
     'struct S{int n;constexpr int add(){return ++n;}};constexpr S a{1};constexpr int k=a.add();' \
@@ -157,6 +165,26 @@ do
     (reject_source "$code") || binding_errors=1
 done
 test "$binding_errors" = 0
+# Only the final address points belong in .data. Base construction must
+# not add duplicate relocations or a dynamic initialization function.
+for sample in constant-dispatch constant-layout; do
+    "$tcpp" -std=c++17 -c "$root/tests/cxx17/$sample.cpp" -o "$sample.o"
+    readelf -SW "$sample.o" >sections
+    if grep -F '.init_array' sections; then exit 1; fi
+    readelf -rW "$sample.o" >relocations
+    expected=4
+    if test "$sample" = constant-layout; then expected=6; fi
+    awk -v expected="$expected" '
+        /^Relocation section/ { data = index($0, ".rela.data") }
+        data && /R_X86_64_64/ && /\$vtable/ {
+            print
+            if (seen[$1]++) exit 1
+            ++count
+        }
+        END { if (count != expected) exit 1 }
+    ' relocations || { cat relocations; exit 1; }
+    echo "$sample $expected constant vptr relocations without startup code OK"
+done
 echo 'Binding cv, incomplete prvalue and null conversion diagnostics OK'
 
 sh "$root/tests/cxx17/forward.sh" "$root" "$tcpp"

@@ -24,6 +24,8 @@ struct Stop : Start {
 };
 
 int main() {
+    constexpr ConstantPair from_client(21);
+    if (from_constant()->right() != 42 || via_constant(from_client) != 23) return 27;
     Offset obj;
     Source *base = &obj;
     if (inspect(obj) != 14 || from_library() != 14) return 1;

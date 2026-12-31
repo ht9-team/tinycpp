@@ -69,6 +69,7 @@ cpp0x/constexpr-union7a.C
 cpp0x/constexpr-variadic.C
 cpp0x/constexpr-virtual.C
 cpp0x/constexpr-virtual2.C
+cpp0x/constexpr-virtual3.C
 cpp0x/constexpr-virtual4.C
 cpp0x/constexpr-virtual6.C
 cpp0x/elision_conv.C

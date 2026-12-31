@@ -92,11 +92,12 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **范围**　引入 Writing a C Compiler 前九章与 GCC 14.2 的六个 C++ 回归用例。记录正例、反例、参考编译器差异和不支持的输入。
 - **验收**　tests/external/run.py 对照 GCC、Clang，比较普通版与独立版对象，运行并核对结果。上游源码仅供 CI 测试。[第一轮修复后的 Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/52485617863/job/162370727894) 对照通过 270 个正例与 186 个反例。后续增加 6 个 C++ 专属反例、64 个模板组合及布局版复验。
-- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 767 份源码，其中 353 份要求运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
+- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 767 份源码，其中 354 份要求运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
 
 ### F13 自研 C++17 语法与构建 · in progress
 
 - **验收进度**　[0.261.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52914571047) 中，767 份 GCC 源码有 512 份共同接受、202 份共同拒绝、38 份参考分歧、15 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 514 份必过项，分别通过 353 份运行样例。348 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **多态类常量构造（待集中验证）**　[次基类](tests/cxx17/constant-dispatch.cpp)、[对象数组](tests/cxx17/constant-layout.cpp) 和[静态库](examples/dispatch) 覆盖编译期构造与运行期虚调用、ELF 虚表重定位和跨文件调用。C++17 的虚基类、非平凡析构和常量表达式中的虚调用限制仍保留。
 - **常量对象和类作用域（已验证子集）**　[静态成员查找](tests/cxx17/lambda-scope.cpp)、[常量查表](tests/cxx17/constant-table.cpp) 和[继承下的字段写回](tests/cxx17/constant-receivers.cpp) 验证闭包上下文、引用返回与复制。下转仅覆盖非虚基类。额外检查闭包内局部字段累加和修改后按值返回基类。另用 [adapters](examples/adapters) 检查静态库链接。
 - **类模板按需实例化和直接初始化（已验证子集）**　[普通成员](tests/cxx17/member-instantiation.cpp)、[列表元素](tests/cxx17/list-elements.cpp)、[变量模板](tests/cxx17/direct-variables.cpp) 和[常量引用](tests/cxx17/constant-links.cpp) 覆盖声明与调用分离、按需替换函数默认值、闭包实例、列表初始化和嵌套常量成员的复制与更新。后续补充返回类型推导与非平凡列表元素。
 - **成员函数指针模板实参（已验证子集）**　[默认值与重载](tests/cxx17/method-values.cpp)、[偏特化与推导](tests/cxx17/method-specializations.cpp) 和[静态库显式实例](examples/adapters) 检查依赖类型的成员指针。仍需扩展混合形参顺序和偏特化排序。

@@ -2,6 +2,14 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## 多态类的常量构造与静态链接
+
+C++17 允许字面类型含有普通虚函数。literal_record 分开检查虚基类、析构和可用的常量构造函数。对没有用户提供构造函数的多态类，constant_default 递归检查基类和字段是否具备默认初值。虚调用仍不能用于常量表达式。构造调用照常检查参数和用户代码。
+
+install_table 为运行期生成的虚表写入块设置 table_install 标记。常量求值跳过这些内部写入。constant_definition 写完用户字段后，constant_tables 按完整对象的最终布局为每张表写入一条 ELF 数据重定位。目标是 table_group 的符号加上对应的 address_point。基类沿用整个对象的表组，具名类成员和数组元素各用自己的表组。自动对象仍执行正常的构造代码。当前不支持虚基类的常量构造、非平凡析构或编译期虚调用。
+
+运行 `tcpp -std=c++17 -run tests/cxx17/constant-layout.cpp` 检查默认初始化和嵌套数组。CI 通过 readelf 核对该例的六个虚表指针以及 [constant-dispatch.cpp](../tests/cxx17/constant-dispatch.cpp) 中两个对象的四个指针，检查无重复写入且没有 .init_array。跨编译器组合测试通过次基类指针和引用调用虚方法。[dispatch](../examples/dispatch) 从静态库返回只读预设值，调用方借用引用，无需释放。
+
 ## 常量求值中的类作用域与对象身份
 
 [类作用域用例](../tests/cxx17/lambda-scope.cpp) 覆盖静态成员的类内初始化和类外定义。Parser::lambda 保存声明所处的类，嵌套闭包沿用外层上下文。查找成员时先检查局部变量和形参，再查找该类的静态成员及类型别名。访问非静态成员仍需要对象。静态库示例 [adapters](../examples/adapters) 将查表逻辑和调用方分开编译。

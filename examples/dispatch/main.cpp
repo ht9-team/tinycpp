@@ -2,6 +2,7 @@
 #include <stdio.h>
 
 int main() {
+    if (factory_setting().target() != 42) return 3;
     Calibration *control = make_sensor(40);
     if (!control) return 1;
     Reading *meter = dynamic_cast<Reading *>(control);

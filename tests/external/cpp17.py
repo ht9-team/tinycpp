@@ -986,6 +986,18 @@ for row in override_rows:
         print("GCC shared base initializer runtime OK", row["name"], flush=True)
     if row["name"] == "nsdmi-virtual2.C" and row["status"] != "accepted":
         raise SystemExit(f"lost virtual member initializer coverage: {row}")
+    if row["name"] == "constexpr-virtual3.C":
+        if row["status"] != "accepted":
+            raise SystemExit(f"lost constant polymorphic layout coverage: {row}")
+        # Both declaration orders must use the final dynamic type at runtime.
+        source = sources / "cpp0x" / "constant-virtual-driver.cpp"
+        source.write_text('#include "constexpr-virtual3.C"\n'
+                          'int main(){ const A::Base2 *a=&A::der; const B::Base2 *b=&B::der;'
+                          'return dynamic_cast<const A::Derived*>(a)!=&A::der || '
+                          'dynamic_cast<const B::Derived*>(b)!=&B::der; }\n')
+        for i in range(len(compilers)):
+            exercise(i, row["name"], sources / "cpp0x" / f"constant-virtual-{i}", source)
+        print("GCC constant virtual layout runtime OK", row["name"], flush=True)
     if row["name"] == "constexpr-virtual6.C":
         if row["status"] != "accepted":
             raise SystemExit(f"lost primary base layout coverage: {row}")
@@ -1646,7 +1658,7 @@ if len(syntax) != 767 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 514 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 515 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1701,7 +1713,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 353 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 354 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

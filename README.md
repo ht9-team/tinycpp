@@ -8,6 +8,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[多态常量对象](tests/cxx17/constant-dispatch.cpp) 可以在编译时构造并读取普通成员，运行时通过不同的基类调用虚函数。运行 `tcpp -std=c++17 -run tests/cxx17/constant-dispatch.cpp`。另见[嵌套对象数组](tests/cxx17/constant-layout.cpp)和 [CMake 静态库示例](examples/dispatch)。C++17 下仍要求平凡析构，禁止常量求值中的虚调用以及带虚基类的常量构造。
+
 [静态查表](tests/cxx17/constant-table.cpp) 用类内的无捕获 Lambda 读取静态键数组，在局部对象上累加总数并通过返回引用的下标运算符分别计数，最后把结果存为常量。运行 `tcpp -std=c++17 -run tests/cxx17/constant-table.cpp`。[多继承示例](tests/cxx17/constant-receivers.cpp) 展示基类模板怎样修改字段并返回派生类引用，供同一表达式继续调用。
 
 [类模板成员](tests/cxx17/member-instantiation.cpp) 可以等到实际调用或取地址时再实例化。这样 `Pointer<Item>` 能在 Item 的定义里声明，等 Item 布局完成后再计算 `ptr + 1`。显式实例化整个类仍检查已有的成员定义。函数模板调用只替换实际使用的形参默认值。运行 `tcpp -std=c++17 -run tests/cxx17/member-instantiation.cpp`。
@@ -517,9 +519,9 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 353 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 354 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 514 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 515 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
@@ -553,7 +555,7 @@ GCC cpp1z 另选 class-deduction1 至 30，结果见 deduction.json。第 5、6 
 
 另有 28 份 GCC cpp0x 对齐原例，见 alignment.json。其中 alignof、alignof4 使用原入口，alignof5、alignas14 和 alignas19 增加驱动。
 
-另有 31 份覆盖说明符和虚函数原例，见 overrides.json 与 virtual.json。cpp0x/constexpr-virtual6.C、inherit/virtual5.C、virtual8.C、virtual14.C 和 virtual15.C 直接运行，virtual6.C 和 virtual11.C 由驱动补全定义或入口。
+另有 31 份覆盖说明符和虚函数原例，见 overrides.json 与 virtual.json。cpp0x/constexpr-virtual3.C 由驱动检查两种基类声明顺序下的动态类型。cpp0x/constexpr-virtual6.C、inherit/virtual5.C、virtual8.C、virtual14.C 和 virtual15.C 直接运行，virtual6.C 和 virtual11.C 由驱动补全定义或入口。
 
 另有 33 份协变返回和调整入口原例，见 covariant.json。覆盖 inherit/covariant1 至 23 和 thunk1 至 10。covariant2、3、4、17 和 18 直接执行，covariant10.C 和 covariant13.C 通过附加驱动验证空指针与跨两层继承的引用返回。thunk7.C 检查经多级限定名调用虚基类实现。另执行 nsdmi-virtual1、nsdmi-virtual1a、virtual9 和 virtual15a，检查默认成员初值、using 声明和菱形继承。
 

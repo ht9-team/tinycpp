@@ -347,6 +347,9 @@ static const char mixed_pack_error[] = MIXED_CASES "int test(){return f(S<2,3>{}
 #define REPEATED_CASES "template<class...>struct L{};template<class... A,class... B>int f(L<A...>,L<A...>,B...){return sizeof...(A);}"
 static const char repeated_pack_ok[] = REPEATED_CASES "int test(){return f(L<int>{},L<int>{},1,2);}";
 static const char repeated_pack_error[] = REPEATED_CASES "int test(){return f(L<int>{},L<long>{},1,2);}";
+#define POLY_CONSTANT "struct A{int n;constexpr A(int v):n(v){} virtual int get()const{return n;}};constexpr A a(42);"
+static const char poly_constant_ok[] = POLY_CONSTANT "static_assert(a.n==42);int read(const A& r){return r.get();}";
+static const char poly_constant_error[] = POLY_CONSTANT "static_assert(a.get()==42);";
 #define LAMBDA_SCOPE "struct T{static constexpr int x[2]={4,42};int n;static constexpr int y=[]"
 static const char scope_ok[] = LAMBDA_SCOPE "{return x[1];}();};static_assert(T::y==42);";
 static const char scope_error[] = LAMBDA_SCOPE "{return n;}();};";
@@ -665,5 +668,9 @@ int main() {
                       {mutable_receiver_error, sizeof(mutable_receiver_error)-1}, 192);
     if (status) return status;
     puts("1000 constexpr receiver failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {poly_constant_ok, sizeof(poly_constant_ok)-1},
+                      {poly_constant_error, sizeof(poly_constant_error)-1}, 195);
+    if (status) return status;
+    puts("1000 constant dispatch failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

@@ -332,7 +332,7 @@ static bool scalar_array(Type *type) {
 }
 
 static bool integer_record(Type *type, int depth = 0) {
-    if (!type || type->kind != RECORD || !type->size || has_vptr(type) || depth > 64) return false;
+    if (!type || type->kind != RECORD || !type->size || (type->info && type->info->virtuals) || depth > 64) return false;
     for (Field *f = type->fields; f; f = f->next) {
         // An inactive array has no elements to evaluate or serialize.
         Type *part = f->type;
@@ -351,6 +351,7 @@ static bool integer_record(Type *type, int depth = 0) {
 static ConstantObject *constant_record(Arena *storage, Node *init, int slot, Symbol *destination = nullptr);
 static bool initializer_list_type(Type *type);
 static bool has_defaults(Type *t, bool storage = true);
+static bool transfer_parameter(Symbol *s);
 static bool same_unqualified_type(Type *a, Type *b);
 static int64_t narrowed(Type *type, int64_t value);
 static bool evaluate(Node *n, int64_t *result);
@@ -1458,7 +1459,9 @@ struct Parser {
     Node *direct_base(Node *object, Field *field);
     int base_bytes(Type *type);
     bool nontrivial(Type *type, int level, bool trait = false);
+    bool constant_default(Type *type);
     bool literal_record(Type *type);
+    bool constant_tables(Symbol *storage, Type *type, int pos, bool base);
     bool constant_definition(Symbol *storage, Node *value, ClassInit *parsed);
     bool trivial_assignment(Type *type, int level);
     Node *copy_part(Node *dest, Node *source, bool assign, bool base, int level, bool converting = false);
@@ -15628,10 +15631,34 @@ bool Parser::nontrivial(Type *type, int level, bool trait) {
     return false;
 }
 
+// The implicit default constructor of a polymorphic class must
+// initialize every scalar for C++17 constant use. Its vptr is not a
+// user-provided initializer. A user-defined constructor is checked by
+// the ordinary constructor evaluator instead.
+bool Parser::constant_default(Type *type) {
+    while (type->kind == ARRAY) type = type->base;
+    if (type->kind != RECORD) return false;
+    Symbol *ctor = special(type, true);
+    if (ctor) {
+        while (ctor && ctor->params->next && !ctor->params->next->has_default) ctor = ctor->overload;
+        if (!ctor || ctor->deleted) return false;
+        if (!ctor->defaulted || ctor->defaulted_late) return ctor->is_constexpr;
+    }
+    if (union_type(type)) return has_defaults(type, false);
+    for (Field *f = type->fields; f; f = f->next)
+        if (!f->has_default && !constant_default(f->type)) return false;
+    return true;
+}
+
 bool Parser::literal_record(Type *type) {
     if (!integer_record(type)) return false;
     Symbol *dtor = special(type, false);
-    if (dtor && (!dtor->defaulted || dtor->defaulted_late)) return false;
+    if (dtor && (!dtor->defaulted || dtor->defaulted_late || dtor->virtual_slot)) return false;
+    if (has_vptr(type)) {
+        Symbol *ctor = special(type, true);
+        while (ctor && (!ctor->is_constexpr || ctor->deleted || transfer_parameter(ctor))) ctor = ctor->overload;
+        if (!ctor && !constructor_template(type) && !constant_default(type)) return false;
+    }
     for (Field *f = type->fields; f; f = f->next) {
         Type *part = f->type->kind == RECORD ? f->type : record_element(f->type);
         if (part && !literal_record(part)) return false;
@@ -17102,6 +17129,37 @@ Symbol *Parser::static_storage(Type *type, bool guard, int alignment) {
     return s;
 }
 
+// Base constructors install temporary tables. Only the final dispatch
+// group is part of a constant object's representation. It covers every
+// base vptr, including the primary base at offset zero. Named members
+// and array elements each start a separate complete-object layout.
+bool Parser::constant_tables(Symbol *storage, Type *type, int pos, bool base) {
+    if (type->kind == ARRAY) {
+        Type *element = record_element(type);
+        if (!element) return true;
+        if (!element->size || type->size / element->size > 4096) return false;
+        for (int i = 0; i < type->size; i += element->size)
+            if (!constant_tables(storage, element, pos + i, false)) return false;
+        return true;
+    }
+    if (!base && has_vptr(type)) {
+        if (type->info->virtuals) return fail("constant object has virtual bases");
+        Symbol *table = table_group(type, type, 0);
+        if (!table) return false;
+        for (DispatchTable *t = &type->info->primary; t; t = t->next) {
+            int offset = pos + t->offset;
+            if (offset < 0 || offset > storage->type->size - 8 ||
+                !data_address(storage, offset, table, t->address_point)) return false;
+        }
+    }
+    for (Field *f = type->fields; f; f = f->next) {
+        if (f->type->kind != RECORD && f->type->kind != ARRAY) continue;
+        if (union_type(type) && !storage->constant_object->selected(pos + f->offset, f)) continue;
+        if (!constant_tables(storage, f->type, pos + f->offset, !f->name.length)) return false;
+    }
+    return true;
+}
+
 // Build the same actions as for an automatic object, then serialize
 // its fields. No automatic slot, guard, or startup function is emitted.
 bool Parser::constant_definition(Symbol *storage, Node *value, ClassInit *parsed) {
@@ -17125,6 +17183,7 @@ bool Parser::constant_definition(Symbol *storage, Node *value, ClassInit *parsed
     if (!storage->constant_object) return fail("expected constant construction");
     if (!storage->constant_object->write_data(unit->data.data + storage->offset, type, 0))
         return fail("cannot serialize constant object");
+    if (!constant_tables(storage, type, 0, false)) return fail("cannot relocate constant object");
     for (ConstantCell *c = storage->constant_object->fields; c; c = c->next) {
         if (c->callback && !method_data(storage, c->slot, c->callback, c->value)) return false;
         if (!c->array) continue;
@@ -20715,7 +20774,7 @@ static Node *constructor_destination(Node *call) {
 // omitted from a braced initializer retain the zero-fill value.
 bool ConstantEvaluation::initialize(ConstantObject *object, Arena *storage, Node *init, int slot) {
     if (!init || --budget < 0) return false;
-    if (init->kind == ZERO_FILL) return true;
+    if (init->kind == ZERO_FILL || init->table_install) return true;
     if (init->kind == IF) {
         int64_t condition;
         return expression(init->left, &condition) &&
@@ -21307,7 +21366,7 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
         }
         callee.receiver = receiver;
     } else if (n->right && !resolve_address(n->right, &sym)) return false;
-    if (!sym || !sym->constant_body || depth >= 64) return false;
+    if (!sym || !sym->constant_body || n->virtual_slot || depth >= 64) return false;
     // An uninitialized member cannot acquire a zero merely because the
     // constructor was defaulted. Require an actual value initialization.
     if (sym->constructor && sym->defaulted && !sym->is_constexpr && sym->owner->fields) {
@@ -21507,8 +21566,10 @@ int ConstantEvaluation::step(Node *n, int64_t *result) {
     int64_t value = 0;
     switch (n->kind) {
     case BLOCK:
+        if (n->table_install) return EVAL_NEXT;
         if (frame->construction && n->left && n->left->kind == ZERO_FILL &&
-            n->left->left->base_subobject && !has_vptr(n->left->left->type))
+            (n->left->left->base_subobject || (n->left->left->kind == MEMBER &&
+             has_vptr(n->left->left->type) && constant_offset(n->left->left, 0) >= 0)))
             return initialize(frame->receiver, frame->construction, n, 0) ? EVAL_NEXT : EVAL_ERROR;
         if (n->constant_object && n->left && n->left->kind == ZERO_FILL &&
             n->constant_object->array_type == n->left->left->type) {
@@ -22722,6 +22783,7 @@ Node *Parser::install_table(Type *type, Node *object) {
     if (!context && !table_group(type, type, 0)) return nullptr;
     Node *group = node(BLOCK);
     if (!group) return nullptr;
+    group->table_install = true;
     Node **tail = &group->left;
     int index = info->contexts + 1;
     for (DispatchTable *t = &info->primary; t; t = t->next) {
@@ -23250,7 +23312,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
             break;
         }
     }
-    if (aggregate && (field || type->kind == ARRAY))
+    if (aggregate && (field || type->kind == ARRAY || has_vptr(type)))
         return fill_defaults(type, nullptr, group, slot, global, offset, index, level, true);
     return group;
 }

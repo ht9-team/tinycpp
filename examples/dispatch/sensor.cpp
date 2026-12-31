@@ -14,3 +14,12 @@ public:
 Calibration *make_sensor(int initial) {
     return new Sensor(initial);
 }
+
+struct Preset final : SetPoint {
+    int limit;
+    constexpr Preset(int value) : limit(value) {}
+    int target() const override { return limit; }
+};
+constexpr Preset factory(42);
+static_assert(factory.limit == 42);
+const SetPoint &factory_setting() { return factory; }
