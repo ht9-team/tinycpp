@@ -892,6 +892,7 @@ struct Parser {
                            Type *first_value = nullptr, int64_t number = 0, Symbol *target = nullptr, bool target_ref = false,
                            PackItem *prior_types = nullptr);
     bool array_redeclaration(Generic *owner, Generic *head, Type *element);
+    bool pattern_token(Generic *g, Token prior, Token *output, bool trailing);
     bool save_type_pattern(Generic *g, ResultPattern **out, bool read_only);
     bool parameter_type_pattern(Generic *g, Pattern *p);
     bool resolve_parameters(Generic *g, FunctionBinding *args);
@@ -911,7 +912,7 @@ struct Parser {
     Node *constructor_args(Symbol *ctor, Node *object, bool copy, bool base, Node *raw, bool braces, bool parens);
     bool merge_template(Generic *g, Generic *prior);
     bool prepare_function(Parser &child, Generic *g, FunctionBinding *args);
-    bool valid_result(Generic *g, FunctionBinding *args);
+    bool valid_result(Generic *g, FunctionBinding *args, Symbol *view = nullptr);
     Symbol *substitute_function(Generic *g, FunctionBinding *args, bool declare);
     Symbol *materialize_function(Generic *g, FunctionBinding *args, Instantiation *request = nullptr);
     bool nested_pattern(Generic *g, Pattern *p);
@@ -1291,7 +1292,7 @@ struct Parser {
     bool skip_exception_spec();
     bool save_condition(ExceptionPattern *condition);
     bool callback_condition(Generic *g, FunctionBinding *args, ResultPattern *condition, bool *nonthrowing);
-    bool skip_trailing_result();
+    bool skip_trailing_result(Generic *g = nullptr);
     bool exception_spec(bool *nonthrowing);
     bool attributes(bool *fall = nullptr);
     bool noinline_attribute();
@@ -1565,7 +1566,8 @@ struct Parser {
     bool nontrivial(Type *type, int level, bool trait = false);
     bool constant_default(Type *type);
     bool literal_record(Type *type);
-    bool constant_tables(Symbol *storage, Type *type, int pos, bool base);
+    bool constant_tables(Symbol *storage, ConstantObject *object, Type *type, int pos, bool base);
+    bool write_record(Symbol *storage, ConstantObject *object);
     bool constant_definition(Symbol *storage, Node *value, ClassInit *parsed);
     bool trivial_assignment(Type *type, int level);
     Node *copy_part(Node *dest, Node *source, bool assign, bool base, int level, bool converting = false);
@@ -2737,7 +2739,7 @@ bool Parser::function_specialization() {
     Node *operands = nullptr;
     CallCandidate *choices = nullptr;
     for (Generic *g = primary; g; g = g->overload) {
-        if (g->replaced || g->placeholder_result) continue;
+        if (g->replaced || (g->placeholder_result && !g->result_pattern)) continue;
         tok = start;
         lexer = before;
         CallCandidate *candidate = (CallCandidate *)temporary.alloc(sizeof(CallCandidate));
@@ -4464,6 +4466,36 @@ bool Parser::array_redeclaration(Generic *owner, Generic *head, Type *element) {
     return fail("missing static constexpr array member");
 }
 
+// Use parameter positions rather than source names when a declaration
+// and its definition spell an equivalent dependent return type differently.
+bool Parser::pattern_token(Generic *g, Token prior, Token *output, bool trailing) {
+    if (matches(prior, ".") || matches(prior, "->") || matches(prior, "::")) return true;
+    Token part = tok;
+    if (trailing && tok.kind == TK_WORD) {
+        int index = 0;
+        for (Pattern *p = g->parameters; p; p = p->next) {
+            if (same(tok, p->name) || (p->expansion && same(tok, g->pack_argument))) {
+                *output = {TK_WORD, tok.at, "$arg", 4};
+                return value_key(output, index, nullptr);
+            }
+            ++index;
+        }
+    }
+    if (g->leading && same(tok, g->leading->pack)) part = {TK_WORD, tok.at, "$L", 2};
+    else if (same(tok, g->model_name)) part = {TK_WORD, tok.at, "$M", 2};
+    else if (same(tok, g->parameter)) part = {TK_WORD, tok.at, "$T", 2};
+    else if (same(tok, g->second)) part = {TK_WORD, tok.at, "$U", 2};
+    else if (same(tok, g->pack)) part = {TK_WORD, tok.at, "$P", 2};
+    else if (same(tok, g->trailing_type)) part = {TK_WORD, tok.at, "$V", 2};
+    else if (same(tok, g->exception_parameter)) part = {TK_WORD, tok.at, "$B", 2};
+    else if (g->extra_types && type_position(g, tok) > 2) {
+        part = {TK_WORD, tok.at, "$X", 2};
+        if (!value_key(&part, type_position(g, tok), nullptr)) return false;
+    }
+    *output = part;
+    return true;
+}
+
 // Capture a qualified type or template-id without binding its arguments.
 // Normalize parameter names and nested closing brackets for redeclarations.
 bool Parser::save_type_pattern(Generic *g, ResultPattern **out, bool read_only) {
@@ -4481,17 +4513,7 @@ bool Parser::save_type_pattern(Generic *g, ResultPattern **out, bool read_only) 
             if (tok.kind == TK_END || state->error.message || is(";") || (!parens && is("{")))
                 return fail("unterminated dependent type");
             Token part = tok;
-            if (g->leading && same(tok, g->leading->pack)) part = {TK_WORD, tok.at, "$L", 2};
-            else if (same(tok, g->model_name)) part = {TK_WORD, tok.at, "$M", 2};
-            else if (same(tok, g->parameter)) part = {TK_WORD, tok.at, "$T", 2};
-            else if (same(tok, g->second)) part = {TK_WORD, tok.at, "$U", 2};
-            else if (same(tok, g->pack)) part = {TK_WORD, tok.at, "$P", 2};
-            else if (same(tok, g->trailing_type)) part = {TK_WORD, tok.at, "$V", 2};
-            else if (same(tok, g->exception_parameter)) part = {TK_WORD, tok.at, "$B", 2};
-            else if (g->extra_types && type_position(g, tok) > 2) {
-                part = {TK_WORD, tok.at, "$X", 2};
-                if (!value_key(&part, type_position(g, tok), nullptr)) return false;
-            }
+            if (!pattern_token(g, prior, &part, false)) return false;
             if (part.text != tok.text) dependent = true;
             if (is("(")) ++parens;
             if (is(")")) --parens;
@@ -4878,6 +4900,7 @@ bool Parser::function_template(Generic *g) {
         else return fail("duplicate template specifier");
     }
     g->constant_function = required;
+    bool plain_auto = is("auto");
     member_qualifier(g);
     Pattern *result = &g->result;
     // Constructors, destructors and conversions start with the class
@@ -5100,7 +5123,10 @@ bool Parser::function_template(Generic *g) {
     if (g->constructor && !skip_member_initializers()) return false;
     if (g->constructor && is("->")) return fail("constructor cannot have a return type");
     if (g->conversion_template && is("->")) return fail("conversion template cannot have a trailing result");
-    if (!skip_trailing_result()) return false;
+    if (is("->") && (!g->placeholder_result || result->read_only || result->is_volatile ||
+        result->reference || result->pointer || !plain_auto))
+        return fail("trailing result requires unmodified auto");
+    if (!skip_trailing_result(g)) return false;
     Generic **members = g->conversion_template ? &unit->conversion_templates : &unit->member_templates;
     if (g->outside) {
         class_scope = nullptr;
@@ -5134,7 +5160,7 @@ bool Parser::function_template(Generic *g) {
         if (prior || g->outside) return fail("deleted function must be the first declaration");
         if (!expect("delete", "expected deleted function template") || !semi()) return false;
     } else if (take(";")) {
-        if (g->placeholder_result) return fail("forward declaration requires explicit result");
+        if (g->placeholder_result && !g->result_pattern) return fail("forward declaration requires explicit result");
         g->forward = true;
     } else {
         bool handlers = !g->constructor && take("try");
@@ -5960,10 +5986,32 @@ bool Parser::resolve_parameters(Generic *g, FunctionBinding *args) {
 
 // Only the immediate result type participates in substitution. Parsing a
 // losing candidate's body here would turn unrelated errors into SFINAE.
-bool Parser::valid_result(Generic *g, FunctionBinding *args) {
+bool Parser::valid_result(Generic *g, FunctionBinding *args, Symbol *view) {
     Parser child = {};
     if (!prepare_function(child, g, args)) return false;
     child.class_scope = g->owner;
+    if (g->placeholder_result) {
+        // A trailing type sees the prototype scope, including the implicit
+        // object. Do not instantiate the body of a discarded overload.
+        CallCandidate probe = {};
+        if (!view) {
+            probe.source = g;
+            probe.binding = *args;
+            if (!child.candidate_signature(&probe)) return child.fail("invalid trailing result parameters");
+        }
+        Parameter *param = view ? view->params : probe.signature->params;
+        for (Pattern *p = g->parameters; p && !p->expansion; p = p->next) {
+            if (!param) return child.fail("missing trailing result parameter");
+            Parameter local = *param;
+            local.name = p->name;
+            if (!child.signature_parameter(&local)) return false;
+            param = param->next;
+        }
+        if (g->owner && !g->is_static) {
+            child.signature_object = child.cv_type(g->owner, g->is_const, g->is_volatile);
+            if (!child.signature_object) return false;
+        }
+    }
     child.tok = g->result_pattern->first;
     child.lexer = g->result_pattern->cursor;
     bool ref = false, rv = false;
@@ -5972,6 +6020,12 @@ bool Parser::valid_result(Generic *g, FunctionBinding *args) {
     if (child.lexer.offset != g->result_pattern->end ||
         (!ref && (type->kind == ARRAY || type->kind == FUNCTION_TYPE)))
         return child.fail("invalid substituted return type");
+    if (view) {
+        view->type = ref ? pointer(type) : type;
+        view->returns_reference = ref;
+        view->returns_rvalue = rv;
+        if (!view->type) return false;
+    }
     return true;
 }
 
@@ -6908,10 +6962,13 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
     if (g->extended_values()) extra = args->extra;
     *args = {unique, type, second, value_type, ref, rv, second_ref, second_rv,
              items, count, value, address, nullptr, value_ref, model, nullptr, leading, leading_count, extra};
-    if (g->result_pattern && !valid_result(g, args)) return false;
-    for (Pattern *part = g->parameters; part; part = part->next)
-        if (part->nondeduced) return resolve_parameters(g, args);
-    return true;
+    if (!g->placeholder_result && g->result_pattern && !valid_result(g, args)) return false;
+    for (Pattern *part = g->parameters; part; part = part->next) {
+        if (!part->nondeduced) continue;
+        if (!resolve_parameters(g, args)) return false;
+        break;
+    }
+    return !g->placeholder_result || !g->result_pattern || valid_result(g, args);
 }
 
 // Construct just the type needed for overload ranking. The selected
@@ -7535,7 +7592,9 @@ bool Parser::address_match(CallCandidate *entry, Type *signature) {
     view->is_volatile = g->is_volatile;
     view->ref_qualifier = g->ref_qualifier;
     view->nonthrowing = target->nonthrowing;
-    if (g->placeholder_result) {
+    if (g->placeholder_result && g->result_pattern) {
+        if (!valid_result(g, &entry->binding, view)) return false;
+    } else if (g->placeholder_result) {
         view->type = target->type;
         view->returns_reference = target->returns_reference;
         view->returns_rvalue = target->returns_rvalue;
@@ -15071,15 +15130,33 @@ bool Parser::skip_exception_spec() {
     return true;
 }
 
-bool Parser::skip_trailing_result() {
+bool Parser::skip_trailing_result(Generic *g) {
     if (!take("->")) return true;
-    int parens = 0;
-    while (parens || (!is("{") && !is("try"))) {
-        if (tok.kind == TK_END || state->error.message || is(";") || is("}"))
+    Token first = tok, previous = {};
+    if (g && tok.kind != TK_WORD && !is("::")) return fail("expected trailing result type");
+    Lexer cursor = lexer;
+    Token key = {TK_WORD, tok.at, "$trailing", 9};
+    int parens = 0, braces = 0;
+    while (parens || (!is("{") && !is("try") && !(g && (is(";") || is("="))))) {
+        if (tok.kind == TK_END || state->error.message || is(";") || (is("}") && !braces))
             return fail("unterminated trailing result");
         if (is("(")) ++parens;
         if (is(")") && --parens < 0) return fail("unexpected ')'");
+        if (is("{")) ++braces;
+        if (is("}")) --braces;
+        if (g) {
+            Token part = tok;
+            if (!pattern_token(g, previous, &part, true) || !combine(&key, key, part)) return false;
+        }
+        previous = tok;
         next();
+    }
+    if (!previous.length || braces) return fail("expected trailing result type");
+    if (g) {
+        ResultPattern *pattern = (ResultPattern *)unit->persistent.alloc(sizeof(ResultPattern));
+        if (!pattern) return fail("out of memory");
+        *pattern = {first, key, cursor, lexer.offset};
+        g->result_pattern = pattern;
     }
     return true;
 }
@@ -18674,13 +18751,13 @@ Symbol *Parser::static_storage(Type *type, bool guard, int alignment) {
 // group is part of a constant object's representation. It covers every
 // base vptr, including the primary base at offset zero. Named members
 // and array elements each start a separate complete-object layout.
-bool Parser::constant_tables(Symbol *storage, Type *type, int pos, bool base) {
+bool Parser::constant_tables(Symbol *storage, ConstantObject *object, Type *type, int pos, bool base) {
     if (type->kind == ARRAY) {
         Type *element = record_element(type);
         if (!element) return true;
         if (!element->size || type->size / element->size > 4096) return false;
         for (int i = 0; i < type->size; i += element->size)
-            if (!constant_tables(storage, element, pos + i, false)) return false;
+            if (!constant_tables(storage, object, element, pos + i, false)) return false;
         return true;
     }
     if (!base && has_vptr(type)) {
@@ -18695,8 +18772,8 @@ bool Parser::constant_tables(Symbol *storage, Type *type, int pos, bool base) {
     }
     for (Field *f = type->fields; f; f = f->next) {
         if (f->type->kind != RECORD && f->type->kind != ARRAY) continue;
-        if (union_type(type) && !storage->constant_object->selected(pos + f->offset, f)) continue;
-        if (!constant_tables(storage, f->type, pos + f->offset, !f->name.length)) return false;
+        if (union_type(type) && !object->selected(pos + f->offset, f)) continue;
+        if (!constant_tables(storage, object, f->type, pos + f->offset, !f->name.length)) return false;
     }
     return true;
 }
@@ -18722,10 +18799,15 @@ bool Parser::constant_definition(Symbol *storage, Node *value, ClassInit *parsed
     fn.frame = saved_frame;
     storage->constant_object = constant_record(&unit->persistent, init, dest->value, storage);
     if (!storage->constant_object) return fail("expected constant construction");
-    if (!storage->constant_object->write_data(unit->data.data + storage->offset, type, 0))
+    return write_record(storage, storage->constant_object);
+}
+
+bool Parser::write_record(Symbol *storage, ConstantObject *object) {
+    Type *type = storage->type;
+    if (!object->write_data(unit->data.data + storage->offset, type, 0))
         return fail("cannot serialize constant object");
-    if (!constant_tables(storage, type, 0, false)) return fail("cannot relocate constant object");
-    for (ConstantCell *c = storage->constant_object->fields; c; c = c->next) {
+    if (!constant_tables(storage, object, type, 0, false)) return fail("cannot relocate constant object");
+    for (ConstantCell *c = object->fields; c; c = c->next) {
         if (c->callback && !method_data(storage, c->slot, c->callback, c->value)) return false;
         if (!c->array) continue;
         Symbol *source = c->array->root_array()->array_symbol;
@@ -18735,8 +18817,8 @@ bool Parser::constant_definition(Symbol *storage, Node *value, ClassInit *parsed
             return false;
     }
     if (type->kind == ARRAY) {
-        storage->constant_object->array_type = type;
-        storage->constant_object->count = type->extent;
+        object->array_type = type;
+        object->count = type->extent;
     }
     return true;
 }
@@ -24564,6 +24646,18 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
     }
     if (type->kind == RECORD && copies_reference(type, n))
         return bad("copy deleted for rvalue reference member");
+    // An ordinary global may be statically initialized from a prvalue
+    // without becoming a constant-expression variable. Evaluate into
+    // scratch storage first, before writing any data or relocations.
+    if (global && global_expression && !global->is_constexpr && !global->is_inline &&
+        !global->constant_object && !offset && !base && type->kind == RECORD &&
+        n->kind == TEMPORARY && same_type(type, global->type) &&
+        same_unqualified_type(n->type, type) && integer_record(type) && !union_type(type)) {
+        Arena scratch = {};
+        ConstantObject *object = constant_record(&scratch, n->left, n->value, global);
+        if (object) return write_record(global, object) ? node(BLOCK) : nullptr;
+        return dynamic_initializer(global, n);
+    }
     if (floating(type) || floating(n->type)) {
         n = convert(type, n);
         if (!n) return nullptr;

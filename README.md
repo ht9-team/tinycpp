@@ -8,6 +8,10 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+函数模板可以先声明 `template<class T> auto field(T &x) -> decltype((x.value));`，在定义前调用，再用不同的形参名定义。[尾置返回类型](tests/cxx17/trailing-results.cpp) 演示如何保留引用和 noexcept，[重载选择](tests/cxx17/trailing-overloads.cpp) 演示怎样移除返回类型替换失败的候选。运行 `tcpp -std=c++17 -run tests/cxx17/trailing-results.cpp`。仍有限制，详见[架构](docs/architecture.md#函数模板的尾置返回类型)。
+
+普通全局对象支持 `Pair p = Pair{40, 2};` 和空类的值初始化。可直接写入目标文件的字段无需启动函数，含有运行时调用的初值按声明次序执行。[静态初值](tests/cxx17/global-prvalues.cpp) 和[动态初值](tests/cxx17/global-effects.cpp) 分别检查地址重定位和副作用次数。
+
 [用 decltype 指定基类](tests/cxx17/decltype-base.cpp) 时，可以在类头和构造初始化列表中使用同一个未求值表达式。例如声明 `Root origin(int);` 后可写 `struct View : decltype(origin(0)) { View(int n) : decltype(origin(0))(n) {} };`。运行 `tcpp -std=c++17 -run tests/cxx17/decltype-base.cpp` 检查虚基类、委托构造和模板实例。工厂只需声明。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/decltype-values.cpp` 检查 `decltype(a){42}`、引用转换、数据和函数成员指针。另见[限定名与模板调用](tests/cxx17/decltype-lookup.cpp)。仍不支持任意依赖声明符或完整表达式替换失败规则。部分 G++ 版本拒绝花括号初始化后紧跟另一成员的写法，见[对照说明](docs/architecture.md#decltype-类名成员指针与转换)。
 
 [菱形继承](tests/cxx17/inherited-diamond.cpp) 中，两个分支都通过 `using` 引入同一个虚基类的构造函数。最派生类只构造一次共享子对象，各分支仍按声明顺序初始化。运行 `tcpp -std=c++17 -run tests/cxx17/inherited-shared.cpp` 检查构造模板、虚调用和多层转发。[省略求值](tests/cxx17/inherited-omission.cpp) 检查中间分支不负责初始化虚基类时，相关实参不产生副作用。[复制选择](tests/cxx17/inherited-copy.cpp) 区分派生类复制和显式传入附加参数的基类构造。G++ 对重叠模板的处理见[虚基类构造对照](docs/architecture.md#虚基类构造模板的偏序差异)。

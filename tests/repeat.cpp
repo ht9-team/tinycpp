@@ -368,6 +368,15 @@ static const char query_base_error[] = QUERY_BASE ",A(40){} };int f(){D d;return
 static const char query_field_ok[] = QUERY_FIELD "n;return a.*p;}";
 static const char query_field_error[] = QUERY_FIELD "missing;return a.*p;}";
 #undef QUERY_FIELD
+#define TRAILING_CASE "struct A{int n;};template<class T>auto f(T &x)->decltype((x.n));" \
+    "template<class U>auto f(U &y)->decltype((y.n)){return y.n;}"
+static const char trailing_ok[] = TRAILING_CASE "int g(){A a{42};return f(a);}";
+static const char trailing_error[] = TRAILING_CASE "int g(){int a=42;return f(a);}";
+#undef TRAILING_CASE
+#define GLOBAL_CASE "struct A{int n;};A a=A{42};"
+static const char global_value_ok[] = GLOBAL_CASE "int g(){return a.n;}";
+static const char global_value_error[] = GLOBAL_CASE "static_assert(a.n==42);";
+#undef GLOBAL_CASE
 #define SHARED_CTOR "struct A{int n;A(int x):n(x){}};struct L:virtual A{using A::A;};" \
     "struct R:virtual A{using A::A;};struct D:L,R{using L::L,R::R;};"
 static const char diamond_ok[] = SHARED_CTOR "int g(){D d(42);return d.n;}";
@@ -894,5 +903,13 @@ int main() {
                       {query_field_error, sizeof(query_field_error)-1}, 282);
     if (status) { printf("decltype member pointer failure %d\n", status); return 1; }
     puts("1000 decltype member pointer failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {trailing_ok, sizeof(trailing_ok)-1},
+                      {trailing_error, sizeof(trailing_error)-1}, 285);
+    if (status) { printf("trailing result failure %d\n", status); return 1; }
+    puts("1000 trailing result failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {global_value_ok, sizeof(global_value_ok)-1},
+                      {global_value_error, sizeof(global_value_error)-1}, 288);
+    if (status) { printf("global prvalue failure %d\n", status); return 1; }
+    puts("1000 global prvalue failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

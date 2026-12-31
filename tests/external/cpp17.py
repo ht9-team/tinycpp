@@ -228,6 +228,25 @@ for row in query_rows:
         query_errors.append(row)
         continue
     if key in query_invalid:
+        # Require the valid prefix to stand on its own, then add exactly
+        # the first offending declaration. Keep the original survey intact.
+        if key in ("decltype2", "decltype21"):
+            marker = "decltype(bar) z;" if key == "decltype2" else "decltype(f())::t t2;"
+            before, found, _ = (checkout / name).read_text().partition(marker)
+            if not found:
+                raise SystemExit(f"missing diagnostic boundary in {name}")
+            for suffix, end, expected in (("prefix", "", 0), ("first-error", marker, 1)):
+                probe = checkout / f"{suffix}-{name}"
+                probe.write_text(before + end + "\n")
+                for i, compiler in enumerate(compilers):
+                    flags = ["-pedantic-errors"] if i < 2 else []
+                    p = subprocess.run([compiler, "-std=c++17", *flags, "-fsyntax-only", probe],
+                                       capture_output=True, text=True, timeout=10)
+                    print("GCC decltype boundary", name, suffix, labels[i], p.returncode,
+                          p.stderr.strip()[:250], flush=True)
+                    if p.returncode != expected or (i >= 2 and expected and
+                            ("[ERROR]" not in p.stderr or (key == "decltype2" and "overload" not in p.stderr))):
+                        query_errors.append(f"{name} {suffix} {labels[i]}: {p.returncode} {p.stderr[:250]}")
         continue
     source = checkout / name
     body = query_drivers[key]

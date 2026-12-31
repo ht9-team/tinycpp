@@ -146,6 +146,13 @@ for generator in Ninja 'Unix Makefiles'; do
     fi
     echo "Installed decltype member pointer and unevaluated base with $generator OK"
     readelf -sW "$provider" >provider.symbols
+    awk '$5=="WEAK" && $7!="UND" && /reading_value[$]/ {print $8}' provider.symbols >exports
+    awk '$7=="UND" && /reading_value[$]/ {print $8}' reader.symbols >imports
+    if test "$(wc -l <imports)" -ne 1 || ! cmp imports exports; then
+        cat imports exports >&2
+        exit 1
+    fi
+    echo "Installed trailing result template with $generator OK"
     if grep -Eq 'GLOBAL +DEFAULT +[0-9]+' provider.symbols; then exit 1; fi
     awk '$5=="WEAK" && $7!="UND" && /above[$]KM[$]/ {print $8}' provider.symbols | sort >exports
     readelf -sW "$consumer" | awk '$7=="UND" && /above[$]KM[$]/ {print $8}' | sort >imports

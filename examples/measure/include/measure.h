@@ -103,3 +103,8 @@ struct Meter : Adjustment<int> { using Adjustment<int>::convert; };
 
 template<class T> T visit_sample(T base, T input);
 extern template int visit_sample<int>(int, int);
+
+// The archive provides the int instance. Both parameter names change
+// in the definition, including the one in the return expression.
+template<class T> auto reading_value(const T &sample) -> decltype(sample.value);
+extern template int reading_value<Raw<int>>(const Raw<int> &);

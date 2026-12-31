@@ -50,3 +50,8 @@ template<class T> T visit_sample(T base, T input) {
     return visit(&input);
 }
 template int visit_sample<int>(int, int);
+
+template<class U> auto reading_value(const U &input) -> decltype(input.value) {
+    return input.value;
+}
+template int reading_value<Raw<int>>(const Raw<int> &);

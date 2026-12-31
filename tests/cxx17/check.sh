@@ -384,6 +384,22 @@ for code in \
     'void f(){const int r[2]={1,2}; auto [a,b]=r; a=0;}' \
     'void f(){volatile int r[2]={1,2}; auto [a,b]=r; int *p=&b;}' \
     'void f(volatile int (&r)[2]){auto &[a,b]=r; int &ref=b;}' \
+    'template<class T> int f(T x) -> decltype(x);' \
+    'template<class T> auto &f(T x) -> T&;' \
+    'template<class T> decltype(auto) f(T x) -> T;' \
+    'template<class T> auto f(T x) -> ;' \
+    'template<class T> auto f(T x) -> 42;' \
+    'template<class T> auto f(T x) -> decltype(T{}.wrong); int main(){return f(1);}' \
+    'template<class T> auto f(T *x) -> decltype(x->n); struct S{}; void h(S*s){f(s);}' \
+    'template<class T> auto f(T x) -> decltype(x.n) = delete; struct S{int n;}; void h(){f(S{});}' \
+    'template<class T> auto f(T x) -> decltype(x); long (*p)(int)=&f<int>;' \
+    'template<class T> auto f(T &x) -> decltype((x)); int (*p)(int&)=&f<int>;' \
+    'struct A{int n;}; A a=A{42}; static_assert(a.n==42);' \
+    'struct A{int n;}; const A a=A{42}; static_assert(a.n==42);' \
+    'struct A{int n;}; A a=A{1.5};' \
+    'struct A{int n;}; A a=A{1,2};' \
+    'struct A{int n;}; const A a=A{42}; void f(){a.n=1;}' \
+    'int f(int); int f(char); decltype(f) g;' \
     'struct X; X f(); using T=decltype((f(), 1));' \
     'struct X; X f(); int g(const X &); using T=decltype(g(f()));' \
     'struct X; X f(int); using T=decltype(f());' \
@@ -400,6 +416,23 @@ for sample in decltype-base decltype-values decltype-lookup; do
     if grep -E '_Z(6origin|8snapshot|4self|4item|6source)' relocations; then exit 1; fi
 done
 echo 'No factory relocations from decltype operands OK'
+for sample in global-prvalues global-effects trailing-overloads; do
+    if ! "$tcpp" -std=c++17 -c "$root/tests/cxx17/$sample.cpp" -o "$sample.o"; then
+        binding_errors=1
+        continue
+    fi
+    readelf -SW "$sample.o" >sections
+    readelf -rW "$sample.o" >relocations
+    if grep -E 'factory|unlinked' relocations; then exit 1; fi
+    if test "$sample" = global-prvalues; then
+        if grep -F '.init_array' sections; then exit 1; fi
+        awk '/^Relocation section/ {data=index($0, ".rela.data")}
+             data && /R_X86_64_64/ {print; ++n} END {exit n!=2}' relocations
+    elif test "$sample" = global-effects; then
+        grep -F '.init_array' sections
+    fi
+done
+echo 'Global prvalue relocations, startup effects and trailing result selection checked'
 # CWG 2504 requires skipping the expressions as well as the call.
 "$tcpp" -std=c++17 -c "$root/tests/cxx17/inherited-omission.cpp" -o omission.o
 readelf -rW omission.o >relocations

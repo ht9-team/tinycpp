@@ -46,6 +46,7 @@ int main() {
     RunningSum<int>::value = 40;
     if (RunningSum<int>::append(2) != 42 || RunningSum<int>::value != 42) return 9;
     Raw<int> raw{41};
+    if (reading_value(raw) != 41) return 20;
     Scaled<int> scaled{21, 2};
     if (adjusted(raw) != 41 || adjusted(scaled) != 42) return 8;
     Range<int> range{42};

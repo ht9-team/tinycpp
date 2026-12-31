@@ -2,6 +2,18 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## 函数模板的尾置返回类型
+
+解析 `template<class T> auto field(T &x) -> decltype((x.value));` 时，skip_trailing_result 保存箭头后的起止位置，把参数名按位置编码，保留成员名。声明和定义可以分别使用 x 与 item。圆括号内的 `T{}` 属于类型查询，顶层分号、删除说明或函数体才结束扫描。模板实例的内部符号包含返回类型模式，升级后应重编相关静态库及客户端。
+
+推导实参后先替换形参类型，再在原型作用域内建立形参和有 cv 限定的 this。valid_result 重读保存的类型，失败可移除候选。取函数地址也要核对具体返回类型和引用类别。只有选中的实例才需要函数体。[声明与定义](../tests/cxx17/trailing-results.cpp) 覆盖定义前调用、引用、删除函数和类外定义，[重载](../tests/cxx17/trailing-overloads.cpp) 检查字段缺失和未选中函数的重定位。用 `tcpp -std=c++17 -run tests/cxx17/trailing-overloads.cpp` 运行。安装工程的 reading_value 在库中显式实例化，在客户端仅使用声明。尚未实现任意表达式等价、全部参数包展开、复杂函数指针返回声明符或完整两阶段查找。
+
+## 全局类对象的纯右值初值
+
+init_value 对同类型的平凡类纯右值先在临时存储中求值。成功后由 write_record 复用 constexpr 对象的字段写入、表和重定位逻辑，全局符号不保留临时常量对象。需要运行时求值的表达式仍生成初始化函数。当前路径限定为可由现有常量求值器表示的非联合类对象，未扩大 inline 变量和非平凡析构的支持范围。
+
+用 `tcpp -std=c++17 -run tests/cxx17/global-prvalues.cpp` 检查空类、聚合、指针与成员函数指针。CI 用 readelf 检查两处数据重定位和启动段，另以 [global-effects.cpp](../tests/cxx17/global-effects.cpp) 检查默认成员初值与显式调用的实际次数。GCC 的 decltype2.C 和 decltype21.C 另取首个预期错误前的原文，四方必须接受该前缀，加回第一个错误声明后必须拒绝。原始文件仍单独参与语法统计。
+
 ## decltype 类名、成员指针与转换
 
 C++17 的 [class.derived](https://timsong-cpp.github.io/cppwp/n4659/class.derived) 和 [class.base.init](https://timsong-cpp.github.io/cppwp/n4659/class.base.init) 允许用 decltype 指定基类和构造初始化目标。扫描类模板头时，scan_query 跳过完整圆括号，避免将 `decltype(T{40})` 的花括号当成类体。base_pattern 仍逐词查找参数包，区分类型查询和随后的实参。重放时 base_type 通过 query_operand 取得类型，恢复栈帧和清理链。类名上下文忽略别名或 decltype 带来的顶层 cv，拒绝直接写出的 cv 和引用基类。沿用原有布局、虚基类初始化、重复检查和委托构造规则。
