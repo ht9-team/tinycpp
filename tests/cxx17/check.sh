@@ -2305,6 +2305,22 @@ do
 done
 echo 'Forward template calls, deferred bodies, renamed parameters and defaults OK'
 
+class_errors=0
+for code in \
+    'template<class T>struct A;extern template struct A<int>;' \
+    'template<class T>struct A{};extern template union A<int>;' \
+    'template<class T>struct A{T n;};extern template int A<int>::n;' \
+    'template<class T>struct A{static T n;};extern template long A<int>::n;' \
+    'template<class T>struct A{static T n;};template int A<int>::n;' \
+    'template<class T>struct A{static T n;};template<class T>T A<T>::n=1;template int A<int>::n;template int A<int>::n;' \
+    'template<class T>struct A{A(T){}};template A<int>::A(long);' \
+    'template<class T>struct A{operator T()const{return 1;}};template A<int>::operator long()const;' \
+    'template<class T>struct A{T operator()(T n){return n;}};template int A<int>::operator()(long);' \
+    'template<class T>struct A{T f(){return T::missing;}};extern template struct A<int>;template struct A<int>;'
+do
+    echo "$code" >bad.cpp
+    (reject_source "$code") || class_errors=1
+done
 cp "$root"/tests/cxx17/extern-class* .
 for part in lib main; do
     "$tcpp" -std=c++17 -c "extern-class-$part.cpp" -o "extern-class-$part.o"
@@ -2318,7 +2334,11 @@ if test "$(wc -l <imports)" -ne 10 || ! cmp imports exports; then
     cat main.symbols lib.symbols >&2
     exit 1
 fi
-awk '$5=="WEAK" && $7!="UND" && /Ledger.*local/ {found=1} END {exit !found}' main.symbols
+# An implicitly instantiated member template stays local to its caller.
+if ! awk '$5=="LOCAL" && $7!="UND" && $3>0 && /Ledger.*local/ {found=1} END {exit !found}' main.symbols; then
+    cat main.symbols >&2
+    exit 1
+fi
 if grep -q 'Ledger.*local' lib.symbols; then exit 1; fi
 echo '#include "extern-class.h"' >missing.cpp
 echo 'int main(){return Storage<int>::count;}' >>missing.cpp
@@ -2334,6 +2354,7 @@ for compiler in g++ clang++; do
     "$compiler" -std=c++17 -pedantic-errors extern-class-main.cpp extern-class-lib.cpp -o combined
     timeout 5 ./combined
 done
+test "$class_errors" -eq 0
 echo 'Extern classes, static storage, special members and ten ELF imports OK'
 
 cp "$root"/tests/cxx17/explicit* .
@@ -2380,16 +2401,6 @@ for code in \
     'template<class T> T f(T t){return t;} template long f(int);' \
     'template<class T> T f(T t){return t;} template int f(int); template int f<int>(int);' \
     'template<class T> void f(T &t){} template void f<int>(int &&);' \
-    'template<class T>struct A;extern template struct A<int>;' \
-    'template<class T>struct A{};extern template union A<int>;' \
-    'template<class T>struct A{T n;};extern template int A<int>::n;' \
-    'template<class T>struct A{static T n;};extern template long A<int>::n;' \
-    'template<class T>struct A{static T n;};template int A<int>::n;' \
-    'template<class T>struct A{static T n;};template<class T>T A<T>::n=1;template int A<int>::n;template int A<int>::n;' \
-    'template<class T>struct A{A(T){}};template A<int>::A(long);' \
-    'template<class T>struct A{operator T()const{return 1;}};template A<int>::operator long()const;' \
-    'template<class T>struct A{T operator()(T n){return n;}};template int A<int>::operator()(long);' \
-    'template<class T>struct A{T f(){return T::missing;}};extern template struct A<int>;template struct A<int>;' \
     'template<class T> struct Box {}; template struct Box<int>; template struct Box<int>;' \
     'template<class T> int f(){return T::missing;} template int f<int>();'
 do
