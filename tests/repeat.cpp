@@ -347,6 +347,12 @@ static const char mixed_pack_error[] = MIXED_CASES "int test(){return f(S<2,3>{}
 #define REPEATED_CASES "template<class...>struct L{};template<class... A,class... B>int f(L<A...>,L<A...>,B...){return sizeof...(A);}"
 static const char repeated_pack_ok[] = REPEATED_CASES "int test(){return f(L<int>{},L<int>{},1,2);}";
 static const char repeated_pack_error[] = REPEATED_CASES "int test(){return f(L<int>{},L<long>{},1,2);}";
+#define OUTSIDE_CTOR "template<class T>struct A{T n;A(T);~A();};template<class U>A<U>::~A(){} template<class V>A<V>::A(V x):"
+static const char outside_ctor_ok[] = OUTSIDE_CTOR "n(x){} int f(){A<int> a(42);return a.n;}";
+static const char outside_ctor_error[] = OUTSIDE_CTOR "n(V::missing){} int f(){A<int> a(42);return a.n;}";
+#define OUTSIDE_RESULT "template<class T>struct A{T n;auto operator()(int)const;};template<class U>auto A<U>::operator()(int x)const{return "
+static const char outside_result_ok[] = OUTSIDE_RESULT "n+x;} int f(){A<int>a{40};return a(2);}";
+static const char outside_result_error[] = OUTSIDE_RESULT "U::missing;} int f(){A<int>a{40};return a(2);}";
 #define CLASS_EXTERN "template<class T>struct A{static T n;T get(){return n;}};extern template struct A<int>;template<class U>U A<U>::n=42;"
 static const char class_extern_ok[] = CLASS_EXTERN "template struct A<int>;";
 static const char class_extern_error[] = CLASS_EXTERN "template long A<int>::n;";
@@ -729,5 +735,13 @@ int main() {
                       {special_extern_error, sizeof(special_extern_error)-1}, 219);
     if (status) return status;
     puts("1000 special member instantiation failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {outside_ctor_ok, sizeof(outside_ctor_ok)-1},
+                      {outside_ctor_error, sizeof(outside_ctor_error)-1}, 222);
+    if (status) return status;
+    puts("1000 out-of-class construction failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {outside_result_ok, sizeof(outside_result_ok)-1},
+                      {outside_result_error, sizeof(outside_result_error)-1}, 225);
+    if (status) return status;
+    puts("1000 out-of-class return deduction failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

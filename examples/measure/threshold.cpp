@@ -18,3 +18,8 @@ template int adjusted<int, Scaled>(const Scaled<int> &);
 
 template<class T> T RunningSum<T>::value = 0;
 template struct RunningSum<int>;
+
+template<class U> Interval<U>::Interval(U begin, U *out) : start(begin), destination(out) {}
+template<class U> Interval<U>::~Interval() { *destination = start; }
+template<class U> U Interval<U>::operator()(U end) const & { return end - start; }
+template class Interval<int>;

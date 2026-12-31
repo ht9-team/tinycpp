@@ -40,3 +40,19 @@ template<class T> union Code {
 };
 extern template union Code<int>;
 int *shared_total();
+
+// The client never sees these bodies. Only the selected overloads belong
+// to the provider, so the unused dependent member must not be instantiated.
+template<class T> struct Parcel {
+    T data;
+    T *output;
+    Parcel(T, T *);
+    ~Parcel();
+    T &operator[](int);
+    auto read() const -> T;
+    int unavailable() { return T::missing; }
+};
+extern template Parcel<int>::Parcel(int, int *);
+extern template Parcel<int>::~Parcel();
+extern template int &Parcel<int>::operator[](int);
+extern template int Parcel<int>::read() const;

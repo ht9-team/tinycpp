@@ -97,6 +97,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 ### F13 自研 C++17 语法与构建 · in progress
 
 - **验收进度**　[0.265.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52934575804) 中，767 份 GCC 源码有 515 份共同接受、202 份共同拒绝、38 份参考分歧、12 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 517 份必过项，分别通过 355 份运行样例。350 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **类模板类外定义（待验收）**　[构造与析构](tests/cxx17/outside-lifetime.cpp)、[重载运算符](tests/cxx17/outside-operators.cpp) 和[延迟推导](tests/cxx17/outside-return.cpp) 覆盖先使用后定义、类外默认化、尾置返回、按目标类型取地址。安装后客户端仅凭声明链接 Interval 的三个成员。
 - **整类与静态数据实例化（已验证子集）**　[头文件](tests/cxx17/extern-class.h)声明由库提供的类、静态变量和特殊成员。[客户端](tests/cxx17/extern-class-main.cpp)核对共享存储、成员模板、转换和析构。另对照 [measure](examples/measure) 安装前后的 ELF 符号。
 - **普通成员显式实例化（已验证子集）**　[提供方](tests/cxx17/explicit-lib.cpp)与[客户端](tests/cxx17/explicit-main.cpp) 分开编译，检查两个引用限定成员和一个 constexpr 静态成员的弱定义、导入、双向链接和常量求值。保留 GCC typeid3.C 非法类型操作数的拒绝门槛。
 - **多类型函数模板（已验证子集）**　[多参数推导](tests/cxx17/function-types.cpp) 覆盖第三个和第四个类型形参、默认值、重复推导、按目标函数类型推导返回值和依赖成员分支。跟进 [首轮 GCC 与归档诊断](https://github.com/ht9-team/tinycpp/actions/runs/52925212664)。

@@ -2,6 +2,16 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## 类模板的类外定义
+
+[生命周期用例](../tests/cxx17/outside-lifetime.cpp) 演示先调用再定义、转发到另一构造函数、常量初始化和类外默认化。class_member_name 先读取主模板限定名和后面的名字，不展开未知的模板实参。class_member_definition 核对外层形参顺序，保存定义位置。构造和析构没有书写返回类型。构造使用实例名，析构核对波浪号后的类名。构造初值列表、异常说明和函数体分别跳过，避免把花括号初值误当成函数体。
+
+attach_member 在遇到类外定义时补齐已存在的主模板实例，在创建新实例时也重放已有定义。它用定义处的形参名字重新绑定实参。成员的依赖返回类型由 declarator 与类内声明比较，避免把 `Cell<U>&` 当成外层模板头的一部分。运算符名称在声明检查和实际实例化时共用 operator_name。见 [下标与算术运算符](../tests/cxx17/outside-operators.cpp)。
+
+[返回值用例](../tests/cxx17/outside-return.cpp) 同时覆盖尾置类型、auto、引用和 decltype(auto)。request_member 遇到尚未推导返回类型的调用时，即使在 decltype 中也会重放函数体。按目标成员指针取地址时，先排除参数和对象限定不匹配的重载，再推导剩余候选的返回值。当前仍不支持类外 auto* 形式、任意嵌套类限定和偏特化的类外定义。
+
+[Parcel 提供方](../tests/cxx17/extern-class-lib.cpp) 为仅有声明的头文件提供独立构造、析构、下标与尾置返回成员。[安装后的 Interval](../examples/measure/threshold.cpp) 用整类显式定义提供构造、析构和调用运算符。CI 对照归档对象中的弱定义与调用方的三个未定义符号，并在作用域结束后检查析构写回。
+
 ## 模板模板参数和跨文件实例
 
 [首轮对照](https://github.com/ht9-team/tinycpp/actions/runs/52925212664) 中，GCC constexpr-array17.C 在第三个类型形参处停止，measure 的 Raw 实例则在舍弃的分支中查找 factor。现在函数模板使用已有的 type_position 标记第三个及后续固定类型的位置。FunctionBinding 保存每个候选各自的类型、引用和右值信息。默认实参只读此前的绑定，重声明和实例键按位置匹配。函数体沿用 bind_types 绑定声明中的名字。类型形参表与类模板共用 256 项上限，尚未覆盖任意混合的非类型形参和参数包。
@@ -24,7 +34,7 @@ dependent_receiver 通过实参对应的形参模式识别依赖模板实例。�
 
 [Ledger 示例](../tests/cxx17/extern-class.h) 先声明 extern template，再定义静态数据和普通成员。explicit_instantiation 按准确的所属类型选择成员，跳过成员模板实例、删除函数和特化。显式声明可重复，先前的完整特化不受影响。整类定义只处理此处已有定义的成员。普通函数保存函数体时就标记为已定义，类外静态数据则在重放初始化式时才分配存储。explicit_member 统一检查这两种情况。显式指定单个静态对象时要求类型匹配，显式定义还要求能找到初始化或存储定义。[远端语法对照](https://github.com/ht9-team/tinycpp/actions/runs/52933979068) 中，A<int>::n 为 int 而 extern template 把它写成 long 时，Clang++ 接受了声明。此例单列参考分歧，TinyCPP 和 G++ 仍须拒绝。
 
-没有返回类型的构造、析构和转换声明从限定名前的类模板实例确定所属类型。转换目标和普通运算符分别复用 conversion_target 和 operator_name，签名比较忽略隐含的 this。已提前生成的成员在 parse_unit 末尾清除外部实例的定义、偏移和大小。ELF 的基对象入口只在有定义时计算前缀偏移。此路径控制符号归属，尚不清除所有提前生成的无用字节。当前用例限于普通静态值和类内定义的特殊成员，尚未覆盖动态初始化的静态对象、静态引用或复杂嵌套限定名。
+没有返回类型的构造、析构和转换声明从限定名前的类模板实例确定所属类型。转换目标和普通运算符分别复用 conversion_target 和 operator_name，签名比较忽略隐含的 this。已提前生成的成员在 parse_unit 末尾清除外部实例的定义、偏移和大小。ELF 的基对象入口只在有定义时计算前缀偏移。此路径控制符号归属，尚不清除所有提前生成的无用字节。当前用例覆盖普通静态值以及类内、类外定义的特殊成员，尚未覆盖动态初始化的静态对象、静态引用或复杂嵌套限定名。
 
 [双文件测试](../tests/cxx17/extern-class-main.cpp) 检查共享地址、成员模板本地生成、不同类型实例的隔离、常量求值和析构次数。[安装测试](../tests/cxx17/toolchain.sh) 对照 RunningSum 的静态库弱定义与客户端未定义引用。
 
@@ -54,7 +64,7 @@ ConstantEvaluation::materialize 将临时对象交给调用方的存储区。成
 
 ## 类模板成员的实例化时机
 
-实例化类模板时先建立成员声明、布局和重载集合。类结束后将尚未使用的普通构造函数和返回类型已知的非虚方法保存在 Symbol::deferred_body 中。保存的声明上下文包含模板实参、名字查找环境、参数包及对应的形参名。调用和取地址走 instantiate_member，重放前先清除保存的入口，递归调用复用当前符号。显式实例化定义要求重放已有定义。全特化、虚方法、析构、显式默认化及需要推导返回类型的成员仍走原路径。用例见 [member-instantiation.cpp](../tests/cxx17/member-instantiation.cpp)，另用 readelf 检查未使用的函数不会留下重定位。
+实例化类模板时先建立成员声明、布局和重载集合。类结束后将尚未使用的普通构造函数和非虚方法保存在 Symbol::deferred_body 中。保存的声明上下文包含模板实参、名字查找环境、参数包及对应的形参名。调用和取地址走 instantiate_member，重放前先清除保存的入口，递归调用复用当前符号。显式实例化定义要求重放已有定义。类内定义的全特化、虚方法、析构和显式默认化成员仍走原路径。用例见 [member-instantiation.cpp](../tests/cxx17/member-instantiation.cpp)，另用 readelf 检查未使用的函数不会留下重定位。
 
 这个顺序允许在 T 尚未完整时声明 `std::initializer_list<T>`。构造函数的唯一列表候选提供内层花括号的元素类型，list_values 按源顺序初始化局部后备数组。允许元素自定义构造，暂不支持有非平凡复制或析构的元素，静态后备数组仍要求常量。cstddef 和 initializer_list 通过 __tc_nullptr 共用 std::nullptr_t。
 

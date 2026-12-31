@@ -59,12 +59,12 @@ jobs:
           for source in threshold.cpp client/reader.cpp; do
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -I examples/measure/include -c "examples/measure/$source" -o build/model.o
             echo "Template argument $source status $?"
-            readelf -sW build/model.o | grep -E 'adjusted|RunningSum'
+            readelf -sW build/model.o | grep -E 'adjusted|RunningSum|Interval'
           done
           for part in lib main; do
             timeout 15 build/plain/tcpp -std=c++17 -c "tests/cxx17/extern-class-$part.cpp" -o "build/$part.o"
             echo "Extern class $part status $?"
-            readelf -sW "build/$part.o" | grep -E 'Ledger|Storage|Ticket|Code|Tag'
+            readelf -sW "build/$part.o" | grep -E 'Ledger|Storage|Ticket|Code|Tag|Parcel'
           done
           timeout 15 build/plain/tcpp -std=c++17 -I libcxx/include tests/cxx17/virtual-lib.cpp -run tests/cxx17/virtual-main.cpp
           echo "Virtual static ABI status $?"
@@ -74,7 +74,7 @@ jobs:
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run "tests/libcxx/$sample.cpp"
             echo "libcxx/$sample status $?"
           done
-          for sample in function-types template-models template-deduction template-members nested-methods nested-packs template-friends constant-dispatch constant-layout lambda-scope constant-table constant-receivers member-instantiation list-elements direct-variables constant-links method-values method-specializations mixed-packs paired-types ellipsis lambda-folds fold-parameters parameter-substitution value-expressions forwarding nested-types zip-types tuple-pack binding-cv decltype-forward null-extensions qualified-types pointer-query deduction-values deduction-pairs deduction-models prototypes member-spelling using-operators array-packs allocation-overloads allocation-late allocation-failure allocation class-patterns methods-constant methods-address methods-packs operator-templates conversion-templates conversion-qualified conversion-arguments conversion-bool conversion-return; do
+          for sample in outside-lifetime outside-operators outside-return function-types template-models template-deduction template-members nested-methods nested-packs template-friends constant-dispatch constant-layout lambda-scope constant-table constant-receivers member-instantiation list-elements direct-variables constant-links method-values method-specializations mixed-packs paired-types ellipsis lambda-folds fold-parameters parameter-substitution value-expressions forwarding nested-types zip-types tuple-pack binding-cv decltype-forward null-extensions qualified-types pointer-query deduction-values deduction-pairs deduction-models prototypes member-spelling using-operators array-packs allocation-overloads allocation-late allocation-failure allocation class-patterns methods-constant methods-address methods-packs operator-templates conversion-templates conversion-qualified conversion-arguments conversion-bool conversion-return; do
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_CHECK_SHORT_BOUND -run "tests/cxx17/$sample.cpp"
             code=$?
             echo "$sample status $code"
@@ -241,7 +241,8 @@ jobs:
           cp build/standalone/tcpp2 dist/tcpp-standalone
           cp -R libc libcxx examples cmake dist/
           mkdir -p dist/tests/{abi,libcxx,cxx17}
-          cp tests/cxx17/{function-types,template-models,template-deduction,template-members,nested-methods,nested-packs,template-friends,constant-dispatch,constant-layout,lambda-scope,constant-table,constant-receivers,member-instantiation,list-elements,direct-variables,constant-links,method-values,method-specializations,mixed-packs,paired-types,ellipsis,lambda-folds,fold-parameters,parameter-substitution,value-expressions,forwarding,nested-types,zip-types,tuple-pack,binding-cv,decltype-forward,null-extensions,qualified-types,pointer-query,deduction-values,deduction-pairs,deduction-models,replace-lib,replace-main,using-operators,array-packs,allocation-overloads,allocation-late,allocation,protected,special-members,constant-constructors,range-lifetime,iterators,value-abi-main,value-abi-lib}.cpp tests/cxx17/value-abi.h dist/tests/cxx17/
+          cp tests/cxx17/extern-class* dist/tests/cxx17/
+          cp tests/cxx17/{outside-lifetime,outside-operators,outside-return,function-types,template-models,template-deduction,template-members,nested-methods,nested-packs,template-friends,constant-dispatch,constant-layout,lambda-scope,constant-table,constant-receivers,member-instantiation,list-elements,direct-variables,constant-links,method-values,method-specializations,mixed-packs,paired-types,ellipsis,lambda-folds,fold-parameters,parameter-substitution,value-expressions,forwarding,nested-types,zip-types,tuple-pack,binding-cv,decltype-forward,null-extensions,qualified-types,pointer-query,deduction-values,deduction-pairs,deduction-models,replace-lib,replace-main,using-operators,array-packs,allocation-overloads,allocation-late,allocation,protected,special-members,constant-constructors,range-lifetime,iterators,value-abi-main,value-abi-lib}.cpp tests/cxx17/value-abi.h dist/tests/cxx17/
           cp tests/cxx17/exception-{lib,main}.cpp tests/cxx17/exception.h tests/cxx17/exception-objects* tests/cxx17/exception-rtti* tests/cxx17/exception-allocation* tests/cxx17/allocation-failure.cpp dist/tests/cxx17/
           cp tests/cxx17/enum.h tests/cxx17/enum.cpp tests/cxx17/enum-main.cpp tests/cxx17/enum-local.cpp tests/cxx17/enum-member.cpp tests/cxx17/enum-inferred.cpp dist/tests/cxx17/
           cp tests/cxx17/function-specializations.cpp tests/cxx17/template-references.cpp tests/cxx17/decltype-pack.cpp dist/tests/cxx17/
@@ -256,13 +257,14 @@ jobs:
           cp tests/embed.c dist/tests/
           cp README.md dist/
           cd dist
+          timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/extern-class-lib.cpp -run tests/cxx17/extern-class-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/methods-lib.cpp -run tests/cxx17/methods-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -run tests/cxx17/methods-template.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/methods-constant.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/methods-address.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -run tests/cxx17/methods-packs.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/methods-cv-lib.cpp -run tests/cxx17/methods-cv-main.cpp
-          for sample in function-types template-models template-deduction template-members nested-methods nested-packs template-friends constant-dispatch constant-layout lambda-scope constant-table constant-receivers member-instantiation list-elements direct-variables constant-links method-values method-specializations mixed-packs paired-types ellipsis lambda-folds fold-parameters parameter-substitution value-expressions forwarding nested-types zip-types tuple-pack binding-cv decltype-forward null-extensions qualified-types pointer-query deduction-values deduction-pairs deduction-models; do
+          for sample in outside-lifetime outside-operators outside-return function-types template-models template-deduction template-members nested-methods nested-packs template-friends constant-dispatch constant-layout lambda-scope constant-table constant-receivers member-instantiation list-elements direct-variables constant-links method-values method-specializations mixed-packs paired-types ellipsis lambda-folds fold-parameters parameter-substitution value-expressions forwarding nested-types zip-types tuple-pack binding-cv decltype-forward null-extensions qualified-types pointer-query deduction-values deduction-pairs deduction-models; do
             timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -run "tests/cxx17/$sample.cpp"
             echo "Packaged $sample OK"
           done

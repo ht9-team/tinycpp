@@ -8,6 +8,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[类模板的类外定义](tests/cxx17/outside-lifetime.cpp) 支持构造、析构、委托构造、部分默认化特殊成员和[重载运算符](tests/cxx17/outside-operators.cpp)。可把 `template<class U> Parcel<U>::Parcel(U n, U *p) : data(n), output(p) {}` 放进静态库的源文件。运行 `tcpp -std=c++17 tests/cxx17/extern-class-lib.cpp -run tests/cxx17/extern-class-main.cpp` 检查构造、下标写入和析构回写。[返回类型示例](tests/cxx17/outside-return.cpp) 覆盖尾置类型、auto、auto& 和 decltype(auto)。
+
 [多类型函数模板](tests/cxx17/function-types.cpp) 支持继续推导第三个及后续固定类型形参，包括重复出现的类型、指针、引用和依赖于前面类型的默认值。运行 `tcpp -std=c++17 -run tests/cxx17/function-types.cpp` 验证显式前缀、按函数指针目标推导返回类型和成员模板调用。
 
 [模板模板参数](tests/cxx17/template-models.cpp) 允许把一元类模板或别名模板作为参数，例如 `template<class T, template<class> class C> using Apply = C<T>;`。模板参数可以放在首位或第二位，可指定默认模板。运行 `tcpp -std=c++17 -run tests/cxx17/template-deduction.cpp` 检查怎样从 `const C<T>&` 推导 C 和 T。另见[同名成员别名模板、继承和转发](tests/cxx17/template-members.cpp)。本轮只覆盖单个恰有一个类型形参的模板，不含多个独立模板参数或放宽形参数量的匹配。

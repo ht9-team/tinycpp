@@ -73,6 +73,23 @@ code='struct A{virtual int f()const{return 1;}};struct B:A{constexpr int f()cons
 echo "$code" >bad.cpp
 (reject_source "$code" constexpr-override) || binding_errors=1
 for code in \
+    'template<class T>struct A{A(T);};template<class U>A<U>::A(U*){} A<int> a(0);' \
+    'template<class T>struct A{A();};template<class U>A<U>::A():missing(1){} A<int> a;' \
+    'template<class T>struct A{A() noexcept;};template<class T>A<T>::A(){} A<int> a;' \
+    'template<class T>struct A{~A();};template<class U>A<U>::~A(int){} A<int> a;' \
+    'template<class T>struct A{~A();};template<class T>A<T>::~A(){T::missing();} void f(){A<int> a;}' \
+    'template<class T>struct A{A();};template<class T>A<T>::A(){} template<class U>A<U>::A(){} A<int> a;' \
+    'template<class T>struct A{~A();};template<class T>A<T>::~Other(){}' \
+    'template<class T>struct A{A();};template<class T>void A<T>::A(){}' \
+    'template<class T>struct A{A(T);};template<class T>A<T>::A(T)=default; A<int> a(1);' \
+    'template<class T>struct A{T operator[](int)const;};template<class U>U A<U>::operator[](int){return 0;} A<int> a;' \
+    'template<class T>struct A{T operator+(T)const;};template<class U>U A<U>::operator-(U)const{return 0;}' \
+    'template<class T>struct A{T operator()(T) &;};template<class T>T A<T>::operator()(T) && {return 0;} A<int> a;' \
+    'template<class T>struct A{auto f() -> T;};template<class U>auto A<U>::f() -> U* {return nullptr;} A<int> a;' \
+    'template<class T>struct A{auto f();};template<class U>auto A<U>::f(){return U::missing;} int get(){A<int> a;return a.f();}' \
+    'template<class T>struct A{static auto f();};template<class T>auto A<T>::f(){return T::missing;} using Bad=decltype(A<int>::f());' \
+    'template<class T>struct A{auto f()const{return T::missing;}};auto p=&A<int>::f;' \
+    'template<class T>struct A{decltype(auto) f();};template<class T>auto A<T>::f(){return 0;} A<int> a;' \
     'template<class A,class B,class C>int f(A,B,C,C);int g(){return f(0,1,2,3L);}' \
     'template<class A,class B,class C>int f(A,B);int g(){return f(1,2);}' \
     'template<class A,class B,class C>int f(A,B,C*);int g(){return f(1,2,3);}' \
@@ -2332,11 +2349,11 @@ for part in lib main; do
     "$tcpp" -std=c++17 -c "extern-class-$part.cpp" -o "extern-class-$part.o"
     readelf -sW "extern-class-$part.o" >"$part.symbols"
 done
-# Four Ledger members, one Storage variable, four Ticket functions and one union member.
+# Four Ledger members, one Storage variable, four Ticket functions, one union member and four Parcel functions.
 # Compare complete-object constructor/destructor entries, ignoring their base aliases.
-awk '$7=="UND" && $3==0 && /Ledger.*(5total|5twice|3add|6adjust)E|Storage.*5countE|Ticket.*(C1|D1|cvi|cl)E|Code.*3getE/ {print $8}' main.symbols | sort >imports
-awk '$5=="WEAK" && $7!="UND" && $3>0 && /Ledger.*(5total|5twice|3add|6adjust)E|Storage.*5countE|Ticket.*(C1|D1|cvi|cl)E|Code.*3getE/ {print $8}' lib.symbols | sort >exports
-if test "$(wc -l <imports)" -ne 10 || ! cmp imports exports; then
+awk '$7=="UND" && $3==0 && /Ledger.*(5total|5twice|3add|6adjust)E|Storage.*5countE|Ticket.*(C1|D1|cvi|cl)E|Code.*3getE|Parcel.*(C1|D1|ix|4read)E/ {print $8}' main.symbols | sort >imports
+awk '$5=="WEAK" && $7!="UND" && $3>0 && /Ledger.*(5total|5twice|3add|6adjust)E|Storage.*5countE|Ticket.*(C1|D1|cvi|cl)E|Code.*3getE|Parcel.*(C1|D1|ix|4read)E/ {print $8}' lib.symbols | sort >exports
+if test "$(wc -l <imports)" -ne 14 || ! cmp imports exports; then
     cat main.symbols lib.symbols >&2
     exit 1
 fi
@@ -2361,7 +2378,7 @@ for compiler in g++ clang++; do
     timeout 5 ./combined
 done
 test "$class_errors" -eq 0
-echo 'Extern classes, static storage, special members and ten ELF imports OK'
+echo 'Extern classes, static storage, special members and fourteen ELF imports OK'
 
 cp "$root"/tests/cxx17/explicit* .
 for part in lib main; do

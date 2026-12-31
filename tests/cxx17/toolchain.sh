@@ -148,6 +148,14 @@ for generator in Ninja 'Unix Makefiles'; do
         readelf -sW "$consumer" >&2
         exit 1
     fi
+    awk '$5=="WEAK" && $7!="UND" && $3>0 && /Interval.*(C1|D1|cl)E/ {print $8}' provider.symbols | sort >exports
+    readelf -sW "$consumer" | awk '$7=="UND" && $3==0 && /Interval.*(C1|D1|cl)E/ {print $8}' | sort >imports
+    if test "$(wc -l <imports)" -ne 3 || ! cmp imports exports; then
+        cat imports exports provider.symbols >&2
+        readelf -sW "$consumer" >&2
+        exit 1
+    fi
+    echo "Installed out-of-class constructor, destructor and operator with $generator OK"
     echo "Installed extern class and shared static storage with $generator OK"
     echo "Installed template template arguments with $generator OK"
     echo "Installed member template overloads with $generator OK"

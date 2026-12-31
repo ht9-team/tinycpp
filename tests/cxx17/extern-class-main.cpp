@@ -20,6 +20,13 @@ int main() {
         if (original != 40 || ticket(2) != 42 || Storage<int>::count) return 5;
     }
     if (Storage<int>::count != 1) return 6;
+    int observed = 0;
+    {
+        Parcel<int> parcel(40, &observed);
+        parcel[0] += 2;
+        if (parcel.read() != 42 || observed) return 7;
+    }
+    if (observed != 42) return 8;
     Code<int> code{42};
     Tag<int> tag;
     return code.get() != 42 || tag.read() != 42;

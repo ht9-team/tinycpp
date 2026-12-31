@@ -15,6 +15,12 @@ Reading sample(int id, ...) {
 
 int main() {
     static_assert(sizeof(Reading) == 8 && sizeof(Channel) == 1);
+    int last = 0;
+    {
+        Interval<int> range(40, &last);
+        if (range(82) != 42 || last) return 10;
+    }
+    if (last != 40) return 11;
     RunningSum<int>::value = 40;
     if (RunningSum<int>::append(2) != 42 || RunningSum<int>::value != 42) return 9;
     Raw<int> raw{41};

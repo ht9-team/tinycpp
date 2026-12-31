@@ -34,3 +34,15 @@ template<class T> struct RunningSum {
     static T append(T delta) { return value += delta; }
 };
 extern template struct RunningSum<int>;
+
+// Only declarations are installed. The archive provides the lifetime
+// functions and the ref-qualified call operator for this specialization.
+template<class T> class Interval {
+    T start;
+    T *destination;
+public:
+    Interval(T, T *);
+    ~Interval();
+    T operator()(T) const &;
+};
+extern template class Interval<int>;
