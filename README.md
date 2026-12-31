@@ -8,6 +8,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[多类型函数模板](tests/cxx17/function-types.cpp) 支持继续推导第三个及后续固定类型形参，包括重复出现的类型、指针、引用和依赖于前面类型的默认值。运行 `tcpp -std=c++17 -run tests/cxx17/function-types.cpp` 验证显式前缀、按函数指针目标推导返回类型和成员模板调用。
+
 [模板模板参数](tests/cxx17/template-models.cpp) 允许把一元类模板或别名模板作为参数，例如 `template<class T, template<class> class C> using Apply = C<T>;`。模板参数可以放在首位或第二位，可指定默认模板。运行 `tcpp -std=c++17 -run tests/cxx17/template-deduction.cpp` 检查怎样从 `const C<T>&` 推导 C 和 T。另见[同名成员别名模板、继承和转发](tests/cxx17/template-members.cpp)。本轮只覆盖单个恰有一个类型形参的模板，不含多个独立模板参数或放宽形参数量的匹配。
 
 [类模板的成员函数模板](tests/cxx17/nested-methods.cpp) 可以在类外用两层 `template<...>` 定义。运行 `tcpp -std=c++17 -run tests/cxx17/nested-methods.cpp` 检查构造、重载和先调用后定义。另见[内外参数包](tests/cxx17/nested-packs.cpp)和[类模板友元](tests/cxx17/template-friends.cpp)。当前类外定义以主模板为限。

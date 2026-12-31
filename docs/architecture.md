@@ -4,6 +4,10 @@
 
 ## 模板模板参数和跨文件实例
 
+[首轮对照](https://github.com/ht9-team/tinycpp/actions/runs/52925212664) 中，GCC constexpr-array17.C 在第三个类型形参处停止，measure 的 Raw 实例则在舍弃的分支中查找 factor。现在函数模板使用已有的 type_position 标记第三个及后续固定类型的位置。FunctionBinding 保存每个候选各自的类型、引用和右值信息。默认实参只读此前的绑定，重声明和实例键按位置匹配。函数体沿用 bind_types 绑定声明中的名字。类型形参表与类模板共用 256 项上限，尚未覆盖任意混合的非类型形参和参数包。
+
+dependent_receiver 通过实参对应的形参模式识别依赖模板实例。在 `if constexpr` 舍弃的分支里，访问依赖成员无需在当前实例中查找。选中分支仍须成功查找。见 [function-types.cpp](../tests/cxx17/function-types.cpp) 和 [静态库提供方](../examples/measure/threshold.cpp)。
+
 `template<class T, template<class> class C>` 中的 C 绑定到模板声明。model_argument 查找主模板或别名模板，在传入成员模板时检查继承路径和访问权限。ModelBinding 保存形参名和目标声明，实例化时接到声明处的绑定链。延迟函数体、成员模板与 Lambda 共用这条链。只有使用 C<T> 时才替换 T，因此传递一个未被使用的别名模板不会提前触发它的依赖类型检查。
 
 函数参数中的 C<T> 保存为独立模式。推导从实参的 ClassArguments 读取主模板和内部类型，后续位置必须匹配两者，显式实参与推导结果也须一致。model_key 将模板所属类、名字长度和名字加入实例键。类内同名别名和文件级模板因此有不同的身份。普通整数模板参数原有编码保持不变。运行 `tcpp -std=c++17 -run tests/cxx17/template-deduction.cpp` 可检查两种顺序。安装后静态库示例要求两个 adjusted 弱定义与调用方的两个导入逐项相同。

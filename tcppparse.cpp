@@ -514,6 +514,7 @@ struct Pattern {
     Generic *wrapper;
     IntegralPattern *integral;
     Type *member_class;
+    int extra_slot; // position of a fixed type parameter after the first two
     int class_parameter; // 1 or 2 for a dependent C in V C::*
 };
 
@@ -593,6 +594,7 @@ struct FunctionBinding {
     Parameter *resolved;
     PackItem *leading;
     int leading_count;
+    PackItem *extra;
 };
 
 struct Guide {
@@ -3149,12 +3151,7 @@ static bool same_template_head(Generic *a, Generic *b);
 static bool same_friend_template(Generic *a, Generic *b) {
     if (b->owner || b->alias_template || !same_template_head(a, b) ||
         matches(a->first, "union") != matches(b->first, "union")) return false;
-    TypeParameter *x = a->extra_types, *y = b->extra_types;
-    while (x && y) {
-        x = x->next;
-        y = y->next;
-    }
-    return !x && !y;
+    return true;
 }
 
 // A friend class template grants access to its entire specialization
@@ -3830,12 +3827,15 @@ bool Parser::nested_pattern(Generic *g, Pattern *p) {
         Token angle, param, end;
         if (next_token(&look, &angle, &state->error) && matches(angle, "<") &&
             next_token(&look, &param, &state->error) &&
-            (same(param, g->parameter) || (g->has_other_type() && same(param, g->other_type()))) &&
+            (same(param, g->parameter) || (g->has_other_type() && same(param, g->other_type())) ||
+             (g->extra_types && type_position(g, param) > 2)) &&
             next_token(&look, &end, &state->error)) {
+            int position = g->extra_types ? type_position(g, param) : 0;
+            if (position > 2) p->extra_slot = position;
             if (container->second.length || (container->first_pack && matches(end, ","))) {
                 // Pair<T,U> and Pair<U,T> bind both primary arguments.
                 Token other;
-                if (!g->has_other_type() || !matches(end, ",") ||
+                if (p->extra_slot || !g->has_other_type() || !matches(end, ",") ||
                     !next_token(&look, &other, &state->error) ||
                     !same(other, same(param, g->parameter) ? g->other_type() : g->parameter) ||
                     !next_token(&look, &end, &state->error)) return false;
@@ -3933,6 +3933,12 @@ bool Parser::merge_template(Generic *g, Generic *prior) {
 }
 
 static bool same_template_head(Generic *a, Generic *b) {
+    TypeParameter *x = a->extra_types, *y = b->extra_types;
+    while (x && y) {
+        x = x->next;
+        y = y->next;
+    }
+    if (x || y) return false;
     if (a->leading || b->leading) {
         if (!a->leading || !b->leading || !same_template_head(a->leading, b->leading)) return false;
     }
@@ -3967,7 +3973,7 @@ static bool matching_terms(IntegralPattern *a, IntegralPattern *b) {
 
 static bool matching_pattern(Pattern *a, Pattern *b) {
     while (a && b) {
-        if ((!a->nondeduced != !b->nondeduced) ||
+        if (a->extra_slot != b->extra_slot || (!a->nondeduced != !b->nondeduced) ||
             (a->nondeduced && !same(a->nondeduced->key, b->nondeduced->key)) ||
             !matching_terms(a->integral, b->integral) || (!a->condition != !b->condition) || (a->condition && !same(a->condition->key, b->condition->key)) ||
             a->member_class != b->member_class || a->class_parameter != b->class_parameter ||
@@ -4130,7 +4136,9 @@ bool Parser::template_parameters(Generic *g) {
             if (!qualifiers(&p->read_only, &p->is_volatile)) return false;
             p->expansion = g->pack.length && !g->pack_values() && same(tok, g->pack);
             p->second = g->has_other_type() && same(tok, g->other_type());
-            p->dependent = p->expansion || p->second || (!g->value_parameter && !g->first_model() && same(tok, g->parameter));
+            int position = g->extra_types ? type_position(g, tok) : 0;
+            if (position > 2) p->extra_slot = position;
+            p->dependent = p->extra_slot || p->expansion || p->second || (!g->value_parameter && !g->first_model() && same(tok, g->parameter));
             if (p->dependent) next();
             else if (!nested_pattern(g, p)) {
                 if (!parameter_type_pattern(g, p)) return false;
@@ -4306,6 +4314,10 @@ bool Parser::save_type_pattern(Generic *g, ResultPattern **out, bool read_only) 
             else if (same(tok, g->pack)) part = {TK_WORD, tok.at, "$P", 2};
             else if (same(tok, g->trailing_type)) part = {TK_WORD, tok.at, "$V", 2};
             else if (same(tok, g->exception_parameter)) part = {TK_WORD, tok.at, "$B", 2};
+            else if (g->extra_types && type_position(g, tok) > 2) {
+                part = {TK_WORD, tok.at, "$X", 2};
+                if (!value_key(&part, type_position(g, tok), nullptr)) return false;
+            }
             if (part.text != tok.text) dependent = true;
             if (is("(")) ++parens;
             if (is(")")) --parens;
@@ -4720,8 +4732,11 @@ bool Parser::function_template(Generic *g) {
         if (!qualifiers(&result->read_only, &result->is_volatile)) return false;
         result->second = g->has_other_type() && same(tok, g->other_type());
         result->dependent = result->second || (!g->value_parameter && !g->first_model() && same(tok, g->parameter));
-        for (TypeParameter *p = g->extra_types; p; p = p->next)
-            if (same(tok, p->name)) result->dependent = true;
+        int position = g->extra_types ? type_position(g, tok) : 0;
+        if (position > 2) {
+            result->extra_slot = position;
+            result->dependent = true;
+        }
         if (result->dependent) next();
         else if (take("auto") || exact_placeholder()) g->placeholder_result = true;
         else if ((g->value_parameter || g->extent) && parameter_decltype(g->extent ? g->second : g->parameter)) {
@@ -4784,7 +4799,8 @@ bool Parser::function_template(Generic *g) {
                                                      matches(marker, ";")))))
             return class_member_definition(g, generic(tok));
     }
-    if (g->extra_types) return fail("unsupported extended function template parameter list");
+    if (g->extra_types && g->declarator)
+        return fail("unsupported non-type parameter after extended function type list");
     if (!g->owner && required && result->fixed && !result->pointer && !result->reference) {
         Generic *container = generic(tok);
         Lexer look = lexer;
@@ -5617,7 +5633,14 @@ bool Parser::prepare_function(Parser &child, Generic *g, FunctionBinding *args) 
     if (args->model && !child.bind_model(g, args->model)) return false;
     child.aliases = g->captured;
     if (args->type && !child.type_alias(g->parameter, args->type, args->ref, args->rv)) return false;
-    if (args->second && !child.type_alias(g->other_type(), args->second, args->second_ref, args->second_rv))
+    if (g->extra_types) {
+        PackItem second = {};
+        second.type = args->second;
+        second.reference = args->second_ref;
+        second.rvalue = args->second_rv;
+        second.next = args->extra;
+        if (!child.bind_types(g, &second)) return false;
+    } else if (args->second && !child.type_alias(g->other_type(), args->second, args->second_ref, args->second_rv))
         return false;
     child.enumerators = g->captured_values;
     if (g->leading) {
@@ -5853,6 +5876,7 @@ bool Parser::explicit_arguments(Generic *g, FunctionBinding *args) {
     PackItem **append = &items;
     int count = 0;
     Generic *model = nullptr;
+    PackItem *extra = nullptr;
     if (take("<")) {
         if (g->first_model() && !is(">") && !is(">>")) {
             model = model_argument(g);
@@ -5892,6 +5916,15 @@ bool Parser::explicit_arguments(Generic *g, FunctionBinding *args) {
                 if (!second) return false;
             }
         }
+        PackItem **tail = &extra;
+        for (TypeParameter *t = g->extra_types; t && second && take(","); t = t->next) {
+            PackItem *item = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
+            if (!item) return fail("out of memory");
+            item->type = type_identity(&item->reference, &item->rvalue);
+            if (!item->type) return false;
+            *tail = item;
+            tail = &item->next;
+        }
         if (g->declarator && !g->extent && second && take(",")) {
             PackItem other = {};
             other.type = second;
@@ -5912,7 +5945,7 @@ bool Parser::explicit_arguments(Generic *g, FunctionBinding *args) {
     } else if (g->variable) return fail("expected variable template arguments");
     *args = {{}, type, second, value_type, ref, rv, second_ref, second_rv,
              g->leading ? nullptr : items, g->leading ? 0 : count, value, address, nullptr,
-             value_ref, model, nullptr, g->leading ? items : nullptr, g->leading ? count : 0};
+             value_ref, model, nullptr, g->leading ? items : nullptr, g->leading ? count : 0, extra};
     return true;
 }
 
@@ -5931,6 +5964,11 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
     if (!combine(key, *key, part) || (g->value_type && !type_key(g->value_type, key)) ||
         (g->alias_pattern.length && !combine(key, *key, g->alias_pattern)) ||
         (g->result_pattern && !combine(key, *key, g->result_pattern->key))) return false;
+    if (g->extra_types) {
+        int count = 2;
+        for (TypeParameter *t = g->extra_types; t; t = t->next) ++count;
+        if (!value_key(key, count, nullptr)) return false;
+    }
     if (g->model_name.length) {
         Token mode = {TK_WORD, tok.at, g->type_model ? (g->first_model() ? "QF" : "QT") : g->model_slot ? "QD" : "QI", 2};
         if (!combine(key, *key, mode) || (g->model_argument && !type_key(g->model_argument, key))) return false;
@@ -5957,7 +5995,8 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
         head[2] = result->is_volatile ? (result->read_only ? 'B' : 'V') : result->read_only ? 'K' : '_';
         head[3] = result->pointer ? 'P' : '_';
         head[4] = result->forwarding ? 'O' : result->reference ? 'R' : '_';
-        if (!combine(key, *key, part) || (result->fixed && !type_key(result->fixed, key))) return false;
+        if (!combine(key, *key, part) || (result->fixed && !type_key(result->fixed, key)) ||
+            (result->extra_slot && !value_key(key, result->extra_slot, nullptr))) return false;
     }
     for (Pattern *p = g->conversion_template ? &g->result : g->parameters; p; p = p->next) {
         head[0] = p->model_pattern ? (p->second ? 'q' : 'Q') : p->nondeduced ? 'D' : p->fixed ? 'F' : p->leading_pack ? 'L' : p->nested_pack ? 'N' : p->type_pair ? (p->second ? 'Y' : 'X') : p->wrapper ? (p->second ? 'W' : 'C') :
@@ -5968,7 +6007,8 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
         if (p->pointer || p->reference || p->member_class || p->class_parameter)
             head[3] = p->is_volatile ? (p->read_only ? 'B' : 'V') : p->read_only ? 'K' : '_';
         head[4] = p->callback_pack ? (p->callback_noexcept ? 'Q' : 'H') : p->expansion ? 'Z' : '_';
-        if (!combine(key, *key, part) || (p->fixed && !type_key(p->fixed, key))) return false;
+        if (!combine(key, *key, part) || (p->fixed && !type_key(p->fixed, key)) ||
+            (p->extra_slot && !value_key(key, p->extra_slot, nullptr))) return false;
         if (p->member_class || p->class_parameter) {
             Token owner = {TK_WORD, tok.at, p->member_class ? "M" : p->class_parameter == 1 ? "M1" : "M2",
                            p->member_class ? 1u : 2u};
@@ -6034,6 +6074,12 @@ bool Parser::signature_pack(Symbol *signature, PackItem **items, int *count, boo
     return !*items || fail("too many callback parameter types");
 }
 
+static PackItem *extra_type(PackItem *item, int position) {
+    if (position < 3) return nullptr;
+    for (int i = 3; item && i < position; ++i) item = item->next;
+    return item;
+}
+
 bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter *declared, bool taking_address,
                          Symbol *address_type) {
     Type *type = args->type, *second = args->second, *value_type = args->value_type;
@@ -6050,6 +6096,22 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
     PackItem **append = &items;
     while (*append) append = &(*append)->next;
     bool explicit_type = type != nullptr, explicit_second = second != nullptr;
+    // Each candidate owns its deductions. A copied explicit argument
+    // prefix can be reused for a braced-list probe or another overload.
+    PackItem *extra = nullptr, **extra_end = &extra, *written = args->extra;
+    int explicit_end = 2;
+    for (TypeParameter *t = g->extra_types; t; t = t->next) {
+        PackItem *item = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
+        if (!item) return fail("out of memory");
+        if (written) {
+            *item = *written;
+            written = written->next;
+            item->next = nullptr;
+            ++explicit_end;
+        }
+        *extra_end = item;
+        extra_end = &item->next;
+    }
     int array_length = 0;
     bool deduced_value = false, deduced_tail = false;
     bool pack_bound = false;
@@ -6240,9 +6302,10 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
             PackItem *part = list->items;
             for (int i = 0; i < (p->type_pair ? 2 : 1); ++i) {
                 bool use_second = i ? !p->second : p->second;
-                Type **inner = use_second ? &second : &type;
-                bool *inner_ref = use_second ? &second_ref : &ref;
-                bool *inner_rv = use_second ? &second_rv : &rv;
+                PackItem *item = extra_type(extra, p->extra_slot);
+                Type **inner = item ? &item->type : use_second ? &second : &type;
+                bool *inner_ref = item ? &item->reference : use_second ? &second_ref : &ref;
+                bool *inner_rv = item ? &item->rvalue : use_second ? &second_rv : &rv;
                 Type *element = i ? list->second : list->first;
                 bool element_ref = i ? list->second_ref : list->reference;
                 bool element_rv = i ? list->second_rv : list->rvalue;
@@ -6326,7 +6389,8 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
             if (explicit_remaining) --explicit_remaining;
             continue;
         }
-        if (p->expansion || (p->dependent && !(p->second ? explicit_second : explicit_type))) {
+        bool fixed = p->extra_slot ? p->extra_slot <= explicit_end : p->second ? explicit_second : explicit_type;
+        if (p->expansion || (p->dependent && !fixed)) {
             Type *part = argument;
             if (!p->reference && part->kind == ARRAY) part = pointer(part->base);
             if (!part) return false;
@@ -6357,8 +6421,9 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
                 append = &item->next;
                 continue;
             }
-            Type **binding = p->second ? &second : &type;
-            bool *by_ref = p->second ? &second_ref : &ref;
+            PackItem *item = extra_type(extra, p->extra_slot);
+            Type **binding = item ? &item->type : p->second ? &second : &type;
+            bool *by_ref = item ? &item->reference : p->second ? &second_ref : &ref;
             if (*binding && (*by_ref != folded || !same_type(*binding, part)))
                 return fail("inconsistent function template deduction");
             *by_ref = folded;
@@ -6380,7 +6445,8 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
     // return-only parameter can be supplied by the target before defaults.
     if (address_type && g->result.dependent && !g->placeholder_result) {
         Pattern *result = &g->result;
-        Type **slot = result->second ? &second : &type;
+        PackItem *item = extra_type(extra, result->extra_slot);
+        Type **slot = item ? &item->type : result->second ? &second : &type;
         if (!*slot) {
             Type *part = address_type->returns_reference ? address_type->type->base : address_type->type;
             if (result->pointer) {
@@ -6392,7 +6458,10 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
             if (!part) return false;
             *slot = part;
             if (address_type->returns_reference && !result->reference && !result->pointer) {
-                if (result->second) {
+                if (item) {
+                    item->reference = true;
+                    item->rvalue = address_type->returns_rvalue;
+                } else if (result->second) {
                     second_ref = true;
                     second_rv = address_type->returns_rvalue;
                 } else {
@@ -6426,6 +6495,28 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
         second = default_argument(g->second_default, type, ref, rv, &second_ref, &second_rv,
                                   nullptr, nullptr, value_type, value, address, value_ref);
         if (!second) return false;
+    }
+    if (extra) {
+        if (!type || !second) return fail("missing initial template types");
+        PackItem start = {};
+        start.type = second;
+        start.reference = second_ref;
+        start.rvalue = second_rv;
+        start.next = extra;
+        PackItem *prior = &start;
+        TypeParameter *t = g->extra_types;
+        for (PackItem *item = extra; item; item = item->next) {
+            if (!item->type) {
+                if (!t->fallback) return fail("missing function template type argument");
+                prior->next = nullptr;
+                item->type = default_argument(t->fallback, type, ref, rv, &item->reference, &item->rvalue,
+                                              nullptr, nullptr, nullptr, 0, nullptr, false, &start);
+                prior->next = item;
+                if (!item->type) return false;
+            }
+            prior = item;
+            t = t->next;
+        }
     }
     if (g->declarator && !g->extent && !value_type) {
         if (!type || !second) return fail("missing type for template value");
@@ -6478,8 +6569,12 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
         !pack_key(g->leading, leading, &unique))) return false;
     if (g->pack.length && !pack_key(g, items, &unique)) return false;
     if (model && !(g->type_model ? model_key(model, &unique) : combine(&unique, unique, model->name))) return false;
+    for (PackItem *item = extra; item; item = item->next) {
+        Token tag = {TK_WORD, tok.at, item->rvalue ? "O" : "R", 1};
+        if ((item->reference && !combine(&unique, unique, tag)) || !type_key(item->type, &unique)) return false;
+    }
     *args = {unique, type, second, value_type, ref, rv, second_ref, second_rv,
-             items, count, value, address, nullptr, value_ref, model, nullptr, leading, leading_count};
+             items, count, value, address, nullptr, value_ref, model, nullptr, leading, leading_count, extra};
     if (g->result_pattern && !valid_result(g, args)) return false;
     for (Pattern *part = g->parameters; part; part = part->next)
         if (part->nondeduced) return resolve_parameters(g, args);
@@ -6593,9 +6688,10 @@ bool Parser::candidate_signature(CallCandidate *choice) {
             // A reference inside Wrapper<int&> belongs to its type argument,
             // independently of the parameter's own reference qualifier.
             FunctionBinding inner = {};
-            inner.type = p->second ? args->second : args->type;
-            inner.ref = p->second ? args->second_ref : args->ref;
-            inner.rv = p->second ? args->second_rv : args->rv;
+            PackItem *bound = extra_type(args->extra, p->extra_slot);
+            inner.type = bound ? bound->type : p->second ? args->second : args->type;
+            inner.ref = bound ? bound->reference : p->second ? args->second_ref : args->ref;
+            inner.rv = bound ? bound->rvalue : p->second ? args->second_rv : args->rv;
             if (p->type_pair) {
                 inner.second = p->second ? args->type : args->second;
                 inner.second_ref = p->second ? args->ref : args->second_ref;
@@ -6622,6 +6718,12 @@ bool Parser::candidate_signature(CallCandidate *choice) {
             ref = item->reference;
             rv = item->rvalue;
             item = item->next;
+        } else if (p->extra_slot) {
+            PackItem *part = extra_type(args->extra, p->extra_slot);
+            if (!part) return false;
+            type = part->type;
+            ref = part->reference;
+            rv = part->rvalue;
         } else if (p->dependent) {
             type = p->second ? args->second : args->type;
             ref = p->second ? args->second_ref : args->ref;
@@ -6676,6 +6778,7 @@ bool Parser::candidate_signature(CallCandidate *choice) {
 // parameter must bind the same symbolic type at every argument position.
 static bool covers(Pattern *broad, Pattern *narrow, Node *raw) {
     Pattern *seen[2] = {};
+    Pattern *broad_start = broad, *narrow_start = narrow;
     while (raw) {
         if (!broad || !narrow) return false;
         if (narrow->expansion && !broad->expansion) return false;
@@ -6715,12 +6818,21 @@ static bool covers(Pattern *broad, Pattern *narrow, Node *raw) {
         } else if (!broad->expansion) {
             int index = broad->second ? 1 : 0;
             Pattern *old = seen[index];
-            if (old && (old->second != narrow->second || old->wrapper != narrow->wrapper ||
+            if (broad->extra_slot) {
+                // Keep the common one/two-parameter path allocation free.
+                Pattern *left = broad_start, *right = narrow_start;
+                while (left != broad && left->extra_slot != broad->extra_slot) {
+                    left = left->next;
+                    right = right->next;
+                }
+                old = left == broad ? nullptr : right;
+            }
+            if (old && (old->extra_slot != narrow->extra_slot || old->second != narrow->second || old->wrapper != narrow->wrapper ||
                 old->model_pattern != narrow->model_pattern ||
                 old->pointer != narrow->pointer ||
                 old->expansion || narrow->expansion || !old->fixed != !narrow->fixed ||
                 (old->fixed && !same_type(old->fixed, narrow->fixed)))) return false;
-            seen[index] = narrow;
+            if (!broad->extra_slot) seen[index] = narrow;
         }
         if (!broad->expansion) broad = broad->next;
         if (!narrow->expansion) narrow = narrow->next;
@@ -15514,7 +15626,9 @@ bool Parser::dependent_receiver(Node *n) {
     if (fn.symbol->owner && !fn.symbol->is_static) param = param->next;
     Pattern *pattern = instantiating->parameters;
     for (; param && pattern; param = param->next) {
-        if (param->local_slot == n->value) return pattern->dependent || pattern->nested_pack || pattern->array_bound;
+        if (param->local_slot == n->value)
+            return pattern->dependent || pattern->nested_pack || pattern->array_bound || pattern->model_pattern ||
+                   pattern->wrapper || pattern->integral || pattern->nondeduced;
         if (!pattern->expansion) pattern = pattern->next;
     }
     return false;

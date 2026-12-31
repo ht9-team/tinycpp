@@ -347,6 +347,9 @@ static const char mixed_pack_error[] = MIXED_CASES "int test(){return f(S<2,3>{}
 #define REPEATED_CASES "template<class...>struct L{};template<class... A,class... B>int f(L<A...>,L<A...>,B...){return sizeof...(A);}"
 static const char repeated_pack_ok[] = REPEATED_CASES "int test(){return f(L<int>{},L<int>{},1,2);}";
 static const char repeated_pack_error[] = REPEATED_CASES "int test(){return f(L<int>{},L<long>{},1,2);}";
+#define EXTRA_TYPES "template<class A,class B,class C> C f(A a,B b,C c,C d){return a+b+c+d;}"
+static const char extra_types_ok[] = EXTRA_TYPES "long g(){return f(1,2,3L,36L);}";
+static const char extra_types_error[] = EXTRA_TYPES "long g(){return f(1,2,3L,36);}";
 #define MODEL_TYPES "template<class T>struct A{T n;};template<class T>struct B{T n;};"
 #define MODEL_CALL MODEL_TYPES "template<class T,template<class>class F>int read(F<T>a,F<T>b){return a.n+b.n;}"
 static const char model_call_ok[] = MODEL_CALL "int get(){return read(A<int>{40},A<int>{2});}";
@@ -701,5 +704,9 @@ int main() {
                       {model_alias_error, sizeof(model_alias_error)-1}, 207);
     if (status) return status;
     puts("1000 template model alias failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {extra_types_ok, sizeof(extra_types_ok)-1},
+                      {extra_types_error, sizeof(extra_types_error)-1}, 210);
+    if (status) return status;
+    puts("1000 extended function type failure/recovery cycles, identical ELF objects OK");
     return 0;
 }
