@@ -360,6 +360,14 @@ static const char value_pattern_error[] = VALUE_PATTERN "int f(){return V<20L,21
 #define VALUE_FUNCTION "template<auto A,auto B,int... R>int f(){return A+B+(0+...+R);}"
 static const char value_function_ok[] = VALUE_FUNCTION "int g(){return f<20,21,1>();}";
 static const char value_function_error[] = VALUE_FUNCTION "int g(){return f<20>();}";
+#define QUERY_BASE "struct A{int n;A(int x):n(x){}};A origin();struct D:decltype(origin()){D():decltype(origin())(42)"
+static const char query_base_ok[] = QUERY_BASE "{} };int f(){D d;return d.n;}";
+static const char query_base_error[] = QUERY_BASE ",A(40){} };int f(){D d;return d.n;}";
+#undef QUERY_BASE
+#define QUERY_FIELD "struct A{int n;};A probe();int f(){A a{42};int decltype(probe())::*p=&decltype(a)::"
+static const char query_field_ok[] = QUERY_FIELD "n;return a.*p;}";
+static const char query_field_error[] = QUERY_FIELD "missing;return a.*p;}";
+#undef QUERY_FIELD
 #define SHARED_CTOR "struct A{int n;A(int x):n(x){}};struct L:virtual A{using A::A;};" \
     "struct R:virtual A{using A::A;};struct D:L,R{using L::L,R::R;};"
 static const char diamond_ok[] = SHARED_CTOR "int g(){D d(42);return d.n;}";
@@ -878,5 +886,13 @@ int main() {
                       {diamond_model_error, sizeof(diamond_model_error)-1}, 276);
     if (status) { printf("diamond template failure %d\n", status); return 1; }
     puts("1000 diamond template failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {query_base_ok, sizeof(query_base_ok)-1},
+                      {query_base_error, sizeof(query_base_error)-1}, 279);
+    if (status) { printf("decltype base failure %d\n", status); return 1; }
+    puts("1000 decltype base failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {query_field_ok, sizeof(query_field_ok)-1},
+                      {query_field_error, sizeof(query_field_error)-1}, 282);
+    if (status) { printf("decltype member pointer failure %d\n", status); return 1; }
+    puts("1000 decltype member pointer failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

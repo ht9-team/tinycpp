@@ -2,6 +2,14 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## decltype 类名、成员指针与转换
+
+C++17 的 [class.derived](https://timsong-cpp.github.io/cppwp/n4659/class.derived) 和 [class.base.init](https://timsong-cpp.github.io/cppwp/n4659/class.base.init) 允许用 decltype 指定基类和构造初始化目标。扫描类模板头时，scan_query 跳过完整圆括号，避免将 `decltype(T{40})` 的花括号当成类体。base_pattern 仍逐词查找参数包，区分类型查询和随后的实参。重放时 base_type 通过 query_operand 取得类型，恢复栈帧和清理链。类名上下文忽略别名或 decltype 带来的顶层 cv，拒绝直接写出的 cv 和引用基类。沿用原有布局、虚基类初始化、重复检查和委托构造规则。
+
+[类型转换](https://timsong-cpp.github.io/cppwp/n4659/expr.type.conv) 与限定名使用同一段前瞻。type_expression 根据查询右括号后的记号区分声明、转换和作用域限定。member_star 识别 `decltype(obj)::*` 后由 method_owner 解析所属类。对数据字段和方法取址时保留实际声明类及权限。单实参引用转换与 static_cast 共享 reference_cast，类临时对象继续由 temporary_record 构造。暂未覆盖任意嵌套的依赖成员指针声明符、全部引用列表初始化和完整表达式 SFINAE。
+
+运行 [基类](../tests/cxx17/decltype-base.cpp)、[转换](../tests/cxx17/decltype-values.cpp) 和[限定名](../tests/cxx17/decltype-lookup.cpp) 三组用例。以 `tcpp -std=c++17 -run tests/cxx17/decltype-base.cpp` 检查输入及基类构造次数。readelf 检查工厂无重定位。[安装测试](../tests/cxx17/toolchain.sh) 用 Ninja 和 Unix Makefiles 比对 Measured::read 的导入与定义，运行安装后的客户端。外部报告 decltype.json 记录固定 GCC 14.2 的 24 份输入，14 份正例分别执行并记录退出码，10 份反例要求共同拒绝。
+
 ## 共享虚基类的继承构造
 
 [C++17 草案](https://timsong-cpp.github.io/cppwp/n4659/class.inhctor.init) 要求按实际基类子对象区分重复继承与共享继承。[菱形继承](../tests/cxx17/inherited-diamond.cpp) 的每条 ConstructorPath 保留直接基类边和原始声明。shared_constructor 沿路径找到最靠近原构造函数的虚继承边。仅当两条路径在该处指向同一构造声明或同一模板时合并为一个候选。不同非虚子对象的同签名候选仍会产生歧义。wrap_specialization 按模板路径及原始实例缓存派生入口。
@@ -718,7 +726,7 @@ libc/linux.cpp 的 vfprintf 使用同一组内建函数读取实参。tests/abi/
 
 ### GCC C++17 专项语法调查
 
-[专项脚本](../tests/external/cpp17.py) 按固定提交下载 GCC 14.2 的 795 份原始文件，以子目录和文件名构造唯一键。首组 125 份 cpp1z 原例覆盖结构化绑定、常量条件、选择初始化和求值顺序，详见 cpp17.json。其余组按主题写入各自的 JSON。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -w -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。调查比较整份文件的接受情况，未处理 DejaGNU 的预期警告、平台限制或特殊选项。共同拒绝不能证明诊断正确。下载失败、异常退出、超时、双方参考均拒绝而 TinyCPP 接受、两代 TinyCPP 不一致都会导致作业失败。
+[专项脚本](../tests/external/cpp17.py) 按固定提交下载 GCC 14.2 的 819 份原始文件，以子目录和文件名构造唯一键。首组 125 份 cpp1z 原例覆盖结构化绑定、常量条件、选择初始化和求值顺序，详见 cpp17.json。其余组按主题写入各自的 JSON。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -w -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。调查比较整份文件的接受情况，未处理 DejaGNU 的预期警告、平台限制或特殊选项。共同拒绝不能证明诊断正确。下载失败、异常退出、超时、双方参考均拒绝而 TinyCPP 接受、两代 TinyCPP 不一致都会导致作业失败。
 
 [回归清单](../tests/external/gcc-required.txt) 逐项列出两代 TinyCPP 都必须接受的文件。清单缺项、重复、低于脚本规定的数量或丢失任一必过项都会令验证失败。参考编译器出现分歧也不能掩盖退步。gcc-summary.json 分别记录 lost 和 gained，后者列出清单外四方共同接受的候选项。
 
@@ -1528,7 +1536,7 @@ tests/cxx17/global-bindings.cpp 检查嵌套字段偏移、数组副本、初始
 
 ### GCC 语法调查汇总
 
-tests/external/cpp17.py 按上游目录与文件名去重，将 795 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。members.json 保留 nsdmi1 至 17、nsdmi-defer1 至 6 和五份专项输入。对递归初值要求四方拒绝。nsdmi10.C 要求两代编译器明确诊断外层类尚未完成。只有实际需要缺省字段的构造才触发该检查。base_type 在解析限定类型后合并前后 const，重复限定报错，指针自身的 const 仍由 stars 处理。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
+tests/external/cpp17.py 按上游目录与文件名去重，将 819 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。members.json 保留 nsdmi1 至 17、nsdmi-defer1 至 6 和五份专项输入。对递归初值要求四方拒绝。nsdmi10.C 要求两代编译器明确诊断外层类尚未完成。只有实际需要缺省字段的构造才触发该检查。base_type 在解析限定类型后合并前后 const，重复限定报错，指针自身的 const 仍由 stars 处理。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
 
 ## 未求值操作数与函数原型
 

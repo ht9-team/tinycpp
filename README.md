@@ -8,6 +8,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[用 decltype 指定基类](tests/cxx17/decltype-base.cpp) 时，可以在类头和构造初始化列表中使用同一个未求值表达式。例如声明 `Root origin(int);` 后可写 `struct View : decltype(origin(0)) { View(int n) : decltype(origin(0))(n) {} };`。运行 `tcpp -std=c++17 -run tests/cxx17/decltype-base.cpp` 检查虚基类、委托构造和模板实例。工厂只需声明。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/decltype-values.cpp` 检查 `decltype(a){42}`、引用转换、数据和函数成员指针。另见[限定名与模板调用](tests/cxx17/decltype-lookup.cpp)。仍不支持任意依赖声明符或完整表达式替换失败规则。
+
 [菱形继承](tests/cxx17/inherited-diamond.cpp) 中，两个分支都通过 `using` 引入同一个虚基类的构造函数。最派生类只构造一次共享子对象，各分支仍按声明顺序初始化。运行 `tcpp -std=c++17 -run tests/cxx17/inherited-shared.cpp` 检查构造模板、虚调用和多层转发。[省略求值](tests/cxx17/inherited-omission.cpp) 检查中间分支不负责初始化虚基类时，相关实参不产生副作用。[复制选择](tests/cxx17/inherited-copy.cpp) 区分派生类复制和显式传入附加参数的基类构造。G++ 对重叠模板的处理见[虚基类构造对照](docs/architecture.md#虚基类构造模板的偏序差异)。
 
 [继承构造函数](tests/cxx17/inherited-ctors.cpp) 支持 `struct View : Source { using Source::Source; int extra = value + 1; };`。初始化 `View v(40);` 时先按 Source 的声明检查权限并补齐默认参数，构造 Source 后再计算 extra。另见[构造模板与基类包](tests/cxx17/inherited-templates.cpp)。运行 `tcpp -std=c++17 -run tests/cxx17/inherited-lifetime.cpp` 检查参数求值、成员初始化、异常清理和虚调用。继承的 C 风格变参构造暂不支持额外的省略号参数，完整的隐式异常说明、全部委托构造场景和跨编译器虚继承 ABI 仍有缺口。
@@ -533,7 +535,7 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 ## 外部测试
 
-从 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml) 下载 `tinycpp-comparison`。GCC 专项调查选择了 795 份源码，涵盖正例、反例和编译器扩展。以下数字不能换算为 C++17 标准覆盖率。
+从 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml) 下载 `tinycpp-comparison`。GCC 专项调查选择了 819 份源码，涵盖正例、反例和编译器扩展。以下数字不能换算为 C++17 标准覆盖率。
 
 | 报告 | 用途 |
 |---|---|
@@ -541,13 +543,13 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 372 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 386 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 538 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 552 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
-795 份源码中的首组 125 个 GCC cpp1z 原始文件用于 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 26 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C、decomp29.C、decomp31.C 与 decomp34.C 另补入口或缺失函数，decomp57.C 直接链接运行，decomp17.C 仅做语法检查。这 33 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
+819 份源码中的首组 125 个 GCC cpp1z 原始文件用于 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 26 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C、decomp29.C、decomp31.C 与 decomp34.C 另补入口或缺失函数，decomp57.C 直接链接运行，decomp17.C 仅做语法检查。这 33 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
 
 返回值专项见 `move-return.json`。move-return1.C 和 elision_conv.C 附加调用入口，move-return3.C 使用原有 main，G++ 和两代 TinyCPP 必须直接链接原例。Clang++ 的驱动给原例缺失的 X(const T &) 增加一个返回退出码 93 的定义，若选中则单列为 `reference-const-copy`，不计入成功。move-return5.C 检查被删除的移动构造不能回退到复制。ref-qual19.C 与 ref-qual20.C 使用原有 main，在两代 TinyCPP 上包含自研 `<utility>`，比较隐式移动和 std::move 的结果。
 
@@ -602,6 +604,8 @@ GCC cpp1z 另选 class-deduction1 至 30，结果见 deduction.json。第 5、6 
 函数取址对照见 template-addresses.json 和 overload-addresses.json。overload3.C、overload5.C、overload8.C 和 pmf2.C 另附驱动或补足定义，overload10.C 要求四方拒绝歧义，ref-qual-mangle1.C 用原入口运行。constexpr-pmf1.C 含无效地址解引用，只做语法检查。
 
 转换函数模板的 12 份 GCC 原例见 conversion-templates.json。conv2.C、conv3.C 和 conv19.C 用原始入口运行，conv14.C 另附构造入口。conv1.C、conv10.C 检查转换函数取址，conv6.C、conv9.C 检查目标类型推导，conv4.C、conv11.C、conv12.C、conv13.C 必须拒绝。
+
+GCC cpp0x 的 24 份 decltype 用例见 `decltype.json`。14 份必须通过语法和执行验证，其中一份使用原入口，其余由驱动调用原声明或实例化相关模板。10 份反例要求四方拒绝。测试内容包括成员指针、位域、基类构造、未完成类型和成员查找。
 
 GCC cpp1z 的 15 份继承构造用例见 `constructor-paths.json`。其中 4 份要求四方拒绝，9 份运行原入口或另附驱动，inh-ctor31.C 只做语法检查。inh-ctor30.C 的重载歧义由 G++ 和两版 TinyCPP 拒绝，Clang++ 的结果单列。inh-ctor37.C 验证派生类声明其他构造函数后仍能使用基类的无参构造函数。
 

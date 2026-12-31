@@ -536,3 +536,17 @@ template/conv9.C
 template/overload3.C
 template/overload5.C
 template/overload8.C
+cpp0x/decltype-bitfield2.C
+cpp0x/decltype-call4.C
+cpp0x/decltype-call5.C
+cpp0x/decltype-mem-initializer1.C
+cpp0x/decltype-nonstatic1.C
+cpp0x/decltype-refbug.C
+cpp0x/decltype11.C
+cpp0x/decltype18.C
+cpp0x/decltype20.C
+cpp0x/decltype24.C
+cpp0x/decltype30.C
+cpp0x/decltype46.C
+cpp0x/decltype49.C
+cpp0x/decltype51.C

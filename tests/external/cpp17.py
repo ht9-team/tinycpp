@@ -161,7 +161,8 @@ def survey(suite, cases, report, includes=()):
     out = root / "build/comparison"
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
-    label = {"constructor-paths.json": "cpp1z inherited constructor paths",
+    label = {"decltype.json": "cpp0x decltype",
+             "constructor-paths.json": "cpp1z inherited constructor paths",
              "inherited-constructors.json": "cpp0x inherited constructors",
              "member-pointers.json": "cpp0x member pointers", "nullptr.json": "cpp0x nullptr", "constant-addresses.json": "cpp0x constant addresses and objects",
              "delegating.json": "cpp0x constexpr delegating constructors",
@@ -192,6 +193,55 @@ def survey(suite, cases, report, includes=()):
         raise SystemExit(f"Incomplete or inconsistent C++17 survey, see {report}")
     return rows
 
+
+# Keep each upstream file intact. The drivers instantiate otherwise
+# dormant templates and use the types from unevaluated expressions.
+query_drivers = {
+    "decltype-bitfield2": None,
+    "decltype-call4": """template<class F> F C<F>::fast(long i) const { return F(i+2); }
+        int main(){C<int> c{}; return c[40]!=42;}""",
+    "decltype-call5": "int main(){h x=e|f|g; return sizeof(x)!=sizeof(b);}",
+    "decltype-mem-initializer1": "int main(){B obj; A *p=&obj; return p==nullptr;}",
+    "decltype-nonstatic1": """int main(){
+        coordinate_matrix::value_type5 n=42;
+        coordinate_matrix::value_type2 item{n}; return item.column_id!=42;}""",
+    "decltype-refbug": """int storage=42; int &&f(){return static_cast<int&&>(storage);}
+        int main(){decltype(f()) r=f(); return &r!=&storage;}""",
+    "decltype11": "int main(){A<1> a{}; a.foo(); return a.i!=0;}",
+    "decltype18": "int main(){X<bool> *p=&x; return p!=&x;}",
+    "decltype20": "int main(){foo<42>(); return 0;}",
+    "decltype24": "int main(){broken<int>::gcc_crashes_here n=42; return n!=42;}",
+    "decltype30": "int main(){C c{}; c.member=42; c.method(); return c.member!=42;}",
+    "decltype46": "int main(){foobar<int>(); return 0;}",
+    "decltype49": "int main(){A a{42}; return a.*ipm!=42 || sizeof(x2)!=1;}",
+    "decltype51": "int main(){A a; a.g(); return 0;}",
+}
+query_invalid = {"decltype-call1", "decltype2", "decltype3", "decltype4", "decltype9", "decltype10",
+                 "decltype21", "decltype31", "decltype37", "decltype50"}
+query_rows = survey("cpp0x", sorted(set(query_drivers) | query_invalid), "decltype.json")
+checkout = sources / "cpp0x"
+query_errors = []
+for row in query_rows:
+    name = row["name"]
+    key = name[:-2]
+    if row["status"] != ("all-rejected" if key in query_invalid else "accepted"):
+        query_errors.append(row)
+        continue
+    if key in query_invalid:
+        continue
+    source = checkout / name
+    body = query_drivers[key]
+    if body:
+        source = checkout / f"driver-{name}"
+        source.write_text(f'#include "{name}"\n{body}\n')
+    for i in range(len(compilers)):
+        try:
+            exercise(i, name, checkout / f"query-{key}-{i}", source)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            query_errors.append(f"{name} {labels[i]}: {exc}")
+    print("GCC decltype runtime", name, [r["status"] for r in runtime[f"cpp0x/{name}"].values()], flush=True)
+if query_errors:
+    raise SystemExit(f"unexpected decltype results: {query_errors}")
 
 # Exercise the original main functions, plus small drivers for compile-only
 # cases. Definitions supplied by the drivers make the selected C2 call visible.
@@ -1737,13 +1787,13 @@ for suite, cases, drivers in [
             exercise(i, name, checkout / f"execute-{name}-{i}", source)
         print("GCC function address runtime OK", name, flush=True)
 
-if len(syntax) != 795 or not runtime.keys() <= syntax.keys():
+if len(syntax) != 819 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 538 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 552 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1798,7 +1848,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 372 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 386 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

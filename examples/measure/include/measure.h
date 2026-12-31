@@ -14,6 +14,12 @@ struct Origin {
     explicit Origin(int n, int bias = 1);
     explicit Origin(long n);
 };
+// Query the archive type without linking or calling a factory.
+Origin sample_origin();
+struct Measured : decltype(sample_origin()) {
+    explicit Measured(int n) : decltype(sample_origin())(n, 2) {}
+    int read() const;
+};
 struct SampleWindow : Origin {
     using Origin::Origin;
     int end = value + 1;

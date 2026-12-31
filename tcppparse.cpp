@@ -1300,7 +1300,7 @@ struct Parser {
     bool object_alignment(int *alignment);
     bool gnu_alignment(int *alignment, bool *fall = nullptr);
 
-    Type *base_type(bool *reference = nullptr, bool *rvalue = nullptr);
+    Type *base_type(bool *reference = nullptr, bool *rvalue = nullptr, bool class_name = false);
     bool inject_members(Type *owner, Type *group);
     bool union_bindings(Type *type, bool persistent, int alignment);
     Type *unqualified_name(bool *reference, bool *rvalue, Type *parent = nullptr, int type_access = 0, bool *read_only = nullptr, bool *vol = nullptr);
@@ -1361,6 +1361,7 @@ struct Parser {
     bool starts_type();
     bool type_expression(bool expression_only = false);
     Node *functional(Type *type);
+    Node *reference_cast(Type *target, Node *value, bool rv);
     Node *enum_input(Type *type, Node *value);
     Node *promote_enum(Node *value);
     Node *declared_value(Type *type, int slot, Symbol *global);
@@ -2819,7 +2820,22 @@ bool Parser::fixed_type_case(Generic *prior, Generic *g, bool first) {
     return true;
 }
 
-static bool member_star(Lexer *look, Diagnostic *error);
+// The lexer already points past decltype. Only find the closing token here.
+// The ordinary type parser performs lookup and substitution exactly where
+// required, even if the expression contains nested calls or braced objects.
+static bool scan_query(Lexer *look, Diagnostic *error) {
+    Token part;
+    if (!next_token(look, &part, error) || !matches(part, "(")) return false;
+    int depth = 1;
+    while (depth) {
+        if (!next_token(look, &part, error) || part.kind == TK_END || matches(part, ";")) return false;
+        if (matches(part, "(")) ++depth;
+        else if (matches(part, ")")) --depth;
+    }
+    return true;
+}
+
+static bool member_star(Lexer *look, Diagnostic *error, Token owner);
 
 static int type_position(Generic *g, Token name) {
     if (same(name, g->parameter)) return 1;
@@ -2837,7 +2853,7 @@ static int type_position(Generic *g, Token name) {
 static bool method_declarator(Lexer scan, Diagnostic *error) {
     Token t;
     return next_token(&scan, &t, error) && matches(t, "(") &&
-           next_token(&scan, &t, error) && t.kind == TK_WORD && member_star(&scan, error);
+           next_token(&scan, &t, error) && t.kind == TK_WORD && member_star(&scan, error, t);
 }
 
 // Retain the spelling in declaration scope. The declared name is not
@@ -2851,7 +2867,7 @@ bool Parser::value_declarator(Generic *g, ValueDeclarator *pattern) {
     if (method_declarator(look, &state->error)) {
         Token open, name;
         if (!next_token(&look, &open, &state->error) || !next_token(&look, &pattern->owner, &state->error) ||
-            !member_star(&look, &state->error) || !next_token(&look, &name, &state->error)) return false;
+            !member_star(&look, &state->error, pattern->owner) || !next_token(&look, &name, &state->error)) return false;
         if (name.kind == TK_WORD) {
             pattern->name = name;
             if (!next_token(&look, &name, &state->error)) return false;
@@ -3669,6 +3685,8 @@ bool Parser::generic_definition(Type *owner, int access, Generic *outside) {
         while (!is("{")) {
             if (is(";") || tok.kind == TK_END || state->error.message)
                 return fail("expected class template body after base list");
+            if (is("decltype") && !scan_query(&lexer, &state->error))
+                return fail("invalid base class decltype");
             next();
         }
     }
@@ -4196,7 +4214,7 @@ bool Parser::template_callback(Generic *g, Pattern *p) {
     // A parameter written as R(Args) is adjusted to a function pointer.
     // Retain the original cursor so the selected declaration is replayed.
     Lexer owner_probe = look;
-    bool member = op.kind == TK_WORD && member_star(&owner_probe, &state->error);
+    bool member = op.kind == TK_WORD && member_star(&owner_probe, &state->error, op);
     if (p->fixed && (matches(op, ")") || matches(op, "...") ||
         (op.kind == TK_WORD && !g->pack.length && !member))) return fixed_callback(g, p);
     if (member) {
@@ -4305,7 +4323,7 @@ bool Parser::template_parameters(Generic *g) {
             }
             if (!qualifiers(&p->read_only, &p->is_volatile)) return false;
             Lexer probe = lexer;
-            if (identifier() && member_star(&probe, &state->error)) {
+            if ((identifier() || is("decltype")) && member_star(&probe, &state->error, tok)) {
                 if (!g->value_parameter && same(tok, g->parameter)) p->class_parameter = 1;
                 else if (g->has_other_type() && same(tok, g->other_type())) p->class_parameter = 2;
                 if (p->class_parameter) {
@@ -4383,7 +4401,7 @@ bool Parser::template_parameters(Generic *g) {
 bool Parser::skip_member_initializers() {
     if (take(":")) {
         do {
-            if (!identifier())
+            if (!identifier() && !is("decltype"))
                 return fail("expected field initializer");
             Lexer end = lexer;
             bool expand = false;
@@ -8605,7 +8623,8 @@ bool Parser::qualified_expression() {
 
 // Look ahead from the owner name without instantiating a class in an
 // expression. A successful probe leaves the cursor immediately after *.
-static bool member_star(Lexer *look, Diagnostic *error) {
+static bool member_star(Lexer *look, Diagnostic *error, Token owner) {
+    if (matches(owner, "decltype") && !scan_query(look, error)) return false;
     Token part;
     if (!next_token(look, &part, error)) return false;
     if (matches(part, "<")) {
@@ -8632,8 +8651,9 @@ bool Parser::type_expression(bool expression_only) {
         tok = first;
         return result;
     }
-    if (is("decltype") || is("auto") || is("const") || is("volatile") || is("constexpr") || is("enum") || is("struct") || is("class") || is("union")) return false;
+    if (is("auto") || is("const") || is("volatile") || is("constexpr") || is("enum") || is("struct") || is("class") || is("union")) return false;
     Lexer look = lexer;
+    if (is("decltype") && !scan_query(&look, &state->error)) return false;
     Token marker;
     if (!next_token(&look, &marker, &state->error)) return false;
     if (matches(marker, "{") || (matches(marker, "(") && generic(tok))) return true;
@@ -8656,7 +8676,7 @@ bool Parser::type_expression(bool expression_only) {
     // In an expression-only context the unnamed form is a cast type-id.
     if (marker.kind == TK_WORD) {
         Token after;
-        if (member_star(&look, &state->error)) {
+        if (member_star(&look, &state->error, marker)) {
             if (!expression_only || !next_token(&look, &after, &state->error)) return false;
             while (matches(after, "const") || matches(after, "volatile"))
                 if (!next_token(&look, &after, &state->error)) return false;
@@ -8700,11 +8720,11 @@ Type *Parser::pointer(Type *base) {
 // Probe C::* only after a grouped declarator's opening parenthesis.
 // Leave ordinary argument lists and function pointers untouched.
 Type *Parser::method_owner() {
-    if (!identifier()) return nullptr;
+    if (!identifier() && !is("decltype")) return nullptr;
     Lexer look = lexer;
-    if (!member_star(&look, &state->error)) return nullptr;
-    if (generic(tok)) {
-        Type *specialization = base_type();
+    if (!member_star(&look, &state->error, tok)) return nullptr;
+    if (is("decltype") || generic(tok)) {
+        Type *specialization = base_type(nullptr, nullptr, true);
         if (!specialization || specialization->kind != RECORD || !take("::") || !take("*")) {
             fail("expected class in member pointer");
             return nullptr;
@@ -8739,9 +8759,9 @@ Type *Parser::stars(Type *base, Generic *parameter) {
         Type *owner = nullptr;
         if (!take("*")) {
             // Leave an ordinary qualified declarator (A::f) untouched.
-            if (!identifier()) break;
+            if (!identifier() && !is("decltype")) break;
             Lexer look = lexer;
-            if (!member_star(&look, &state->error)) break;
+            if (!member_star(&look, &state->error, tok)) break;
             if (parameter && parameter->parameter.length && same(tok, parameter->parameter)) {
                 parameter->dependent_member = true;
                 lexer = look;
@@ -9675,7 +9695,7 @@ bool Parser::declare_member_alias(Type *owner, int access) {
     return true;
 }
 
-Type *Parser::base_type(bool *reference, bool *rvalue) {
+Type *Parser::base_type(bool *reference, bool *rvalue, bool class_name) {
     bool read_only = false, vol = false;
     if (!qualifiers(&read_only, &vol)) return nullptr;
     bool dependent = take("typename");
@@ -9734,6 +9754,15 @@ Type *Parser::base_type(bool *reference, bool *rvalue) {
         return nullptr;
     }
     if (!type || !qualifiers(&read_only, &vol)) return nullptr;
+    if (class_name) {
+        if (read_only || vol || dependent) {
+            fail("expected an unqualified class name or decltype");
+            return nullptr;
+        }
+        // An alias or decltype may denote a cv-qualified class. The base
+        // subobject itself is not qualified by the spelling of that name.
+        return qualified_type(type, false);
+    }
     if ((read_only || vol) && !(reference && *reference))
         return cv_type(type, read_only || type->read_only, vol || type->is_volatile);
     return type;
@@ -9798,6 +9827,9 @@ bool Parser::base_pattern(bool initializer, Lexer *end, bool *expand, bool impor
     Token part = tok;
     int angle = 0, nesting = 0;
     bool args = false, found = false, op = false;
+    // A leading decltype operand belongs to the type, not the initializer.
+    // Scan through it so a pack used inside the operand is still visible.
+    bool query = matches(tok, "decltype");
     *expand = false;
     for (;;) {
         if (importing && !angle && !nesting && matches(part, ";")) return true;
@@ -9820,7 +9852,10 @@ bool Parser::base_pattern(bool initializer, Lexer *end, bool *expand, bool impor
                 if (initializer && !args) return fail("expected subobject initializer");
                 return true;
             }
-            if (initializer && (matches(part, "(") || matches(part, "{"))) args = true;
+            if (initializer && (matches(part, "(") || matches(part, "{"))) {
+                args = !query;
+                query = false;
+            }
         }
         if (pack_name(part)) found = true;
         if (matches(part, "(") || matches(part, "{") || matches(part, "[")) ++nesting;
@@ -9837,8 +9872,8 @@ bool Parser::base_pattern(bool initializer, Lexer *end, bool *expand, bool impor
 }
 
 bool Parser::add_base(Type *type, int access, bool shared, int *size, int *extent) {
-    Type *base = base_type();
-    if (!base || base->kind != RECORD || !base->size || base->read_only)
+    Type *base = base_type(nullptr, nullptr, true);
+    if (!base || base->kind != RECORD || !base->size)
         return fail("expected a complete base class");
     if (union_type(base)) return fail("a union cannot be a base class");
     if (base->info && base->info->sealed) return fail("cannot derive from a final class");
@@ -15225,6 +15260,38 @@ bool Parser::member_default(Field *field) {
     return expect("}", "expected end of member initializer");
 }
 
+// Casts written with a reference type name and static_cast share the
+// checked object adjustment. The caller handles the following postfix operators.
+Node *Parser::reference_cast(Type *target, Node *value, bool rv) {
+    if (value->type->kind == RECORD && base_offset(target, value->type) < 0 &&
+        !(value = reference_input(target, value, rv, true))) return nullptr;
+    Type *ptr = pointer(target), *source = pointer(value->type);
+    if (!ptr || !source) return nullptr;
+    Node *address = nullptr;
+    int down = base_offset(target, value->type);
+    if (down >= 0 && shared_origin(target, value->type)) return bad("static downcast through virtual base");
+    if (down >= 0 && !check_base(target, value->type)) return nullptr;
+    if (!value->bits && (lvalue(value) || (rv && value->xvalue)) &&
+        (compatible(ptr, source) || (down >= 0 && retains_cv(target, value->type)))) {
+        address = node(ADDR, value);
+        if (!address) return nullptr;
+        address->type = source;
+        // Even a zero-offset downcast must retain the source type
+        // for constant evaluation to verify the complete object.
+        address = down >= 0 && target->name != value->type->name ?
+                  pointer_adjust(ptr, address, -down) : convert(ptr, address);
+        if (address) address->type = ptr;
+    } else {
+        address = reference_address(ptr, value, rv);
+    }
+    if (!address) return nullptr;
+    Node *result = node(DEREF, address);
+    if (!result) return nullptr;
+    result->type = target;
+    result->xvalue = rv;
+    return result;
+}
+
 Node *Parser::functional(Type *type) {
     if (!type) return nullptr;
     if (type->kind == RECORD) return temporary_record(type);
@@ -15999,33 +16066,7 @@ Node *Parser::unary(Type *expected) {
         if (ref) {
             Node *value = expr(0);
             if (!value || !close()) return nullptr;
-            if (value->type->kind == RECORD && base_offset(target, value->type) < 0 &&
-                !(value = reference_input(target, value, rv, true))) return nullptr;
-            Type *ptr = pointer(target), *source = pointer(value->type);
-            if (!ptr || !source) return nullptr;
-            Node *address = nullptr;
-            int down = base_offset(target, value->type);
-            if (down >= 0 && shared_origin(target, value->type)) return bad("static downcast through virtual base");
-            if (down >= 0 && !check_base(target, value->type)) return nullptr;
-            if (!value->bits && (lvalue(value) || (rv && value->xvalue)) &&
-                (compatible(ptr, source) || (down >= 0 && retains_cv(target, value->type)))) {
-                address = node(ADDR, value);
-                if (!address) return nullptr;
-                address->type = source;
-                // Even a zero-offset downcast must retain the source type
-                // for constant evaluation to verify the complete object.
-                address = down >= 0 && target->name != value->type->name ?
-                          pointer_adjust(ptr, address, -down) : convert(ptr, address);
-                if (address) address->type = ptr;
-            } else {
-                address = reference_address(ptr, value, rv);
-            }
-            if (!address) return nullptr;
-            Node *result = node(DEREF, address);
-            if (!result) return nullptr;
-            result->type = target;
-            result->xvalue = rv;
-            return postfix(result);
+            return postfix(reference_cast(target, value, rv));
         }
         Node *operand = scalar(expr(0, target), target, true);
         if (!operand || !close()) return nullptr;
@@ -16148,12 +16189,13 @@ Node *Parser::unary(Type *expected) {
     if (is("&") || is("*")) {
         bool address = is("&");
         next();
-        if (address && (record(tok) || alias(tok) || generic(tok)) && starts_type()) {
+        if (address && (is("decltype") || record(tok) || alias(tok) || generic(tok)) && starts_type()) {
             Lexer saved = lexer;
             Token first = tok;
-            Type *type = base_type();
+            bool ref = false;
+            Type *type = base_type(&ref);
             if (!type) return nullptr;
-            if (type->kind == RECORD && take("::") && (identifier() || is("operator") || is("template"))) {
+            if (!ref && type->kind == RECORD && take("::") && (identifier() || is("operator") || is("template"))) {
                 if (is("operator")) {
                     Token op = tok;
                     next();
@@ -16359,8 +16401,16 @@ Node *Parser::unary(Type *expected) {
             Node *action = init_class(object, &init);
             return action ? postfix(object_expression(object, action, object)) : nullptr;
         }
-        Type *type = base_type();
+        bool reference = false, rvalue = false;
+        Type *type = base_type(&reference, &rvalue);
         if (!type) return nullptr;
+        if (reference) {
+            if (!expect("(", "expected a reference conversion")) return nullptr;
+            Node *input = expr();
+            if (!input || !close()) return nullptr;
+            return postfix(reference_cast(type, input, rvalue));
+        }
+        if (type->kind == FUNCTION_TYPE) return bad("cannot construct a function type");
         if (enum_type(type) && is("::")) {
             // A namespace or a using-alias may precede the enum name.
             // Lookup the raw member in the canonical enum scope, ignoring
@@ -21654,7 +21704,7 @@ Node *Parser::member_initializer(Node *group) {
     if (field && expanding) return bad("cannot expand a field initializer");
     if (field) next();
     else {
-        Type *base = base_type();
+        Type *base = base_type(nullptr, nullptr, true);
         if (!base || base->kind != RECORD) return bad("expected a direct base or field initializer");
         if (base->name == fn.symbol->owner->name) {
             if (group->left || expanding || (!is("(") && !is("{")))

@@ -90,6 +90,24 @@ do
     (reject_source "$code" private-template-address) || binding_errors=1
 done
 for code in \
+    'int f();struct D:decltype(f()){};' \
+    'struct B{};B b;struct D:decltype((b)){};' \
+    'struct B{};B *p;struct D:decltype(p){};' \
+    'struct B{};B f();struct D:B,decltype(f()){};' \
+    'struct B final{};B f();struct D:decltype(f()){};' \
+    'struct B;B f();struct D:decltype(f()){};' \
+    'struct B{};struct D:const B{};' \
+    'struct B{};B f();struct D:B{D():B(),decltype(f())(){}};' \
+    'struct B{};B f();struct D{D():decltype(f())(){}};' \
+    'struct B{};B f();struct M:B{};struct D:M{D():decltype(f())(){}};' \
+    'struct B{int x;};B b;int decltype((b))::*p;' \
+    'struct B{private:int x;};B b;auto p=&decltype(b)::x;' \
+    'struct B{int x;};B b;int decltype(b)::*p=&decltype(b)::y;' \
+    'struct B{void f();};B b;void (decltype(b)::*p)()const=&decltype(b)::f;' \
+    'int x;int y=decltype(x){1.25};' \
+    'int f();auto y=decltype(f)();' \
+    'int x;auto y=decltype((x))();' \
+    'struct B{};B b;int y=decltype(b)::missing;' \
     'struct A{A(int);};struct L:A{using A::A;};struct R:A{using A::A;};struct D:L,R{using L::L,R::R;};D d(1);' \
     'struct A{A(int);};struct L:virtual A{using A::A;};struct R:A{using A::A;};struct D:L,R{using L::L,R::R;};D d(1);' \
     'struct A{A(int);};struct L:A{using A::A;};struct R:A{using A::A;};struct D:virtual L,virtual R{using L::L,R::R;};D d(1);' \
@@ -375,6 +393,13 @@ do
     echo "$code" >bad.cpp
     (reject_source "$code") || binding_errors=1
 done
+# An undefined factory is valid only because the operand is unevaluated.
+for sample in decltype-base decltype-values decltype-lookup; do
+    "$tcpp" -std=c++17 -I "$root/libcxx/include" -c "$root/tests/cxx17/$sample.cpp" -o "$sample.o"
+    readelf -rW "$sample.o" >relocations
+    if grep -E '_Z(6origin|8snapshot|4self|4item|6source)' relocations; then exit 1; fi
+done
+echo 'No factory relocations from decltype operands OK'
 # CWG 2504 requires skipping the expressions as well as the call.
 "$tcpp" -std=c++17 -c "$root/tests/cxx17/inherited-omission.cpp" -o omission.o
 readelf -rW omission.o >relocations
