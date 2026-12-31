@@ -1,5 +1,6 @@
 struct Count {
     int value;
+    constexpr Count next() { ++value; return *this; }
     constexpr int add(int amount) { value += amount; return value; }
 };
 constexpr int increment(Count c) { return c.add(2); }
@@ -7,6 +8,10 @@ constexpr Count original{40};
 static_assert(increment(original) == 42 && original.value == 40);
 static_assert(Count{41}.add(1) == 42);
 struct First { int guard; };
+struct Pair : First, Count {};
+constexpr Pair pair{{17}, {41}};
+constexpr Count snapshot(Pair p) { return p.next(); }
+static_assert(snapshot(pair).value == 42 && pair.value == 41);
 template<class T> struct Update {
     int value;
     constexpr T &put(int n) {

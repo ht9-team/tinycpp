@@ -97,7 +97,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 ### F13 自研 C++17 语法与构建 · in progress
 
 - **验收进度**　[0.260.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52911339090) 中，767 份 GCC 源码有 511 份共同接受、202 份共同拒绝、38 份参考分歧、16 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 513 份必过项，分别通过 352 份运行样例。347 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **常量对象和类作用域（待集中验证）**　[静态成员查找](tests/cxx17/lambda-scope.cpp)、[常量查表](tests/cxx17/constant-table.cpp) 和[继承下的字段写回](tests/cxx17/constant-receivers.cpp) 验证闭包上下文、引用返回与复制。下转仅覆盖非虚基类。另用 [adapters](examples/adapters) 检查静态库链接。
+- **常量对象和类作用域（待集中验证）**　[静态成员查找](tests/cxx17/lambda-scope.cpp)、[常量查表](tests/cxx17/constant-table.cpp) 和[继承下的字段写回](tests/cxx17/constant-receivers.cpp) 验证闭包上下文、引用返回与复制。下转仅覆盖非虚基类。额外检查闭包内局部字段累加和修改后按值返回基类。另用 [adapters](examples/adapters) 检查静态库链接。
 - **类模板按需实例化和直接初始化（已验证子集）**　[普通成员](tests/cxx17/member-instantiation.cpp)、[列表元素](tests/cxx17/list-elements.cpp)、[变量模板](tests/cxx17/direct-variables.cpp) 和[常量引用](tests/cxx17/constant-links.cpp) 覆盖声明与调用分离、按需替换函数默认值、闭包实例、列表初始化和嵌套常量成员的复制与更新。后续补充返回类型推导与非平凡列表元素。
 - **成员函数指针模板实参（已验证子集）**　[默认值与重载](tests/cxx17/method-values.cpp)、[偏特化与推导](tests/cxx17/method-specializations.cpp) 和[静态库显式实例](examples/adapters) 检查依赖类型的成员指针。仍需扩展混合形参顺序和偏特化排序。
 - **函数模板双包（已验证子集）**　[独立的值包和类型包](tests/cxx17/mixed-packs.cpp)、[两组类型包](tests/cxx17/paired-types.cpp)、[可变实参](tests/cxx17/ellipsis.cpp) 和[静态库](examples/weights) 覆盖显式前缀、按位置配对、重复推导、实例身份与 C 可变参数。更多非尾部形参包待补。

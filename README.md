@@ -8,7 +8,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
-[静态查表](tests/cxx17/constant-table.cpp) 用类内的无捕获 Lambda 读取静态键数组，在局部对象上通过返回引用的下标运算符计数，最后把结果存为常量。运行 `tcpp -std=c++17 -run tests/cxx17/constant-table.cpp`。[多继承示例](tests/cxx17/constant-receivers.cpp) 展示基类模板怎样修改字段并返回派生类引用，供同一表达式继续调用。
+[静态查表](tests/cxx17/constant-table.cpp) 用类内的无捕获 Lambda 读取静态键数组，在局部对象上累加总数并通过返回引用的下标运算符分别计数，最后把结果存为常量。运行 `tcpp -std=c++17 -run tests/cxx17/constant-table.cpp`。[多继承示例](tests/cxx17/constant-receivers.cpp) 展示基类模板怎样修改字段并返回派生类引用，供同一表达式继续调用。
 
 [类模板成员](tests/cxx17/member-instantiation.cpp) 可以等到实际调用或取地址时再实例化。这样 `Pointer<Item>` 能在 Item 的定义里声明，等 Item 布局完成后再计算 `ptr + 1`。显式实例化整个类仍检查已有的成员定义。函数模板调用只替换实际使用的形参默认值。运行 `tcpp -std=c++17 -run tests/cxx17/member-instantiation.cpp`。
 

@@ -59,7 +59,6 @@ for code in \
     'struct S{int n;constexpr int add(){return ++n;}};constexpr S a{1};constexpr int k=a.add();' \
     'struct A{int n;};struct B:A{};constexpr A a{42};constexpr int k=static_cast<const B&>(a).n;' \
     'struct A{int n;};struct B:A{};constexpr A a{42};constexpr int k=static_cast<const B*>(&a)->n;' \
-    'struct A{int n;constexpr A& self(){return *this;}};constexpr int f(){A& a=A{1}.self();return a.n;}constexpr int v=f();' \
     'struct A{int a[2];constexpr int& get(int i){return a[i];}};constexpr int f(){A t{};t.get(2)=1;return t.a[0];}constexpr int v=f();' \
     'template<class T>int test(T t,int n=T::missing){return n;}int run(){return test(0);}' \
     'template<class T>int test(T t,T n=nullptr){return 1;}int run(){return test(0);}' \
@@ -1770,6 +1769,7 @@ done
 # GCC can flatten rows, accept an invalid intermediate position or
 # allow a read after scope exit. Keep its status visible for every case.
 for code in \
+    'struct A{int n;constexpr A& self(){return *this;}};constexpr int f(){A& a=A{1}.self();return a.n;}constexpr int v=f();' \
     'struct A{int n=1; A *p=this;}; constexpr A a[2][2]={}; static_assert(a[0][1].p[1].n==1);' \
     'struct A{int a[2];}; constexpr int f(){const int *p=A{}.a; return *p;} static_assert(f()==0);' \
     'constexpr int *f(){int a[1]={}; return a;} static_assert(f()==nullptr);' \

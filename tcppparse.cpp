@@ -215,8 +215,20 @@ struct ConstantObject {
     // keep any cell allocated in a callee's transient frame.
     bool append(Arena *storage, int offset, ConstantObject *part) {
         if (!part || part->elements || part->constructing || part->enclosing) return false;
-        for (ConstantCell *c = part->fields; c; c = c->next)
-            if (!copy_cell(storage, offset + c->slot, c)) return false;
+        ConstantObject *root = part->root_array();
+        if (root->expired) return false;
+        // A method can change the underlying record after a base view
+        // was formed. Copy only its current slice of the complete object.
+        if (part->array_root && root->writable && part->array_type) {
+            for (ConstantCell *c = root->fields; c; c = c->next) {
+                int pos = c->slot - part->row_offset;
+                if (pos >= 0 && pos < part->array_type->size && !copy_cell(storage, offset + pos, c))
+                    return false;
+            }
+        } else {
+            for (ConstantCell *c = part->fields; c; c = c->next)
+                if (!copy_cell(storage, offset + c->slot, c)) return false;
+        }
         return true;
     }
 
@@ -21676,10 +21688,9 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
     ConstantObject *owner = nullptr;
     Arena *storage = frame->construction;
     int field_offset = (int)dest->value;
-    if (dest->kind == MEMBER && frame->receiver && (storage || frame->receiver->live_closure)) {
-        // Implicit copies lower nested fields to individual stores. A read
-        // of a subobject returns a detached view, so follow the member path
-        // back to the live constructor receiver before updating its cells.
+    if (dest->kind == MEMBER) {
+        // Follow nested stores to the live constructor receiver. For a
+        // regular call or a lambda local, keep the evaluated view instead.
         Node *base = dest->left;
         if (storage) {
             while (base->kind == MEMBER && !base->variant && !base->base_slot) {
@@ -21687,23 +21698,24 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
                 base = base->left;
             }
         }
-        owner = object(base, &frame->storage);
-        if (owner != frame->receiver) {
-            if (base != dest->left) return false;
-            ConstantReceiver *outer = frame->receiver->enclosing;
-            if (!outer || owner != outer->value || dest->value >= outer->boundary) return false;
-            storage = outer->storage;
-        }
-    }
-    if (!owner && dest->kind == MEMBER && !dest->type->read_only && !dest->mutable_member &&
-        !dest->variant && !dest->base_slot && !union_type(dest->left->type)) {
-        ConstantObject *part = object(dest->left, &frame->storage);
+        ConstantObject *part = object(base, &frame->storage);
         if (!part) return false;
-        owner = part->root_array();
-        if (!owner->writable || owner->expired || !owner->array_type || !owner->array_owner) return false;
-        field_offset += part->row_offset;
-        if (field_offset < 0 || field_offset > owner->array_type->size - dest->type->size) return false;
-        storage = owner->array_owner;
+        ConstantReceiver *outer = frame->receiver ? frame->receiver->enclosing : nullptr;
+        if (part == frame->receiver && (storage || part->live_closure)) {
+            owner = part;
+        } else if (outer && part == outer->value) {
+            if (base != dest->left || dest->value >= outer->boundary) return false;
+            owner = part;
+            storage = outer->storage;
+        } else {
+            if (dest->type->read_only || dest->mutable_member || dest->variant ||
+                dest->base_slot || union_type(dest->left->type)) return false;
+            owner = part->root_array();
+            if (!owner->writable || owner->expired || !owner->array_type || !owner->array_owner) return false;
+            field_offset += part->row_offset;
+            if (field_offset < 0 || field_offset > owner->array_type->size - dest->type->size) return false;
+            storage = owner->array_owner;
+        }
     }
     bool field = owner != nullptr;
     if (!field && dest->kind != VAR && dest->kind != DEREF) return false;

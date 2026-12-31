@@ -8,7 +8,7 @@
 
 ConstantEvaluation::materialize 将临时对象交给调用方的存储区。成员函数访问基类子对象时，视图保留完整对象及字节偏移。update 检查存活期、可写性和边界，直接修改完整对象的字段。按值参数单独复制，返回引用不能延长临时对象的生命周期。下转时保留零偏移转换，按实际布局核对目标类型与起点。仅处理唯一、可访问的非虚基类路径。隐式逐成员复制先把源表达式求值一次，再依次初始化各字段。
 
-运行 `tcpp -std=c++17 -run tests/cxx17/constant-table.cpp` 检查通过引用返回的数组元素写入与静态表复制。另见 [constant-receivers.cpp](../tests/cxx17/constant-receivers.cpp) 中的非零偏移、连续调用和副本隔离。
+运行 `tcpp -std=c++17 -run tests/cxx17/constant-table.cpp` 检查通过引用返回的数组元素写入与静态表复制。另见 [constant-receivers.cpp](../tests/cxx17/constant-receivers.cpp) 中的非零偏移、连续调用和副本隔离。[首次对照](https://github.com/ht9-team/tinycpp/actions/runs/52913997506) 中 G++ 接受了通过成员函数返回引用后跨语句读取已销毁临时对象的反例。该例归入生命周期差异组，仍要求 TinyCPP 和 Clang++ 拒绝，并逐项记录 G++ 退出码。
 
 ## 类模板成员的实例化时机
 
