@@ -23,3 +23,7 @@ template<class C, int(C::*M)(int &)> int apply_member(C &counter, int n);
 extern template int apply_member<Counter, &Counter::add>(Counter &, int);
 
 int adjusted_capacity(int used);
+
+// The library supplies the fixed channel, the client supplies the payload.
+template<class R, class... A> R on_channel(R (*fn)(int, A...), A... values);
+extern template int on_channel<int, long>(int (*)(int, long), long);

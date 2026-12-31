@@ -33,6 +33,8 @@ for generator in Ninja 'Unix Makefiles'; do
         -DCMAKE_TOOLCHAIN_FILE="$pkg/cmake/TinyCPP.cmake"
     cmake --build "$adapters"
     test -s "$adapters/libadapter.a"
+    nm -g --defined-only "$adapters/libadapter.a" | grep -F on_channel
+    nm -u "$adapters/CMakeFiles/counter.dir/main.cpp.o" | grep -F on_channel
     ctest --test-dir "$adapters" --output-on-failure
     readelf -lWd "$adapters/counter" >headers
     if grep -Eq 'INTERP|NEEDED' headers; then exit 1; fi

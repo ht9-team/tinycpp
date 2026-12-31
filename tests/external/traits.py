@@ -225,14 +225,18 @@ with tempfile.TemporaryDirectory() as directory:
     for cv, ref, safe, variadic in product(cv_names, ("", " &", " &&"), (False, True), (False, True)):
         lines = ["#include <type_traits>", "struct Owner {};", "template<class...> struct Parts {};",
                  "template<class> struct Inspect;"]
-        for tag, top in enumerate(cv_names):
-            pack = "A..., ..." if variadic else "A..."
+        prefixes = ("", "short, long")
+        for prefix, (tag, top) in product(prefixes, enumerate(cv_names)):
+            pack = (prefix + ", " if prefix else "") + ("A..., ..." if variadic else "A...")
+            if prefix:
+                tag += len(cv_names)
             lines.append(f"template<class C, class R, class... A, bool B> "
                          f"struct Inspect<R(C::*{top})({pack}){cv}{ref} noexcept(B)> {{ "
                          "using owner = C; using result = R; using params = Parts<A...>; "
                          f"static constexpr bool safe = B; static constexpr int tag = {tag}; }};")
-        for k, (result, args) in enumerate((("int", ""), ("long", "int, const long &"), ("int &", "int &&"))):
-            parameters = args + ((", " if args else "") + "..." if variadic else "")
+        tails = (("int", ""), ("long", "int, const long &"), ("int &", "int &&"))
+        for k, (prefix, (result, args)) in enumerate(product(prefixes, tails)):
+            parameters = ", ".join(s for s in (prefix, args, "..." if variadic else "") if s)
             # GCC 13 drops the ref qualifier when forming Fn Owner::* from
             # a function alias. Spell the target member pointer directly.
             signature = f"{result} (Owner::*)({parameters}){cv}{ref}" + (" noexcept" if safe else "")
@@ -240,6 +244,8 @@ with tempfile.TemporaryDirectory() as directory:
             for tag, top in enumerate(cv_names):
                 member = f"Method{k}{top}"
                 view = f"Inspect<{member}>"
+                if prefix:
+                    tag += len(cv_names)
                 expected = dict(owner="Owner", result=result, params=f"Parts<{args}>", safe=safe, tag=tag)
                 records.append(dict(type=member, signature=signature, expected=expected))
                 for key in ("owner", "result", "params"):
@@ -290,9 +296,9 @@ count = sum(len(record["expected"]) for record in records)
 class_rows = records[first_class:]
 if len(class_rows) != 156 or any(len(row["expected"]) != 15 for row in class_rows):
     raise RuntimeError(f"incomplete class matrix: {len(class_rows)} rows, expected 156 x 15")
-if len(records) != 2152 or count != 31544:
+if len(records) != 2728 or count != 34424:
     raise RuntimeError(f"incomplete trait matrix: got {len(records)} types and {count} assertions, "
-                       "expected 2152 types and 31544 assertions")
+                       "expected 2728 types and 34424 assertions")
 out = root / "build/comparison/traits.json"
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps(dict(compilers=list(compilers), assertions=count, cases=records), indent=2) + "\n")

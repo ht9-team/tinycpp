@@ -34,6 +34,19 @@ int named_stack(int a, int b, int c, int d, int e, int f, int last, ...) {
 }
 
 #include "va-records.h"
+int null_arguments(int tag, ...) {
+    va_list ap;
+    va_start(ap, tag);
+    // The named tag leaves five GP registers. Ordinary integer zero
+    // and a typed pointer must keep their original argument types.
+    bool mismatch = va_arg(ap, void *) != nullptr || *va_arg(ap, int *) != 43 ||
+                    va_arg(ap, int) != 0 || va_arg(ap, void *) != nullptr ||
+                    va_arg(ap, void *) != nullptr || va_arg(ap, void *) != nullptr ||
+                    va_arg(ap, void *) != nullptr || va_arg(ap, int) != 42;
+    va_end(ap);
+    return mismatch ? 27 : 0;
+}
+
 int records(int tag, ...) {
     va_list ap;
     va_start(ap, tag);

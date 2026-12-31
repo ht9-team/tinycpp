@@ -911,6 +911,26 @@ int main() {
                       {global_value_error, sizeof(global_value_error)-1}, 288);
     if (status) { printf("global prvalue failure %d\n", status); return 1; }
     puts("1000 global prvalue failure/recovery cycles, identical ELF objects OK");
+    const char prefix_ok[] =
+        "template<class R,class...A>int size(R(*)(int,A...)){return sizeof...(A);}"
+        "int f(int,long); int run(){return size(f);}";
+    const char prefix_error[] =
+        "template<class R,class...A>int size(R(*)(int,A...)){return sizeof...(A);}"
+        "int f(long,int); int run(){return size(f);}";
+    status = recovery(plain, enabled, a, b, {prefix_ok, sizeof(prefix_ok)-1},
+                      {prefix_error, sizeof(prefix_error)-1}, 291);
+    if (status) { printf("callback prefix failure %d\n", status); return 1; }
+    puts("1000 callback prefix failure/recovery cycles, identical ELF objects OK");
+    const char split_ok[] =
+        "template<class>struct S;template<class R,class H,class...A>struct S<R(H,A...)>{using T=H;};"
+        "S<int(long,int)>::T f(){return 42;}";
+    const char split_error[] =
+        "template<class>struct S;template<class R,class H,class...A>struct S<R(H,A...)>{using T=H;};"
+        "S<int()>::T f(){return 42;}";
+    status = recovery(plain, enabled, a, b, {split_ok, sizeof(split_ok)-1},
+                      {split_error, sizeof(split_error)-1}, 294);
+    if (status) { printf("function signature prefix failure %d\n", status); return 1; }
+    puts("1000 function signature prefix failure/recovery cycles, identical ELF objects OK");
     const char valid[] = "static_assert(__LINE__==1);\nint main(){return __LINE__;}";
     const char mapped[] = "#line 38 \"sensor.schema\"\n#define VALUE 42\nint f(){return VALUE\n  }\n";
     const char directive[] = "#line 25 \"table.schema\"\n#line 2147483648\n";

@@ -76,6 +76,25 @@ reject_source() {
 }
 binding_errors=0
 sh "$root/tests/cxx17/bindings.sh" "$root" "$tcpp" || binding_errors=1
+for code in \
+    'int f(long); template<class R,class... A>void take(R(*)(int,A...));void g(){take(f);}' \
+    'int f(); template<class R,class... A>void take(R(*)(int,A...));void g(){take(f);}' \
+    'int f(long); template<class R,class... A>void take(R(*)(R,A...));void g(){take(f);}' \
+    'int f(int,long); template<class R,class... A>void take(R(*)(int,A...),A...);void g(){take(f,1);}' \
+    'int f(int); template<class R,class... A>void take(R(*)(int,A...),A...);void g(){take(f,1);}' \
+    'int f(long); template<class R,class H,class... A>void take(R(*)(H,A...),H);void g(){take(f,1);}' \
+    'int f(int&,long*); template<class R,class T,class... A>void take(R(*)(const T&,T*,A...));void g(){take(f);}' \
+    'int f(int,int); long h(long,int); template<class R,class... A>void take(R(*)(int,A...),R(*)(long,A...));void g(){take(f,h);}' \
+    'struct C{int f(int) &;};template<class R,class X,class... A>void take(R(X::*)(int,A...) const &);void g(){take(&C::f);}' \
+    'template<class>struct F;template<class R,class... A>struct F<R(int,A...)>{};template<class T,class... B>struct F<T(int,B...)>{};' \
+    'template<class>struct F;template<class R,class... A>struct F<R(int,A...)>{};F<int(long)> bad;' \
+    'template<class>struct F;template<class R,class... A>struct F<R(int,A...)>{};template<class T,class... B>struct F<T(T,B...)>{}; F<int(int)> ambiguous;' \
+    'struct X;constexpr auto a=std::alignment_of<X>::value;' \
+    'template<class T>int f(decltype(alignof(T)));int x=f(4);'
+do
+    printf '#include <type_traits>\n%s\n' "$code" >bad.cpp
+    (reject_source "$code") || binding_errors=1
+done
 # G++ accepts the C++20 form without an explicit virtual keyword,
 # even with -pedantic-errors. TinyCPP and Clang must reject the override.
 code='struct A{virtual int f()const{return 1;}};struct B:A{constexpr int f()const override{return 2;}};'

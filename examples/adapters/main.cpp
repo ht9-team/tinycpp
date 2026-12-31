@@ -1,5 +1,7 @@
 #include "adapter.h"
+int reading(int channel, long value) { return channel + value; }
 int main() {
+    if (on_channel(reading, 40L) != 42) return 5;
     Counter c{0};
     if (adjusted_capacity(6) != 42) return 4;
     int (*apply)(Counter &, int) = &adjust<Counter>;

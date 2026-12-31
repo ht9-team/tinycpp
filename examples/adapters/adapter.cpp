@@ -20,3 +20,9 @@ public:
     static constexpr int total = [] { return sizes[0] + sizes[1]; }();
 };
 int adjusted_capacity(int used) { return Limits::total - used; }
+
+template<class Result, class... Fields>
+Result on_channel(Result (*callback)(int, Fields...), Fields... data) {
+    return callback(2, data...);
+}
+template int on_channel<int, long>(int (*)(int, long), long);

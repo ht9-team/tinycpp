@@ -5,6 +5,19 @@ enum class Small : short { low = -301, high = 260 };
 enum class Byte : unsigned char { large = 251 };
 int consume(std::va_list);
 int named_stack(int, int, int, int, int, int, int, ...);
+int null_arguments(int, ...);
+
+constexpr decltype(nullptr) count_null(int &calls) {
+    ++calls;
+    return nullptr;
+}
+constexpr int ignore_arguments(int tag, ...) { return tag; }
+constexpr bool check_nulls() {
+    int calls = 0;
+    decltype(nullptr) n = nullptr;
+    return ignore_arguments(42, nullptr, n, count_null(calls)) == 42 && calls == 1;
+}
+static_assert(check_nulls());
 
 int forward(double first, int mark, ...) {
     std::va_list ap;
@@ -20,6 +33,10 @@ int forward(double first, int mark, ...) {
 
 int main() {
     int value = 43;
+    int calls = 0;
+    decltype(nullptr) n = nullptr;
+    if (null_arguments(1, nullptr, &value, 0, n, nullptr, count_null(calls), n, 42) ||
+        calls != 1) return 27;
     int status = records(1, Single{42}, IntReal{41, 1.25}, RealInt{2.5, 4000000000L},
                          Reals{3.75, -4.25}, Words{21, 22}, IntReal{15, 9.5}, 8.25,
                          Large{31, 32, 33}, 34);

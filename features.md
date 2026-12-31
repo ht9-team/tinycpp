@@ -92,11 +92,12 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **范围**　引入 Writing a C Compiler 前九章与 GCC 14.2 的六个 C++ 回归用例。记录正例、反例、参考编译器差异和不支持的输入。
 - **验收**　tests/external/run.py 对照 GCC、Clang，比较普通版与独立版对象，运行并核对结果。上游源码仅供 CI 测试。[第一轮修复后的 Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/52485617863/job/162370727894) 对照通过 270 个正例与 186 个反例。后续增加 6 个 C++ 专属反例、64 个模板组合及布局版复验。
-- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 767 份源码，其中 355 份要求运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
+- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 819 份源码，其中 386 份要求运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
 
 ### F13 自研 C++17 语法与构建 · in progress
 
 - **验收进度**　[0.276.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52988349319) 中，819 份 GCC 源码有 550 份共同接受、221 份共同拒绝、39 份参考分歧、9 份两套参考接受但 TinyCPP 拒绝。后者含 alignof2.C、lambda-this8.C 等扩展用例，严格 C++17 模式保留拒绝检查。两代 TinyCPP 均接受全部 552 份必过项，分别通过 386 份运行样例。381 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **带固定形参的回调、对齐和变参（待远端验收）**　[推导](tests/cxx17/callback-prefix.cpp) 和[候选选择](tests/cxx17/callback-selection.cpp) 覆盖普通及成员回调，安装工程核对静态库的显式实例化。另有[对齐特征](tests/cxx17/align-query.cpp)、nullptr_t 省略号传参、14 份反例、两组失败恢复和 [GCC 扩展对照](tests/external/strict.py)。实现与边界见[架构](docs/architecture.md#回调参数包前的固定形参)。
 - **预处理与源码定位（已验证子集）**　[多文件示例](tests/pp/locations/main.cpp) 覆盖行控制、文件名、时间宏和环境宏。[位置回归](tests/pp/locations.sh) 核对虚拟文件、真实依赖、词法和语法诊断。另有嵌入接口、两类错误恢复、GCC 原例首错行和安装后增量构建验证。实现与限制见[架构](docs/architecture.md#预处理与源码定位)。
 - **尾置返回类型和全局纯右值（已验证子集）**　[前置声明](tests/cxx17/trailing-results.cpp)、[返回类型替换](tests/cxx17/trailing-overloads.cpp)、[全局对象](tests/cxx17/global-prvalues.cpp) 和[动态初值](tests/cxx17/global-effects.cpp) 覆盖模板候选、取址和初始化。安装客户端核对外部实例，GCC 两份反例增加首个错误前后的编译对照。另有 16 个反例与两组恢复循环。[首次验收](https://github.com/ht9-team/tinycpp/actions/runs/52981039780) 确认两份合法前缀已通过，另发现全局默认成员初值与省略号实参的类对象处理问题。修复后通过全局对象直接构造和[聚合变参九种交叉链接](tests/abi/check.sh)。实现和限制见[架构](docs/architecture.md#函数模板的尾置返回类型)。
 - **decltype 类名与转换（已验证子集）**　[基类和构造](tests/cxx17/decltype-base.cpp)、[成员指针与转换](tests/cxx17/decltype-values.cpp)、[限定查找](tests/cxx17/decltype-lookup.cpp) 验证未求值工厂、虚基类、委托、依赖类型和成员模板调用。新增 18 个反例、两组恢复测试、安装客户端的成员指针调用和 24 份 GCC 原例。首轮发现 G++ 的花括号初始化差异，保留原例并单列圆括号对照。0.275.0 已修复 decltype2.C 和 decltype21.C 的提前报错。两代均在加入首个错误声明后分别报告重载歧义和非类限定名。0.276.0 将 decltype2.C 的首错从展开后第 35 行还原至原文第 47 行第 13 列。decltype21.C 在第 30 行第 14 列报告。规则与限制见[架构](docs/architecture.md#decltype-类名成员指针与转换)。

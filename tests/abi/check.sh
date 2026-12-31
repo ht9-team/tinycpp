@@ -231,4 +231,4 @@ for input in 'void f(int i){va_list ap; va_start(ap,i);}' \
     grep -qF '[ERROR]' log
     test ! -e invalid.o
 done
-echo 'SysV va_arg, va_copy, typed enums, aggregate rollback and mixed va_list forwarding OK'
+echo 'SysV va_arg, va_copy, typed enums, nullptr conversion, aggregate rollback and mixed va_list forwarding OK'

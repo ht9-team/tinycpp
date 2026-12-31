@@ -8,6 +8,10 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[固定前缀回调](tests/cxx17/callback-prefix.cpp) 可以把通道号留给库来填。对于 `R (*fn)(int, A...)`，传入 `long read(int, long, int)` 时，R 为 long，A 仅包含 long 和 int。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/callback-selection.cpp` 验证重载、取址和偏特化。[静态库示例](examples/adapters) 在库内实例化 on_channel，客户端通过 extern template 引用同一实例。
+
+[对齐查询](tests/cxx17/align-query.cpp) 演示如何使用 `std::alignment_of_v<T>` 和 `decltype(alignof(T))`。精简的 `<type_traits>` 也支持常量对象的值转换和调用。向省略号传入 `nullptr` 或 `decltype(nullptr)` 对象时，接收方可用 `va_arg(ap, void *)` 取值，见[跨文件示例](tests/abi/va-arg.cpp)。
+
 用 `tcpp -std=c++17 -run tests/pp/locations/main.cpp` 运行[源码定位示例](tests/pp/locations/main.cpp)。代码生成器可以插入 `#line 42 "sensor.schema"`，让下一行的 `__LINE__`、`__FILE__` 和语法诊断指向原始输入。相对包含和依赖文件继续使用实际路径。当前目标提供 `__STDC_HOSTED__=0` 和 `__STDCPP_DEFAULT_NEW_ALIGNMENT__=16UL`。
 
 CLI 每次启动时为 `__DATE__`、`__TIME__` 取一次时间，独立版使用 UTC。内存编译接口默认文件名为 `<buffer>`，未提供时间时使用 `Jan  1 1970` 和 `00:00:00`。直接编译可保留源码位置，单独导出的 `-E` 文本没有行标记。
@@ -163,7 +167,7 @@ tcpp -std=c++17 -run tests/cxx17/methods-address.cpp
 
 [函数类型偏特化](tests/cxx17/callback-packs.cpp) 可从 `R(A...) const &`、`R(A...) const && noexcept`、函数指针和函数引用中提取结果与参数包。函数自身的引用限定和指向函数的引用分别匹配。支持固定异常说明、直接推导的 `noexcept(B)` 及末尾 C 风格变参。可用 `using signature = R(A...) noexcept(B);` 重建签名。支持方法的 const 与 volatile 组合。尚不支持任意嵌套模式。
 
-[可变参数回调](tests/cxx17/callback-packs.cpp) 支持 `R (*fn)(A...) noexcept(B)` 和函数引用形式。用 `tcpp -I libcxx/include -run tests/cxx17/callback-packs.cpp` 检查空参数包、重载选择、常量调用及引用返回写回。暂不支持在同一回调参数表中混合固定参数和待推导包。
+[可变参数回调](tests/cxx17/callback-packs.cpp) 支持 `R (*fn)(A...) noexcept(B)` 和函数引用形式。用 `tcpp -I libcxx/include -run tests/cxx17/callback-packs.cpp` 检查空参数包、重载选择、常量调用及引用返回写回。固定前缀可使用具体类型、直接类型参数和简单指针或引用，尚不支持任意嵌套的依赖声明符。
 
 [函数地址偏特化](tests/cxx17/template-addresses.cpp) 支持 `template<class R, class... A, R (*F)(A...)> struct Dispatch<F>`。由 `Dispatch<&func>` 推导返回类型和参数包，并在静态成员里调用 `(*F)(args...)`。仅覆盖单个自动推导的函数指针值和固定异常说明。用 `tcpp -I libcxx/include -run tests/cxx17/template-addresses.cpp` 检查调用结果和引用写回。
 
@@ -548,6 +552,7 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | 报告 | 用途 |
 |---|---|
 | `gcc-summary.json` | 按文件查看语法分类，核查必过清单的变化 |
+| `gcc-strict.json` | 对参考接受而 TinyCPP 拒绝的原例去掉 `-w` 复查，另列四份移除扩展的运行对照，原例统计保持独立 |
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
@@ -627,6 +632,6 @@ GCC cpp0x/nullptr01.C 至 nullptr46.C 全部纳入 `nullptr.json`，不跳过涉
 
 [位域布局对照](tests/external/bitfields.py) 遍历 64 位单元内的全部起始位、可用宽度和两种符号，共 4,160 种布局。G++、Clang++ 和两代 TinyCPP 分别核对自增前后的内存字节、表达式旧值和字段新值。每个编译器检查 16,640 项，清单保存在 `bitfields.json`。
 
-[类型特征对照](tests/external/traits.py) 枚举 798 个对象类型组合、42 个数组及不完整类型等组合、160 个函数相关组合、84 个成员指针相关组合、576 个成员函数指针分解组合、48 个指针限定转换组合、156 个类和联合体相关组合，216 个固定底层类型的枚举组合和 72 个按值域推导底层类型的枚举组合。函数组合还检查偏特化选择、结果类型和参数包。每个编译器分别核对 31,544 条静态断言，预期值和类型清单写入 `traits.json`。
+[类型特征对照](tests/external/traits.py) 枚举 798 个对象类型组合、42 个数组及不完整类型等组合、160 个函数相关组合、84 个成员指针相关组合、1,152 个成员函数指针分解组合、48 个指针限定转换组合、156 个类和联合体相关组合，216 个固定底层类型的枚举组合和 72 个按值域推导底层类型的枚举组合。函数组合还检查偏特化选择、结果类型和参数包。每个编译器分别核对 34,424 条静态断言，预期值和类型清单写入 `traits.json`。
 
 [浮点按位对照](tests/external/floating.py) 使用固定种子。对每种浮点宽度，G++、Clang++、普通 TinyCPP 和独立 TinyCPP 各核对 1,248 个字面量的原始位模式和 512 项运行时算术结果。舍入边界按相邻浮点数的精确十进制中点构造，汇总写入 `floating.json`。

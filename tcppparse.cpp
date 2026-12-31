@@ -505,6 +505,7 @@ struct IntegralPattern {
     bool typed; // A<T, N> has a type argument before the integral one.
 };
 
+struct TypeTerm;
 struct Pattern {
     bool dependent, reference, pointer, read_only, second, forwarding, expansion, has_default;
     bool nested_pack, leading_pack, deduce_head, skip_head, array_bound, exception_bound;
@@ -518,6 +519,7 @@ struct Pattern {
     Generic *wrapper;
     IntegralPattern *integral;
     Type *member_class;
+    TypeTerm *prefix; // callback parameters preceding the trailing expansion
     int extra_slot; // position of a fixed type parameter after the first two
     int class_parameter; // 1 or 2 for a dependent C in V C::*
 };
@@ -620,6 +622,7 @@ struct TypeTerm {
     int slot; // 0 fixed, 1 or 2 type parameter, 3 trailing type pack
     Type *fixed;
     bool reference, rvalue;
+    bool pointer, read_only, is_volatile;
     TypeTerm *next;
 };
 
@@ -930,7 +933,9 @@ struct Parser {
     bool bounded_specialization(Generic *prior, Generic *g);
     bool signature_pattern(Generic *g, bool named);
     bool signature_specialization(Generic *prior, Generic *g);
-    bool signature_pack(Symbol *signature, PackItem **items, int *count, bool bound);
+    bool callback_parameters(Generic *g, Pattern *pattern, bool *ellipsis);
+    bool match_prefix(TypeTerm *prefix, Parameter **params, FunctionBinding *binding);
+    bool signature_pack(Parameter *params, PackItem **items, int *count, bool bound);
     Generic *pack_container(Generic *g);
     bool starts_wrapper(Generic *g);
     bool wrapper_specialization(Generic *prior, Generic *g);
@@ -2464,6 +2469,126 @@ Generic *Parser::pack_container(Generic *g) {
     return container->imported_type ? container->imported_type : container;
 }
 
+static bool member_star(Lexer *look, Diagnostic *error, Token owner);
+
+// Only the remaining parameters belong to A... in R(H, A...). Keep
+// the fixed positions separate, even when A expands to an empty list.
+bool Parser::callback_parameters(Generic *g, Pattern *pattern, bool *ellipsis) {
+    TypeTerm **tail = &pattern->prefix;
+    int count = 0;
+    while (!same(tok, g->pack)) {
+        if (++count > 1024) return fail("too many fixed callback parameters");
+        TypeTerm *term = (TypeTerm *)unit->persistent.alloc(sizeof(TypeTerm));
+        if (!term) return fail("out of memory");
+        *tail = term;
+        tail = &term->next;
+        Token start = tok;
+        Lexer saved = lexer;
+        if (!qualifiers(&term->read_only, &term->is_volatile)) return false;
+        if (!g->first_pack && !g->value_parameter && same(tok, g->parameter)) term->slot = 1;
+        else if (g->has_other_type() && same(tok, g->other_type())) term->slot = 2;
+        if (term->slot) {
+            next();
+            if (!qualifiers(&term->read_only, &term->is_volatile)) return false;
+            term->pointer = take("*");
+            term->rvalue = take("&&");
+            term->reference = term->rvalue || take("&");
+            if (!term->reference && !term->pointer) term->read_only = term->is_volatile = false;
+        } else {
+            lexer = saved;
+            tok = start;
+            term->read_only = term->is_volatile = false;
+            Type *type = type_identity(&term->reference, &term->rvalue);
+            if (!type || type->kind == VOID_TYPE) return fail("invalid fixed callback parameter");
+            if (!term->reference) {
+                if (type->kind == ARRAY) type = pointer(type->base);
+                else if (type->kind == FUNCTION_TYPE) type = pointer(type);
+                else type = qualified_type(type, false);
+            }
+            if (!type) return false;
+            term->fixed = type;
+        }
+        if (identifier() && !same(tok, g->pack)) next();
+        if (!expect(",", "expected trailing callback parameter pack")) return false;
+    }
+    next();
+    if (!expect("...", "expected callback parameter pack expansion")) return false;
+    if (identifier()) next();
+    if (take(",")) {
+        if (!expect("...", "expected ellipsis after parameter pack")) return false;
+        *ellipsis = true;
+    } else *ellipsis = take("...");
+    return close();
+}
+
+static bool same_prefix(TypeTerm *a, TypeTerm *b) {
+    while (a && b) {
+        if (!same_term(a, b) || a->reference != b->reference || a->rvalue != b->rvalue ||
+            a->pointer != b->pointer || a->read_only != b->read_only || a->is_volatile != b->is_volatile)
+            return false;
+        a = a->next;
+        b = b->next;
+    }
+    return !a && !b;
+}
+
+// Parameter names do not participate in partial ordering. A fixed head
+// can match a longer head, but never consume a symbolic trailing pack.
+static bool prefix_covers(Pattern *broad, Pattern *narrow) {
+    TypeTerm bound[3] = {};
+    if (!broad->fixed) {
+        TypeTerm *result = &bound[broad->second ? 2 : 1];
+        result->slot = narrow->fixed ? 0 : narrow->second ? 2 : 1;
+        result->fixed = narrow->fixed;
+    }
+    if (broad->class_parameter) {
+        TypeTerm *owner = &bound[broad->class_parameter];
+        owner->slot = narrow->class_parameter;
+        owner->fixed = narrow->member_class;
+        if (!owner->slot && !owner->fixed) return false;
+    }
+    TypeTerm *b = narrow->prefix;
+    for (TypeTerm *a = broad->prefix; a; a = a->next) {
+        if (!b) return false;
+        if (!a->slot) {
+            if (!same_term(a, b)) return false;
+        } else {
+            TypeTerm value = *b;
+            if (a->reference) {
+                if (!value.reference || value.rvalue != a->rvalue) return false;
+                value.reference = value.rvalue = false;
+            }
+            if (a->pointer) {
+                if (value.reference) return false;
+                if (value.pointer) value.pointer = false;
+                else if (value.fixed && value.fixed->kind == POINTER) value.fixed = value.fixed->base;
+                else return false;
+            }
+            if (value.fixed) {
+                value.read_only = value.fixed->read_only;
+                value.is_volatile = value.fixed->is_volatile;
+            }
+            if ((a->read_only && !value.read_only) || (a->is_volatile && !value.is_volatile)) return false;
+            if (a->read_only) value.read_only = false;
+            if (a->is_volatile) value.is_volatile = false;
+            TypeTerm *old = &bound[a->slot];
+            if ((old->slot || old->fixed) &&
+                (old->slot != value.slot || old->pointer != value.pointer ||
+                 old->reference != value.reference || old->rvalue != value.rvalue ||
+                 old->read_only != value.read_only || old->is_volatile != value.is_volatile ||
+                 (old->fixed && !same_unqualified_type(old->fixed, value.fixed)))) return false;
+            *old = value;
+        }
+        b = b->next;
+    }
+    return true;
+}
+
+static bool signature_covers(Generic *broad, Generic *narrow) {
+    return (broad->result.exception_bound || !narrow->result.exception_bound) &&
+           prefix_covers(&broad->result, &narrow->result);
+}
+
 // A function type in a class argument retains its cv/ref qualifiers.
 // R(A...) &, R(&)(A...) and R(*)(A...) are distinct patterns.
 bool Parser::signature_pattern(Generic *g, bool named) {
@@ -2471,7 +2596,8 @@ bool Parser::signature_pattern(Generic *g, bool named) {
     pattern->second = g->second.length && same(tok, g->second);
     next();
     if (!expect("(", "expected function type in specialization")) return false;
-    if (g->second.length && !named) {
+    Lexer probe = lexer;
+    if (g->second.length && !named && identifier() && member_star(&probe, &state->error, tok)) {
         // The return type and class may occur in either template-head order.
         if (!same(tok, pattern->second ? g->parameter : g->second))
             return fail("expected distinct class parameter in member function type");
@@ -2495,14 +2621,12 @@ bool Parser::signature_pattern(Generic *g, bool named) {
         }
         if (!close() || !expect("(", "expected function parameters")) return false;
     } else if (named) return fail("expected function pointer parameter");
-    if (!same(tok, g->pack)) return fail("expected function parameter pack");
-    next();
-    if (!expect("...", "expected function parameter pack expansion")) return false;
-    if (take(",")) {
-        if (!expect("...", "expected ellipsis after parameter pack")) return false;
-        g->ellipsis = true;
-    } else g->ellipsis = take("...");
-    if (!close()) return false;
+    if (!callback_parameters(g, pattern, &g->ellipsis)) return false;
+    if (g->second.length && !pattern->class_parameter) {
+        TypeTerm *used = pattern->prefix;
+        while (used && used->slot != (pattern->second ? 1 : 2)) used = used->next;
+        if (!used) return fail("undeduced callback parameter type");
+    }
     if (!pattern->pointer && !pattern->reference) {
         if (!qualifiers(&g->is_const, &g->is_volatile)) return false;
         if (is("&") || is("&&")) {
@@ -2530,7 +2654,8 @@ bool Parser::signature_specialization(Generic *prior, Generic *g) {
             c->result.reference == pattern->reference && c->result.forwarding == pattern->forwarding &&
             c->is_const == g->is_const && c->is_volatile == g->is_volatile && c->ref_qualifier == g->ref_qualifier &&
             c->ellipsis == g->ellipsis && c->result.exception_bound == pattern->exception_bound &&
-            c->result.callback_noexcept == pattern->callback_noexcept)
+            c->result.callback_noexcept == pattern->callback_noexcept &&
+            prefix_covers(&c->result, pattern) && prefix_covers(pattern, &c->result))
             return fail("duplicate function type specialization");
     }
     g->next_case = prior->signature_cases;
@@ -2837,7 +2962,6 @@ static bool scan_query(Lexer *look, Diagnostic *error) {
     return true;
 }
 
-static bool member_star(Lexer *look, Diagnostic *error, Token owner);
 
 static int type_position(Generic *g, Token name) {
     if (same(name, g->parameter)) return 1;
@@ -4159,6 +4283,7 @@ static bool matching_pattern(Pattern *a, Pattern *b) {
                 (a->read_only != b->read_only || a->is_volatile != b->is_volatile)) ||
             a->expansion != b->expansion || a->nested_pack != b->nested_pack || a->leading_pack != b->leading_pack || a->array_bound != b->array_bound ||
             a->exception_bound != b->exception_bound || a->callback_pack != b->callback_pack ||
+            !same_prefix(a->prefix, b->prefix) ||
             a->callback_noexcept != b->callback_noexcept || a->callback_const != b->callback_const ||
             a->callback_volatile != b->callback_volatile ||
             a->callback_ref != b->callback_ref || a->callback_variadic != b->callback_variadic ||
@@ -4244,18 +4369,19 @@ bool Parser::template_callback(Generic *g, Pattern *p) {
     p->name = name;
     p->reference = matches(op, "&");
     if ((g->pack.length || member) && !g->pack_values() && !p->read_only && !p->is_volatile) {
-        Token item;
-        if (next_token(&look, &item, &state->error) &&
-            (g->pack.length ? same(item, g->pack) : matches(item, ")"))) {
-            lexer = look;
+        // A template with an unrelated outer pack can still take a
+        // completely fixed callback. Probe before parsing its parameters.
+        Token item = {};
+        int depth = 0;
+        while (next_token(&look, &item, &state->error) && item.kind != TK_END && !matches(item, ";")) {
+            if (!depth && (!g->pack.length || same(item, g->pack) || matches(item, ")"))) break;
+            if (matches(item, "(")) ++depth;
+            if (matches(item, ")")) --depth;
+        }
+        if (g->pack.length ? same(item, g->pack) : matches(item, ")")) {
+            next();
             if (g->pack.length) {
-                next();
-                if (!expect("...", "expected callback parameter pack expansion")) return true;
-                if (take(",")) {
-                    if (!expect("...", "expected trailing ellipsis")) return true;
-                    p->callback_variadic = true;
-                } else p->callback_variadic = take("...");
-                if (!close()) return true;
+                if (!callback_parameters(g, p, &p->callback_variadic)) return true;
             } else next();
             p->callback_pack = true;
             if (owner || fixed_owner) {
@@ -6399,6 +6525,14 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
         }
         if (p->nondeduced && !combine(key, *key, p->nondeduced->key)) return false;
         if (p->condition && !combine(key, *key, p->condition->key)) return false;
+        for (TypeTerm *t = p->prefix; t; t = t->next) {
+            head[0] = 'h';
+            head[1] = t->slot == 1 ? 'T' : t->slot == 2 ? 'U' : 'F';
+            head[2] = t->rvalue ? 'O' : t->reference ? 'R' : '_';
+            head[3] = t->pointer ? 'P' : '_';
+            head[4] = t->is_volatile ? (t->read_only ? 'B' : 'V') : t->read_only ? 'K' : '_';
+            if (!combine(key, *key, part) || (t->fixed && !type_key(t->fixed, key))) return false;
+        }
         if (p->callback_pack && (p->member_class || p->class_parameter || p->callback_variadic)) {
             head[0] = p->callback_volatile ? (p->callback_const ? 'B' : 'V') : p->callback_const ? 'K' : '_';
             head[1] = p->callback_ref ? p->callback_ref : '_';
@@ -6435,10 +6569,46 @@ static bool matches_exception_pattern(Type *pattern, Type *actual) {
     return same_type(pattern, &view);
 }
 
+// Compare the prefix before collecting the remaining pack. All bindings
+// here belong to the candidate, never to the callback's declared type.
+bool Parser::match_prefix(TypeTerm *prefix, Parameter **params, FunctionBinding *binding) {
+    for (TypeTerm *t = prefix; t; t = t->next) {
+        Parameter *p = *params;
+        if (!p) return false;
+        Type *type = p->reference ? p->type->base : qualified_type(p->type, false);
+        if (!type) return false;
+        bool ref = p->reference, rv = p->rvalue;
+        if (t->fixed) {
+            if (ref != t->reference || rv != t->rvalue || !same_type(type, t->fixed)) return false;
+        } else {
+            if (t->reference) {
+                if (!ref || rv != t->rvalue) return false;
+                ref = rv = false;
+            }
+            if (t->pointer) {
+                if (ref || type->kind != POINTER || type->read_only || type->is_volatile) return false;
+                type = type->base;
+            }
+            if ((t->read_only && !type->read_only) || (t->is_volatile && !type->is_volatile)) return false;
+            type = cv_type(type, type->read_only && !t->read_only, type->is_volatile && !t->is_volatile);
+            if (!type) return false;
+            Type **slot = t->slot == 1 ? &binding->type : &binding->second;
+            bool *by_ref = t->slot == 1 ? &binding->ref : &binding->second_ref;
+            bool *by_rv = t->slot == 1 ? &binding->rv : &binding->second_rv;
+            if (*slot && (!same_type(*slot, type) || ref != *by_ref || rv != *by_rv)) return false;
+            *slot = type;
+            *by_ref = ref;
+            *by_rv = rv;
+        }
+        *params = p->next;
+    }
+    return true;
+}
+
 // Consume an explicit prefix, or compare the complete pack when an
 // earlier argument already bound it. Only by-value parameters lose cv.
-bool Parser::signature_pack(Symbol *signature, PackItem **items, int *count, bool bound) {
-    for (Parameter *q = signature->params; q; q = q->next) {
+bool Parser::signature_pack(Parameter *params, PackItem **items, int *count, bool bound) {
+    for (Parameter *q = params; q; q = q->next) {
         Type *part = q->reference ? q->type->base : qualified_type(q->type, false);
         if (!part) return false;
         if (*items) {
@@ -6560,7 +6730,24 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
                 *by_ref = sig->returns_reference;
                 *by_rv = sig->returns_rvalue;
             }
-            if (!signature_pack(sig, &items, &count, pack_bound)) return false;
+            Parameter *remaining = sig->params;
+            if (p->prefix) {
+                FunctionBinding head = {};
+                head.type = type;
+                head.second = second;
+                head.ref = ref;
+                head.rv = rv;
+                head.second_ref = second_ref;
+                head.second_rv = second_rv;
+                if (!match_prefix(p->prefix, &remaining, &head)) return fail("incompatible callback prefix");
+                type = head.type;
+                second = head.second;
+                ref = head.ref;
+                rv = head.rv;
+                second_ref = head.second_ref;
+                second_rv = head.second_rv;
+            }
+            if (!signature_pack(remaining, &items, &count, pack_bound)) return false;
             while (*append) append = &(*append)->next;
             pack_bound = true;
             specified = items;
@@ -6989,10 +7176,30 @@ Type *Parser::packed_signature(Pattern *pattern, FunctionBinding *args) {
     sig->returns_rvalue = !pattern->fixed && (pattern->second ? args->second_rv : args->rv);
     sig->type = pattern->fixed ? pattern->fixed : sig->returns_reference ? pointer(result) : result;
     if (!sig->type) return nullptr;
+    Parameter **tail = &sig->params;
+    for (TypeTerm *t = pattern->prefix; t; t = t->next) {
+        Type *type = t->fixed ? t->fixed : t->slot == 1 ? args->type : args->second;
+        bool ref = !t->fixed && (t->slot == 1 ? args->ref : args->second_ref);
+        bool rv = !t->fixed && (t->slot == 1 ? args->rv : args->second_rv);
+        if (!type || (ref && t->pointer)) return nullptr;
+        if (!ref && (t->read_only || t->is_volatile))
+            type = cv_type(type, t->read_only || type->read_only, t->is_volatile || type->is_volatile);
+        if (t->pointer) type = pointer(type);
+        if (!type || type->kind == VOID_TYPE) return nullptr;
+        Parameter *q = (Parameter *)unit->persistent.alloc(sizeof(Parameter));
+        if (!q) { fail("out of memory"); return nullptr; }
+        q->reference = t->reference || ref;
+        q->rvalue = t->reference ? t->rvalue && (!ref || rv) : rv;
+        q->type = q->reference || type->kind == FUNCTION_TYPE ? pointer(type) : type;
+        if (!q->type) return nullptr;
+        *tail = q;
+        tail = &q->next;
+        ++sig->arity;
+    }
     PackItem *saved = pack;
     pack = args->items;
     Pattern expansion = {};
-    bool ok = expand_parameters(&expansion, &sig->params, &sig->arity);
+    bool ok = expand_parameters(&expansion, tail, &sig->arity);
     pack = saved;
     if (!ok) return nullptr;
     Type *type = function_type(sig);
@@ -7175,7 +7382,7 @@ static bool covers(Pattern *broad, Pattern *narrow, Node *raw) {
         if (broad->array_bound && !narrow->array_bound) return false;
         if (broad->callback_pack && (!narrow->callback_pack ||
             broad->callback_const != narrow->callback_const || broad->callback_volatile != narrow->callback_volatile || broad->callback_ref != narrow->callback_ref ||
-            broad->callback_variadic != narrow->callback_variadic)) return false;
+            broad->callback_variadic != narrow->callback_variadic || !prefix_covers(broad, narrow))) return false;
         if (broad->callback_noexcept && !narrow->callback_noexcept) return false;
         if (broad->integral) {
             IntegralPattern *a = broad->integral, *b = narrow->integral;
@@ -8231,6 +8438,8 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         }
     }
     Generic *signature_case = nullptr;
+    FunctionBinding signature_args = {};
+    Parameter *signature_tail = nullptr;
     // A value specialization decomposes the declared pointer type, not
     // the target symbol. A constexpr pointer may have dropped noexcept.
     Type *signature_type = g->value_parameter ? value_type : arg;
@@ -8239,17 +8448,49 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
     if (!known && !definition && signature_base && signature_base->signature &&
         (signature_base->kind == FUNCTION_TYPE || signature_base->kind == POINTER)) {
         Symbol *sig = signature_base->signature;
-        for (Generic *c = g->signature_cases; c; c = c->next_case) {
-            Pattern *pattern = &c->result;
-            if ((pattern->class_parameter != 0) != member_signature ||
-                pattern->pointer != (signature_type->kind == POINTER) || pattern->read_only != signature_type->read_only ||
-                pattern->is_volatile != signature_type->is_volatile ||
-                pattern->reference != ref || (ref && pattern->forwarding != rv) ||
-                c->is_const != sig->is_const || c->is_volatile != sig->is_volatile || c->ref_qualifier != sig->ref_qualifier ||
-                c->ellipsis != sig->variadic ||
-                (!pattern->exception_bound && pattern->callback_noexcept != sig->nonthrowing)) continue;
-            signature_case = c;
-            if (!pattern->exception_bound) break;
+        // Find a maximal match, then check that it dominates every
+        // other viable pattern, independently of declaration order.
+        for (int pass = 0; pass < 2; ++pass) {
+            if (pass && (!signature_case || !g->signature_cases->next_case)) break;
+            for (Generic *c = g->signature_cases; c; c = c->next_case) {
+                if (c == signature_case) continue;
+                Pattern *pattern = &c->result;
+                if ((pattern->class_parameter != 0) != member_signature ||
+                    pattern->pointer != (signature_type->kind == POINTER) || pattern->read_only != signature_type->read_only ||
+                    pattern->is_volatile != signature_type->is_volatile ||
+                    pattern->reference != ref || (ref && pattern->forwarding != rv) ||
+                    c->is_const != sig->is_const || c->is_volatile != sig->is_volatile || c->ref_qualifier != sig->ref_qualifier ||
+                    c->ellipsis != sig->variadic ||
+                    (!pattern->exception_bound && pattern->callback_noexcept != sig->nonthrowing)) continue;
+                FunctionBinding head = {};
+                Type *result = sig->returns_reference ? sig->type->base : sig->type;
+                if (pattern->second) {
+                    head.second = result;
+                    head.second_ref = sig->returns_reference;
+                    head.second_rv = sig->returns_rvalue;
+                    if (member_signature) head.type = signature_type->member_of;
+                } else {
+                    head.type = result;
+                    head.ref = sig->returns_reference;
+                    head.rv = sig->returns_rvalue;
+                    if (member_signature) head.second = signature_type->member_of;
+                }
+                Parameter *remaining = sig->params;
+                if (!match_prefix(pattern->prefix, &remaining, &head)) {
+                    if (state->error.message) return nullptr;
+                    continue;
+                }
+                if (pass) {
+                    if (!signature_covers(c, signature_case) || signature_covers(signature_case, c)) {
+                        fail("ambiguous function type prefix specializations");
+                        return nullptr;
+                    }
+                } else if (!signature_case || signature_covers(signature_case, c)) {
+                    signature_case = c;
+                    signature_args = head;
+                    signature_tail = remaining;
+                }
+            }
         }
     }
     Generic *nested = nullptr;
@@ -8412,24 +8653,17 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         }
         g = signature_case;
         Symbol *sig = signature_base->signature;
-        if (!signature_pack(sig, &items, &count, false)) return nullptr;
+        if (!signature_pack(signature_tail, &items, &count, false)) return nullptr;
         if (g->result.exception_bound) {
             value_type = &bool_type;
             bound = sig->nonthrowing;
         }
-        ref = sig->returns_reference;
-        rv = sig->returns_rvalue;
-        arg = ref ? sig->type->base : sig->type;
-        if (member_signature) {
-            second = signature_type->member_of;
-            if (g->result.second) {
-                second = arg;
-                second_ref = ref;
-                second_rv = rv;
-                arg = signature_type->member_of;
-                ref = rv = false;
-            }
-        }
+        arg = signature_args.type;
+        ref = signature_args.ref;
+        rv = signature_args.rv;
+        second = signature_args.second;
+        second_ref = signature_args.second_ref;
+        second_rv = signature_args.second_rv;
     } else if (nested) {
         g = nested;
         if (g->first_pack) arg = nullptr;
@@ -13602,6 +13836,14 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
             if (arg->type->kind == RECORD) {
                 if (!arg->type->size || arg->type->align > 16 || indirect_parameter(arg->type, 0) ||
                     copies_reference(arg->type, arg)) return bad("invalid variadic argument");
+            } else if (arg->type->kind == NULLPTR_TYPE) {
+                // [expr.call] An unnamed nullptr_t argument becomes a null
+                // void pointer. Do not read a named object's representation.
+                // A call or comma expression must still run exactly once.
+                Node *empty = node(NUM);
+                if (!empty || !(empty->type = pointer(&void_type))) return nullptr;
+                arg = arg->kind == NUM || arg->kind == VAR ? empty : sequence_before(arg, empty);
+                if (!arg) return nullptr;
             } else if (!method_pointer(arg->type)) {
                 if (arg->type->kind == FLOAT_TYPE) arg = convert(&double_type, arg);
                 else if (arg->type->kind < UNSCOPED_ENUM && arg->type->size < 4)
@@ -23135,6 +23377,11 @@ bool ConstantEvaluation::invoke(Node *n, int64_t *result, ConstantObject *target
             } else if (arg->type->signature) {
                 Symbol *callback = nullptr;
                 if (!resolve_address(arg, &callback)) return false;
+            } else if (arg->kind == SEQUENCE && arg->type->kind == POINTER &&
+                       arg->right->kind == NUM && !arg->right->value) {
+                // The null result has no storage to bind, but its prefix
+                // may change a local in the calling constant expression.
+                if (!expression(arg, &ignored)) return false;
             } else if (pointer_like(arg->type)) {
                 ConstantCell address = {};
                 if (!bind_address(arg, &address, arguments)) return false;
