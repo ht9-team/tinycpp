@@ -673,7 +673,7 @@ struct Generic {
     Generic *value_cases, *type_cases, *next_case;
     Type *case_type;
     bool case_reference, case_rvalue, case_first;
-    Generic *deduced_cases, *single_value, *address_cases;
+    Generic *deduced_cases, *value_patterns, *address_cases;
     Generic *bounded_cases, *wrapper_cases;
     WrapperPattern *wrappers;
     Token inner_bound; // N in an indexed partial specialization F<I, Box<T, N>>
@@ -698,7 +698,14 @@ struct Generic {
 
     bool indexed_types() { return value_parameter && pack.length && !first_pack && !value_tail; }
     bool pack_values() { return extent || (value_parameter && !indexed_types()); }
-    bool two_values() { return value_tail && second.length; }
+    bool extended_values() { return value_tail && value_tail->value_tail; }
+    bool two_values() { return value_tail && second.length && !extended_values(); }
+    bool names_value(Token name) {
+        if (!value_parameter) return false;
+        for (Generic *p = this; p; p = p->value_tail)
+            if (same(name, p->parameter)) return true;
+        return false;
+    }
     bool has_other_type() { return trailing_type.length || (second.length && !value_tail && !extent); }
     Token other_type() {
         if (trailing_type.length) return trailing_type;
@@ -876,6 +883,9 @@ struct Parser {
     bool bind_model(Generic *g, Generic *model);
     bool model_key(Generic *model, Token *unique);
     bool template_head(Generic *g);
+    bool value_parameters(Generic *g);
+    bool value_specialization(Generic *primary, Generic *pattern);
+    bool bind_value_sequence(Generic *g, PackItem *items, int count, bool fixed_only = false);
     bool constructor_head(Generic *g, Lexer head);
     bool integral_pattern(Generic *g, Pattern *p, Generic *container);
     bool nested_specialization(Generic *prior, Generic *g);
@@ -913,7 +923,7 @@ struct Parser {
                    bool *expanded = nullptr, Type *element = nullptr);
     bool pack_name(Token name);
     PackScope *outer_pack(Token name);
-    PackItem **read_pack(Generic *g, Type *first, bool ref, PackItem **tail, int *count);
+    PackItem **read_pack(Generic *g, Type *first, bool ref, PackItem **tail, int *count, bool positional = false);
     bool pack_key(Generic *g, PackItem *items, Token *unique);
     bool bind_pack(Generic *g, PackItem *items, int count);
     Node *fold(bool *found);
@@ -2984,6 +2994,50 @@ bool Parser::bind_types(Generic *g, PackItem *types) {
     return true;
 }
 
+// The first value is already known. Keep a descriptor for every following
+// position so the same expansion can supply unlike fixed values and a pack.
+bool Parser::value_parameters(Generic *g) {
+    Generic *last = g;
+    int index = 1;
+    do {
+        if (++index > 256) return fail("too many non-type template parameters");
+        Generic *tail = (Generic *)unit->persistent.alloc(sizeof(Generic));
+        if (!tail) return fail("out of memory");
+        tail->value_parameter = true;
+        Token name = {};
+        if (parameter_decltype(g->parameter)) {
+            if (g->value_reference) return fail("dependent reference parameter is unsupported");
+            tail->dependent_value = true;
+        } else if (!value_parameter_type(tail, &name)) return false;
+        tail->first_pack = !name.length && take("...");
+        if (tail->first_pack && tail->dependent_value) return fail("dependent value pack is unsupported");
+        if (!name.length) {
+            if (identifier()) {
+                name = tok;
+                next();
+            } else if (is(">") || (!tail->first_pack && (is("=") || is(",")))) {
+                name = {TK_WORD, tok.at, "$tail", 5};
+                if (!value_key(&name, index, nullptr)) return false;
+            } else return fail("expected non-type parameter");
+        }
+        if (g->names_value(name)) return fail("repeated template parameter");
+        tail->parameter = name;
+        last->value_tail = tail;
+        last = tail;
+        if (tail->first_pack) {
+            g->pack = name;
+            return true;
+        }
+        if (index == 2) {
+            g->second = name;
+            if (!save_default(&g->second_default, g)) return false;
+        }
+        if (is(",") && (g->first_default || g->second_default))
+            return fail("unsupported default in extended non-type parameter list");
+    } while (take(","));
+    return true;
+}
+
 // Parse the same template head for a declaration and for a constructor
 // whose fictional deduction guide is formed later at a use site.
 bool Parser::template_head(Generic *g) {
@@ -3067,31 +3121,7 @@ bool Parser::template_head(Generic *g) {
                 next();
             }
         } else {
-            // Each fixed parameter or pack has its own conversion rules.
-            Generic *tail = (Generic *)unit->persistent.alloc(sizeof(Generic));
-            if (!tail) return fail("out of memory");
-            tail->value_parameter = true;
-            Token name = {};
-            if (parameter_decltype(param)) {
-                if (g->value_reference) return fail("dependent reference parameter is unsupported");
-                tail->dependent_value = true;
-            } else if (!value_parameter_type(tail, &name)) return false;
-            bool variadic = !name.length && take("...");
-            if (variadic && tail->dependent_value) return fail("dependent value pack is unsupported");
-            if (!name.length) {
-                if (identifier()) {
-                    name = tok;
-                    next();
-                } else if (is(">") || (!variadic && is("="))) name = {TK_WORD, tok.at, "$tail", 5};
-                else return fail("expected second non-type parameter");
-            }
-            if (same(name, param)) return fail("repeated template parameter");
-            g->value_tail = tail;
-            if (variadic) g->pack = name;
-            else {
-                g->second = name;
-                if (!save_default(&g->second_default, g)) return false;
-            }
+            if (!value_parameters(g)) return false;
         }
     } else if (!g->first_pack && take(",")) {
         if (take("template")) {
@@ -3269,7 +3299,7 @@ bool Parser::generic_definition(Type *owner, int access, Generic *outside) {
             for (int i = 0; i < 8; ++i) {
                 Token n = inner[i];
                 if (!n.length || n.text[0] == '$') continue;
-                if (same(n, outer->parameter) || (outer->declarator && same(n, outer->declarator->name)) ||
+                if (outer->names_value(n) || same(n, outer->parameter) || (outer->declarator && same(n, outer->declarator->name)) ||
                     (outer->second.length && same(n, outer->second)) ||
                     (outer->model_name.length && same(n, outer->model_name)) ||
                     (outer->pack.length && same(n, outer->pack)))
@@ -3279,7 +3309,7 @@ bool Parser::generic_definition(Type *owner, int access, Generic *outside) {
             }
             for (TypeParameter *p = g->extra_types; p; p = p->next) {
                 if (p->name.text[0] == '$') continue;
-                if (same(p->name, outer->parameter) || (outer->declarator && same(p->name, outer->declarator->name)) ||
+                if (outer->names_value(p->name) || same(p->name, outer->parameter) || (outer->declarator && same(p->name, outer->declarator->name)) ||
                     (outer->second.length && same(p->name, outer->second)) ||
                     (outer->pack.length && same(p->name, outer->pack)))
                     return fail("member template shadows enclosing template parameter");
@@ -3395,14 +3425,8 @@ bool Parser::generic_definition(Type *owner, int access, Generic *outside) {
             g->next_case = prior->address_cases;
             prior->address_cases = g;
             next();
-        } else if (prior && prior->first_pack && prior->value_parameter && g->value_parameter &&
-            !g->pack.length && !g->second.length && same(tok, param)) {
-            if (prior->single_value || g->auto_pointers != prior->auto_pointers ||
-                g->automatic_value != prior->automatic_value ||
-                (!g->automatic_value && !same_type(g->value_type, prior->value_type)))
-                return fail("invalid single-value pack specialization");
-            prior->single_value = g;
-            next();
+        } else if (prior && prior->first_pack && prior->value_parameter && g->value_parameter) {
+            if (!value_specialization(prior, g)) return false;
         } else if (prior && !prior->alias_template && !prior->value_parameter && !prior->second.length &&
                    !prior->pack.length && g->dependent_value && !g->dependent_pointer &&
                    !g->dependent_member && !g->pack.length) {
@@ -3558,7 +3582,7 @@ bool Parser::generic_definition(Type *owner, int access, Generic *outside) {
             g->method_cases = prior->method_cases;
             g->applied_case = prior->applied_case;
             g->address_cases = prior->address_cases;
-            g->single_value = prior->single_value;
+            g->value_patterns = prior->value_patterns;
             g->single_type = prior->single_type;
             g->nonempty = prior->nonempty;
             for (int i = 0; i < 4; ++i) {
@@ -3911,13 +3935,55 @@ bool Parser::nested_pattern(Generic *g, Pattern *p) {
     return false;
 }
 
+static bool same_value_parameter(Generic *x, Generic *y) {
+    return x->first_pack == y->first_pack && x->value_reference == y->value_reference &&
+           x->auto_const == y->auto_const && x->automatic_value == y->automatic_value &&
+           x->exact_value == y->exact_value && x->auto_pointers == y->auto_pointers &&
+           x->dependent_value == y->dependent_value &&
+           (x->automatic_value || x->dependent_value || (x->value_type && y->value_type &&
+            same_type(x->value_type, y->value_type)));
+}
+
 static bool same_value_tail(Generic *a, Generic *b) {
     Generic *x = a->value_tail, *y = b->value_tail;
-    if (!x || !y) return x == y;
-    return x->value_reference == y->value_reference && x->auto_const == y->auto_const &&
-           x->automatic_value == y->automatic_value && x->exact_value == y->exact_value &&
-           x->auto_pointers == y->auto_pointers && x->dependent_value == y->dependent_value &&
-           (x->automatic_value || x->dependent_value || same_type(x->value_type, y->value_type));
+    while (x && y) {
+        if (!same_value_parameter(x, y)) return false;
+        x = x->value_tail;
+        y = y->value_tail;
+    }
+    return !x && !y;
+}
+
+// Accept positional patterns only. Each declared value must appear once,
+// in order, with an ellipsis on the trailing pack and nowhere else.
+bool Parser::value_specialization(Generic *primary, Generic *pattern) {
+    if (pattern->first_pack || pattern->indexed_types() ||
+        (pattern->second.length && !pattern->value_tail))
+        return fail("expected fixed non-type prefix");
+    for (Generic *p = pattern; p; p = p->value_tail) {
+        if (!same(tok, p->parameter)) return fail("expected positional non-type parameter");
+        next();
+        if (p->first_pack && !expect("...", "expected trailing value expansion")) return false;
+        if (p->value_tail && !expect(",", "expected next non-type argument")) return false;
+        if (!primary->automatic_value && !p->automatic_value && !p->dependent_value &&
+            !same_type(primary->value_type, p->value_type))
+            return fail("non-type pattern differs from primary parameter type");
+    }
+    if (!is(">")) return fail("unexpected non-type specialization argument");
+    Generic **slot = &primary->value_patterns;
+    while (*slot && (!same_value_parameter(*slot, pattern) || !same_value_tail(*slot, pattern)))
+        slot = &(*slot)->next_case;
+    Lexer look = lexer;
+    Token after;
+    if (!next_token(&look, &after, &state->error)) return false;
+    pattern->forward = matches(after, ";");
+    if (*slot) {
+        if (pattern->forward) return true;
+        if (!(*slot)->forward) return fail("duplicate non-type partial specialization");
+        pattern->next_case = (*slot)->next_case;
+    }
+    *slot = pattern;
+    return true;
 }
 
 bool Parser::merge_template(Generic *g, Generic *prior) {
@@ -5392,14 +5458,20 @@ static bool pack_query(Lexer *cursor, Diagnostic *error) {
 
 // A pack argument pattern is replayed once per outer pack element.
 // Stop at a nested template-id so it can consume its own ellipsis.
-PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail, int *count) {
+PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail, int *count, bool positional) {
+    Generic *position = g;
     do {
         // GCC-compatible internal range primitive for <utility>. Use the
         // target parameter type so a written and a generated list agree.
         if (take("__integer_pack")) {
-            Type *element = g->dependent_value ? first : g->value_type;
+            if (positional && (!position || !position->first_pack)) {
+                fail("integer range requires a trailing value pack");
+                return nullptr;
+            }
+            Generic *range = positional ? position : g;
+            Type *element = range->dependent_value ? first : range->value_type;
             int64_t length = 0;
-            if (!g->pack_values() || g->value_reference || g->dependent_pointer || g->dependent_member || !element || element->kind >= FLOAT_TYPE || ref || !take("(") ||
+            if (!range->pack_values() || range->value_reference || range->dependent_pointer || range->dependent_member || !element || element->kind >= FLOAT_TYPE || ref || !take("(") ||
                 !evaluate(expr(), &length) || !close() || !take("...") ||
                 length < 0 || length > 256 - *count ||
                 (length && narrowed(element, length - 1) != length - 1)) {
@@ -5533,7 +5605,15 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
                     item->model = model->imported_type ? model->imported_type : model;
                     next();
                 } else {
-                    if (g->pack_values())
+                    if (positional) {
+                        if (!position) {
+                            fail("too many non-type template arguments");
+                            return nullptr;
+                        }
+                        item->type = template_value(position, first, ref, &item->value, &item->address, &item->reference);
+                        if (position == g) first = item->type;
+                        if (!position->first_pack) position = position->value_tail;
+                    } else if (g->pack_values())
                         item->type = template_value(g, first, ref, &item->value, &item->address, &item->reference);
                     else item->type = type_identity(&item->reference, &item->rvalue);
                     if (!item->type) return nullptr;
@@ -5557,6 +5637,10 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
             next();
         }
     } while (take(","));
+    if (positional && position && !position->first_pack) {
+        fail("missing fixed non-type argument");
+        return nullptr;
+    }
     return tail;
 }
 
@@ -5621,6 +5705,22 @@ bool Parser::pack_key(Generic *g, PackItem *items, Token *unique) {
         if (g->pack_values() && !value_key(unique, item->value, item->address)) return false;
     }
     return true;
+}
+
+// A class specialization retains its primary's complete argument list.
+// Only the suffix belongs to sizeof... and to expansions in its body.
+bool Parser::bind_value_sequence(Generic *g, PackItem *items, int count, bool fixed_only) {
+    for (Generic *p = g; p; p = p->value_tail) {
+        if (p->first_pack) return fixed_only ? !items : bind_pack(g, items, count);
+        if (!items) return fail("missing fixed non-type argument");
+        Enumerator *e = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
+        if (!e) return fail("out of memory");
+        *e = {p->parameter, items->value, enumerators, items->type, items->address, items->reference};
+        enumerators = e;
+        items = items->next;
+        if (!fixed_only) --count;
+    }
+    return !items || fail("extra non-type template argument");
 }
 
 bool Parser::bind_pack(Generic *g, PackItem *items, int count) {
@@ -5721,7 +5821,9 @@ bool Parser::prepare_function(Parser &child, Generic *g, FunctionBinding *args) 
         *child.leading_scope = {child.pack_type, child.pack_argument, child.pack, child.pack_size};
     }
     if (g->pack.length && !child.bind_pack(g, args->items, args->count)) return false;
-    if (args->value_type) {
+    if (g->extended_values()) {
+        if (!child.bind_value_sequence(g, args->extra, 0, true)) return false;
+    } else if (args->value_type) {
         Enumerator *param = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
         if (!param) {
             fail("out of memory");
@@ -5996,6 +6098,32 @@ bool Parser::explicit_arguments(Generic *g, FunctionBinding *args) {
     Generic *model = nullptr;
     PackItem *extra = nullptr;
     if (take("<")) {
+        if (g->extended_values()) {
+            if (is(">") || is(">>")) return fail("missing non-type template argument");
+            ++template_depth;
+            PackItem **end = read_pack(g, nullptr, false, &extra, &count, true);
+            --template_depth;
+            if (!end || !extra) return false;
+            // Preserve the explicitly written prefix separately. Only the
+            // final pack can grow during deduction from call arguments.
+            PackItem **cursor = &extra;
+            for (Generic *p = g; p && !p->first_pack; p = p->value_tail) {
+                cursor = &(*cursor)->next;
+                --count;
+            }
+            items = *cursor;
+            *cursor = nullptr;
+            *args = {{}, nullptr, nullptr, extra->type, false, false, false, false,
+                     items, count, extra->value, extra->address, nullptr, extra->reference,
+                     nullptr, nullptr, nullptr, 0, extra};
+            if (is(">>")) {
+                ++tok.text;
+                --tok.length;
+                ++tok.at.column;
+                return true;
+            }
+            return expect(">", "expected end of non-type arguments");
+        }
         if (g->first_model() && !is(">") && !is(">>")) {
             model = model_argument(g);
             if (!model) return false;
@@ -6100,8 +6228,12 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
             (lead->value_type && !type_key(lead->value_type, key))) return false;
     }
     if (g->auto_pointers && !value_key(key, g->auto_pointers, nullptr)) return false;
-    if (g->two_values()) {
-        Generic *tail = g->value_tail;
+    if (g->extended_values()) {
+        Token values = {TK_WORD, tok.at, "NV", 2};
+        if (!combine(key, *key, values)) return false;
+    }
+    for (Generic *tail = g->two_values() || g->extended_values() ? g->value_tail : nullptr;
+         tail; tail = tail->value_tail) {
         Token mode = {TK_WORD, tok.at, tail->value_reference ? (tail->auto_const ? "K" : "R") : tail->exact_value ? "D" : tail->dependent_value ? "V" : tail->automatic_value ? "A" : "N", 1};
         if (!combine(key, *key, mode) || (tail->value_type && !type_key(tail->value_type, key)) ||
             (tail->auto_pointers && !value_key(key, tail->auto_pointers, nullptr))) return false;
@@ -6200,6 +6332,7 @@ static PackItem *extra_type(PackItem *item, int position) {
 
 bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter *declared, bool taking_address,
                          Symbol *address_type) {
+    if (g->extended_values() && !args->extra) return fail("missing explicit non-type prefix");
     Type *type = args->type, *second = args->second, *value_type = args->value_type;
     bool ref = args->ref, rv = args->rv, second_ref = args->second_ref, second_rv = args->second_rv;
     int64_t value = args->value;
@@ -6686,12 +6819,14 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
     // denote distinct specializations with different lengths on each side.
     if (g->leading && (!value_key(&unique, leading_count, nullptr) ||
         !pack_key(g->leading, leading, &unique))) return false;
+    if (g->extended_values() && !pack_key(g, args->extra, &unique)) return false;
     if (g->pack.length && !pack_key(g, items, &unique)) return false;
     if (model && !(g->type_model ? model_key(model, &unique) : combine(&unique, unique, model->name))) return false;
     for (PackItem *item = extra; item; item = item->next) {
         Token tag = {TK_WORD, tok.at, item->rvalue ? "O" : "R", 1};
         if ((item->reference && !combine(&unique, unique, tag)) || !type_key(item->type, &unique)) return false;
     }
+    if (g->extended_values()) extra = args->extra;
     *args = {unique, type, second, value_type, ref, rv, second_ref, second_rv,
              items, count, value, address, nullptr, value_ref, model, nullptr, leading, leading_count, extra};
     if (g->result_pattern && !valid_result(g, args)) return false;
@@ -7625,6 +7760,44 @@ Type *Parser::pending_class(Generic *g, ClassArguments *list) {
     return pending;
 }
 
+// Partial specialization deduction uses the already converted arguments
+// of the primary. Do not re-convert a long to int to make a pattern fit.
+static bool matches_values(Generic *pattern, PackItem *items) {
+    Type *first = items ? items->type : nullptr;
+    for (Generic *p = pattern; p; p = p->value_tail) {
+        if (!items) return p->first_pack;
+        do {
+            if (!p->exact_value && p->value_reference != items->reference) return false;
+            if (p->automatic_value) {
+                if (p->auto_pointers && pointer_depth(items->type) < p->auto_pointers) return false;
+            } else if (!same_type(p->dependent_value ? first : p->value_type, items->type)) return false;
+            items = items->next;
+        } while (p->first_pack && items);
+    }
+    return !items;
+}
+
+// Test containment of positional patterns. A fixed slot cannot consume an
+// arbitrary tail. Crossing type constraints have no unique best match.
+static bool covers_values(Generic *wide, Generic *narrow) {
+    while (wide && narrow) {
+        if (!wide->first_pack && narrow->first_pack) return false;
+        if (wide->value_reference != narrow->value_reference || wide->exact_value != narrow->exact_value)
+            return false;
+        if (wide->dependent_value) {
+            if (!narrow->dependent_value) return false;
+        } else if (wide->automatic_value) {
+            if (wide->auto_pointers && (narrow->automatic_value ? narrow->auto_pointers :
+                narrow->dependent_value ? 0 : pointer_depth(narrow->value_type)) < wide->auto_pointers) return false;
+        } else if (narrow->automatic_value || narrow->dependent_value ||
+                   !same_type(wide->value_type, narrow->value_type)) return false;
+        if (narrow->first_pack) return true;
+        if (!wide->first_pack) wide = wide->value_tail;
+        narrow = narrow->value_tail;
+    }
+    return !narrow && (!wide || wide->first_pack);
+}
+
 // Reparse one saved class definition in a fresh function arena. Only the
 // unit-level symbols and types survive the temporary parser.
 Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool *rvalue, Type *deduced, FunctionBinding *binding) {
@@ -7686,7 +7859,8 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         else if (!model) model = g->model_default;
         if (!model_key(model, &unique)) return nullptr;
     }
-    if (g->value_parameter && g->second.length) {
+    bool sequence = g->extended_values();
+    if (g->value_parameter && g->second.length && !sequence) {
         if (binding) {
             value_type = binding->value_type;
             bound = binding->value;
@@ -7699,7 +7873,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             return nullptr;
         omitted = is(">") || is(">>");
     }
-    if (!supplied && g->second.length && !omitted && !expect(",", "missing second template argument")) return nullptr;
+    if (!supplied && !sequence && g->second.length && !omitted && !expect(",", "missing second template argument")) return nullptr;
     if (g->has_other_type() && !g->extent) {
         ++template_depth;
         if (binding) {
@@ -7714,7 +7888,16 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         if (!second || (second_ref && !combine(&unique, unique, reference_tag)) ||
             !type_key(second, &unique)) return nullptr;
     }
-    if (g->pack.length) {
+    if (sequence) {
+        if (supplied || omitted) {
+            fail("expected explicit non-type template arguments");
+            return nullptr;
+        }
+        ++template_depth;
+        PackItem **end = read_pack(g, nullptr, false, &items, &count, true);
+        --template_depth;
+        if (!end || !pack_key(g, items, &unique)) return nullptr;
+    } else if (g->pack.length) {
         if (g->value_tail || g->indexed_types()) {
             if (binding && binding->value_type) {
                 value_type = binding->value_type;
@@ -8008,6 +8191,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             return nullptr;
         }
         if (list) list->specialized = true;
+        sequence = false;
         g = definition;
         arg = nullptr;
         second = nullptr;
@@ -8111,12 +8295,20 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         for (Generic *c = g->address_cases; c; c = c->next_case)
             if (c->auto_pointers <= levels && c->auto_pointers > best->auto_pointers) best = c;
         g = best;
-    } else if (g->single_value && count == 1) {
-        g = g->single_value;
-        value_type = items->type;
-        bound = items->value;
-        address = items->address;
-        value_ref = items->reference;
+    } else if (g->value_patterns) {
+        Generic *best = nullptr;
+        for (Generic *c = g->value_patterns; c; c = c->next_case)
+            if (matches_values(c, items) && (!best || covers_values(best, c))) best = c;
+        if (best) {
+            for (Generic *c = g->value_patterns; c; c = c->next_case) {
+                if (c != best && matches_values(c, items) && (!covers_values(c, best) || covers_values(best, c))) {
+                    fail("ambiguous non-type partial specializations");
+                    return nullptr;
+                }
+            }
+            g = best;
+            sequence = true;
+        }
     } else if (g->value_parameter && second) {
         Generic *choice = g->value_cases;
         while (choice && choice->case_value != bound) choice = choice->next_case;
@@ -8237,12 +8429,14 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         *extent = {g->inner_bound, inner_args->value, child.enumerators, inner_args->value_type, nullptr, false};
         child.enumerators = extent;
     }
-    if (g->two_values() && !child.bind_second_value(g, items)) return nullptr;
+    if (sequence) {
+        if (!child.bind_value_sequence(g, items, count)) return nullptr;
+    } else if (g->two_values() && !child.bind_second_value(g, items)) return nullptr;
     if (g->extra_types) {
         if (!child.bind_types(g, &second_arg)) return nullptr;
     } else if (second && !child.type_alias(g->second, second, second_ref, second_rv)) return nullptr;
     if (arg && !child.type_alias(g->parameter, arg, ref, rv)) return nullptr;
-    if (g->pack.length && !child.bind_pack(g, items, count)) return nullptr;
+    if (!sequence && g->pack.length && !child.bind_pack(g, items, count)) return nullptr;
     if (g->alias_template) {
         // An alias denotes the substituted type itself, including references.
         child.instantiating = nullptr;
@@ -15698,7 +15892,7 @@ Node *Parser::unary(Type *expected) {
             }
         }
         bool template_value = !global_value && instantiating &&
-            ((instantiating->value_parameter && same(name, instantiating->parameter)) ||
+            (instantiating->names_value(name) ||
              ((instantiating->extent || instantiating->two_values()) && same(name, instantiating->second)) ||
              (instantiating->exception_parameter.length && same(name, instantiating->exception_parameter)) ||
              (instantiating->callback_parameter.length && same(name, instantiating->callback_parameter)));

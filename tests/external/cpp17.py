@@ -889,7 +889,7 @@ checkout = sources / "cpp1z"
 for i, row in enumerate(value_rows, 1):
     if i in (3, 17) and row["status"] != "all-rejected":
         raise SystemExit(f"accepted invalid non-type argument: {row}")
-    if (i in value_drivers or i in (4, 20)) and row["status"] != "accepted":
+    if (i in value_drivers or i in (4, 9, 20)) and row["status"] != "accepted":
         raise SystemExit(f"lost non-type value coverage: {row}")
     if i not in value_drivers:
         continue
@@ -1659,7 +1659,7 @@ if len(syntax) != 767 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 519 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 520 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)

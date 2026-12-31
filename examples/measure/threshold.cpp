@@ -26,3 +26,10 @@ template class Interval<int>;
 
 template<class U> Calibration<U>::Calibration() : apply([](U x) { return x + 2; }) {}
 template struct Calibration<int>;
+
+template<int Start, auto Factor, auto... Samples>
+long weighted(long input) {
+    return Start + Factor * input + (0L + ... + Samples) + sizeof(Factor);
+}
+template long weighted<2, 4, 8, 12>(long);
+template long weighted<2, 4L, 8, 12>(long);

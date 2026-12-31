@@ -351,6 +351,15 @@ static const char repeated_pack_error[] = REPEATED_CASES "int test(){return f(L<
 #define SELECT_DEDUCED ";}};int run(){int(A<int>::*p)()=&A<int>::f;A<int>a;return (a.*p)();}"
 static const char deduced_address_ok[] = DEDUCED_ADDRESS "x+1" SELECT_DEDUCED;
 static const char deduced_address_error[] = DEDUCED_ADDRESS "T::missing" SELECT_DEDUCED;
+#define VALUE_PREFIX "template<int A,auto B,unsigned char C,auto... R>struct V{static constexpr int n=A+B+C+sizeof...(R);};"
+static const char value_prefix_ok[] = VALUE_PREFIX "int f(){return V<1,2,38,5>::n;}";
+static const char value_prefix_error[] = VALUE_PREFIX "int f(){return V<1,2,256,5>::n;}";
+#define VALUE_PATTERN "template<auto...>struct V;template<int A,auto B,auto... R>struct V<A,B,R...>{static constexpr int n=A+B+sizeof...(R);};"
+static const char value_pattern_ok[] = VALUE_PATTERN "int f(){return V<20,21,5>::n;}";
+static const char value_pattern_error[] = VALUE_PATTERN "int f(){return V<20L,21,5>::n;}";
+#define VALUE_FUNCTION "template<auto A,auto B,int... R>int f(){return A+B+(0+...+R);}"
+static const char value_function_ok[] = VALUE_FUNCTION "int g(){return f<20,21,1>();}";
+static const char value_function_error[] = VALUE_FUNCTION "int g(){return f<20>();}";
 #define CALLBACK_FIELD "struct A{int(*p)(int);A():p("
 static const char callback_field_ok[] = CALLBACK_FIELD "[](auto x){return x+1;}){}};int f(){A a;return a.p(41);}";
 static const char callback_field_error[] = CALLBACK_FIELD "[](auto x){return x+1L;}){}};int f(){A a;return a.p(41);}";
@@ -772,5 +781,17 @@ int main() {
                       {singleton_error, sizeof(singleton_error)-1}, 237);
     if (status) return status;
     puts("1000 singleton failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {value_prefix_ok, sizeof(value_prefix_ok)-1},
+                      {value_prefix_error, sizeof(value_prefix_error)-1}, 240);
+    if (status) return status;
+    puts("1000 value prefix failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {value_pattern_ok, sizeof(value_pattern_ok)-1},
+                      {value_pattern_error, sizeof(value_pattern_error)-1}, 243);
+    if (status) return status;
+    puts("1000 value pattern failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {value_function_ok, sizeof(value_function_ok)-1},
+                      {value_function_error, sizeof(value_function_error)-1}, 246);
+    if (status) return status;
+    puts("1000 value function failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

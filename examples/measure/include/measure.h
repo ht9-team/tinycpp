@@ -52,3 +52,10 @@ template<class T> struct Calibration {
     Calibration();
 };
 extern template struct Calibration<int>;
+
+// The second argument has the same value but a different deduced type.
+// Both definitions must survive archive extraction and linking.
+template<int Offset, auto Scale, auto... Readings>
+long weighted(long input);
+extern template long weighted<2, 4, 8, 12>(long);
+extern template long weighted<2, 4L, 8, 12>(long);

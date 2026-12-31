@@ -73,6 +73,25 @@ code='struct A{virtual int f()const{return 1;}};struct B:A{constexpr int f()cons
 echo "$code" >bad.cpp
 (reject_source "$code" constexpr-override) || binding_errors=1
 for code in \
+    'template<int A,auto B,long C>struct X{};X<1,2> a;' \
+    'template<int A,auto B,long C>struct X{};X<1,2,3,4> a;' \
+    'template<int A,auto B,int... C>struct X{};X<1> a;' \
+    'template<int A,auto B,unsigned char C>struct X{};X<1,2,256> a;' \
+    'template<int A,auto B,unsigned... C>struct X{};X<1,2,-1> a;' \
+    'template<int A,auto B,auto A>struct X{};' \
+    'template<int A,auto B,auto... B>struct X{};' \
+    'template<int A,auto B,auto C>struct X;template<int A,auto B,long C>struct X{};' \
+    'template<auto A,auto B,auto... R>struct X;template<auto A,auto B,auto R>struct X{};' \
+    'template<auto A,auto B,auto... R>struct X{};int x;X<1,2,x> a;' \
+    'template<auto...>struct X;template<int A,auto B,auto... R>struct X<A,B,R...>{};X<1L,2> a;' \
+    'template<int...>struct X;template<int A,int B,int... T>struct X<A,B,T...>{};X<1> a;' \
+    'template<auto...>struct X;template<auto A,auto B,auto... R>struct X<A,B,R...>{};template<auto N,auto M,auto... T>struct X<N,M,T...>{};' \
+    'template<auto...>struct X;template<auto A,auto B,auto... R>struct X<A,B,R>{};' \
+    'template<auto...>struct X;template<auto A,auto B,auto... R>struct X<A,B,R...,1>{};' \
+    'template<int A,auto B,auto... R>int f(){return A;}int g(){return f<1>();}' \
+    'template<auto A,auto B,int C>int f(){return C;}int g(){return f<1,2,3,4>();}' \
+    'template<int A,auto B,long C>constexpr long n=A+B+C;int g(){return n<1,2>;}' \
+    'template<auto A,auto B,auto C>struct X{template<class C>void f();};X<1,2,3> a;' \
     'struct A{void(*f)();A(int x):f([x](){}){}};' \
     'struct A{int(*f)(int);A():f([](long x){return x;}){}};' \
     'struct A{int(*f)(int) noexcept;A():f{[](int x){return x;}}{}};' \

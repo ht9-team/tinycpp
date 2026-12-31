@@ -416,6 +416,7 @@ cpp1z/nontype-auto4.C
 cpp1z/nontype-auto5.C
 cpp1z/nontype-auto7.C
 cpp1z/nontype-auto8.C
+cpp1z/nontype-auto9.C
 cpp1z/range-for1.C
 cpp1z/using-variadic3.C
 cpp1z/using2.C

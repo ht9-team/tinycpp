@@ -8,6 +8,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[多个非类型参数](tests/cxx17/value-prefix.cpp) 可以有不同的声明类型。例如 `template<int Base, auto Scale, long Bias, auto... Inputs>` 会把第一和第三项分别转成 int 和 long，其他项各自推导。[值包偏特化](tests/cxx17/value-patterns.cpp) 可以取出前两项，再把剩余项传给另一个模板。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/value-patterns.cpp` 检查递归和特化选择。[函数与变量模板](tests/cxx17/value-functions.cpp) 支持显式写出固定参数及尾包，多个固定值后的默认实参和任意表达式偏特化还有缺口。
+
 [回调字段](tests/cxx17/callback-fields.cpp) 可以在构造函数里用重载函数或无捕获 Lambda 初始化。运行 `tcpp -std=c++17 -run tests/cxx17/callback-overloads.cpp` 检查按函数签名选择重载。可再运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/visitor-packs.cpp` 查看如何用 `using F::operator()...;` 合并多个 Lambda 的调用运算符。聚合表达式 `Pair{xs...}` 可展开不同类型的实参，缺少的尾部字段使用默认值。当前只支持导入非泛型 Lambda，参与同一组导入的闭包需要全部有捕获或全部无捕获。
 
 [类模板的类外定义](tests/cxx17/outside-lifetime.cpp) 支持构造、析构、委托构造、部分默认化特殊成员和[重载运算符](tests/cxx17/outside-operators.cpp)。可把 `template<class U> Parcel<U>::Parcel(U n, U *p) : data(n), output(p) {}` 放进静态库的源文件。运行 `tcpp -std=c++17 tests/cxx17/extern-class-lib.cpp -run tests/cxx17/extern-class-main.cpp` 检查构造、下标写入和析构回写。[返回类型示例](tests/cxx17/outside-return.cpp) 覆盖尾置类型、auto、auto& 和 decltype(auto)。对重载集取地址时，所有候选的占位返回都必须可以推导，只有选中的函数需要提供运行时代码。
@@ -533,7 +535,7 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 355 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 519 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 520 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
@@ -551,7 +553,7 @@ GCC cpp0x 目录下的 32 份变参模板原始样例按 C++17 模式单独统�
 
 另有 22 份 GCC cpp1y 的 `lambda-init` 原始样例按 C++17 模式调查，逐例结果保存在 `captures.json`。其中 12 份由四种编译器配置分别运行，包括用 lambda-init8.C 检查两次复制和四次析构，以及用独立驱动核对嵌套 Lambda 对外部函数的两次调用。lambda-init12.C 直接执行，lambda-init13.C 仅声明 get，检查语法。另对 lambda-init20.C 单列参考编译器的 decltype 差异，两代 TinyCPP 都必须编译并运行原例。
 
-另有 24 份 GCC cpp1z 的 `nontype-auto` 用例，结果存放在 `nontype-auto.json`。对其中 12 份无 main 的原例另写驱动，第 18 例在驱动内补齐函数模板定义。第 14 和 22 例直接运行原入口，第 4 例补齐三个模板定义，分别编译、链接和运行。
+另有 24 份 GCC cpp1z 的 `nontype-auto` 用例，结果存放在 `nontype-auto.json`。对其中 12 份无 main 的原例另写驱动，第 18 例在驱动内补齐函数模板定义。第 9 例检查混合类型的值包偏特化声明，只做语法验收。第 14 和 22 例直接运行原入口，第 4 例补齐三个模板定义，分别编译、链接和运行。
 
 另有 8 份复制消除原例，语法结果见 `elision.json`。其中 `elide2.C` 直接运行，`elide5.C`、`elide6.C` 和 `elide8.C` 用独立驱动检查带基类的聚合初始化、不可复制子对象的常量构造与不可移动对象的返回。
 

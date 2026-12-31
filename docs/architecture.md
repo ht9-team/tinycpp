@@ -2,6 +2,14 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## 多个非类型参数和尾包
+
+[声明与实参](../tests/cxx17/value-prefix.cpp) 按位置对应。value_parameters 沿 Generic 的 value_tail 链保存每一项的类型、名字、引用和占位符属性。最后一项可以是包。read_pack 每产生一个实参才前进一个固定位置，所以 `Channels<V...>` 可以用一次展开填入多个不同类型的参数。template_value 负责常量求值、范围检查和指针身份。类型和值共同参与实例名，声明处的形参改名不影响链接。
+
+[偏特化](../tests/cxx17/value-patterns.cpp) 先按主模板取得完整实参，再用 matches_values 核对固定项及剩余包。covers_values 比较候选所接受的参数长度和类型约束，无法选出唯一候选时报告歧义。bind_value_sequence 将固定项绑定为具名常量，只有后缀进入 bind_pack。主模板的实参记录保持完整，外层函数仍能从特化后的类型推导全部值。当前支持按声明顺序逐项出现的模式，不覆盖任意重排、重复参数和表达式的偏序规则。
+
+[函数和变量](../tests/cxx17/value-functions.cpp) 的固定前缀保存在 FunctionBinding 的 extra 中，最后的包保存在 items 中。扩展形式要求显式提供固定值，未实现任意位置的默认值。最多读取 256 个实参。[安装测试](../tests/cxx17/toolchain.sh) 比较归档提供的两份 weighted 弱定义与客户端的两个未定义符号，再执行客户端，核对同值 int 和 long 选择不同实例。
+
 ## 回调字段和闭包重载
 
 [回调初始化](../tests/cxx17/callback-fields.cpp) 先用 `member(receiver(), name, false)` 取得字段，再把目标签名传给 arguments。这样圆括号由初始化器消费。引用成员仍经 member_reference 绑定。其他标量经 scalar 做直接初始化，已有 lambda_pointer 负责按签名实例化泛型闭包并保留工厂调用的副作用。对[普通无捕获闭包](../tests/cxx17/callback-overloads.cpp)，conversion_rank 只比较现有签名，选中后才生成实参转换。向多个候选函数指针试探泛型 Lambda 仍未支持。

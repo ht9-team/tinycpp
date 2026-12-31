@@ -161,6 +161,13 @@ for generator in Ninja 'Unix Makefiles'; do
         cat imports exports provider.symbols >&2
         exit 1
     fi
+    awk '$5=="WEAK" && $7!="UND" && $3>0 && /weighted/ {print $8}' provider.symbols | sort -u >exports
+    readelf -sW "$consumer" | awk '$7=="UND" && $3==0 && /weighted/ {print $8}' | sort -u >imports
+    if test "$(wc -l <imports)" -ne 2 || ! cmp imports exports; then
+        cat imports exports provider.symbols >&2
+        exit 1
+    fi
+    echo "Installed typed non-type parameter prefixes with $generator OK"
     echo "Installed constructor with a lambda callback field with $generator OK"
     echo "Installed out-of-class constructor, destructor and operator with $generator OK"
     echo "Installed extern class and shared static storage with $generator OK"
