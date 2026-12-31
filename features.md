@@ -86,7 +86,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **结果**　[工作流](.github/workflows/ci.yml) 交付纯静态 Linux CLI 和三个宿主平台的静态内核包。支持 `--version`、`--verison`、`-h`、`-d` 和 `-color`。
 - **实现**　普通版和扩展版独立构建。Linux 发布型 CLI 超过 20 MiB 时才使用 UPX，随后执行校验和回归。检测构建独立启用 ASan、LeakSanitizer、UBSan。
-- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 58 类各 1,000 轮失败恢复测试，包含偏特化歧义、双包长度错误、依赖形参替换失败、无效模板表达式、捕获包长度冲突、空包折叠失败、双包折叠及重复推导冲突。CI 另检查 ELF 重定位和关闭系统 C++ 头文件时的 utility、string 与 map。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
+- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 73 类各 1,000 轮失败恢复测试，包含偏特化歧义、双包长度错误、依赖形参替换失败、无效模板表达式、捕获包长度冲突、空包折叠失败、双包折叠及重复推导冲突。CI 另检查 ELF 重定位和关闭系统 C++ 头文件时的 utility、string 与 map。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
 
 ### F12 外部测试集与差分验证 · implemented
 
@@ -96,8 +96,8 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
-- **验收进度**　[0.264.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52929403183) 中，767 份 GCC 源码有 515 份共同接受、202 份共同拒绝、38 份参考分歧、12 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 517 份必过项，分别通过 355 份运行样例。350 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **整类与静态数据实例化（待验收）**　[头文件](tests/cxx17/extern-class.h)声明由库提供的类、静态变量和特殊成员。[客户端](tests/cxx17/extern-class-main.cpp)核对共享存储、成员模板、转换和析构。另对照 [measure](examples/measure) 安装前后的 ELF 符号。
+- **验收进度**　[0.265.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52934575804) 中，767 份 GCC 源码有 515 份共同接受、202 份共同拒绝、38 份参考分歧、12 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 517 份必过项，分别通过 355 份运行样例。350 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **整类与静态数据实例化（已验证子集）**　[头文件](tests/cxx17/extern-class.h)声明由库提供的类、静态变量和特殊成员。[客户端](tests/cxx17/extern-class-main.cpp)核对共享存储、成员模板、转换和析构。另对照 [measure](examples/measure) 安装前后的 ELF 符号。
 - **普通成员显式实例化（已验证子集）**　[提供方](tests/cxx17/explicit-lib.cpp)与[客户端](tests/cxx17/explicit-main.cpp) 分开编译，检查两个引用限定成员和一个 constexpr 静态成员的弱定义、导入、双向链接和常量求值。保留 GCC typeid3.C 非法类型操作数的拒绝门槛。
 - **多类型函数模板（已验证子集）**　[多参数推导](tests/cxx17/function-types.cpp) 覆盖第三个和第四个类型形参、默认值、重复推导、按目标函数类型推导返回值和依赖成员分支。跟进 [首轮 GCC 与归档诊断](https://github.com/ht9-team/tinycpp/actions/runs/52925212664)。
 - **一元模板模板参数（已验证子集）**　[模板传递与默认值](tests/cxx17/template-models.cpp)、[函数推导](tests/cxx17/template-deduction.cpp) 和[成员模板](tests/cxx17/template-members.cpp) 检查类型参数与模板参数的不同顺序、重复推导、别名转发和继承访问。用 [measure](examples/measure) 核对同一元素类型的两个模板实例在静态库及客户端中的符号。
@@ -212,6 +212,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 
 ## 变更记录
 
+- 2026-12-31　0.265.0 支持整类 extern template、静态数据、构造、析构、转换和调用运算符的显式实例化。[提交 `4fc3fb0` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52934575804)。双文件测试核对 10 个导入、缺失静态数据定义、双向链接和本地成员模板。10 个反例由 TinyCPP 与 G++ 拒绝，Clang++ 接受其中一项类型不匹配声明。Ninja 和 Unix Makefiles 均验证安装后共享存储。[Linux 制品](https://github.com/ht9-team/tinycpp/actions/runs/52934575804/artifacts/18317604022) 普通版 1,470,632 字节，独立版 2,072,576 字节，均未压缩。stage2 与 stage3 逐字节一致，独立种子与两代重建逐字节一致。[对照报告](https://github.com/ht9-team/tinycpp/actions/runs/52934575804/artifacts/18317612711) 记录两版各通过 517 项必过语法与 355 项运行测试。内存检测通过同进程 30 万次编译和 73 类各千轮错误恢复。制品保留至 2027-03-31。
 - 2026-12-31　0.264.0 增加一元模板模板参数、函数模板多类型推导及普通成员显式实例化。[提交 `2893a3e` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52929403183)。四组新例通过三编译器对照及打包后运行，25 个新增非法程序被拒绝。Ninja 和 Unix Makefiles 均验证安装归档中两种模板实参的独立导出，双文件回归核对 15 个导入及两种链接顺序。[Linux 制品](https://github.com/ht9-team/tinycpp/actions/runs/52929403183/artifacts/18315402139) 普通静态版 1,470,632 字节，独立版 2,068,480 字节，均未压缩。stage2 与 stage3 逐字节一致，独立种子和两代重建逐字节一致。[对照报告](https://github.com/ht9-team/tinycpp/actions/runs/52929403183/artifacts/18316250647) 确认四方接受 constexpr-array17.C、拒绝 typeid3.C。两版各通过 517 份语法必过项和 355 份运行样例。内存检测通过同进程 30 万次编译与 71 类各千轮错误恢复。制品链接受 Actions 保留期限制。
 
 - 2026-12-31　0.263.0 增加主类模板的类外成员模板定义与类模板友元。[提交 `3fa881b` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52921862509)。新增三组样例通过三编译器对照和打包后运行，新增 12 个拒绝用例。Ninja 与 Unix Makefiles 均验证了 Range 的成员模板实例从安装后静态库导入。[Linux 制品](https://github.com/ht9-team/tinycpp/actions/runs/52921862509/artifacts/18312257154) 中普通静态版 1,466,536 字节，独立版 2,048,000 字节，均未压缩。stage2 与 stage3 逐字节一致，独立种子和两代重建逐字节一致。[对照报告](https://github.com/ht9-team/tinycpp/actions/runs/52921862509/artifacts/18312332396) 记录两版各通过 516 份语法必过项和 355 份运行样例，含 GCC inherit/protected1.C。内存检测通过同进程 30 万次编译与 67 类各千轮错误恢复。制品链接受 Actions 保留期限制。
