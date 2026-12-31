@@ -54,6 +54,17 @@ reject_source() {
 binding_errors=0
 sh "$root/tests/cxx17/bindings.sh" "$root" "$tcpp" || binding_errors=1
 for code in \
+    'template<int... I,class... T>struct Wrong{};' \
+    'template<class... A,class... B>using Wrong=int;' \
+    'template<int... I,class... T>int wrong=42;' \
+    'template<int... I,class... I>void f(I...);' \
+    'template<class... A,class... B>void f(B... A);' \
+    'template<int... I,class... T>int f(T... x){return ((x+I)+...);} int g(){return f<1,2>(1);}' \
+    'template<int...>struct S{};template<int... I,class... T>void f(S<I...>,T...){} void g(){f<1>(S<2>{});}' \
+    'template<int...>struct S{};template<int... I,class... T>void f(S<I...>,S<I...>,T...){} void g(){f(S<>{},S<1>{});}' \
+    'template<class...>struct L{};template<class,class>struct P{};template<class... A,class... B>void f(L<A...>,L<B...>){L<P<A,B>...> a;} void g(){f(L<int>{},L<>{});}' \
+    'template<class T> int first(T...); int g(){return first();}' \
+    'template<class T> void bad(T... v);' \
     'template<class... T>void f(T... x){[&](auto... y){((x+=y),...);}(1);} void g(){f(1,2);}' \
     'void sink(int,int); template<class... T>void f(T... x){[&](auto... y){sink((x+y)...);}(1,2);} void g(){f(1);}' \
     'template<class... T>void f(T... x){[&](auto... y){return (x+...+y);}(1);} void g(){f(1);}' \
@@ -80,6 +91,11 @@ for compiler in "$tcpp" g++ clang++; do
     set -- -std=c++17
     if test "$compiler" = "$tcpp"; then set -- "$@" -I "$root/libcxx/include"
     else set -- "$@" -pedantic-errors; fi
+    status=0
+    timeout 15 "$compiler" "$@" "$root/examples/weights/weights.cpp" "$root/examples/weights/main.cpp" -o weighted || status=$?
+    if test "$status" = 0; then timeout 5 ./weighted || status=$?; fi
+    echo "Mixed pack archive client $compiler exit $status"
+    if test "$status" != 0; then binding_errors=1; fi
     status=0
     timeout 15 "$compiler" "$@" "$root/examples/adapters/adapter.cpp" "$root/examples/adapters/main.cpp" -o adapted || status=$?
     if test "$status" = 0; then timeout 5 ./adapted || status=$?; fi

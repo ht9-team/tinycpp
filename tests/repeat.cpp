@@ -341,6 +341,12 @@ static const char captured_error[] = CAPTURED_CASES "int test(){return f(5);}";
 #define FOLD_CASES "template<int>struct A{};template<int... I>int f(A<(I+...)>){return (I+...);}"
 static const char fold_ok[] = FOLD_CASES "int test(){return f<20,22>({});}";
 static const char fold_error[] = FOLD_CASES "int test(){return f<>({});}";
+#define MIXED_CASES "template<int...>struct S{};template<int... I,class... T>int f(S<I...>,T... x){return (0+...+(I*x));}"
+static const char mixed_pack_ok[] = MIXED_CASES "int test(){return f(S<2,3>{},6,10);}";
+static const char mixed_pack_error[] = MIXED_CASES "int test(){return f(S<2,3>{},6);}";
+#define REPEATED_CASES "template<class...>struct L{};template<class... A,class... B>int f(L<A...>,L<A...>,B...){return sizeof...(A);}"
+static const char repeated_pack_ok[] = REPEATED_CASES "int test(){return f(L<int>{},L<int>{},1,2);}";
+static const char repeated_pack_error[] = REPEATED_CASES "int test(){return f(L<int>{},L<long>{},1,2);}";
 #define WRAPPER_CASES "template<class,class>struct P{};template<class>struct F{};" \
     "template<class T>struct F<P<T,int>>{static constexpr int value=42;};" \
     "template<class T>struct F<P<long,T>>{};"
@@ -607,5 +613,13 @@ int main() {
                       {fold_error, sizeof(fold_error)-1}, 168);
     if (status) return status;
     puts("1000 fold substitution failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {mixed_pack_ok, sizeof(mixed_pack_ok)-1},
+                      {mixed_pack_error, sizeof(mixed_pack_error)-1}, 171);
+    if (status) return status;
+    puts("1000 mixed pack failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {repeated_pack_ok, sizeof(repeated_pack_ok)-1},
+                      {repeated_pack_error, sizeof(repeated_pack_error)-1}, 174);
+    if (status) return status;
+    puts("1000 repeated pack failure/recovery cycles, identical ELF objects OK");
     return 0;
 }
