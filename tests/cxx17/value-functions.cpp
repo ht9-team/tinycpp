@@ -9,6 +9,9 @@ template<auto P, auto F, auto... Values> int apply() {
     *P += (0 + ... + Values);
     return F(*P);
 }
+template<int Start, auto... Tail> constexpr long add() { return (Start + ... + Tail); }
+template<auto... Values> constexpr long relay() { return add<Values...>(); }
+static_assert(relay<42L>() == 42 && relay<5, 10L, 27>() == 42);
 int state = 10;
 int twice(int x) { return x * 2; }
 

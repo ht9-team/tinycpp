@@ -8,6 +8,8 @@
 
 [偏特化](../tests/cxx17/value-patterns.cpp) 先按主模板取得完整实参，再用 matches_values 核对固定项及剩余包。covers_values 比较候选所接受的参数长度和类型约束，无法选出唯一候选时报告歧义。bind_value_sequence 将固定项绑定为具名常量，只有后缀进入 bind_pack。主模板的实参记录保持完整，外层函数仍能从特化后的类型推导全部值。当前支持按声明顺序逐项出现的模式，不覆盖任意重排、重复参数和表达式的偏序规则。
 
+[首轮对照](https://github.com/ht9-team/tinycpp/actions/runs/52946367288) 中，对 `Format<1L, 2>`，G++ 和 TinyCPP 选择主模板，Clang++ 匹配首项为 int 的偏特化。按 C++17 草案 [temp.class.spec.match 第 2 段](https://timsong-cpp.github.io/cppwp/n4659/temp.class.spec.match#2) 和 [temp.deduct.type 第 18 段](https://timsong-cpp.github.io/cppwp/n4659/temp.deduct.type#18)，TinyCPP 保留推导时的类型检查。运行例最后单独报告这处差异，同时用未定义主模板检查误选。两代 TinyCPP 和 G++ 均须严格匹配。一个固定值加尾包时，从外层包展开得到的实例与逐项书写的实例共用原有键。
+
 [函数和变量](../tests/cxx17/value-functions.cpp) 的固定前缀保存在 FunctionBinding 的 extra 中，最后的包保存在 items 中。扩展形式要求显式提供固定值，未实现任意位置的默认值。最多读取 256 个实参。[安装测试](../tests/cxx17/toolchain.sh) 比较归档提供的两份 weighted 弱定义与客户端的两个未定义符号，再执行客户端，核对同值 int 和 long 选择不同实例。
 
 ## 回调字段和闭包重载

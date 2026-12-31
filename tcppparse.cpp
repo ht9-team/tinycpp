@@ -3307,6 +3307,15 @@ bool Parser::generic_definition(Type *owner, int access, Generic *outside) {
                 for (TypeParameter *p = outer->extra_types; p; p = p->next)
                     if (same(n, p->name)) return fail("member template shadows enclosing template parameter");
             }
+            for (Generic *p = g->value_tail; p; p = p->value_tail) {
+                Token n = p->parameter;
+                if (!n.length || n.text[0] == '$') continue;
+                if (outer->names_value(n) || same(n, outer->parameter) || same(n, outer->second) ||
+                    same(n, outer->pack) || same(n, outer->model_name))
+                    return fail("member template shadows enclosing template parameter");
+                for (TypeParameter *t = outer->extra_types; t; t = t->next)
+                    if (same(n, t->name)) return fail("member template shadows enclosing template parameter");
+            }
             for (TypeParameter *p = g->extra_types; p; p = p->next) {
                 if (p->name.text[0] == '$') continue;
                 if (outer->names_value(p->name) || same(p->name, outer->parameter) || (outer->declarator && same(p->name, outer->declarator->name)) ||
@@ -6098,7 +6107,7 @@ bool Parser::explicit_arguments(Generic *g, FunctionBinding *args) {
     Generic *model = nullptr;
     PackItem *extra = nullptr;
     if (take("<")) {
-        if (g->extended_values()) {
+        if (g->extended_values() || (g->value_tail && g->pack.length && !g->first_default && pack_type.length)) {
             if (is(">") || is(">>")) return fail("missing non-type template argument");
             ++template_depth;
             PackItem **end = read_pack(g, nullptr, false, &extra, &count, true);
@@ -6115,7 +6124,7 @@ bool Parser::explicit_arguments(Generic *g, FunctionBinding *args) {
             *cursor = nullptr;
             *args = {{}, nullptr, nullptr, extra->type, false, false, false, false,
                      items, count, extra->value, extra->address, nullptr, extra->reference,
-                     nullptr, nullptr, nullptr, 0, extra};
+                     nullptr, nullptr, nullptr, 0, g->extended_values() ? extra : nullptr};
             if (is(">>")) {
                 ++tok.text;
                 --tok.length;
@@ -7888,7 +7897,8 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         if (!second || (second_ref && !combine(&unique, unique, reference_tag)) ||
             !type_key(second, &unique)) return nullptr;
     }
-    if (sequence) {
+    if (sequence || (!supplied && !omitted && g->value_tail && g->pack.length &&
+                     !g->first_default && pack_type.length)) {
         if (supplied || omitted) {
             fail("expected explicit non-type template arguments");
             return nullptr;
@@ -7896,7 +7906,20 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         ++template_depth;
         PackItem **end = read_pack(g, nullptr, false, &items, &count, true);
         --template_depth;
-        if (!end || !pack_key(g, items, &unique)) return nullptr;
+        if (!end || !items) return nullptr;
+        if (!sequence) {
+            // Preserve the existing one-head class identity even when
+            // the first value was supplied by an outer expansion.
+            value_type = items->type;
+            bound = items->value;
+            address = items->address;
+            value_ref = items->reference;
+            items = items->next;
+            --count;
+            if (!type_key(value_type, &unique) || !value_key(&unique, bound, address, value_ref))
+                return nullptr;
+        }
+        if (!pack_key(g, items, &unique)) return nullptr;
     } else if (g->pack.length) {
         if (g->value_tail || g->indexed_types()) {
             if (binding && binding->value_type) {

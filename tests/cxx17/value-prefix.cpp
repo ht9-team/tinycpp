@@ -28,6 +28,14 @@ template<auto First, decltype(First) Second, auto Third> struct Triple {
 static_assert(Triple<10L, 20, 12>::sum == 42);
 static_assert(std::is_same_v<Triple<1u, 2, 3>::type, unsigned>);
 
+template<int Start, auto... Entries> struct Head {
+    static constexpr int count = sizeof...(Entries);
+    static constexpr long sum = (Start + ... + Entries);
+};
+template<auto... V> using AsHead = Head<V...>;
+static_assert(std::is_same_v<AsHead<1L, 2u, 3>, Head<1, 2u, 3>>);
+static_assert(AsHead<42>::count == 0 && AsHead<1, 21, 20>::sum == 42);
+
 enum class Mode { add, sub };
 template<Mode M, int N, auto... Delta> struct Adjustment {
     static int apply() {

@@ -33,6 +33,11 @@ reject_source() {
             echo 'G++ accepts a literal operator declaration with a default argument'
             continue
         fi
+        # See the paired Format<1L,2> probe in value-patterns.cpp.
+        if test "$compiler" = clang++ && test "$description" = 'template<auto...>struct X;template<int A,auto B,auto... R>struct X<A,B,R...>{};X<1L,2> a;' && test "$status" = 0; then
+            echo "Clang++ accepts the long argument for an int non-type pattern"
+            continue
+        fi
         # Clang accepts this mismatched declaration in syntax-only mode.
         # Keep both TinyCPP's type check and GCC's rejection mandatory.
         if test "$compiler" = clang++ && test "$description" = 'template<class T>struct A{static T n;};extern template long A<int>::n;' && test "$status" = 0; then
@@ -73,6 +78,8 @@ code='struct A{virtual int f()const{return 1;}};struct B:A{constexpr int f()cons
 echo "$code" >bad.cpp
 (reject_source "$code" constexpr-override) || binding_errors=1
 for code in \
+    'template<auto N>struct X{template<int A,int B,int N>void f();};X<1> a;' \
+    'template<int H,int... T>struct X{};template<int... V>using Y=X<V...>;Y<> a;' \
     'template<int A,auto B,long C>struct X{};X<1,2> a;' \
     'template<int A,auto B,long C>struct X{};X<1,2,3,4> a;' \
     'template<int A,auto B,int... C>struct X{};X<1> a;' \
