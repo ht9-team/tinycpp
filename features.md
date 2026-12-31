@@ -96,8 +96,8 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
-- **验收进度**　[0.262.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52918172210) 中，767 份 GCC 源码有 513 份共同接受、202 份共同拒绝、38 份参考分歧、14 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 515 份必过项，分别通过 354 份运行样例。349 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **类模板的成员函数模板和友元（待集中验证）**　[类外定义](tests/cxx17/nested-methods.cpp)、[参数包](tests/cxx17/nested-packs.cpp) 和[友元访问](tests/cxx17/template-friends.cpp) 覆盖主模板定义、调用次序、重载和特化权限。用 [measure](examples/measure) 检查归档导出和客户端导入同一个显式实例。
+- **验收进度**　[0.263.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52921862509) 中，767 份 GCC 源码有 514 份共同接受、202 份共同拒绝、38 份参考分歧、13 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 516 份必过项，分别通过 355 份运行样例。350 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **类模板的成员函数模板和友元（已验证子集）**　[类外定义](tests/cxx17/nested-methods.cpp)、[参数包](tests/cxx17/nested-packs.cpp) 和[友元访问](tests/cxx17/template-friends.cpp) 覆盖主模板定义、调用次序、重载和特化权限。用 [measure](examples/measure) 检查归档导出和客户端导入同一个显式实例。
 - **多态类常量构造（已验证子集）**　[次基类](tests/cxx17/constant-dispatch.cpp)、[对象数组](tests/cxx17/constant-layout.cpp) 和[静态库](examples/dispatch) 覆盖编译期构造与运行期虚调用、ELF 虚表重定位和跨文件调用。C++17 的虚基类、非平凡析构和常量表达式中的虚调用限制仍保留。
 - **常量对象和类作用域（已验证子集）**　[静态成员查找](tests/cxx17/lambda-scope.cpp)、[常量查表](tests/cxx17/constant-table.cpp) 和[继承下的字段写回](tests/cxx17/constant-receivers.cpp) 验证闭包上下文、引用返回与复制。下转仅覆盖非虚基类。额外检查闭包内局部字段累加和修改后按值返回基类。另用 [adapters](examples/adapters) 检查静态库链接。
 - **类模板按需实例化和直接初始化（已验证子集）**　[普通成员](tests/cxx17/member-instantiation.cpp)、[列表元素](tests/cxx17/list-elements.cpp)、[变量模板](tests/cxx17/direct-variables.cpp) 和[常量引用](tests/cxx17/constant-links.cpp) 覆盖声明与调用分离、按需替换函数默认值、闭包实例、列表初始化和嵌套常量成员的复制与更新。后续补充返回类型推导与非平凡列表元素。
@@ -207,6 +207,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+
+- 2026-12-31　0.263.0 增加主类模板的类外成员模板定义与类模板友元。[提交 `3fa881b` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52921862509)。新增三组样例通过三编译器对照和打包后运行，新增 12 个拒绝用例。Ninja 与 Unix Makefiles 均验证了 Range 的成员模板实例从安装后静态库导入。[Linux 制品](https://github.com/ht9-team/tinycpp/actions/runs/52921862509/artifacts/18312257154) 中普通静态版 1,466,536 字节，独立版 2,048,000 字节，均未压缩。stage2 与 stage3 逐字节一致，独立种子和两代重建逐字节一致。[对照报告](https://github.com/ht9-team/tinycpp/actions/runs/52921862509/artifacts/18312332396) 记录两版各通过 516 份语法必过项和 355 份运行样例，含 GCC inherit/protected1.C。内存检测通过同进程 30 万次编译与 67 类各千轮错误恢复。制品链接受 Actions 保留期限制。
 
 - 2026-12-31　0.262.0 增加多态字面类的常量构造与静态虚表重定位。[提交 `1ec26f9` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52918172210)。两个测试文件分别生成 4 条与 6 条虚表重定位，无动态启动项。三套编译器的 9 种虚调用交叉链接组合均通过，Ninja 和 Unix Makefiles 也已验证静态库客户端。[Linux 制品](https://github.com/ht9-team/tinycpp/actions/runs/52918172210/artifacts/18310893464) 中普通静态版 1,462,440 字节，独立版 2,031,616 字节，均未压缩。stage2 与 stage3 逐字节一致，独立种子和两代重建逐字节一致。[对照报告](https://github.com/ht9-team/tinycpp/actions/runs/52918172210/artifacts/18310724839) 记录两版各通过 515 份语法必过项和 354 份运行样例，含 GCC constexpr-virtual3.C。内存检测通过同进程 30 万次编译与 65 类各千轮错误恢复。制品链接受 Actions 保留期限制。
 
