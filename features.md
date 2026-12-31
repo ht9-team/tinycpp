@@ -86,7 +86,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **结果**　[工作流](.github/workflows/ci.yml) 交付纯静态 Linux CLI 和三个宿主平台的静态内核包。支持 `--version`、`--verison`、`-h`、`-d` 和 `-color`。
 - **实现**　普通版和扩展版独立构建。Linux 发布型 CLI 超过 20 MiB 时才使用 UPX，随后执行校验和回归。检测构建独立启用 ASan、LeakSanitizer、UBSan。
-- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 86 类各 1,000 轮失败恢复测试，包含泛型访问者与回调目标、导入重载调用与取址、多值前缀、值包偏特化、显式值形参函数、回调字段初始化、回调重载、单项偏特化、偏特化歧义、双包长度错误、依赖形参替换失败、无效模板表达式、捕获包长度冲突、空包折叠失败、双包折叠及重复推导冲突。CI 另检查 ELF 重定位和关闭系统 C++ 头文件时的 utility、string 与 map。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
+- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 88 类各 1,000 轮失败恢复测试，包含引入成员函数模板的调用与取址、泛型访问者与回调目标、导入重载调用与取址、多值前缀、值包偏特化、显式值形参函数、回调字段初始化、回调重载、单项偏特化、偏特化歧义、双包长度错误、依赖形参替换失败、无效模板表达式、捕获包长度冲突、空包折叠失败、双包折叠及重复推导冲突。CI 另检查 ELF 重定位和关闭系统 C++ 头文件时的 utility、string 与 map。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
 
 ### F12 外部测试集与差分验证 · implemented
 
@@ -96,8 +96,8 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
-- **验收进度**　[0.270.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52955802958) 中，767 份 GCC 源码有 518 份共同接受、202 份共同拒绝、38 份参考分歧、9 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 520 份必过项，分别通过 355 份运行样例。350 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **成员函数模板引入（待验收）**　[多层 using](tests/cxx17/using-templates.cpp)、[混合静态与非静态重载](tests/cxx17/mixed-templates.cpp) 和[运算符](tests/cxx17/using-template-ops.cpp) 覆盖权限、隐藏、模板偏序、取址与结构化绑定。另有 22 个反例、两组失败恢复和安装后静态库符号对照。
+- **验收进度**　[0.271.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52959818496) 中，767 份 GCC 源码有 518 份共同接受、202 份共同拒绝、38 份参考分歧、9 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 520 份必过项，分别通过 355 份运行样例。350 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **成员函数模板引入（已验证子集）**　[多层 using](tests/cxx17/using-templates.cpp)、[混合静态与非静态重载](tests/cxx17/mixed-templates.cpp) 和[运算符](tests/cxx17/using-template-ops.cpp) 覆盖权限、隐藏、模板偏序、取址与结构化绑定。另有 22 个反例、两组失败恢复和安装后静态库符号对照。[G++ 访问权限差异](docs/architecture.md#取址时的访问权限差异)单独记录。
 - **泛型 Lambda 重载（已验证子集）**　[访问者](tests/cxx17/visitor-generic.cpp)、[指针参数](tests/cxx17/lambda-patterns.cpp) 和[函数指针目标](tests/cxx17/lambda-targets.cpp) 检查候选替换、偏序、混合捕获和重载回调。另有 18 个反例、两组恢复循环、重定位及安装后归档检查。
 - **成员重载导入（已验证子集）**　[调用](tests/cxx17/using-mixed.cpp)、[取址](tests/cxx17/using-address.cpp) 和[闭包](tests/cxx17/visitor-packs.cpp) 覆盖多层引入、虚派发、静态与实例候选、混合捕获、空基类重叠、访问和对象限定。另有 15 个反例、两组失败恢复和安装后的归档导入检查。
 - **多个固定值与非类型尾包（已验证子集）**　[实参转换](tests/cxx17/value-prefix.cpp)、[偏特化](tests/cxx17/value-patterns.cpp) 和[函数与变量](tests/cxx17/value-functions.cpp) 覆盖异构前缀、尾包、递归和实例区分。新增 GCC nontype-auto9.C 必过门槛、21 个反例、三组失败恢复和两份跨文件显式实例化。
@@ -217,6 +217,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　扩大 C++ 语义覆盖，保持自举与跨平台回归。
 
 ## 变更记录
+
+- 2026-12-31　0.271.0 支持 using 引入基类成员函数模板、混合静态和非静态重载、目标指针推导及结构化绑定。[提交 `f054bc4` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52959818496)。TinyCPP 与 Clang++ 均通过三个程序和 22 个反例。G++ 在两份程序中拒绝公开引入的 protected 模板取址，公开基类对照运行通过，另接受两个私有引入反例。Ninja 与 Unix Makefiles 均核对两个 Threshold::normalize 弱定义和对应客户端导入，完成安装后运行。[Linux 制品](https://github.com/ht9-team/tinycpp/actions/runs/52959818496/artifacts/18327428617) 普通静态版仍为 1,487,016 字节，独立版增加 12 KiB 至 2,121,728 字节，均未压缩。stage2 与 stage3 逐字节一致，独立种子及两代重建逐字节一致。[对照报告](https://github.com/ht9-team/tinycpp/actions/runs/52959818496/artifacts/18328780333) 确认两版各通过 520 份必过语法和 355 份运行样例。内存检测通过 30 万次编译和 88 类各千轮失败恢复。制品保留至 2027-03-31。
 
 - 2026-12-31　0.270.0 增加泛型 Lambda 的 using 重载、指针模式、尾置返回类型替换和回调目标推导。[提交 `f090662` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52955802958)。三个程序通过 TinyCPP、G++、Clang++ 对照和打包后运行，18 个反例均被拒绝，未选中实现没有留下辅助函数重定位。Ninja 与 Unix Makefiles 均核对 visit_sample 的弱定义和客户端导入，完成安装后运行。[Linux 制品](https://github.com/ht9-team/tinycpp/actions/runs/52955802958/artifacts/18327235268) 普通静态版 1,487,016 字节，独立版 2,109,440 字节，各增加 4 KiB，均未压缩。stage2 与 stage3 逐字节一致，独立种子及两代重建逐字节一致。[对照报告](https://github.com/ht9-team/tinycpp/actions/runs/52955802958/artifacts/18325887919) 确认两版各通过 520 份必过语法和 355 份运行样例。内存检测通过 30 万次编译和 86 类各千轮失败恢复。制品保留至 2027-03-31。
 
