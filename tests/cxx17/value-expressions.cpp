@@ -8,7 +8,7 @@ template<int N> int group(std::enable_if_t<N >= 8, int> x) { return x - N; }
 template<void *P> int test(typename std::enable_if<P == nullptr>::type * = nullptr) { return 42; }
 template<int *P> int read(std::enable_if_t<P != nullptr, int> n) { return *P + n; }
 int data = 40;
-static_assert(Value<3 * 2 + 1 << 2>::n == 28);
+static_assert(Value<(3 * 2 + 1) << 2>::n == 28);
 static_assert(Value<42 | 3>::n == 43 && Value<42 & 7>::n == 2);
 static_assert(Value<2 < 3 ? 42 : 7>::n == 42);
 static_assert(Value<false || true && true>::n == 1);

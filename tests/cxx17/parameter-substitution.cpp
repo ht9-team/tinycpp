@@ -16,7 +16,7 @@ template<class T> int check(T) { return 2; }
 template<class T> int category(T, std::enable_if_t<std::is_integral_v<T>, int> = 0) { return 3; }
 template<class T> int category(T, std::enable_if_t<std::is_floating_point_v<T>, int> = 0) { return 4; }
 template<class T> int typed(T *, decltype(T::flag) n) { return sizeof(n) + n; }
-template<class T> int typed(T, int) { return -2; }
+template<class T> int typed(T, long) { return -2; }
 template<class T> decltype(T::flag) get_flag(T *) { return T::flag; }
 template<class T> int get_flag(T) { return 0; }
 template<class T> int sizes(decltype(sizeof(T)) n, T, const typename T::type &x) {

@@ -10,7 +10,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [函数模板形参替换](tests/cxx17/parameter-substitution.cpp) 支持从其他实参推导 T，再检查 `typename T::type`、`decltype(T::flag)` 或 `std::enable_if_t<条件, int>`。即使调用方省略了带默认值的形参，也会检查其类型。尚不支持任意依赖声明符和完整的表达式 SFINAE。
 
-[非类型模板实参](tests/cxx17/value-expressions.cpp) 支持相等、位运算、左移和条件表达式。大于和右移需要括号，例如 `Value<(84 >> 1)>`。精简 utility 的 [move 和 forward](tests/cxx17/forwarding.cpp) 支持显式转发临时对象。升级后请用同版头文件重编译依赖 utility 的库和程序。
+[非类型模板实参](tests/cxx17/value-expressions.cpp) 支持相等、位运算、左移和条件表达式。大于和右移需要括号，例如 `Value<(84 >> 1)>`。精简 utility 的 [move 和 forward](tests/cxx17/forwarding.cpp) 支持显式转发临时对象。分发精简头文件时请保留内部头文件 `__tc_reference`。升级后请用同版头文件重编译依赖 utility 的库和程序。
 
 [跨文件实例化示例](examples/adapters) 将带依赖形参的函数模板定义放在静态库里，调用方通过 extern template 和函数指针使用同一实例。运行 `tcpp -std=c++17 -I libcxx/include examples/adapters/adapter.cpp -run examples/adapters/main.cpp`。
 

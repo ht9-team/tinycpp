@@ -1,6 +1,6 @@
 #ifndef TCPP_UTILITY
 #define TCPP_UTILITY
-#include <type_traits>
+#include <__tc_reference>
 namespace std {
 template<class T, T... Values> struct integer_sequence {
     using value_type = T;

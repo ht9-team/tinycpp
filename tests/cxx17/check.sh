@@ -60,6 +60,7 @@ for code in \
     'struct A{}; template<class T>void f(T,decltype(T::bad)){} void g(){f(A{},1);}' \
     'struct A{using type=void;}; template<class T>void f(T,typename T::type){} void g(){f(A{},1);}' \
     'template<class T>void f(T,std::enable_if_t<std::is_integral_v<T>,int> =0){} void g(){f(1.5);}' \
+    'struct S{static constexpr int flag=7;}; template<class T>int typed(T*,decltype(T::flag)); template<class T>int typed(T,int); void g(){S s;typed(&s,38);}' \
     'void g(){int n=2; std::forward(n);}' \
     'void g(){std::forward<int&>(42);}' \
     'template<int>struct V{}; int n; V<n == 1> a;' \
