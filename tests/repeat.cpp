@@ -351,6 +351,15 @@ static const char repeated_pack_error[] = REPEATED_CASES "int test(){return f(L<
 #define SELECT_DEDUCED ";}};int run(){int(A<int>::*p)()=&A<int>::f;A<int>a;return (a.*p)();}"
 static const char deduced_address_ok[] = DEDUCED_ADDRESS "x+1" SELECT_DEDUCED;
 static const char deduced_address_error[] = DEDUCED_ADDRESS "T::missing" SELECT_DEDUCED;
+#define CALLBACK_FIELD "struct A{int(*p)(int);A():p("
+static const char callback_field_ok[] = CALLBACK_FIELD "[](auto x){return x+1;}){}};int f(){A a;return a.p(41);}";
+static const char callback_field_error[] = CALLBACK_FIELD "[](auto x){return x+1L;}){}};int f(){A a;return a.p(41);}";
+#define CALLBACK_SELECT "int f(int(*)(int));int f(long(*)(long));int g(int n){return f("
+static const char callback_select_ok[] = CALLBACK_SELECT "[](int i){return i+1;});}";
+static const char callback_select_error[] = CALLBACK_SELECT "[n](int i){return i+n;});}";
+#define SINGLETON_CASE "template<class...T>struct A{};template<class T>struct A<T>{using type=T;};template<class...T,class R=typename A<T...>::type>R f(T...){return 42;}"
+static const char singleton_ok[] = SINGLETON_CASE "int g(){return f(1);}";
+static const char singleton_error[] = SINGLETON_CASE "int g(){return f(1,2);}";
 #define OUTSIDE_CTOR "template<class T>struct A{T n;A(T);~A();};template<class U>A<U>::~A(){} template<class V>A<V>::A(V x):"
 static const char outside_ctor_ok[] = OUTSIDE_CTOR "n(x){} int f(){A<int> a(42);return a.n;}";
 static const char outside_ctor_error[] = OUTSIDE_CTOR "n(V::missing){} int f(){A<int> a(42);return a.n;}";
@@ -751,5 +760,17 @@ int main() {
                       {deduced_address_error, sizeof(deduced_address_error)-1}, 228);
     if (status) return status;
     puts("1000 overload result failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {callback_field_ok, sizeof(callback_field_ok)-1},
+                      {callback_field_error, sizeof(callback_field_error)-1}, 231);
+    if (status) return status;
+    puts("1000 callback field failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {callback_select_ok, sizeof(callback_select_ok)-1},
+                      {callback_select_error, sizeof(callback_select_error)-1}, 234);
+    if (status) return status;
+    puts("1000 callback select failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {singleton_ok, sizeof(singleton_ok)-1},
+                      {singleton_error, sizeof(singleton_error)-1}, 237);
+    if (status) return status;
+    puts("1000 singleton failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

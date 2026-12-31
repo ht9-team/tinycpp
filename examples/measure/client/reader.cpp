@@ -15,6 +15,8 @@ Reading sample(int id, ...) {
 
 int main() {
     static_assert(sizeof(Reading) == 8 && sizeof(Channel) == 1);
+    Calibration<int> calibration;
+    if (calibration.apply(40) != 42) return 12;
     int last = 0;
     {
         Interval<int> range(40, &last);

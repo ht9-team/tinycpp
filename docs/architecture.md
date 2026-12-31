@@ -2,6 +2,14 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## 回调字段和闭包重载
+
+[回调初始化](../tests/cxx17/callback-fields.cpp) 先用 `member(receiver(), name, false)` 取得字段，再把目标签名传给 arguments。这样圆括号由初始化器消费。引用成员仍经 member_reference 绑定。其他标量经 scalar 做直接初始化，已有 lambda_pointer 负责按签名实例化泛型闭包并保留工厂调用的副作用。对[普通无捕获闭包](../tests/cxx17/callback-overloads.cpp)，conversion_rank 只比较现有签名，选中后才生成实参转换。向多个候选函数指针试探泛型 Lambda 仍未支持。
+
+[闭包组合](../tests/cxx17/visitor-packs.cpp) 在函数模板推导完类型包后才计算尾部类型默认值。默认值按声明处名字重新绑定参数包，替换失败会淘汰候选。read_pack 识别形如 `typename A<T>::type...` 的展开。固定首项加尾包的模板在展开完成后划分实参。单项偏特化保留引用属性，优先于通用的非空包模式，指针等更具体的模式仍先匹配。using_item 逐层检查别名访问权限，lookup 让非泛型闭包的调用入口可被导入。已知唯一的按值标量参数可用空列表或单元素列表初始化。多候选的列表重载决议、多个连续尾部默认类型与通用的偏特化排序待完善。
+
+[measure](../examples/measure) 把 Calibration 构造函数放在静态库中，调用方只见声明，通过函数指针执行库中定义的 Lambda。安装后核对库成员弱定义和客户端未定义符号，分别用 Ninja 及 Unix Makefiles 运行测试。
+
 ## 类模板的类外定义
 
 [生命周期用例](../tests/cxx17/outside-lifetime.cpp) 演示先调用再定义、转发到另一构造函数、常量初始化和类外默认化。class_member_name 先读取主模板限定名和后面的名字，不展开未知的模板实参。class_member_definition 核对外层形参顺序，保存定义位置。构造和析构没有书写返回类型。构造使用实例名，析构核对波浪号后的类名。构造初值列表、异常说明和函数体分别跳过，避免把花括号初值误当成函数体。

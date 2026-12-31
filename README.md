@@ -8,6 +8,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[回调字段](tests/cxx17/callback-fields.cpp) 可以在构造函数里用重载函数或无捕获 Lambda 初始化。运行 `tcpp -std=c++17 -run tests/cxx17/callback-overloads.cpp` 检查按函数签名选择重载。可再运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/visitor-packs.cpp` 查看如何用 `using F::operator()...;` 合并多个 Lambda 的调用运算符。当前只支持导入非泛型 Lambda，参与同一组导入的闭包需要全部有捕获或全部无捕获。
+
 [类模板的类外定义](tests/cxx17/outside-lifetime.cpp) 支持构造、析构、委托构造、部分默认化特殊成员和[重载运算符](tests/cxx17/outside-operators.cpp)。可把 `template<class U> Parcel<U>::Parcel(U n, U *p) : data(n), output(p) {}` 放进静态库的源文件。运行 `tcpp -std=c++17 tests/cxx17/extern-class-lib.cpp -run tests/cxx17/extern-class-main.cpp` 检查构造、下标写入和析构回写。[返回类型示例](tests/cxx17/outside-return.cpp) 覆盖尾置类型、auto、auto& 和 decltype(auto)。对重载集取地址时，所有候选的占位返回都必须可以推导，只有选中的函数需要提供运行时代码。
 
 [多类型函数模板](tests/cxx17/function-types.cpp) 支持继续推导第三个及后续固定类型形参，包括重复出现的类型、指针、引用和依赖于前面类型的默认值。运行 `tcpp -std=c++17 -run tests/cxx17/function-types.cpp` 验证显式前缀、按函数指针目标推导返回类型和成员模板调用。
@@ -531,7 +533,7 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 355 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 517 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 519 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
@@ -577,7 +579,7 @@ GCC cpp1z 另选 class-deduction1 至 30，结果见 deduction.json。第 5、6 
 
 另有 9 份 GCC cpp0x 联合体常量求值原例，见 unions.json。其中 constexpr-union3.C 和 constexpr-union4.C 通过独立入口检查默认构造和匿名联合体的活动字段。constexpr-union6.C 另检查静态引用成员的常量值和地址。constexpr-union7.C 和 constexpr-union7a.C 检查带基类默认初值的类成员构造。constexpr-union5.C 后半段使用非标准匿名结构体，嵌套匿名联合体在 Clang++ 严格模式下也会触发扩展诊断。仅独立兼容用例关闭该项诊断，其余用例继续严格检查。
 
-另有 15 份 cpp0x/lambda 下的 lambda-conv 原例，结果见 lambda-conv.json。第 1、2、6 例直接运行，第 4、5、9、14 例另加调用入口，第 8、11、15 例要求四方拒绝。
+另有 15 份 cpp0x/lambda 下的 lambda-conv 原例，结果见 lambda-conv.json。第 1、2、6 例直接运行，第 4、5、9、14 例另加调用入口，第 8、11、15 例要求四方拒绝。第 10、12 例只做语法验收，原始函数缺少返回值，执行行为没有保证。
 
 另有 26 份 cpp1z 下的 constexpr-lambda 原例，见 constexpr-lambda.json。第 1、2、3、4、5、9、11、17、21、22、24、26、28 例增加入口，第 15、16、18、19、20、23 例直接运行。constexpr-if20.C 另附入口调用 ao()，在两层泛型 Lambda 中检查模板实参转换。constexpr-if27.C 增加函数组合顺序和空包检查。
 

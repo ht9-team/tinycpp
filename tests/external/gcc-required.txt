@@ -93,6 +93,8 @@ cpp0x/forw_enum5.C
 cpp0x/initlist-pmf1.C
 cpp0x/initlist-pmf2.C
 cpp0x/lambda/lambda-conv.C
+cpp0x/lambda/lambda-conv10.C
+cpp0x/lambda/lambda-conv12.C
 cpp0x/lambda/lambda-conv13.C
 cpp0x/lambda/lambda-conv14.C
 cpp0x/lambda/lambda-conv2.C

@@ -23,3 +23,6 @@ template<class U> Interval<U>::Interval(U begin, U *out) : start(begin), destina
 template<class U> Interval<U>::~Interval() { *destination = start; }
 template<class U> U Interval<U>::operator()(U end) const & { return end - start; }
 template class Interval<int>;
+
+template<class U> Calibration<U>::Calibration() : apply([](U x) { return x + 2; }) {}
+template struct Calibration<int>;

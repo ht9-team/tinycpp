@@ -73,6 +73,23 @@ code='struct A{virtual int f()const{return 1;}};struct B:A{constexpr int f()cons
 echo "$code" >bad.cpp
 (reject_source "$code" constexpr-override) || binding_errors=1
 for code in \
+    'struct A{void(*f)();A(int x):f([x](){}){}};' \
+    'struct A{int(*f)(int);A():f([](long x){return x;}){}};' \
+    'struct A{int(*f)(int) noexcept;A():f{[](int x){return x;}}{}};' \
+    'struct A{int(*f)(int);A():f([](auto x){return x+1L;}){}};' \
+    'int f(int);long f(long);struct A{void(*p)();A():p(f){}};' \
+    'struct A{void(*p)();A():p(nullptr,nullptr){}};' \
+    'void f(int(*)(int));void f(long(*)(long));void g(int x){f([x](int i){return i+x;});}' \
+    'void f(short);void g(int x){f({x});}' \
+    'void f(int);void g(){f({1,2});}' \
+    'void f(int);void f(long);void g(){f({});}' \
+    'template<class... T>struct A{};template<class T>struct A<T>{};template<class U>struct A<U>{};' \
+    'template<class... T,class R=int>struct A{};' \
+    'template<class... T,class T=int>int f(T...);' \
+    'template<class... T>struct A{};template<class... T,class R=typename A<T...>::type>R f(T...);int g(){return f(1);}' \
+    'struct A{int operator()(int);};class Key{using type=A;};struct V:A{using Key::type::operator();};' \
+    'struct A{int operator()(int);};struct Key{using type=A;};struct V{using Key::type::operator();};' \
+    'template<class... F>struct V:F...{using F::operator()...;};int g(){auto a=[](int){return 1;};auto b=[](int){return 2;};V<decltype(a),decltype(b)> v{a,b};return v(0);}' \
     'template<class T>struct A{auto get()const;auto get(int)const;};template<class T>auto A<T>::get()const{return 42;}template<class T>auto A<T>::get(int)const{return T::missing;}int test(){int (A<int>::*p)() const=&A<int>::get;return 0;}' \
     'template<class T>struct A{A(T);};template<class U>A<U>::A(U*){} A<int> a(0);' \
     'template<class T>struct A{A();};template<class U>A<U>::A():missing(1){} A<int> a;' \

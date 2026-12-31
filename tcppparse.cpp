@@ -643,7 +643,7 @@ struct Generic {
     Generic *method_cases;
     Generic *class_members;
     bool class_data, class_callback, class_conversion, class_template_method, class_lifetime;
-    Generic *equal_types, *nonempty, *value_tail;
+    Generic *equal_types, *nonempty, *single_type, *value_tail;
     Generic *leading; // the explicitly addressable pack before a deduced type pack
     // Qualifier masks are const=1, volatile=2. A pointer pattern fixes
     // all outer cv bits, while a cv pattern leaves any other bits in T.
@@ -699,9 +699,9 @@ struct Generic {
     bool indexed_types() { return value_parameter && pack.length && !first_pack && !value_tail; }
     bool pack_values() { return extent || (value_parameter && !indexed_types()); }
     bool two_values() { return value_tail && second.length; }
-    bool has_other_type() { return extent ? trailing_type.length != 0 : second.length && !value_tail; }
+    bool has_other_type() { return trailing_type.length || (second.length && !value_tail && !extent); }
     Token other_type() {
-        if (extent) return trailing_type;
+        if (trailing_type.length) return trailing_type;
         return second;
     }
 };
@@ -1194,6 +1194,10 @@ struct Parser {
     }
 
     Symbol *lookup(Token name, Type *owner = nullptr) {
+        if (owner && matches(name, "@cl")) {
+            Closure *c = lambda_type(owner);
+            if (c) return c->method;
+        }
         if (!owner)
             for (Symbol *s = unit->bindings; s; s = s->next)
                 if (same(name, s->name)) return s;
@@ -1967,7 +1971,8 @@ Generic *Parser::generic(Token name, bool function) {
 // changes the parameter names. Replay only defaults needed after deduction.
 bool Parser::save_default(TemplateDefault **out, Generic *g) {
     if (!is("=")) return true;
-    if (g->pack.length) return fail("a template parameter pack cannot have a default");
+    if (g->pack.length && !(g->trailing_type.length && out == &g->second_default))
+        return fail("a template parameter pack cannot have a default");
     TemplateDefault *d = (TemplateDefault *)unit->persistent.alloc(sizeof(TemplateDefault));
     if (!d) return fail("out of memory");
     d->declaration = g;
@@ -2023,7 +2028,11 @@ Type *Parser::default_argument(TemplateDefault *source, Type *first, bool first_
     child.generics = generics;
     child.template_depth = template_depth + 1;
     if (first && !child.type_alias(g->parameter, first, first_ref, first_rv)) return nullptr;
-    if (prior_types && !child.bind_types(g, prior_types)) return nullptr;
+    if (g->first_pack && g->trailing_type.length) {
+        int count = 0;
+        for (PackItem *item = prior_types; item; item = item->next) ++count;
+        if (!child.bind_pack(g, prior_types, count)) return nullptr;
+    } else if (prior_types && !child.bind_types(g, prior_types)) return nullptr;
     if (first_value) {
         Enumerator *parameter = (Enumerator *)unit->persistent.alloc(sizeof(Enumerator));
         if (!parameter) {
@@ -3006,7 +3015,15 @@ bool Parser::template_head(Generic *g) {
         if (matches(kind, "typename") || matches(kind, "class")) {
             lexer = probe;
             next();
-            if (!take("...")) return fail("expected trailing deduced type pack");
+            if (!take("...")) {
+                if (g->value_parameter || !identifier() || same(param, tok))
+                    return fail("expected distinct trailing type parameter");
+                g->trailing_type = tok;
+                next();
+                return is("=") && save_default(&g->second_default, g) ?
+                       expect(">", "expected end of trailing default") :
+                       fail("expected default after type pack");
+            }
             Generic *leading = (Generic *)unit->persistent.alloc(sizeof(Generic));
             if (!leading) return fail("out of memory");
             *leading = *g;
@@ -3481,10 +3498,12 @@ bool Parser::generic_definition(Type *owner, int access, Generic *outside) {
                 return fail("unsupported class template specialization");
             next();
             if (read_only || vol || !take(",")) {
+                bool singleton = prior->pack.length && !prior->extent && !prior->model_pack &&
+                                 !read_only && !vol && is(">");
                 if (prior->value_parameter || prior->second.length ||
-                    (prior->pack.length && !prior->first_pack) || g->pack.length)
+                    (prior->pack.length && !prior->first_pack && !singleton) || g->pack.length)
                     return fail("expected unary type template");
-                Generic **slot = nullptr;
+                Generic **slot = singleton ? &prior->single_type : nullptr;
                 if (!qualifiers(&read_only, &vol)) return false;
                 if (read_only || vol) slot = &prior->cv_cases[read_only + 2 * vol];
                 else if (take("*")) {
@@ -3541,6 +3560,7 @@ bool Parser::generic_definition(Type *owner, int access, Generic *outside) {
             g->applied_case = prior->applied_case;
             g->address_cases = prior->address_cases;
             g->single_value = prior->single_value;
+            g->single_type = prior->single_type;
             g->nonempty = prior->nonempty;
             for (int i = 0; i < 4; ++i) {
                 g->pointer_cases[i] = prior->pointer_cases[i];
@@ -5409,11 +5429,11 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
         // Pair<A, B>... expands the complete template-id. An ellipsis
         // inside its angles belongs to the inner list and is left alone.
         if (!expanding && !expanding_outer && !capture_item && !g->pack_values() &&
-            (pack_type.length || (instantiating && instantiating->enclosing)) && generic(tok)) {
+            (pack_type.length || (instantiating && instantiating->enclosing)) && (generic(tok) || is("typename"))) {
             Lexer probe = lexer;
-            Token part;
-            if (!next_token(&probe, &part, &state->error)) return nullptr;
-            if (matches(part, "<")) {
+            Token part = tok;
+            if (is("typename") && !next_token(&probe, &part, &state->error)) return nullptr;
+            if (generic(part) && next_token(&probe, &part, &state->error) && matches(part, "<")) {
                 int depth = 1;
                 while (depth > 0) {
                     if (!next_token(&probe, &part, &state->error)) return nullptr;
@@ -5423,7 +5443,14 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
                     if (matches(part, ">>")) depth -= 2;
                     sources |= expansion_source(part, &source);
                 }
-                if (depth == 0 && next_token(&probe, &part, &state->error) && matches(part, "...")) {
+                if (depth == 0) {
+                    if (!next_token(&probe, &part, &state->error)) return nullptr;
+                    while (matches(part, "::")) {
+                        if (!next_token(&probe, &part, &state->error) || part.kind != TK_WORD ||
+                            !next_token(&probe, &part, &state->error)) return nullptr;
+                    }
+                }
+                if (depth == 0 && matches(part, "...")) {
                     if (!sources || expansion_length(sources, source) < 0) {
                         fail("missing or mismatched type packs in template-id expansion");
                         return nullptr;
@@ -6585,7 +6612,8 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
     }
     if (!second && g->has_other_type() && g->second_default && !g->extent) {
         second = default_argument(g->second_default, type, ref, rv, &second_ref, &second_rv,
-                                  nullptr, nullptr, value_type, value, address, value_ref);
+                                  nullptr, nullptr, value_type, value, address, value_ref,
+                                  g->first_pack ? items : nullptr);
         if (!second) return false;
     }
     if (extra) {
@@ -7621,6 +7649,11 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
     PackItem *items = nullptr;
     int count = 0;
     Generic *model = binding ? binding->model : nullptr;
+    // For C<Head, Tail...>, an expansion can supply both the fixed
+    // first type and the tail. Split only after expanding the whole list.
+    bool split = !supplied && g->pack.length && !g->first_pack && !g->value_parameter &&
+                 !g->extent && !g->model_name.length && !g->second.length &&
+                 pack_type.length && !is(">") && !is(">>");
     if (g->first_model()) {
         if (!supplied && !is(">") && !is(">>")) model = model_argument(g);
         else if (!model) model = g->model_default;
@@ -7632,7 +7665,16 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             ref = binding->ref;
             rv = binding->rv;
         } else if (deduced) arg = deduced;
-        else if (is(">") || is(">>")) arg = default_argument(g->first_default, nullptr, false, false, &ref, &rv);
+        else if (split) {
+            if (!read_pack(g, nullptr, false, &items, &count)) return nullptr;
+            if (items) {
+                arg = items->type;
+                ref = items->reference;
+                rv = items->rvalue;
+                items = items->next;
+                --count;
+            } else arg = default_argument(g->first_default, nullptr, false, false, &ref, &rv);
+        } else if (is(">") || is(">>")) arg = default_argument(g->first_default, nullptr, false, false, &ref, &rv);
         else arg = type_identity(&ref, &rv);
         reference_tag.text = rv ? "O" : "R";
         --template_depth;
@@ -7689,7 +7731,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         if (binding) {
             items = binding->items;
             count = binding->count;
-        } else if (g->first_pack ? !is(">") && !is(">>") : take(",")) {
+        } else if (!split && (g->first_pack ? !is(">") && !is(">>") : take(","))) {
             ++template_depth;
             PackItem **end = read_pack(g->value_tail ? g->value_tail : g, arg, ref, &items, &count);
             --template_depth;
@@ -8127,6 +8169,17 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         if (!arg) return nullptr;
         ref = rv = false;
         g = unary_case;
+    } else if (g->single_type && count == (g->first_pack ? 1 : 0)) {
+        // X<T> matches either a one-item pack or a fixed head with
+        // an empty tail. Preserve cv and reference identity in both.
+        if (g->first_pack) {
+            arg = items->type;
+            ref = items->reference;
+            rv = items->rvalue;
+            items = nullptr;
+            count = 0;
+        }
+        g = g->single_type;
     } else if (g->first_pack && count == 2 && g->equal_types &&
              items->reference == items->next->reference && items->rvalue == items->next->rvalue &&
              same_type(items->type, items->next->type)) {
@@ -9105,6 +9158,16 @@ bool Parser::using_item(Type *owner, int access, bool require_type) {
         return fail("expected base member name");
     Token name = member_spelling(tok);
     next();
+    while (take("::")) {
+        Type *declaring = member_owner(base, name);
+        MemberAlias *alias = member_alias(declaring, name);
+        if (!alias || alias->info.reference || !check_base(base, declaring) ||
+            !accessible(declaring, alias->access) || !identifier())
+            return fail("expected accessible nested base qualifier");
+        base = alias->info.type;
+        name = member_spelling(tok);
+        next();
+    }
     if (matches(name, "operator") && starts_type()) {
         // A conversion-type-id ends at a comma, semicolon or ellipsis
         // here. Use the same canonical key as its declaration.
@@ -11781,6 +11844,16 @@ int Parser::conversion_rank(Parameter *param, Node *arg, ConversionChoice *choic
         conversion_method(arg, target, false, choice, true, param->rvalue)) return 4;
     if (param->reference && !param->rvalue && !target->read_only) return -1;
     if (target->kind == RECORD) return class_choice(target, arg, false, choice) ? 4 : -1;
+    // A non-generic closure already has a complete call signature. Rank
+    // its conversion without evaluating the operand or emitting a call.
+    if (target->kind == POINTER && target->signature) {
+        Closure *c = lambda_type(arg->type);
+        if (c && c->captureless && c->method && matches_instance(target, c->method, true)) {
+            choice->method = c->method;
+            choice->tail_rank = c->method->nonthrowing && !target->signature->nonthrowing;
+            return 4;
+        }
+    }
     if (arg->type->kind != RECORD || target->kind == FUNCTION_TYPE || target->kind == ARRAY) return -1;
     if (!conversion_method(arg, target, false, choice)) return -1;
     if (param->rvalue && choice->method->returns_reference &&
@@ -12118,8 +12191,26 @@ bool Parser::arguments(Node **out, const char *end, Symbol *sym, Parameter *hint
                 // Array clauses share one target, even when a single
                 // pattern expands to several braced class initializers.
                 Type *target = element ? element : hint && (!sym || !sym->overload) ? hint->type : nullptr;
-                Node *arg = target && target->kind == RECORD && is("{") ?
-                            temporary_record(target, element != nullptr) : expr(1, target);
+                Node *arg = nullptr;
+                if (target && target->kind == RECORD && is("{"))
+                    arg = temporary_record(target, element != nullptr);
+                else if (target && !element && hint && !hint->reference && is("{")) {
+                    // A known by-value scalar can be value-initialized by
+                    // an empty list. Do not guess a type for overloads.
+                    next();
+                    if (take("}")) {
+                        arg = target->kind == MEMBER_POINTER ? null_member(target) : node(NUM);
+                        if (arg) arg->type = target;
+                    } else {
+                        arg = scalar(expr(1, target), target);
+                        if (!arg || !accepts(target, arg) ||
+                            (target->kind < VOID_TYPE && !list_integer(target, arg)))
+                            return fail("invalid scalar list argument");
+                        take(",");
+                        if (!expect("}", "expected a single scalar argument")) return false;
+                        arg = convert(target, arg);
+                    }
+                } else arg = expr(1, target);
                 if (!arg) return false;
                 if (expansion && (!is("...") || lexer.offset != resume.offset))
                     return fail("invalid argument pack pattern");
@@ -12405,6 +12496,7 @@ Node *Parser::introduced_call(MemberUsing *entry, Node *object) {
     if (!head->is_static && !self) return bad("missing member object");
     Node *raw = nullptr;
     Parameter *hint = self ? head->params->next : head->params;
+    if (local || entry->overload) hint = nullptr;
     bool index = matches(entry->name, "@ix") && take("[");
     if ((!index && !expect("(", "expected member call")) ||
         !arguments(&raw, index ? "]" : ")", head, hint)) return nullptr;
@@ -20819,7 +20911,9 @@ Node *Parser::member_initializer(Node *group) {
             }
         }
     } else {
-        Node *dest = member(receiver(), name);
+        // The following '(' belongs to the initializer, even for a
+        // function pointer field. Resolve the destination without a call.
+        Node *dest = member(receiver(), name, false);
         bool ref_member = dest && dest->kind == DEREF && dest->declared_reference;
         if (ref_member) dest = dest->left;
         if (!dest || dest->kind != MEMBER || nontrivial(dest->type, 0) || dest->type->kind == ARRAY)
@@ -20828,7 +20922,9 @@ Node *Parser::member_initializer(Node *group) {
         if (!braces && !expect("(", "expected '('")) return nullptr;
         const char *end = braces ? "}" : ")";
         Node *value = nullptr;
-        if (!arguments(&value, end, nullptr, nullptr) || (value && value->next))
+        Parameter hint = {};
+        hint.type = dest->type;
+        if (!arguments(&value, end, nullptr, ref_member ? nullptr : &hint) || (value && value->next))
             return bad("expected at most one scalar member initializer");
         if (!value) {
             if (ref_member) return bad("reference member requires an initializer");
@@ -20838,6 +20934,7 @@ Node *Parser::member_initializer(Node *group) {
             if (dest->type->kind == MEMBER_POINTER) value = null_member(dest->type);
         }
         if (ref_member) value = member_reference(field, value);
+        else value = scalar(value, dest->type, true);
         if (!value || !accepts(dest->type, value)) return bad("invalid field initializer");
         Node *assign = node(ASSIGN, dest, convert(dest->type, value));
         if (!assign) return nullptr;

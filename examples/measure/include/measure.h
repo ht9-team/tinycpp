@@ -46,3 +46,9 @@ public:
     T operator()(T) const &;
 };
 extern template class Interval<int>;
+
+template<class T> struct Calibration {
+    T (*apply)(T);
+    Calibration();
+};
+extern template struct Calibration<int>;
