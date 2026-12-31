@@ -96,8 +96,8 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
-- **验收进度**　[0.256.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52895898947) 中，767 份 GCC 源码有 502 份共同接受、202 份共同拒绝、38 份参考分歧、25 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 504 份必过项，分别通过 344 份运行样例。339 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
-- **折叠表达式（待验证）**　[闭包配对](tests/cxx17/lambda-folds.cpp)、[折叠形参](tests/cxx17/fold-parameters.cpp) 和 [跨文件显式实例](examples/adapters) 覆盖等长展开、短路、整数折叠和列表初始化。后续补充更多层次的包与列表重载决议。
+- **验收进度**　[0.257.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52898902424) 中，767 份 GCC 源码有 504 份共同接受、202 份共同拒绝、38 份参考分歧、23 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 506 份必过项，分别通过 345 份运行样例。340 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **折叠表达式（已验证子集）**　[闭包配对](tests/cxx17/lambda-folds.cpp)、[折叠形参](tests/cxx17/fold-parameters.cpp) 和 [跨文件显式实例](examples/adapters) 覆盖等长展开、短路、整数折叠和列表初始化。后续补充更多层次的包与列表重载决议。
 - **函数形参替换（已验证子集）**　[依赖类型](tests/cxx17/parameter-substitution.cpp)、[模板实参表达式](tests/cxx17/value-expressions.cpp)、[移动与转发](tests/cxx17/forwarding.cpp) 和[静态库](examples/adapters) 验证非推导上下文、候选淘汰、显式实例和跨文件链接。
 - **嵌套偏特化和双包展开（已验证子集）**　[模式匹配](tests/cxx17/nested-types.cpp)、[成对展开](tests/cxx17/zip-types.cpp)、[自定义分解](tests/cxx17/tuple-pack.cpp) 和[跨文件实例](examples/weights) 覆盖整数索引、引用保留、重复类型、固定长度重载与空包。后续扩展多层模式和偏序。
 - **限定绑定与静态库弱符号（已验证子集）**　[结构化绑定](tests/cxx17/binding-cv.cpp) 覆盖数组、位域、mutable 和引用成员。[首轮对照](https://github.com/ht9-team/tinycpp/actions/runs/52871444910) 发现按值分解数组丢失元素限定，已修正推导与断言并加入二维数组和非法写入用例。[返回类型查询](tests/cxx17/decltype-forward.cpp) 验证未完成类型。[静态库示例](examples/hooks) 验证可选函数和强定义覆盖。后续扩展条件表达式与复杂声明。
@@ -202,7 +202,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 
 ## 变更记录
 
-- 2026-12-31　0.257.0 新增泛型 Lambda 捕获包同步展开、整数折叠形参替换和显式模板调用的类列表实参。将 GCC fold-lambda4.C、fold-mangle.C 纳入必过清单，新增两类同进程失败恢复。等待集中验证。
+- 2026-12-31　0.257.0 新增泛型 Lambda 捕获包同步展开、整数折叠形参替换和显式模板调用的类列表实参。将 GCC fold-lambda4.C、fold-mangle.C 纳入必过清单，新增两类同进程失败恢复。[提交 `8cc1a2c` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52898902424)。未压缩的普通静态版 1,446,056 字节，独立版 1,982,464 字节。stage2 与 stage3 逐字节一致，独立种子和两代重建逐字节一致。Ninja 与 Unix Makefiles 的静态库和客户端测试通过。两版各通过 506 份语法必过项与 345 份运行样例，同进程 30 万次编译及 56 类各千轮恢复通过。
 
 - 2026-12-31　0.256.0 补充函数模板非推导上下文、非类型实参表达式、移动与转发。新增两组失败恢复和 GCC nullptr44.C、constexpr-array-ptr8.C。[首轮对照](https://github.com/ht9-team/tinycpp/actions/runs/52895321787) 发现三方均拒绝的歧义重载以及宿主对类型内建函数的依赖，已把歧义用例列为反例并拆出引用特征。[提交 `d84093d` 七项复验通过](https://github.com/ht9-team/tinycpp/actions/runs/52895898947)。普通版 1,446,056 字节，独立版 1,978,368 字节，均为未压缩静态文件。stage2 与 stage3 一致，独立种子和两代重建也逐字节一致。Ninja 和 Unix Makefiles 均完成了静态库显式实例化及客户端链接。两版各通过 504 份语法必过项和 344 份运行用例。同进程 30 万次编译、54 类各千轮恢复以及精简库转发和容器内存检查通过。
 
