@@ -1330,7 +1330,7 @@ for row in array_rows:
             raise SystemExit(f"unexpected class array diagnostic: {diagnosis.stderr}")
         print("Clang reports unknown array bound during class instantiation", flush=True)
         clang_array_bound = True
-    elif row["name"] in {"constexpr-array-ptr3.C", "constexpr-array-ptr8.C", "constexpr-array14.C", "constexpr-array-ptr9.C", "constexpr-array27.C", "constexpr-array28.C"} and row["status"] != "accepted":
+    elif row["name"] in {"constexpr-array-ptr3.C", "constexpr-array-ptr8.C", "constexpr-array14.C", "constexpr-array17.C", "constexpr-array-ptr9.C", "constexpr-array27.C", "constexpr-array28.C"} and row["status"] != "accepted":
         raise SystemExit(f"lost array reference and callback coverage: {row}")
 checkout = sources / "cpp0x"
 name = "constexpr-array-ptr3.C"
@@ -1659,7 +1659,7 @@ if len(syntax) != 767 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 516 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 517 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)

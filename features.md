@@ -97,6 +97,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 ### F13 自研 C++17 语法与构建 · in progress
 
 - **验收进度**　[0.263.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52921862509) 中，767 份 GCC 源码有 514 份共同接受、202 份共同拒绝、38 份参考分歧、13 份两套参考接受但 TinyCPP 不支持。两代 TinyCPP 均接受全部 516 份必过项，分别通过 355 份运行样例。350 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **一元模板模板参数（待集中验证）**　[模板传递与默认值](tests/cxx17/template-models.cpp)、[函数推导](tests/cxx17/template-deduction.cpp) 和[成员模板](tests/cxx17/template-members.cpp) 检查类型参数与模板参数的不同顺序、重复推导、别名转发和继承访问。用 [measure](examples/measure) 核对同一元素类型的两个模板实例在静态库及客户端中的符号。
 - **类模板的成员函数模板和友元（已验证子集）**　[类外定义](tests/cxx17/nested-methods.cpp)、[参数包](tests/cxx17/nested-packs.cpp) 和[友元访问](tests/cxx17/template-friends.cpp) 覆盖主模板定义、调用次序、重载和特化权限。用 [measure](examples/measure) 检查归档导出和客户端导入同一个显式实例。
 - **多态类常量构造（已验证子集）**　[次基类](tests/cxx17/constant-dispatch.cpp)、[对象数组](tests/cxx17/constant-layout.cpp) 和[静态库](examples/dispatch) 覆盖编译期构造与运行期虚调用、ELF 虚表重定位和跨文件调用。C++17 的虚基类、非平凡析构和常量表达式中的虚调用限制仍保留。
 - **常量对象和类作用域（已验证子集）**　[静态成员查找](tests/cxx17/lambda-scope.cpp)、[常量查表](tests/cxx17/constant-table.cpp) 和[继承下的字段写回](tests/cxx17/constant-receivers.cpp) 验证闭包上下文、引用返回与复制。下转仅覆盖非虚基类。额外检查闭包内局部字段累加和修改后按值返回基类。另用 [adapters](examples/adapters) 检查静态库链接。

@@ -347,6 +347,13 @@ static const char mixed_pack_error[] = MIXED_CASES "int test(){return f(S<2,3>{}
 #define REPEATED_CASES "template<class...>struct L{};template<class... A,class... B>int f(L<A...>,L<A...>,B...){return sizeof...(A);}"
 static const char repeated_pack_ok[] = REPEATED_CASES "int test(){return f(L<int>{},L<int>{},1,2);}";
 static const char repeated_pack_error[] = REPEATED_CASES "int test(){return f(L<int>{},L<long>{},1,2);}";
+#define MODEL_TYPES "template<class T>struct A{T n;};template<class T>struct B{T n;};"
+#define MODEL_CALL MODEL_TYPES "template<class T,template<class>class F>int read(F<T>a,F<T>b){return a.n+b.n;}"
+static const char model_call_ok[] = MODEL_CALL "int get(){return read(A<int>{40},A<int>{2});}";
+static const char model_call_error[] = MODEL_CALL "int get(){return read(A<int>{40},B<int>{2});}";
+#define MODEL_ALIAS MODEL_TYPES "template<template<class>class F>using Field=F<int>;"
+static const char model_alias_ok[] = MODEL_ALIAS "int get(Field<A> a){return a.n;}";
+static const char model_alias_error[] = MODEL_ALIAS "int get(Field<int> a){return a.n;}";
 #define NESTED_METHOD "template<class T>struct A{template<class U>T f(U)const;};A<int>a;template<class X>template<class Y>X A<X>::f(Y y)"
 static const char nested_method_ok[] = NESTED_METHOD "const{return y;}int read(){return a.f(42L);}";
 static const char nested_method_error[] = NESTED_METHOD "{return y;}";
@@ -686,5 +693,13 @@ int main() {
                       {friend_family_error, sizeof(friend_family_error)-1}, 201);
     if (status) return status;
     puts("1000 friend template failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {model_call_ok, sizeof(model_call_ok)-1},
+                      {model_call_error, sizeof(model_call_error)-1}, 204);
+    if (status) return status;
+    puts("1000 template model deduction failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {model_alias_ok, sizeof(model_alias_ok)-1},
+                      {model_alias_error, sizeof(model_alias_error)-1}, 207);
+    if (status) return status;
+    puts("1000 template model alias failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

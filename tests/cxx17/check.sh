@@ -67,6 +67,19 @@ code='struct A{virtual int f()const{return 1;}};struct B:A{constexpr int f()cons
 echo "$code" >bad.cpp
 (reject_source "$code" constexpr-override) || binding_errors=1
 for code in \
+    'template<template<class> class F>struct A{};A<int> a;' \
+    'template<int>struct B{};template<template<class>class F>struct A{};A<B> a;' \
+    'template<class,class>struct B{};template<class T, template<class>class F>struct A{};A<int,B> a;' \
+    'template<class>struct B{};template<template<class>class F>struct A{};A<B<int>> a;' \
+    'template<class T,template<class>class T>struct Bad{};' \
+    'template<class T,template<class>class F>struct A{}; A<int> a;' \
+    'template<class T=int,template<class>class F>struct A{};' \
+    'template<class>struct B{};template<template<class>class F=B>struct A;template<template<class>class F=B>struct A{};' \
+    'template<class>struct A;template<template<class>class F>struct A{};' \
+    'template<class>struct A{};template<class>struct B{};template<class T,template<class>class F>int f(F<T>,F<T>);int g(A<int>a,B<int>b){return f(a,b);}' \
+    'template<class>struct A{};template<template<class>class F,class T>int f(F<T>,F<T>);int g(A<int>a,A<long>b){return f(a,b);}' \
+    'class P{template<class T>using Hidden=T;};template<template<class>class F>struct A{};A<P::Hidden> a;' \
+    'template<template<class>class F>struct A{template<class F>void f();};template<class>struct B{};A<B>a;' \
     'template<class T>struct A{template<class U>int f(U)const;};template<class T>template<class U>int A<T>::f(U){return 1;} A<int> a;' \
     'template<class T>struct A{template<class U>int f(U)&;};template<class T>template<class U>int A<T>::f(U)&&{return 1;} A<int> a;' \
     'template<class T>struct A{template<class U>int f(U*);};template<class T>template<class U>int A<T>::f(U){return 1;} A<int> a;' \

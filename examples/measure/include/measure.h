@@ -21,3 +21,10 @@ template<class T> struct Range {
     template<class U> bool allows(U value) const;
 };
 extern template bool Range<int>::allows<long>(long) const;
+
+template<class T> struct Raw { T value; };
+template<class T> struct Scaled { T value; T factor; };
+template<class T, template<class> class Source>
+int adjusted(const Source<T> &reading);
+extern template int adjusted<int, Raw>(const Raw<int> &);
+extern template int adjusted<int, Scaled>(const Scaled<int> &);

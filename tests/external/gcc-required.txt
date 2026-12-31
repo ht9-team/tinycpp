@@ -20,6 +20,7 @@ cpp0x/constexpr-array10.C
 cpp0x/constexpr-array11.C
 cpp0x/constexpr-array14.C
 cpp0x/constexpr-array15.C
+cpp0x/constexpr-array17.C
 cpp0x/constexpr-array18.C
 cpp0x/constexpr-array19.C
 cpp0x/constexpr-array2.C

@@ -8,6 +8,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[模板模板参数](tests/cxx17/template-models.cpp) 允许把一元类模板或别名模板作为参数，例如 `template<class T, template<class> class C> using Apply = C<T>;`。模板参数可以放在首位或第二位，可指定默认模板。运行 `tcpp -std=c++17 -run tests/cxx17/template-deduction.cpp` 检查怎样从 `const C<T>&` 推导 C 和 T。另见[同名成员别名模板、继承和转发](tests/cxx17/template-members.cpp)。本轮只覆盖单个恰有一个类型形参的模板，不含多个独立模板参数或放宽形参数量的匹配。
+
 [类模板的成员函数模板](tests/cxx17/nested-methods.cpp) 可以在类外用两层 `template<...>` 定义。运行 `tcpp -std=c++17 -run tests/cxx17/nested-methods.cpp` 检查构造、重载和先调用后定义。另见[内外参数包](tests/cxx17/nested-packs.cpp)和[类模板友元](tests/cxx17/template-friends.cpp)。当前类外定义以主模板为限。
 
 [多态常量对象](tests/cxx17/constant-dispatch.cpp) 可以在编译时构造并读取普通成员，运行时通过不同的基类调用虚函数。运行 `tcpp -std=c++17 -run tests/cxx17/constant-dispatch.cpp`。另见[嵌套对象数组](tests/cxx17/constant-layout.cpp)和 [CMake 静态库示例](examples/dispatch)。C++17 下仍要求平凡析构，禁止常量求值中的虚调用以及带虚基类的常量构造。
@@ -360,7 +362,7 @@ ctest --test-dir out-dispatch --output-on-failure
 ./out-dispatch/monitor
 ```
 
-- [可安装的静态库](examples/measure/) 把公共头和归档一起导出为 `TinyMeasure::measure`。独立客户端通过 `find_package(TinyMeasure CONFIG REQUIRED)` 获取头文件目录和语言要求，检查变参转发、枚举重载与 64 位返回值。`Threshold::above(int)` 和指针重载由静态库显式实例化，客户端从安装的归档解析两者，`long` 版本由客户端生成。`Range<int>::allows<long>` 在另一个源文件中定义并显式实例化，客户端只需声明。解压 Linux 包后执行以下命令，最后一行默认输出 `calibrated`。
+- [可安装的静态库](examples/measure/) 把公共头和归档一起导出为 `TinyMeasure::measure`。独立客户端通过 `find_package(TinyMeasure CONFIG REQUIRED)` 获取头文件目录和语言要求，检查变参转发、枚举重载与 64 位返回值。`Threshold::above(int)` 和指针重载由静态库显式实例化，客户端从安装的归档解析两者，`long` 版本由客户端生成。`Range<int>::allows<long>` 在另一个源文件中定义并显式实例化，客户端只需声明。`adjusted` 用同一个 int 类型和两个不同的类模板生成两份独立实例。解压 Linux 包后执行以下命令，最后一行默认输出 `calibrated`。
 
 ```sh
 toolchain="$PWD/cmake/TinyCPP.cmake"
@@ -523,7 +525,7 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 355 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 516 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 517 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 

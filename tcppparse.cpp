@@ -443,6 +443,14 @@ struct PackScope {
     int pack_size;
 };
 
+// Template template arguments are declarations, not instantiated types.
+// A lexical chain keeps an outer model visible in delayed member bodies.
+struct ModelBinding {
+    Token name;
+    Generic *target;
+    ModelBinding *next;
+};
+
 // Nonconstant defaults must be evaluated at each use, with names from
 // the declaration and storage from the caller's frame.
 struct DefaultExpression {
@@ -450,6 +458,7 @@ struct DefaultExpression {
     Token first, area, instance;
     size_t end;
     Alias *aliases;
+    ModelBinding *models;
     Enumerator *enumerators;
     ScopeName *names;
     Import *imports;
@@ -495,7 +504,7 @@ struct IntegralPattern {
 struct Pattern {
     bool dependent, reference, pointer, read_only, second, forwarding, expansion, has_default;
     bool nested_pack, leading_pack, deduce_head, skip_head, array_bound, exception_bound;
-    bool callback_pack, callback_noexcept, type_pair;
+    bool callback_pack, callback_noexcept, type_pair, model_pattern;
     bool callback_const, callback_volatile, callback_variadic, is_volatile;
     char callback_ref;
     ResultPattern *condition, *nondeduced;
@@ -544,6 +553,7 @@ struct ClassArguments {
     bool second_ref, second_rv;
     PackItem *extra;
     Type *primary_instance;
+    Generic *model;
 };
 
 struct Generic;
@@ -649,6 +659,7 @@ struct Generic {
     char ref_qualifier;
     FunctionBinding *pending_calls;
     Alias *captured;
+    ModelBinding *captured_models;
     Enumerator *captured_values;
     Lexer cursor;
     Generic *next;
@@ -675,9 +686,11 @@ struct Generic {
     Guide *guides;
     Token model_name; // e.g. C in template<template<int> class C>
     Type *model_argument;
+    Generic *model_default;
+    bool type_model;
     int model_slot; // dependent argument type in template<U> class C
 
-    bool only_model() { return model_name.length && same(model_name, parameter); }
+    bool first_model() { return model_name.length && same(model_name, parameter); }
 
     bool indexed_types() { return value_parameter && pack.length && !first_pack && !value_tail; }
     bool pack_values() { return extent || (value_parameter && !indexed_types()); }
@@ -726,6 +739,7 @@ struct Closure {
     Type *type, *context;
     Field *object;
     Alias *aliases;
+    ModelBinding *models;
     Local *statics, *constants;
     LambdaParameter *params;
     bool mutable_body, generic, captureless, variadic, explicit_constexpr;
@@ -763,6 +777,7 @@ struct Parser {
     Function fn;
     Local *locals, *enclosing_locals;
     Alias *aliases;
+    ModelBinding *models;
     Enumerator *enumerators;
     int scope, loops, depth, static_index, local_index;
     PendingBody *pending;
@@ -781,7 +796,7 @@ struct Parser {
     Token area, instance_name;
     ScopeName *names;
     Import *imports;
-    Generic *generics, *instantiating, *lexical, *bound_model;
+    Generic *generics, *instantiating, *lexical;
     ExplicitClass *explicit_classes;
     EnumTag *enum_tags;
     Token pack_type, pack_argument;
@@ -852,6 +867,9 @@ struct Parser {
     Symbol *materialize_function(Generic *g, FunctionBinding *args, Instantiation *request = nullptr);
     bool nested_pattern(Generic *g, Pattern *p);
     bool model_parameter(Generic *g);
+    Generic *model_argument(Generic *g);
+    bool bind_model(Generic *g, Generic *model);
+    bool model_key(Generic *model, Token *unique);
     bool template_head(Generic *g);
     bool constructor_head(Generic *g, Lexer head);
     bool integral_pattern(Generic *g, Pattern *p, Generic *container);
@@ -1920,7 +1938,8 @@ bool Parser::valid_member_type(Type *owner, Token name) {
 
 Generic *Parser::generic(Token name, bool function) {
     if (!function) {
-        if (bound_model && lexical && same(name, lexical->model_name)) return bound_model;
+        for (ModelBinding *m = models; m; m = m->next)
+            if (same(name, m->name)) return m->target;
         if (expanding && expanding->model && same(name, expanding->type_name)) return expanding->model;
         Type *scope = class_scope ? class_scope : fn.symbol ? fn.symbol->owner : nullptr;
         Generic *member = member_type_template(scope, name);
@@ -1987,6 +2006,7 @@ Type *Parser::default_argument(TemplateDefault *source, Type *first, bool first_
     child.state = state;
     child.unit = unit;
     child.lexical = g;
+    child.models = g->captured_models;
     child.aliases = g->captured;
     child.enumerators = g->captured_values;
     child.names = names;
@@ -2533,14 +2553,70 @@ bool Parser::model_parameter(Generic *g) {
         return true;
     }
     if (identifier()) next();
-    if (!take(">") || (!take("class") && !take("typename")) || !take("..."))
-        return fail("expected unary template template parameter pack");
+    if (!take(">") || (!take("class") && !take("typename")))
+        return fail("expected unary template template parameter");
+    if (!take("...")) {
+        g->type_model = true;
+        g->first_pack = false;
+        if (identifier()) {
+            if (same(tok, g->parameter)) return fail("duplicate template parameter");
+            g->model_name = tok;
+            next();
+        } else g->model_name = {TK_WORD, tok.at, "$model", 6};
+        if (take("=")) {
+            g->model_default = model_argument(g);
+            if (!g->model_default) return false;
+        }
+        return true;
+    }
     if (identifier()) {
         if (!g->first_pack && same(tok, g->parameter)) return fail("duplicate template parameter");
         g->pack = tok;
         next();
     } else g->pack = {TK_WORD, tok.at, "$models", 7};
     g->model_pack = true;
+    return true;
+}
+
+static bool unary_type_model(Generic *model) {
+    return model && !model->value_parameter && !model->model_name.length &&
+           !model->second.length && !model->pack.length && !model->declarator;
+}
+
+Generic *Parser::model_argument(Generic *g) {
+    Generic *model = generic(tok);
+    Type *scope = class_scope ? class_scope : fn.symbol ? fn.symbol->owner : nullptr;
+    if (!model && scope) {
+        Type *declaring = member_owner(scope, tok);
+        model = member_type_template(declaring, tok);
+        if (model && !check_base(scope, declaring)) return nullptr;
+    }
+    Lexer look = lexer;
+    Token marker;
+    if ((!model && (record(tok) || alias(tok))) ||
+        (model && next_token(&look, &marker, &state->error) && matches(marker, "<"))) {
+        Type *owner = unqualified_name(nullptr, nullptr);
+        if (!owner || !expect("::", "expected member template argument")) return nullptr;
+        take("template");
+        Type *declaring = member_owner(owner, tok);
+        model = member_type_template(declaring, tok);
+        if (model && !check_base(owner, declaring)) return nullptr;
+    }
+    if (g->type_model ? !unary_type_model(model) :
+        !model || !model->value_parameter || model->second.length || model->pack.length || model->alias_template) {
+        fail("incompatible template template argument");
+        return nullptr;
+    }
+    if (model->owner && !accessible(model->owner, model->access)) return nullptr;
+    next();
+    return model->imported_type ? model->imported_type : model;
+}
+
+bool Parser::bind_model(Generic *g, Generic *model) {
+    ModelBinding *m = (ModelBinding *)unit->persistent.alloc(sizeof(ModelBinding));
+    if (!m) return fail("out of memory");
+    *m = {g->model_name, model, models};
+    models = m;
     return true;
 }
 
@@ -2758,6 +2834,7 @@ Type *Parser::resolve_value_declarator(Generic *g, Type *first, bool reference, 
     child.unit = unit;
     child.names = names;
     child.generics = generics;
+    child.models = g->captured_models;
     child.aliases = g->captured;
     child.enumerators = g->captured_values;
     child.area = g->area;
@@ -2861,7 +2938,8 @@ bool Parser::type_parameters(Generic *g) {
 }
 
 bool Parser::trailing_defaults(Generic *g) {
-    if (g->first_default && g->second.length && !g->second_default)
+    if (((g->first_default || (g->first_model() && g->model_default)) && g->second.length && !g->second_default) ||
+        (g->first_default && g->model_name.length && !g->first_model() && !g->model_default))
         return fail("missing trailing template default");
     bool required = g->second_default != nullptr;
     for (TypeParameter *t = g->extra_types; t; t = t->next) {
@@ -2992,6 +3070,7 @@ bool Parser::template_head(Generic *g) {
         }
     } else if (!g->first_pack && take(",")) {
         if (take("template")) {
+            if (g->model_name.length) return fail("multiple template template parameters unsupported");
             if (!model_parameter(g)) return false;
         } else if (method_declarator(lexer, &state->error)) {
             g->extent = true;
@@ -3081,7 +3160,7 @@ static bool same_friend_template(Generic *a, Generic *b) {
 // A friend class template grants access to its entire specialization
 // family. Keep the namespace-qualified primary name across redeclarations.
 bool Parser::friend_template(Type *owner, Generic *g) {
-    if (g->first_default || g->second_default || (!is("class") && !is("struct") && !is("union")))
+    if (g->first_default || g->second_default || g->model_default || (!is("class") && !is("struct") && !is("union")))
         return fail("expected friend class template");
     for (TypeParameter *p = g->extra_types; p; p = p->next)
         if (p->fallback) return fail("default argument on friend template");
@@ -3114,6 +3193,7 @@ bool Parser::generic_definition(Type *owner, int access, Generic *outside) {
     Generic *g = (Generic *)unit->persistent.alloc(sizeof(Generic));
     if (!g) return fail("out of memory");
     g->owner = owner;
+    g->captured_models = models;
     if (owner) {
         g->outside = outside != nullptr;
         g->enclosing = outside ? outside : instantiating;
@@ -3142,7 +3222,9 @@ bool Parser::generic_definition(Type *owner, int access, Generic *outside) {
     }
     if (!template_head(g)) return false;
     Token param = g->parameter;
-    if (g->model_name.length && (is("class") || is("struct") || is("union") || is("using")))
+    if (g->type_model && g->first_model() && (g->extent || g->extra_types || g->pack.length))
+        return fail("unsupported template template parameter list");
+    if (g->model_name.length && !g->type_model && (is("class") || is("struct") || is("union") || is("using")))
         return fail("expected function after template template parameter");
     if (g->inner_bound.length && (owner || (!is("class") && !is("struct") && !is("union"))))
         return fail("expected indexed class partial specialization");
@@ -3162,13 +3244,14 @@ bool Parser::generic_definition(Type *owner, int access, Generic *outside) {
     if (!owner && is("template")) return nested_definition(g);
     if (owner) {
         for (Generic *outer = g->enclosing; outer; outer = outer->enclosing) {
-            Token inner[7] = {param, g->second, g->leading ? g->leading->pack : g->pack, g->exception_parameter,
+            Token inner[8] = {param, g->model_name, g->second, g->leading ? g->leading->pack : g->pack, g->exception_parameter,
                               g->callback_parameter, g->trailing_type, g->declarator ? g->declarator->name : g->second};
-            for (int i = 0; i < 7; ++i) {
+            for (int i = 0; i < 8; ++i) {
                 Token n = inner[i];
                 if (!n.length || n.text[0] == '$') continue;
                 if (same(n, outer->parameter) || (outer->declarator && same(n, outer->declarator->name)) ||
                     (outer->second.length && same(n, outer->second)) ||
+                    (outer->model_name.length && same(n, outer->model_name)) ||
                     (outer->pack.length && same(n, outer->pack)))
                     return fail("member template shadows enclosing template parameter");
                 for (TypeParameter *p = outer->extra_types; p; p = p->next)
@@ -3185,7 +3268,7 @@ bool Parser::generic_definition(Type *owner, int access, Generic *outside) {
             }
         }
         if (!outside && take("friend")) return friend_template(owner, g);
-        if (outside && (g->first_default || g->second_default || is("static") || is("explicit")))
+        if (outside && (g->first_default || g->second_default || g->model_default || is("static") || is("explicit")))
             return fail("invalid out-of-class member template specifier or default");
         if (!is("using") && !is("class") && !is("struct") && !is("union")) return function_template(g);
     }
@@ -3631,7 +3714,7 @@ static bool conditional_fold(Lexer look, Diagnostic *error) {
 // A constructor's outer parameters are already constants on class replay,
 // but are still deduction slots when forming the fictional guide.
 bool Parser::integral_pattern(Generic *g, Pattern *p, Generic *container) {
-    bool model = g->model_name.length && same(tok, g->model_name);
+    bool model = !g->type_model && g->model_name.length && same(tok, g->model_name);
     if (!model && (!container || container->pack.length || container->alias_template ||
         (!container->two_values() && !container->extent) || g->pack.length ||
         (!g->value_parameter && !g->extent))) return false;
@@ -3687,6 +3770,19 @@ bool Parser::integral_pattern(Generic *g, Pattern *p, Generic *container) {
 // and Seq<int, I...>. The full parameter type is checked on replay.
 bool Parser::nested_pattern(Generic *g, Pattern *p) {
     Generic *container = generic(tok);
+    if (g->type_model && same(tok, g->model_name)) {
+        Lexer probe = lexer;
+        Token angle, param, end;
+        if (!next_token(&probe, &angle, &state->error) || !matches(angle, "<") ||
+            !next_token(&probe, &param, &state->error) ||
+            !next_token(&probe, &end, &state->error) || !matches(end, ">")) return false;
+        p->second = g->has_other_type() && same(param, g->second);
+        if (!p->second && (g->first_model() || !same(param, g->parameter))) return false;
+        p->model_pattern = true;
+        lexer = probe;
+        next();
+        return true;
+    }
     if (integral_pattern(g, p, container)) return true;
     if (g->leading && container && container->first_pack && !container->model_pack &&
         container->pack_values() == g->leading->pack_values()) {
@@ -3800,6 +3896,8 @@ static bool same_value_tail(Generic *a, Generic *b) {
 
 bool Parser::merge_template(Generic *g, Generic *prior) {
     if (!prior->forward || prior->model_pack != g->model_pack || prior->value_parameter != g->value_parameter ||
+        prior->type_model != g->type_model || prior->first_model() != g->first_model() ||
+        !prior->model_name.length != !g->model_name.length ||
         prior->automatic_value != g->automatic_value || prior->exact_value != g->exact_value ||
         prior->value_reference != g->value_reference || prior->auto_const != g->auto_const ||
         prior->auto_pointers != g->auto_pointers ||
@@ -3820,6 +3918,8 @@ bool Parser::merge_template(Generic *g, Generic *prior) {
     }
     if ((prior->first_default && g->first_default) || (prior->second_default && g->second_default))
         return fail("repeated default template argument");
+    if (g->model_default && prior->model_default) return fail("repeated default template argument");
+    if (!g->model_default) g->model_default = prior->model_default;
     if (!g->first_default) g->first_default = prior->first_default;
     if (!g->second_default) g->second_default = prior->second_default;
     TypeParameter *old = prior->extra_types;
@@ -3836,7 +3936,8 @@ static bool same_template_head(Generic *a, Generic *b) {
     if (a->leading || b->leading) {
         if (!a->leading || !b->leading || !same_template_head(a->leading, b->leading)) return false;
     }
-    return !a->model_name.length == !b->model_name.length && a->model_slot == b->model_slot &&
+    return a->type_model == b->type_model && a->first_model() == b->first_model() &&
+           !a->model_name.length == !b->model_name.length && a->model_slot == b->model_slot &&
            !a->model_argument == !b->model_argument &&
            (!a->model_argument || same_type(a->model_argument, b->model_argument)) &&
            same_value_tail(a, b) && !a->trailing_type.length == !b->trailing_type.length &&
@@ -3870,7 +3971,7 @@ static bool matching_pattern(Pattern *a, Pattern *b) {
             (a->nondeduced && !same(a->nondeduced->key, b->nondeduced->key)) ||
             !matching_terms(a->integral, b->integral) || (!a->condition != !b->condition) || (a->condition && !same(a->condition->key, b->condition->key)) ||
             a->member_class != b->member_class || a->class_parameter != b->class_parameter ||
-            a->type_pair != b->type_pair || a->wrapper != b->wrapper || a->dependent != b->dependent || a->second != b->second ||
+            a->model_pattern != b->model_pattern || a->type_pair != b->type_pair || a->wrapper != b->wrapper || a->dependent != b->dependent || a->second != b->second ||
             a->reference != b->reference || a->forwarding != b->forwarding ||
             a->pointer != b->pointer || ((a->pointer || a->reference || a->member_class || a->class_parameter) &&
                 (a->read_only != b->read_only || a->is_volatile != b->is_volatile)) ||
@@ -4029,7 +4130,7 @@ bool Parser::template_parameters(Generic *g) {
             if (!qualifiers(&p->read_only, &p->is_volatile)) return false;
             p->expansion = g->pack.length && !g->pack_values() && same(tok, g->pack);
             p->second = g->has_other_type() && same(tok, g->other_type());
-            p->dependent = p->expansion || p->second || (!g->value_parameter && !g->only_model() && same(tok, g->parameter));
+            p->dependent = p->expansion || p->second || (!g->value_parameter && !g->first_model() && same(tok, g->parameter));
             if (p->dependent) next();
             else if (!nested_pattern(g, p)) {
                 if (!parameter_type_pattern(g, p)) return false;
@@ -4097,6 +4198,7 @@ bool Parser::template_parameters(Generic *g) {
                     default_seen = true;
                 } else if (default_seen) return fail("missing trailing default argument");
             }
+            if (p->name.length && same(p->name, g->model_name)) return fail("parameter shadows template template parameter");
             if (p->name.length && g->trailing_type.length && same(p->name, g->trailing_type))
                 return fail("parameter shadows trailing template type");
             if (p->name.length && g->leading && same(p->name, g->leading->pack))
@@ -4198,6 +4300,7 @@ bool Parser::save_type_pattern(Generic *g, ResultPattern **out, bool read_only) 
                 return fail("unterminated dependent type");
             Token part = tok;
             if (g->leading && same(tok, g->leading->pack)) part = {TK_WORD, tok.at, "$L", 2};
+            else if (same(tok, g->model_name)) part = {TK_WORD, tok.at, "$M", 2};
             else if (same(tok, g->parameter)) part = {TK_WORD, tok.at, "$T", 2};
             else if (same(tok, g->second)) part = {TK_WORD, tok.at, "$U", 2};
             else if (same(tok, g->pack)) part = {TK_WORD, tok.at, "$P", 2};
@@ -4244,6 +4347,7 @@ bool Parser::save_type_pattern(Generic *g, ResultPattern **out, bool read_only) 
 // contexts. Aliases of those forms retain the same property after expansion.
 bool Parser::parameter_type_pattern(Generic *g, Pattern *p) {
     if (!is("typename") && !is("decltype")) {
+        if (g->type_model && same(tok, g->model_name)) return save_type_pattern(g, &p->nondeduced, false);
         Generic *alias = generic(tok);
         // Directly deducible template-ids have already been consumed by
         // nested_pattern. Replay expressions such as A<(N + ...)> later.
@@ -4320,7 +4424,7 @@ bool Parser::member_qualifier(Generic *g) {
 bool Parser::class_member_definition(Generic *head, Generic *primary) {
     if (primary->alias_template || primary->forward || primary->owner || primary->model_pack ||
         primary->two_values() || !same_template_head(primary, head) ||
-        head->first_default || head->second_default || head->placeholder_result)
+        head->first_default || head->second_default || head->model_default || head->placeholder_result)
         return fail("mismatched class template member definition");
     head->name_end = lexer.offset;
     next();
@@ -4336,6 +4440,10 @@ bool Parser::class_member_definition(Generic *head, Generic *primary) {
             return fail("mismatched class template argument");
         next();
         original = original->next;
+    }
+    if (head->model_name.length && !head->first_model()) {
+        if (!take(",") || !same(tok, head->model_name)) return fail("expected template template parameter");
+        next();
     }
     if (head->pack.length) {
         if (!head->first_pack) {
@@ -4453,6 +4561,8 @@ bool Parser::attach_member(Generic *head, ClassArguments *args) {
     child.imports = imports;
     child.area = head->area;
     child.generics = generics;
+    child.models = head->captured_models;
+    if (args->model && !child.bind_model(head, args->model)) return false;
     child.aliases = head->captured;
     child.enumerators = head->captured_values;
     child.lexical = head;
@@ -4587,7 +4697,7 @@ bool Parser::function_template(Generic *g) {
         next();
         if (!qualifiers(&result->read_only, &result->is_volatile)) return false;
         result->second = g->has_other_type() && same(tok, g->other_type());
-        result->dependent = result->second || (!g->value_parameter && same(tok, g->parameter));
+        result->dependent = result->second || (!g->value_parameter && !g->first_model() && same(tok, g->parameter));
         if (result->dependent) next();
         else if (!nested_pattern(g, result)) {
             if (is("auto") || exact_placeholder()) return fail("deduced conversion template result");
@@ -4609,7 +4719,7 @@ bool Parser::function_template(Generic *g) {
         if (g->direct_only) return fail("explicit requires a constructor");
         if (!qualifiers(&result->read_only, &result->is_volatile)) return false;
         result->second = g->has_other_type() && same(tok, g->other_type());
-        result->dependent = result->second || (!g->value_parameter && same(tok, g->parameter));
+        result->dependent = result->second || (!g->value_parameter && !g->first_model() && same(tok, g->parameter));
         for (TypeParameter *p = g->extra_types; p; p = p->next)
             if (same(tok, p->name)) result->dependent = true;
         if (result->dependent) next();
@@ -4618,7 +4728,7 @@ bool Parser::function_template(Generic *g) {
             result->dependent = true;
             result->second = g->extent;
         } else {
-            if ((is("typename") || is("decltype") || generic(tok)) &&
+            if ((is("typename") || is("decltype") || generic(tok) || (g->type_model && same(tok, g->model_name))) &&
                 !save_type_pattern(g, &g->result_pattern, result->read_only)) return false;
             if (!g->result_pattern) {
                 result->fixed = base_type();
@@ -5006,6 +5116,7 @@ Type *Parser::substituted_value_type(Generic *g, Type *first, bool reference) {
     child.names = names;
     child.generics = generics;
     child.lexical = g;
+    child.models = g->captured_models;
     child.aliases = g->captured;
     child.enumerators = g->captured_values;
     child.area = g->area;
@@ -5327,7 +5438,7 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
                 }
                 if (g->model_pack) {
                     Generic *model = generic(tok);
-                    if (!model || model->value_parameter || model->pack.length || model->second.length ||
+                    if (!unary_type_model(model) ||
                         (model->owner && !accessible(model->owner, model->access))) {
                         fail("expected a unary type template argument");
                         return nullptr;
@@ -5362,6 +5473,16 @@ PackItem **Parser::read_pack(Generic *g, Type *first, bool ref, PackItem **tail,
     return tail;
 }
 
+bool Parser::model_key(Generic *model, Token *unique) {
+    if (!model) return fail("missing template argument");
+    char digits[16];
+    integer_key(model->name.length, digits);
+    Token size = {TK_WORD, tok.at, digits, 16};
+    Token scope = {TK_WORD, tok.at, model->owner ? "M" : "F", 1};
+    return combine(unique, *unique, scope) && (!model->owner || type_key(model->owner, unique)) &&
+           combine(unique, *unique, size) && combine(unique, *unique, model->name);
+}
+
 bool Parser::pack_key(Generic *g, PackItem *items, Token *unique) {
     Token tag = {TK_WORD, tok.at, "J", 1};
     if (!combine(unique, *unique, tag)) return false;
@@ -5384,16 +5505,8 @@ bool Parser::pack_key(Generic *g, PackItem *items, Token *unique) {
         return combine(unique, *unique, bytes);
     }
     if (g->model_pack) {
-        for (PackItem *item = items; item; item = item->next) {
-            Generic *model = item->model;
-            if (!model) return fail("missing template argument");
-            char digits[16];
-            integer_key(model->name.length, digits);
-            Token size = {TK_WORD, tok.at, digits, 16};
-            Token scope = {TK_WORD, tok.at, model->owner ? "M" : "F", 1};
-            if (!combine(unique, *unique, scope) || (model->owner && !type_key(model->owner, unique)) ||
-                !combine(unique, *unique, size) || !combine(unique, *unique, model->name)) return false;
-        }
+        for (PackItem *item = items; item; item = item->next)
+            if (!model_key(item->model, unique)) return false;
         return true;
     }
     // Encode a homogeneous zero-based range by its type and length. This
@@ -5500,7 +5613,8 @@ bool Parser::prepare_function(Parser &child, Generic *g, FunctionBinding *args) 
     child.state = state;
     child.unit = unit;
     child.lexical = g;
-    child.bound_model = args->model;
+    child.models = g->captured_models;
+    if (args->model && !child.bind_model(g, args->model)) return false;
     child.aliases = g->captured;
     if (args->type && !child.type_alias(g->parameter, args->type, args->ref, args->rv)) return false;
     if (args->second && !child.type_alias(g->other_type(), args->second, args->second_ref, args->second_rv))
@@ -5740,7 +5854,11 @@ bool Parser::explicit_arguments(Generic *g, FunctionBinding *args) {
     int count = 0;
     Generic *model = nullptr;
     if (take("<")) {
-        if (!g->only_model() && !g->first_pack && !is(">") && !is(">>") && !g->value_parameter) {
+        if (g->first_model() && !is(">") && !is(">>")) {
+            model = model_argument(g);
+            if (!model) return false;
+        }
+        if (!g->first_model() && !g->first_pack && !is(">") && !is(">>") && !g->value_parameter) {
             type = type_identity(&ref, &rv);
             if (!type) return false;
         }
@@ -5782,12 +5900,9 @@ bool Parser::explicit_arguments(Generic *g, FunctionBinding *args) {
             value_type = template_value(g, type, ref, &value, &address, &value_ref, &other);
             if (!value_type) return false;
         }
-        if (g->model_name.length && (g->only_model() ? !is(">") && !is(">>") : take(","))) {
-            model = generic(tok);
-            if (!model || !model->value_parameter || model->second.length || model->pack.length ||
-                model->alias_template) return fail("expected unary integral class template");
-            if (model->imported_type) model = model->imported_type;
-            next();
+        if (g->model_name.length && !g->first_model() && take(",")) {
+            model = model_argument(g);
+            if (!model) return false;
         }
         if (is(">>")) {
             ++tok.text;
@@ -5817,7 +5932,7 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
         (g->alias_pattern.length && !combine(key, *key, g->alias_pattern)) ||
         (g->result_pattern && !combine(key, *key, g->result_pattern->key))) return false;
     if (g->model_name.length) {
-        Token mode = {TK_WORD, tok.at, g->model_slot ? "QD" : "QI", 2};
+        Token mode = {TK_WORD, tok.at, g->type_model ? (g->first_model() ? "QF" : "QT") : g->model_slot ? "QD" : "QI", 2};
         if (!combine(key, *key, mode) || (g->model_argument && !type_key(g->model_argument, key))) return false;
     }
     if (g->leading) {
@@ -5845,7 +5960,7 @@ bool Parser::function_pattern_key(Generic *g, Token *key) {
         if (!combine(key, *key, part) || (result->fixed && !type_key(result->fixed, key))) return false;
     }
     for (Pattern *p = g->conversion_template ? &g->result : g->parameters; p; p = p->next) {
-        head[0] = p->nondeduced ? 'D' : p->fixed ? 'F' : p->leading_pack ? 'L' : p->nested_pack ? 'N' : p->type_pair ? (p->second ? 'Y' : 'X') : p->wrapper ? (p->second ? 'W' : 'C') :
+        head[0] = p->model_pattern ? (p->second ? 'q' : 'Q') : p->nondeduced ? 'D' : p->fixed ? 'F' : p->leading_pack ? 'L' : p->nested_pack ? 'N' : p->type_pair ? (p->second ? 'Y' : 'X') : p->wrapper ? (p->second ? 'W' : 'C') :
                   p->second ? 'U' : 'T';
         head[1] = p->exception_bound ? 'E' : p->array_bound ? 'A' : p->pointer ? 'P' : '_';
         head[2] = p->forwarding ? 'O' : p->reference ? 'R' : '_';
@@ -6025,7 +6140,7 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
             array_length = length;
             argument = argument->base;
         }
-        if (p->integral || (p->wrapper && !p->nested_pack)) {
+        if (p->integral || p->model_pattern || (p->wrapper && !p->nested_pack)) {
             Type *actual = argument;
             if (p->pointer) {
                 if (!pointer_like(actual)) return fail("expected pointer to class template");
@@ -6084,8 +6199,15 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
                 p = p->next;
                 continue;
             }
-            if (p->wrapper->value_parameter) {
-                if (!list || list->source != p->wrapper || !list->value_type ||
+            Generic *wrapper = p->wrapper;
+            if (p->model_pattern) {
+                if (!list || !unary_type_model(list->source) ||
+                    (model && !same_wrapper(model, list->source)))
+                    return fail("inconsistent template template argument");
+                model = wrapper = list->source;
+            }
+            if (wrapper->value_parameter) {
+                if (!list || list->source != wrapper || !list->value_type ||
                     list->value_type->kind >= FLOAT_TYPE || list->address)
                     return fail("expected integral class template argument");
                 if (p->second) {
@@ -6111,7 +6233,7 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
                 p = p->next;
                 continue;
             }
-            if (!list || !same_wrapper(list->source, p->wrapper))
+            if (!list || !same_wrapper(list->source, wrapper))
                 return fail("incompatible class template argument");
             // List<T> and List<T,U> specify an exact arity even if List
             // itself is variadic. Keep references inside the list intact.
@@ -6124,7 +6246,7 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
                 Type *element = i ? list->second : list->first;
                 bool element_ref = i ? list->second_ref : list->reference;
                 bool element_rv = i ? list->second_rv : list->rvalue;
-                if (p->wrapper->first_pack) {
+                if (wrapper->first_pack) {
                     if (!part) return fail("missing class template argument");
                     element = part->type;
                     element_ref = part->reference;
@@ -6137,7 +6259,7 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
                 *inner_ref = element_ref;
                 *inner_rv = element_rv;
             }
-            if (p->wrapper->first_pack && part) return fail("too many class template arguments");
+            if (wrapper->first_pack && part) return fail("too many class template arguments");
             p = p->next;
             continue;
         }
@@ -6315,13 +6437,16 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
                                       &value, &address, nullptr, 0, nullptr, false, &other);
         if (!value_type) return false;
     }
-    if (g->model_name.length) {
+    if (!model) model = g->model_default;
+    if (g->type_model) {
+        if (!unary_type_model(model)) return fail("cannot deduce template template argument");
+    } else if (g->model_name.length) {
         Type *expected = g->model_slot == 1 ? type : g->model_slot == 2 ? second : g->model_argument;
         if (!model || !model->value_type || !expected || !same_type(model->value_type, expected) ||
             model->value_reference || model->owner) return fail("incompatible template template parameter");
     }
     if ((p && (!p->expansion || specified)) || (g->exception_parameter.length && !value_type) ||
-        (!g->first_pack && ((!g->value_parameter && !g->only_model() && !type) ||
+        (!g->first_pack && ((!g->value_parameter && !g->first_model() && !type) ||
          ((g->value_parameter || (g->extent && !g->pack.length)) && !value_type))) ||
         (g->has_other_type() && !second)) return fail("cannot deduce function template argument");
     Token unique = g->name;
@@ -6352,7 +6477,7 @@ bool Parser::deduce_call(Generic *g, FunctionBinding *args, Node *raw, Parameter
     if (g->leading && (!value_key(&unique, leading_count, nullptr) ||
         !pack_key(g->leading, leading, &unique))) return false;
     if (g->pack.length && !pack_key(g, items, &unique)) return false;
-    if (model && !combine(&unique, unique, model->name)) return false;
+    if (model && !(g->type_model ? model_key(model, &unique) : combine(&unique, unique, model->name))) return false;
     *args = {unique, type, second, value_type, ref, rv, second_ref, second_rv,
              items, count, value, address, nullptr, value_ref, model, nullptr, leading, leading_count};
     if (g->result_pattern && !valid_result(g, args)) return false;
@@ -6462,7 +6587,9 @@ bool Parser::candidate_signature(CallCandidate *choice) {
             inner.value = p->second ? args->items->value : args->value;
             if (!inner.value_type) return false;
             type = instantiate(p->wrapper, nullptr, nullptr, nullptr, nullptr, &inner);
-        } else if (p->wrapper) {
+        } else if (p->wrapper || p->model_pattern) {
+            Generic *wrapper = p->model_pattern ? args->model : p->wrapper;
+            if (!wrapper) return false;
             // A reference inside Wrapper<int&> belongs to its type argument,
             // independently of the parameter's own reference qualifier.
             FunctionBinding inner = {};
@@ -6476,7 +6603,7 @@ bool Parser::candidate_signature(CallCandidate *choice) {
                 if (!inner.second) return false;
             }
             if (!inner.type) return false;
-            if (p->wrapper->first_pack) {
+            if (wrapper->first_pack) {
                 PackItem **append = &inner.items;
                 for (int i = 0; i < (p->type_pair ? 2 : 1); ++i) {
                     PackItem *part = (PackItem *)unit->persistent.alloc(sizeof(PackItem));
@@ -6489,7 +6616,7 @@ bool Parser::candidate_signature(CallCandidate *choice) {
                     ++inner.count;
                 }
             }
-            type = instantiate(p->wrapper, nullptr, nullptr, nullptr, nullptr, &inner);
+            type = instantiate(wrapper, nullptr, nullptr, nullptr, nullptr, &inner);
         } else if (p->expansion) {
             type = item->type;
             ref = item->reference;
@@ -6568,6 +6695,7 @@ static bool covers(Pattern *broad, Pattern *narrow, Node *raw) {
                     return false;
             }
         }
+        if (broad->model_pattern && !narrow->model_pattern && !narrow->wrapper) return false;
         if (broad->wrapper && (broad->wrapper != narrow->wrapper ||
             (!broad->nested_pack && (narrow->nested_pack || broad->type_pair != narrow->type_pair)))) return false;
         if (broad->member_class && broad->member_class != narrow->member_class) return false;
@@ -6588,6 +6716,7 @@ static bool covers(Pattern *broad, Pattern *narrow, Node *raw) {
             int index = broad->second ? 1 : 0;
             Pattern *old = seen[index];
             if (old && (old->second != narrow->second || old->wrapper != narrow->wrapper ||
+                old->model_pattern != narrow->model_pattern ||
                 old->pointer != narrow->pointer ||
                 old->expansion || narrow->expansion || !old->fixed != !narrow->fixed ||
                 (old->fixed && !same_type(old->fixed, narrow->fixed)))) return false;
@@ -6721,9 +6850,11 @@ bool Parser::constructor_head(Generic *g, Lexer head) {
     g->constructor_guide = true;
     if (inner->model_name.length) {
         g->model_name = inner->model_name;
+        g->type_model = inner->type_model;
+        g->model_default = inner->model_default;
         g->model_argument = inner->model_argument;
         g->model_slot = inner->model_slot ? 2 : 0;
-        if (inner->only_model()) return true;
+        if (inner->first_model()) return true;
     }
     if (inner->first_pack) {
         if (inner->value_parameter || g->value_parameter) return false;
@@ -6812,6 +6943,7 @@ Type *Parser::deduce_class(Generic *g, ClassInit *init, Token *name) {
             header.unit = unit;
             header.state = state;
             header.aliases = g->captured;
+            header.models = g->captured_models;
             header.enumerators = g->captured_values;
             header.generics = generics;
             header.names = names;
@@ -7275,7 +7407,12 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
     Token reference_tag = {TK_WORD, tok.at, "R", 1};
     PackItem *items = nullptr;
     int count = 0;
-    if (!g->value_parameter && !g->first_pack) {
+    Generic *model = binding ? binding->model : nullptr;
+    if (g->first_model()) {
+        if (!supplied && !is(">") && !is(">>")) model = model_argument(g);
+        else if (!model) model = g->model_default;
+        if (!model_key(model, &unique)) return nullptr;
+    } else if (!g->value_parameter && !g->first_pack) {
         ++template_depth;
         if (binding) {
             arg = binding->type;
@@ -7290,6 +7427,11 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
             return nullptr;
     }
     bool omitted = is(">") || is(">>");
+    if (g->type_model && !g->first_model()) {
+        if (!supplied && take(",")) model = model_argument(g);
+        else if (!model) model = g->model_default;
+        if (!model_key(model, &unique)) return nullptr;
+    }
     if (g->value_parameter && g->second.length) {
         if (binding) {
             value_type = binding->value_type;
@@ -7423,7 +7565,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         }
         *list = {unique, arg, ref, rv, g->pack_values(), items, unit->class_arguments,
                  g->name, g, g->pack.length != 0, nullptr, value_type, bound, address, value_ref,
-                 second, second_ref, second_rv, second_arg.next, nullptr};
+                 second, second_ref, second_rv, second_arg.next, nullptr, model};
         unit->class_arguments = list;
     }
     if (!known && list && !definition && !supplied && layout_query) {
@@ -7795,6 +7937,8 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
     child.state = state;
     child.unit = unit;
     child.lexical = g;
+    child.models = g->captured_models;
+    if (model && g->model_name.length && !child.bind_model(g, model)) return nullptr;
     child.aliases = g->captured;
     child.enumerators = g->captured_values;
     child.names = names;
@@ -12089,7 +12233,7 @@ DefaultExpression *Parser::save_context(Lexer start, Token first, size_t end) {
         fail("out of memory");
         return nullptr;
     }
-    *saved = {start, first, area, instance_name, end, aliases, enumerators,
+    *saved = {start, first, area, instance_name, end, aliases, models, enumerators,
               names, imports, generics, lexical, instantiating, class_scope, nullptr,
               {pack_type, pack_argument, pack, pack_size}};
     return saved;
@@ -12099,6 +12243,7 @@ void Parser::restore_context(DefaultExpression *saved) {
     lexer = saved->cursor;
     tok = saved->first;
     aliases = saved->aliases;
+    models = saved->models;
     enumerators = saved->enumerators;
     names = saved->names;
     imports = saved->imports;
@@ -13324,6 +13469,7 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw) {
     child.state = state;
     child.unit = unit;
     child.aliases = closure->aliases;
+    child.models = closure->models;
     child.active_lambda = closure;
     child.leading_scope = closure->leading_scope;
     child.capture_source = closure->capture_source;
@@ -13465,6 +13611,7 @@ Node *Parser::lambda() {
     *type = {RECORD, 0, 1, nullptr, &c->name, nullptr, nullptr, false, false, nullptr, nullptr, nullptr, 0, nullptr};
     c->type = type;
     c->aliases = aliases;
+    c->models = models;
     c->context = member_receiver ? member_receiver->type :
                  active_lambda ? active_lambda->context : class_scope ? class_scope :
                  fn.symbol ? fn.symbol->owner : nullptr;
@@ -19233,6 +19380,7 @@ bool Parser::top_level() {
             if (!model) return fail("out of memory");
             model->area = area;
             model->captured = aliases;
+            model->captured_models = models;
             model->captured_values = enumerators;
             return written_guide(guide_class, model, direct);
         }
@@ -20284,6 +20432,7 @@ bool Parser::local_methods(PendingBody *before) {
     child.imports = imports;
     child.area = area;
     child.aliases = aliases;
+    child.models = models;
     child.enumerators = enumerators;
     child.generics = generics;
     child.enclosing_locals = locals;
