@@ -80,6 +80,8 @@ for code in \
     'int f(int);long f(long);struct A{void(*p)();A():p(f){}};' \
     'struct A{void(*p)();A():p(nullptr,nullptr){}};' \
     'void f(int(*)(int));void f(long(*)(long));void g(int x){f([x](int i){return i+x;});}' \
+    'struct A{int i;};template<class... T>A f(T... x){return A{x...};}A g(){return f(1,2);}' \
+    'struct A{short i;};template<class... T>A f(T... x){return A{x...};}A g(){return f(42);}' \
     'void f(short);void g(int x){f({x});}' \
     'void f(int);void g(){f({1,2});}' \
     'void f(int);void f(long);void g(){f({});}' \

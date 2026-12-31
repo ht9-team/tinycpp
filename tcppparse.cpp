@@ -1300,7 +1300,7 @@ struct Parser {
     Node *null_member(Type *type, Node *source = nullptr);
     int expansion_source(Token part, PackScope **source = nullptr);
     int expansion_length(int used, PackScope *source);
-    bool array_expansions(int *extra);
+    bool initializer_expansions(int *extra);
     int flat_fields(Type *type);
     bool scalar_start();
     Type *array(Type *base, int level = 0, bool identity = false);
@@ -3020,9 +3020,8 @@ bool Parser::template_head(Generic *g) {
                     return fail("expected distinct trailing type parameter");
                 g->trailing_type = tok;
                 next();
-                return is("=") && save_default(&g->second_default, g) ?
-                       expect(">", "expected end of trailing default") :
-                       fail("expected default after type pack");
+                if (!is("=")) return fail("expected default after type pack");
+                return save_default(&g->second_default, g) && expect(">", "expected end of trailing default");
             }
             Generic *leading = (Generic *)unit->persistent.alloc(sizeof(Generic));
             if (!leading) return fail("out of memory");
@@ -8532,7 +8531,7 @@ int Parser::expansion_length(int used, PackScope *source) {
 // A written pack pattern counts as one clause in an unsized array.
 // Adjust that count before allocating storage, without evaluating the
 // expressions. A sizeof... query and an inner call own their ellipses.
-bool Parser::array_expansions(int *extra) {
+bool Parser::initializer_expansions(int *extra) {
     if (!is("{") || expanding || expanding_outer || capture_item ||
         (!pack_type.length && !pack_argument.length &&
          (!instantiating || !instantiating->enclosing || !instantiating->enclosing->pack.length))) return false;
@@ -8555,7 +8554,7 @@ bool Parser::array_expansions(int *extra) {
             if (matches(after, ",") || matches(after, "}")) {
                 found = true;
                 int length = expansion_length(used, source);
-                if (length < 0) return fail("mismatched array pack lengths");
+                if (length < 0) return fail("mismatched initializer pack lengths");
                 if (extra) *extra += length - 1;
             }
         }
@@ -8632,7 +8631,7 @@ Type *Parser::array(Type *base, int level, bool identity) {
         Lexer saved = lexer;
         Token mark = tok;
         take("=");
-        if (base->kind != ARRAY) array_expansions(&count);
+        if (base->kind != ARRAY) initializer_expansions(&count);
         if (character_type(base) && tok.kind == TK_QUOTED && tok.text[tok.length - 1] == '"') {
             ObjectImage bytes = {};
             Type *element = nullptr;
@@ -9471,7 +9470,9 @@ bool Parser::base_pattern(bool initializer, Lexer *end, bool *expand, bool impor
     *expand = false;
     for (;;) {
         if (importing && !angle && !nesting && matches(part, ";")) return true;
-        if (part.kind == TK_END || matches(part, ";")) return fail("incomplete base or initializer");
+        // A lambda inside a member initializer owns its statement delimiters.
+        if (part.kind == TK_END || (!nesting && matches(part, ";")))
+            return fail("incomplete base or initializer");
         // In a using-declaration the token immediately after operator
         // may spell a comma or a comparison rather than a delimiter.
         bool punctuation = op && (matches(part, ",") || matches(part, "<") ||
@@ -23774,9 +23775,17 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         return init_value(type, slot, global, offset, value);
     }
     ClassInit expanded = {};
-    if (!parsed && type->kind == ARRAY && type->base->kind != ARRAY && array_expansions(nullptr)) {
+    if (!parsed && (type->kind == RECORD || (type->kind == ARRAY && type->base->kind != ARRAY)) &&
+        initializer_expansions(nullptr)) {
         next();
-        if (!arguments(&expanded.args, "}", nullptr, nullptr, nullptr, type->base)) return nullptr;
+        // Unlike an array, a record may have a different target for each
+        // clause. Check them against successive subobjects after expansion.
+        Type *element = type->kind == ARRAY ? type->base : nullptr;
+        if (!arguments(&expanded.args, "}", nullptr, nullptr, nullptr, element)) return nullptr;
+        Node *first = expanded.args;
+        if (type->kind == RECORD && first && !first->next && first->type->kind == RECORD &&
+            base_offset(first->type, type) >= 0)
+            return init_value(type, slot, global, offset, first);
         parsed = &expanded;
     }
     bool elided = flat || (!parsed && level && type->kind == ARRAY && !string && !is("{"));
@@ -23942,7 +23951,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
             if (wide_character(element) && !list_integer(element, input))
                 return bad("narrowing character initializer");
             if (parsed == &expanded && element->kind < SCOPED_ENUM && !list_integer(element, input))
-                return bad("narrowing array pack initializer");
+                return bad("narrowing pack initializer");
             if ((floating(element) || floating(input->type)) && !list_integer(element, input))
                 return bad("narrowing floating-point initializer");
             *tail = init_value(element, slot, global, pos, input);

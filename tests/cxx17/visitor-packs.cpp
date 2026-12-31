@@ -23,7 +23,15 @@ template<class... T, class R = Count<T...>> int size(T...) { return R::n; }
 template<class... T, class R = typename Count<T...>::type> int only(T...) { return sizeof(R); }
 int only(...) { return -1; }
 
+struct Pair { int head; long tail = 2; };
+template<class... T> Pair combine(T... xs) { return Pair{xs...}; }
 int main() {
+    Pair empty = combine();
+    Pair one = combine(40);
+    Pair two = combine(20, 22L);
+    Pair copied = combine(two);
+    if (empty.head || empty.tail != 2 || one.head + one.tail != 42 ||
+        copied.head != 20 || copied.tail != 22) return 6;
     if (size() != 0 || size(1) != 10 || size(1, 2L) != 2) return 1;
     if (only(3L) != 8 || only(3, 4) != -1) return 2;
     auto a = [](int x) { return x + 42; };

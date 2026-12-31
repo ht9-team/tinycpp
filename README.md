@@ -8,7 +8,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
-[回调字段](tests/cxx17/callback-fields.cpp) 可以在构造函数里用重载函数或无捕获 Lambda 初始化。运行 `tcpp -std=c++17 -run tests/cxx17/callback-overloads.cpp` 检查按函数签名选择重载。可再运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/visitor-packs.cpp` 查看如何用 `using F::operator()...;` 合并多个 Lambda 的调用运算符。当前只支持导入非泛型 Lambda，参与同一组导入的闭包需要全部有捕获或全部无捕获。
+[回调字段](tests/cxx17/callback-fields.cpp) 可以在构造函数里用重载函数或无捕获 Lambda 初始化。运行 `tcpp -std=c++17 -run tests/cxx17/callback-overloads.cpp` 检查按函数签名选择重载。可再运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/visitor-packs.cpp` 查看如何用 `using F::operator()...;` 合并多个 Lambda 的调用运算符。聚合表达式 `Pair{xs...}` 可展开不同类型的实参，缺少的尾部字段使用默认值。当前只支持导入非泛型 Lambda，参与同一组导入的闭包需要全部有捕获或全部无捕获。
 
 [类模板的类外定义](tests/cxx17/outside-lifetime.cpp) 支持构造、析构、委托构造、部分默认化特殊成员和[重载运算符](tests/cxx17/outside-operators.cpp)。可把 `template<class U> Parcel<U>::Parcel(U n, U *p) : data(n), output(p) {}` 放进静态库的源文件。运行 `tcpp -std=c++17 tests/cxx17/extern-class-lib.cpp -run tests/cxx17/extern-class-main.cpp` 检查构造、下标写入和析构回写。[返回类型示例](tests/cxx17/outside-return.cpp) 覆盖尾置类型、auto、auto& 和 decltype(auto)。对重载集取地址时，所有候选的占位返回都必须可以推导，只有选中的函数需要提供运行时代码。
 
