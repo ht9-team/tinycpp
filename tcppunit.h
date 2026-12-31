@@ -70,6 +70,7 @@ struct Symbol {
     int access;
     bool is_const, is_volatile, is_static, constructor, template_constructor, destructor, returns_reference;
     bool conversion, direct_only, returns_rvalue;
+    bool pending_abi; // a by-value parameter or result still lacks a complete class layout
     bool indirect_return; // caller supplies storage before this and explicit arguments
     bool deleted, defaulted, defaulted_late;
     char ref_qualifier; // Itanium R (&), O (&&), or zero

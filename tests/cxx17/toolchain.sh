@@ -16,6 +16,15 @@ target_compile_options(records PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/bui
 CMAKE
 cd "$tmp"
 for generator in Ninja 'Unix Makefiles'; do
+    forward="$tmp/forward $generator"
+    cmake -G "$generator" -S "$pkg/examples/forward" -B "$forward" \
+        -DCMAKE_TOOLCHAIN_FILE="$pkg/cmake/TinyCPP.cmake"
+    cmake --build "$forward"
+    test -s "$forward/libpricing.a"
+    ctest --test-dir "$forward" --output-on-failure
+    readelf -lWd "$forward/invoice" >headers
+    if grep -Eq 'INTERP|NEEDED' headers; then exit 1; fi
+    echo "Forward ABI static library with $generator OK"
     dispatch="$tmp/dispatch $generator"
     cmake -G "$generator" -S "$pkg/examples/dispatch" -B "$dispatch" \
         -DCMAKE_TOOLCHAIN_FILE="$pkg/cmake/TinyCPP.cmake"

@@ -706,7 +706,7 @@ struct Parser {
     int scope, loops, depth, static_index, local_index;
     PendingBody *pending;
     Type *class_scope, *signature_object, *checking_defaults;
-    bool unevaluated;
+    bool unevaluated, layout_query;
     Closure *active_lambda;
     bool implicit_constexpr, constructor_handler, defer_method;
     Symbol *initializing_record;
@@ -898,6 +898,58 @@ struct Parser {
         return name;
     }
 
+    void namespace_path() {
+        // At global scope an alias has no enclosing namespace prefix.
+        for (ScopeName *s = names; s; s = s->next) {
+            if (s->is_namespace && s->imported && !s->area.length && same(s->spelling, tok)) {
+                Lexer ahead = lexer;
+                Token sep;
+                if (next_token(&ahead, &sep, &state->error) && matches(sep, "::"))
+                    tok = s->imported->qualified;
+                break;
+            }
+        }
+        // Commit each :: only when its right-hand side names a known
+        // declaration. Leave class/member qualification for base_type.
+        for (;;) {
+            ScopeName *part = nullptr;
+            for (ScopeName *s = names; s; s = s->next) {
+                if (!same(s->area, tok)) continue;
+                Lexer ahead = lexer;
+                Token sep, name;
+                if (!next_token(&ahead, &sep, &state->error) || !matches(sep, "::") ||
+                    !next_token(&ahead, &name, &state->error)) break;
+                if (!same(s->spelling, name)) continue;
+                tok = s->imported ? s->imported->qualified : s->qualified;
+                lexer = ahead;
+                part = s;
+                break;
+            }
+            if (!part || !part->is_namespace) break;
+        }
+    }
+
+    // After a leading ::, bypass the current namespace, template
+    // arguments, block declarations and implicit object lookup.
+    bool global_name() {
+        if (!next_token(&lexer, &tok, &state->error) || tok.kind != TK_WORD)
+            return fail("expected name after global qualifier");
+        namespace_path();
+        return true;
+    }
+
+    Generic *global_template() {
+        for (Generic *g = generics; g; g = g->next)
+            if (!g->function && same(g->name, tok)) return g;
+        return nullptr;
+    }
+
+    Alias *global_alias() {
+        for (Alias *a = aliases; a; a = a->next)
+            if (!a->function && same(a->name, tok)) return a;
+        return nullptr;
+    }
+
     void next() {
         if (lookahead_start) *lookahead_start = lexer;
         if (state->error.message || !next_token(&lexer, &tok, &state->error)) {
@@ -963,34 +1015,7 @@ struct Parser {
                 if (!hidden) tok = nearest->imported ? nearest->imported->qualified : nearest->qualified;
             }
         }
-        // At global scope an alias has no enclosing namespace prefix.
-        for (ScopeName *s = names; s; s = s->next) {
-            if (s->is_namespace && s->imported && !s->area.length && same(s->spelling, tok)) {
-                Lexer ahead = lexer;
-                Token sep;
-                if (next_token(&ahead, &sep, &state->error) && matches(sep, "::"))
-                    tok = s->imported->qualified;
-                break;
-            }
-        }
-        // Commit each :: only when its right-hand side names a known
-        // declaration. Leave class/member qualification for base_type.
-        for (;;) {
-            ScopeName *part = nullptr;
-            for (ScopeName *s = names; s; s = s->next) {
-                if (!same(s->area, tok)) continue;
-                Lexer ahead = lexer;
-                Token sep, name;
-                if (!next_token(&ahead, &sep, &state->error) || !matches(sep, "::") ||
-                    !next_token(&ahead, &name, &state->error)) break;
-                if (!same(s->spelling, name)) continue;
-                tok = s->imported ? s->imported->qualified : s->qualified;
-                lexer = ahead;
-                part = s;
-                break;
-            }
-            if (!part || !part->is_namespace) break;
-        }
+        namespace_path();
         ScopeName *imported = imports ? imported_name(tok) : nullptr;
         if (imported) tok = imported->qualified;
         if (instantiating && same(tok, instantiating->name) &&
@@ -1103,6 +1128,7 @@ struct Parser {
     bool skip_trailing_result();
     bool exception_spec(bool *nonthrowing);
     bool attributes(bool *fall = nullptr);
+    bool noinline_attribute();
     bool alignment_end(Lexer *end, bool *expand, int *sources = nullptr);
     bool alignment_argument(int *alignment);
     bool object_alignment(int *alignment);
@@ -1297,6 +1323,8 @@ struct Parser {
     Node *complete_action(Node *object, Node *action);
     Node *install_table(Type *type, Node *object);
     bool parameter_slots(Symbol *sym);
+    bool require_abi(Symbol *sym);
+    Type *pending_class(Generic *g, ClassArguments *list);
     bool indirect_parameter(Type *type, int level);
     Node *argument_object(Parameter *param, Node *source);
     Node *object_expression(Node *object, Node *setup, Node *result);
@@ -6215,6 +6243,32 @@ bool Parser::applied_pack(PackItem *items, FunctionBinding *args) {
     return args->type != nullptr;
 }
 
+// The key must survive a pointer-only query. A later complete-class
+// context reuses this record, including pointers and cv-qualified views.
+Type *Parser::pending_class(Generic *g, ClassArguments *list) {
+    if (!list) {
+        fail("missing class template arguments");
+        return nullptr;
+    }
+    if (list->pending_type) return list->pending_type;
+    Type *pending = (Type *)unit->persistent.alloc(sizeof(Type));
+    if (!pending) {
+        fail("out of memory");
+        return nullptr;
+    }
+    *pending = {RECORD, 0, 1, nullptr, &list->key, nullptr, unit->records, false, false, nullptr, nullptr, nullptr, 0, nullptr};
+    if (matches(g->first, "union")) {
+        pending->info = (ClassInfo *)unit->persistent.alloc(sizeof(ClassInfo));
+        if (!pending->info) {
+            fail("out of memory");
+            return nullptr;
+        }
+        pending->info->is_union = true;
+    }
+    unit->records = list->pending_type = pending;
+    return pending;
+}
+
 // Reparse one saved class definition in a fresh function arena. Only the
 // unit-level symbols and types survive the temporary parser.
 Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool *rvalue, Type *deduced, FunctionBinding *binding) {
@@ -6371,6 +6425,15 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
                  g->name, g, g->pack.length != 0, nullptr, value_type, bound, address, value_ref,
                  second, second_ref, second_rv, second_arg.next, nullptr};
         unit->class_arguments = list;
+    }
+    if (!known && list && !definition && !supplied && layout_query) {
+        // sizeof, alignof and typeid of a pointer do not require a
+        // complete pointee. A reference to the class still requires it.
+        Lexer scan = lexer;
+        Token part = tok;
+        while (matches(part, "const") || matches(part, "volatile"))
+            if (!next_token(&scan, &part, &state->error)) return nullptr;
+        if (matches(part, "*")) return pending_class(g, list);
     }
     // Keep the full argument in the key, but bind T to the type left
     // after matching a pointer, reference or top-level cv pattern.
@@ -6672,29 +6735,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         g = g->equal_types;
         second = nullptr;
     }
-    if (g->forward) {
-        if (!list) {
-            fail("missing class template arguments");
-            return nullptr;
-        }
-        if (list->pending_type) return list->pending_type;
-        Type *pending = (Type *)unit->persistent.alloc(sizeof(Type));
-        if (!pending) {
-            fail("out of memory");
-            return nullptr;
-        }
-        *pending = {RECORD, 0, 1, nullptr, &list->key, nullptr, unit->records, false, false, nullptr, nullptr, nullptr, 0, nullptr};
-        if (matches(g->first, "union")) {
-            pending->info = (ClassInfo *)unit->persistent.alloc(sizeof(ClassInfo));
-            if (!pending->info) {
-                fail("out of memory");
-                return nullptr;
-            }
-            pending->info->is_union = true;
-        }
-        unit->records = list->pending_type = pending;
-        return pending;
-    }
+    if (g->forward) return pending_class(g, list);
     if (list) list->pending_type = nullptr;
     Parser child = {};
     child.state = state;
@@ -6781,6 +6822,14 @@ Type *Parser::record(Token name) {
 }
 
 bool Parser::starts_type() {
+    if (is("::")) {
+        Lexer saved = lexer;
+        Token first = tok;
+        bool found = global_name() && (global_template() || global_alias() || (record(tok) && !lookup(tok)));
+        lexer = saved;
+        tok = first;
+        return found;
+    }
     // Ordinary names hide class names. "struct stat" remains available even
     // when an expression starts with a call to the POSIX stat function.
     if (record(tok)) {
@@ -6839,6 +6888,14 @@ static bool member_star(Lexer *look, Diagnostic *error) {
 // Disambiguate a simple type followed by a functional cast from a
 // declaration. Leave grouped pointer and reference declarators intact.
 bool Parser::type_expression(bool expression_only) {
+    if (is("::")) {
+        Lexer saved = lexer;
+        Token first = tok;
+        bool result = global_name() && type_expression(expression_only);
+        lexer = saved;
+        tok = first;
+        return result;
+    }
     if (is("decltype") || is("auto") || is("const") || is("volatile") || is("constexpr") || is("enum") || is("struct") || is("class") || is("union")) return false;
     Lexer look = lexer;
     Token marker;
@@ -7335,7 +7392,7 @@ Type *Parser::callback_signature(Type *result, bool bare, bool method, bool resu
     if (!expect("(", "expected callback parameters")) return nullptr;
     if (result_ref) result = pointer(result);
     if (!result) return nullptr;
-    if ((result->kind == RECORD && !result->size) || result->kind == FUNCTION_TYPE || result->kind == ARRAY) {
+    if (result->kind == FUNCTION_TYPE || result->kind == ARRAY) {
         fail("unsupported callback return type");
         return nullptr;
     }
@@ -7369,8 +7426,7 @@ Type *Parser::callback_signature(Type *result, bool bare, bool method, bool resu
             bool ref = false, rv = false;
             Type *pt = declaration_type(&ref, &rv);
             if (pt == &void_type && !sym->arity && is(")")) break;
-            if (!pt || (pt->kind == VOID_TYPE && !is("(")) || (!ref && pt->kind == RECORD &&
-                !pt->size) || sym->arity >= 1024) {
+            if (!pt || (pt->kind == VOID_TYPE && !is("(")) || sym->arity >= 1024) {
                 fail("invalid callback parameter");
                 return nullptr;
             }
@@ -8588,7 +8644,9 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             return nullptr;
         }
     }
-    MemberAlias *nested = visible_member_alias(tok);
+    bool absolute = is("::");
+    if (absolute && !global_name()) return nullptr;
+    MemberAlias *nested = absolute ? nullptr : visible_member_alias(tok);
     if (nested) {
         if (nested->info.reference && !reference) {
             fail("reference alias unsupported here");
@@ -8599,10 +8657,10 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         next();
         return nested->info.type;
     }
-    Generic *g = generic(tok);
+    Generic *g = absolute ? global_template() : generic(tok);
     if (g) return instantiate(g, nullptr, reference, rvalue);
     for (Alias *a = aliases; a; a = a->next) {
-        if (!same(a->name, tok)) continue;
+        if ((absolute && a->function) || !same(a->name, tok)) continue;
         if (a->reference && !reference) {
             fail("reference alias unsupported here");
             return nullptr;
@@ -8621,7 +8679,27 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         fail("unsupported class alignment");
         return nullptr;
     }
-    bool local_tag = tag && fn.symbol;
+    if (tag && is("::")) {
+        absolute = true;
+        if (!global_name()) return nullptr;
+    }
+    if (tag && !parent) {
+        // An elaborated template-id names a specialization, never a
+        // new tag whose name happens to match the primary template.
+        Generic *primary = absolute ? global_template() : generic(tok);
+        if (primary) {
+            Lexer look = lexer;
+            Token angle;
+            if (next_token(&look, &angle, &state->error) && matches(angle, "<")) {
+                if (primary->alias_template || matches(primary->first, "union") != overlap) {
+                    fail("invalid elaborated template type");
+                    return nullptr;
+                }
+                return instantiate(primary, nullptr, reference, rvalue);
+            }
+        }
+    }
+    bool local_tag = tag && fn.symbol && !absolute;
     if (local_tag) {
         for (Local *l = locals; l && l->scope == scope; l = l->next) {
             if (l->structured && same(l->name, tok)) {
@@ -8638,10 +8716,10 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             return nullptr;
         }
         if (!combine(&tok, *parent->name, short_name)) return nullptr;
-    } else if (tag && !local_tag && !unnamed && !qualify()) return nullptr;
+    } else if (tag && !absolute && !local_tag && !unnamed && !qualify()) return nullptr;
     Type *t = record(tok);
     if (local_tag && !t && alias(tok) && alias(tok)->kind == RECORD) t = alias(tok);
-    if (tag && (unnamed || identifier()) && !t) {
+    if (tag && !absolute && (unnamed || identifier()) && !t) {
         t = (Type *)unit->persistent.alloc(sizeof(Type));
         if (!t) {
             fail("out of memory");
@@ -9167,22 +9245,10 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                         return nullptr;
                     }
         }
-        // A friend can take its enclosing class by value while its layout
-        // is still pending. Reclassify its ABI slots after completing it.
-        for (Symbol *s = unit->symbols; s; s = s->next) {
-            if (s->arity < 0) continue;
-            bool refresh = s->owner == t && s->type == t;
-            for (FriendAccess *f = s->friends; f; f = f->next)
-                if (f->grantor == t) refresh = true;
-            if (!refresh) continue;
-            for (Parameter *p = s->params; p; p = p->next) {
-                if (p->type->kind == RECORD && !p->type->size) {
-                    fail("expected complete parameter");
-                    return nullptr;
-                }
-            }
-            if (!parameter_slots(s)) return nullptr;
-        }
+        // A virtual entry can be needed before its first direct call.
+        // Other incomplete prototypes are classified on first use.
+        for (Symbol *s = unit->symbols; s; s = s->next)
+            if (s->pending_abi && s->owner == t && !parameter_slots(s)) return nullptr;
         // A default member initializer is a complete-class context. Do
         // lookup only after layout, member signatures and overrides settle.
         if (defaults) {
@@ -10990,6 +11056,7 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
         sym = choose_overload(sym, object, raw, converting);
         if (!sym) return nullptr;
     }
+    if (!require_abi(sym)) return nullptr;
     if (sym->deleted) return bad("use of deleted function");
     if (!unevaluated && !discarded) request_storage(unit, sym);
     if (converting && sym->direct_only) return bad("implicit conversion requires a non-explicit constructor");
@@ -12806,7 +12873,10 @@ Node *Parser::type_information() {
     Type *type = nullptr;
     if (starts_type() && !type_expression()) {
         bool ref = false, rv = false;
+        bool saved = layout_query;
+        layout_query = true;
         type = type_identity(&ref, &rv);
+        layout_query = saved;
         if (!type || !close()) return nullptr;
     } else {
         int frame = fn.frame;
@@ -13553,6 +13623,7 @@ Node *Parser::unary(Type *expected) {
         if (cast) cast->type = target;
         return postfix(cast);
     }
+    bool global_value = false;
     if (is("::")) {
         Lexer look = lexer;
         Token keyword;
@@ -13570,6 +13641,10 @@ Node *Parser::unary(Type *expected) {
             lexer = look;
             next();
             return storage(matches(keyword, "new"), true);
+        }
+        if (!starts_type()) {
+            if (!global_name()) return nullptr;
+            global_value = true;
         }
     }
     if (take("new")) return storage(true);
@@ -13597,7 +13672,10 @@ Node *Parser::unary(Type *expected) {
         Type *type = nullptr;
         if (paren && starts_type() && (align || !type_expression())) {
             bool ref = false, rv = false;
+            bool saved = layout_query;
+            layout_query = true;
             type = type_id(&ref, &rv, nullptr, align);
+            layout_query = saved;
         } else {
             if (align) return bad("alignof requires a parenthesized type");
             Node *operand = query_operand(paren ? 0 : 14);
@@ -13809,7 +13887,7 @@ Node *Parser::unary(Type *expected) {
         if (!n || !close())
             return nullptr;
         n->declared_type = nullptr;
-    } else if (starts_type() && (type_expression(true) || generic(tok))) {
+    } else if (!global_value && starts_type() && (type_expression(true) || generic(tok))) {
         Generic *primary = class_placeholder(nullptr);
         if (primary) {
             ClassInit init = {};
@@ -13904,12 +13982,12 @@ Node *Parser::unary(Type *expected) {
         else return bad("unknown operator function");
     } else if (identifier()) {
         Token name = tok;
-        Local *local = locals;
+        Local *local = global_value ? nullptr : locals;
         while (local && !same(local->name, name))
             local = local->next;
         Type *owner = class_scope ? class_scope : fn.symbol ? fn.symbol->owner : nullptr;
         bool implicit = false, enclosing = false;
-        if (!local && owner) {
+        if (!global_value && !local && owner) {
             implicit = member_owner(owner, name) != nullptr;
             // An enclosing class can supply an unqualified enumerator to
             // a nested class, including its out-of-class enum definitions.
@@ -13931,7 +14009,7 @@ Node *Parser::unary(Type *expected) {
         }
         // sizeof and decltype can inspect an enclosing lambda parameter
         // without capturing it. Never supply a fictitious run-time slot.
-        if (!local && !implicit && unevaluated && active_lambda && expanding &&
+        if (!global_value && !local && !implicit && unevaluated && active_lambda && expanding &&
             !pack_type.length && same(name, expanding->argument)) {
             Node *decl = node(VAR);
             if (!decl) return nullptr;
@@ -13942,7 +14020,7 @@ Node *Parser::unary(Type *expected) {
             next();
             return postfix(decl);
         }
-        if (!local && !implicit) {
+        if (!global_value && !local && !implicit) {
             for (Local *outer = enclosing_locals; outer; outer = outer->next) {
                 if (!same(name, outer->name)) continue;
                 if (!outer->linkage) {
@@ -13959,7 +14037,7 @@ Node *Parser::unary(Type *expected) {
                 break;
             }
         }
-        bool template_value = instantiating &&
+        bool template_value = !global_value && instantiating &&
             ((instantiating->value_parameter && same(name, instantiating->parameter)) ||
              ((instantiating->extent || instantiating->two_values()) && same(name, instantiating->second)) ||
              (instantiating->exception_parameter.length && same(name, instantiating->exception_parameter)) ||
@@ -17695,6 +17773,13 @@ bool Parser::direct_global(Type *type) {
     return direct;
 }
 
+// Calls are always emitted out of line. Accept only the supported GNU
+// spelling, either before the declaration specifiers or the function name.
+bool Parser::noinline_attribute() {
+    return (take("__attribute__") && take("(") && take("(") && (take("noinline") ||
+            take("__noinline__")) && close() && close()) || fail("expected noinline function attribute");
+}
+
 bool Parser::top_level() {
     if (!attributes()) return false;
     if (take("__builtin_tcpp_standard_exceptions")) return semi() && standard_exceptions();
@@ -17765,6 +17850,8 @@ bool Parser::top_level() {
         Type *type = type_identity(&ref, &rv);
         return type_alias(name, type, ref, rv, true) && semi();
     }
+    bool no_inline = is("__attribute__");
+    if (no_inline && !noinline_attribute()) return false;
     bool specified = is("alignas");
     int alignment = 0;
     if (!object_alignment(&alignment)) return false;
@@ -17921,10 +18008,10 @@ bool Parser::top_level() {
         type = pointer(type);
         if (!type) return false;
     }
-    // This backend emits out-of-line calls unconditionally.
-    bool no_inline = take("__attribute__");
-    if (no_inline && (!take("(") || !take("(") || (!take("noinline") && !take("__noinline__")) ||
-                      !close() || !close())) return fail("expected noinline function attribute");
+    if (is("__attribute__")) {
+        if (!noinline_attribute()) return false;
+        no_inline = true;
+    }
     Type *owner = nullptr;
     if (identifier() && !is("operator") && !qualify()) return false;
     Token name = tok;
@@ -18118,7 +18205,21 @@ bool Parser::indirect_parameter(Type *type, int level) {
     return false;
 }
 
+bool Parser::require_abi(Symbol *sym) {
+    if (!sym->pending_abi) return true;
+    if (!parameter_slots(sym)) return false;
+    return !sym->pending_abi || fail("incomplete by-value function parameter or result");
+}
+
 bool Parser::parameter_slots(Symbol *sym) {
+    // Do not guess at register, stack or hidden pointer slots. Even a
+    // small class can acquire non-trivial copy or destruction semantics.
+    if (sym->arity >= 0) {
+        sym->pending_abi = sym->type->kind == RECORD && !sym->type->size;
+        for (Parameter *p = sym->params; p && !sym->pending_abi; p = p->next)
+            sym->pending_abi = p->type->kind == RECORD && !p->type->size;
+        if (sym->pending_abi) return true;
+    }
     // The hidden return pointer takes RDI before this and all source parameters.
     sym->indirect_return = sym->arity >= 0 && sym->type->kind == RECORD &&
                            (indirect_result(sym->type) || indirect_parameter(sym->type, 0));
@@ -18391,9 +18492,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                         reference = !method_class && take("&");
                         if (!method_class && !reference && !take("*")) return fail("expected grouped parameter");
                     } else if (pt && (reference || pt->kind == FUNCTION_TYPE)) pt = pointer(pt);
-                    if (!pt || (pt->kind == RECORD && !(grantor && pt->name == grantor->name) &&
-                                !pt->size))
-                        return fail("expected scalar or complete record parameter");
+                    if (!pt) return fail("expected parameter type");
                     if (++arity > 1024)
                         return fail("too many parameters");
                     Token param_name = tok;
@@ -18519,8 +18618,6 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             else return fail("duplicate virtual specifier");
         }
     }
-    if (arity >= 0 && type->kind == RECORD && type != owner && type != grantor && !type->size)
-        return fail("expected complete record result");
     if (conversion && (arity || variadic)) return fail("conversion function cannot take arguments");
     if (allocation_name(name) || deallocation_name(name)) {
         bool allocation = allocation_name(name);
@@ -19159,6 +19256,7 @@ bool Parser::constructor_unwind(Node *initial) {
 }
 
 bool Parser::definition(Symbol *sym) {
+    if (!require_abi(sym)) return false;
     if (abstract_object(sym->type)) return fail("abstract result type");
     for (Parameter *p = sym->params; p; p = p->next)
         if (abstract_object(p->type)) return fail("abstract parameter type");

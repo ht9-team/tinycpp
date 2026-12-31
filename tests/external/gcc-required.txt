@@ -422,8 +422,10 @@ inherit/covariant5.C
 inherit/covariant6.C
 inherit/covariant7.C
 inherit/covariant8.C
+inherit/covariant9.C
 inherit/override1.C
 inherit/thunk1.C
+inherit/thunk10.C
 inherit/thunk2.C
 inherit/thunk3.C
 inherit/thunk4.C
@@ -441,6 +443,7 @@ inherit/virtual11.C
 inherit/virtual14.C
 inherit/virtual15.C
 inherit/virtual15a.C
+inherit/virtual4.C
 inherit/virtual5.C
 inherit/virtual6.C
 inherit/virtual7.C
@@ -470,6 +473,7 @@ rtti/dyncast4.C
 rtti/dyncast5.C
 rtti/dyncast7.C
 rtti/no-rtti-voidptr.C
+rtti/typeid-complete1.C
 rtti/typeid1.C
 rtti/typeid10.C
 rtti/typeid11.C

@@ -8,6 +8,8 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 ## 语言特性示例
 
+[前置声明与静态库](examples/forward) 允许在头文件里先声明类、按值传递它的函数和回调，再写出类定义。运行 `tcpp -std=c++17 examples/forward/pricing.cpp -run examples/forward/main.cpp`。定义或调用函数时仍须提供完整的按值类型。[全局限定名](tests/cxx17/qualified-types.cpp) 可通过前导 :: 绕过同名成员或局部变量。[指针查询](tests/cxx17/pointer-query.cpp) 中的 sizeof、alignof 和 typeid 可直接查询类模板指针，无需先展开类体。复杂嵌套声明和其他模板上下文仍有限制。
+
 [从数组和类模板推导整数](tests/cxx17/deduction-values.cpp) 支持 `Slice(T (&data)[N])` 和非类型推导指引。[两个整数实参](tests/cxx17/deduction-pairs.cpp) 可按位置交换、重复或固定其中一个值。[模板作为参数](tests/cxx17/deduction-models.cpp) 支持 `template<template<int> class Model>` 及形如 `template<class U, template<U> class Key>` 的函数与构造函数。运行 `tcpp -std=c++17 -run tests/cxx17/deduction-models.cpp`。当前只支持一个带单个整型参数的模板形参。
 
 [同一条声明中的多个函数](tests/cxx17/prototypes.cpp) 支持在命名空间中写 `extern int total, *address(), &current(), read(int);`。每个函数保留自己的返回方式和参数列表。C++17 的 constexpr 函数可以通过指针或引用接收具有非平凡析构函数的对象。运行 `tcpp -std=c++17 -run tests/cxx17/prototypes.cpp`。
@@ -383,7 +385,7 @@ Actions 的 `bootstrap-probe` 阶段用 TinyCPP 编译正式的 `tcpptype.cpp`�
 
 各平台内核包包含 `libtcpp.h` 和 `libtcpp.a`。使用 `tcpp_compile_buffer` 从内存编译，调用方负责输入与输出缓冲区。详见 [C 调用示例](tests/embed.c) 和 [架构与接口](docs/architecture.md)。各平台使用相同的编译目标与配置模型。
 
-详见 [功能进度](features.md) 和 [CI 工作流](.github/workflows/ci.yml)。[0.7.0 验收记录](https://github.com/ht9-team/tinycpp/actions/runs/52480469036) 包括自举、30 万次同进程编译、跨平台静态库、Windows 窗口、Android 模拟器与 HTTPS WebDAV。[内存回归](tests/repeat.cpp) 另对构造模板特化、联合体非活动成员读取、常量对象自引用、动态数组初值、成员函数指针、次表、RTTI、虚基类构造、显式析构、类模板静态回调、分配函数替换、数组参数包、运算符导入和模板身份等 47 类输入各做 1,000 轮失败与恢复，每次核对错误状态、空输出和成功后生成的 ELF 字节。ASan、LeakSanitizer 和 UBSan 只能覆盖实际执行的路径。
+详见 [功能进度](features.md) 和 [CI 工作流](.github/workflows/ci.yml)。[0.7.0 验收记录](https://github.com/ht9-team/tinycpp/actions/runs/52480469036) 包括自举、30 万次同进程编译、跨平台静态库、Windows 窗口、Android 模拟器与 HTTPS WebDAV。[内存回归](tests/repeat.cpp) 另对构造模板特化、联合体非活动成员读取、常量对象自引用、动态数组初值、成员函数指针、次表、RTTI、虚基类构造、显式析构、类模板静态回调、分配函数替换、数组参数包、运算符导入、模板身份和前置声明等 48 类输入各做 1,000 轮失败与恢复，每次核对错误状态、空输出和成功后生成的 ELF 字节。ASan、LeakSanitizer 和 UBSan 只能覆盖实际执行的路径。
 
 自举探针还检查生成的 ELF 未定义符号，并用静态宿主单独运行内存模块的分配、扩容与析构用例。
 
@@ -483,9 +485,9 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 334 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 336 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 491 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 495 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 

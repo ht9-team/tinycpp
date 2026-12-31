@@ -992,6 +992,9 @@ virtual_drivers = {
 }
 for row in virtual_rows:
     name = row["name"]
+    # The conversion and func in virtual4 have no definitions.
+    if name == "virtual4.C" and row["status"] != "accepted":
+        raise SystemExit(f"lost elaborated template argument: {row}")
     if name not in virtual_drivers:
         continue
     if row["status"] != "accepted":
@@ -1011,10 +1014,14 @@ covariant_cases = [f"covariant{i}" for i in range(1, 24)] + [f"thunk{i}" for i i
 covariant_rows = survey("inherit", covariant_cases, "covariant.json")
 for row in covariant_rows:
     name = row["name"]
+    # The original thunk10 leaks its allocation. qualified-types.cpp
+    # exercises secondary-base dispatch with a stack object instead.
+    if name == "thunk10.C" and row["status"] != "accepted":
+        raise SystemExit(f"lost leading noinline attribute: {row}")
     if name in {"covariant12.C", "covariant14.C", "covariant23.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid covariant declaration: {row}")
     if name not in {"covariant2.C", "covariant3.C", "covariant4.C", "covariant5.C", "covariant6.C",
-                    "covariant7.C", "covariant8.C", "covariant10.C", "covariant11.C",
+                    "covariant7.C", "covariant8.C", "covariant9.C", "covariant10.C", "covariant11.C",
                     "covariant13.C", "covariant17.C", "covariant18.C", "covariant21.C", "thunk7.C"}:
         continue
     if row["status"] != "accepted":
@@ -1090,7 +1097,7 @@ for row in typeid_rows:
     name = row["name"]
     if name in {"missing-typeinfo-include.C", "typeid3.C", "typeid8.C"} and row["status"] != "all-rejected":
         raise SystemExit(f"invalid typeid operand or missing header: {row}")
-    if name not in {"typeid2.C", "typeid5.C", "typeid10.C", "typeid11.C", "typeid12.C"}:
+    if name not in {"typeid-complete1.C", "typeid2.C", "typeid5.C", "typeid10.C", "typeid11.C", "typeid12.C"}:
         continue
     if row["status"] != "accepted":
         raise SystemExit(f"lost typeid coverage: {row}")
@@ -1606,7 +1613,7 @@ if len(syntax) != 767 or not runtime.keys() <= syntax.keys():
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 491 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 495 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1661,7 +1668,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 334 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 336 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

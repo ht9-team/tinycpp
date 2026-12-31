@@ -319,6 +319,12 @@ static const char deduction_ok[] = DEDUCTION_CASE "A<4> b;return select(a,b);}";
 static const char deduction_error[] = DEDUCTION_CASE "B<4> b;return select(a,b);}";
 #undef DEDUCTION_CASE
 
+#define FORWARD_CASE "struct X; X create(); using F=X(*)();"
+static const char forward_ok[] = FORWARD_CASE
+    "struct X{double d;long n;};long test(F f){X x=f();return x.n;}";
+static const char forward_error[] = FORWARD_CASE "void test(F f){f();}";
+#undef FORWARD_CASE
+
 #define OP_CASE "struct A{int n;};template<class T> int operator+(A a,T x){return a.n+x.value;}"
 static const char op_ok[] = OP_CASE
     "struct B{int value;};int test(){A a{20};B b{22};return a+b;}";
@@ -537,5 +543,9 @@ int main() {
                       {deduction_error, sizeof(deduction_error)-1}, 141);
     if (status) return status;
     puts("1000 template identity failure/recovery cycles, identical ELF objects OK");
+    status = recovery(plain, enabled, a, b, {forward_ok, sizeof(forward_ok)-1},
+                      {forward_error, sizeof(forward_error)-1}, 144);
+    if (status) return status;
+    puts("1000 forward declaration failure/recovery cycles, identical ELF objects OK");
     return 0;
 }

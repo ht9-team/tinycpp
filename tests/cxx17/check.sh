@@ -51,6 +51,21 @@ reject_source() {
         fi
     done
 }
+sh "$root/tests/cxx17/forward.sh" "$root" "$tcpp"
+for code in \
+    'struct X; int f(X x){return 1;}' \
+    'struct X; X f(); void g(){f();}' \
+    'struct X; using F=X(*)(); void g(F f){f();}' \
+    'struct X; struct Y{X item;};' \
+    'struct ::Missing *p;' \
+    'template<class T>struct A{}; union A<int> *p;' \
+    'template<class T>struct Bad{T t;}; static_assert(sizeof(Bad<void>)>0);' \
+    'int f(){int v=1;return ::v;}'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+
 # Report all deduction paths in one batch, including reference compilers.
 failed=0
 for sample in deduction-values deduction-pairs deduction-models; do
