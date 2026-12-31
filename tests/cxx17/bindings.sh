@@ -16,6 +16,19 @@ for sample in decltype-base decltype-values decltype-lookup inherited-diamond in
         # Only run a control when every error matches a known G++ difference.
         if test "$compiler" = g++ && test "$status" = 1; then
             case "$sample" in
+                decltype-base)
+                    # G++ can stop at the comma after the braced base initializer.
+                    site='decltype-base\.cpp:14:49: error: expected '
+                    comma="${site}unqualified-id before (‘,’|',') token$"
+                    brace="${site}(‘[{]’|'[{]') at end of input$"
+                    if grep -Eq "$comma" binding.log && grep -Eq "$brace" binding.log &&
+                       ! grep 'error:' binding.log | grep -Ev "$comma|$brace"; then
+                        echo "G++ rejected the braced base initializer in $sample, running parenthesized control"
+                        sed 's/decltype(origin(input())){n},/decltype(origin(input()))(n),/' "$source" >query-control.cpp
+                        label=decltype-base-control
+                        status=0
+                        timeout 15 "$compiler" "$@" query-control.cpp -o binding || status=$?
+                    fi ;;
                 inherited-shared)
                     # Some G++ versions report ambiguous intermediate constructors
                     # for the two overlapping templates. Keep the pointer template.

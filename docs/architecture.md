@@ -10,6 +10,8 @@ C++17 的 [class.derived](https://timsong-cpp.github.io/cppwp/n4659/class.derive
 
 运行 [基类](../tests/cxx17/decltype-base.cpp)、[转换](../tests/cxx17/decltype-values.cpp) 和[限定名](../tests/cxx17/decltype-lookup.cpp) 三组用例。以 `tcpp -std=c++17 -run tests/cxx17/decltype-base.cpp` 检查输入及基类构造次数。readelf 检查工厂无重定位。[安装测试](../tests/cxx17/toolchain.sh) 用 Ninja 和 Unix Makefiles 比对 Measured::read 的导入与定义，运行安装后的客户端。外部报告 decltype.json 记录固定 GCC 14.2 的 24 份输入，14 份正例分别执行并记录退出码，10 份反例要求共同拒绝。
 
+[首轮运行](https://github.com/ht9-team/tinycpp/actions/runs/52975656348) 中，TinyCPP 和 Clang++ 均通过原例，G++ 在 `decltype(origin(input())){n}, extra(...)` 的逗号处报错。[对照脚本](../tests/cxx17/bindings.sh) 先编译原文件，仅在 G++ 返回 1 且所有错误都匹配该位置的两条诊断时，单独将基类初值换为 `(n)` 再编译运行。这里的 Root 只有一个接收 int 的构造函数。日志将对照单列为 decltype-base-control，不计作 G++ 原例成功。
+
 ## 共享虚基类的继承构造
 
 [C++17 草案](https://timsong-cpp.github.io/cppwp/n4659/class.inhctor.init) 要求按实际基类子对象区分重复继承与共享继承。[菱形继承](../tests/cxx17/inherited-diamond.cpp) 的每条 ConstructorPath 保留直接基类边和原始声明。shared_constructor 沿路径找到最靠近原构造函数的虚继承边。仅当两条路径在该处指向同一构造声明或同一模板时合并为一个候选。不同非虚子对象的同签名候选仍会产生歧义。wrap_specialization 按模板路径及原始实例缓存派生入口。
