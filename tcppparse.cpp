@@ -685,7 +685,7 @@ struct Generic {
     // all outer cv bits, while a cv pattern leaves any other bits in T.
     Generic *pointer_cases[4];
     Generic *cv_cases[4];
-    Generic *lvalue_case, *rvalue_case;
+    Generic *lvalue_case, *rvalue_case, *unbounded_array_case;
     Lexer after_pattern, member_body;
     size_t name_end;
     Pattern *parameters;
@@ -1589,6 +1589,7 @@ struct Parser {
     bool write_record(Symbol *storage, ConstantObject *object);
     bool constant_definition(Symbol *storage, Node *value, ClassInit *parsed);
     bool trivial_assignment(Type *type, int level);
+    bool transfer_trait(Type *type, bool move, bool safe, int level, bool base);
     Node *copy_part(Node *dest, Node *source, bool assign, bool base, int level, bool converting = false);
     Node *return_input(Type *target, Node *value);
     Node *return_object(Node *value);
@@ -3750,6 +3751,9 @@ bool Parser::generic_definition(Type *owner, int access, Generic *outside) {
                 else if (take("*")) {
                     if (!qualifiers(&read_only, &vol)) return false;
                     slot = &prior->pointer_cases[read_only + 2 * vol];
+                } else if (take("[")) {
+                    if (!expect("]", "expected unknown array bound")) return false;
+                    slot = &prior->unbounded_array_case;
                 } else if (take("&&")) slot = &prior->rvalue_case;
                 else if (take("&")) slot = &prior->lvalue_case;
                 if (!slot || !is(">")) return fail("unsupported unary partial specialization");
@@ -3809,6 +3813,7 @@ bool Parser::generic_definition(Type *owner, int access, Generic *outside) {
             }
             g->lvalue_case = prior->lvalue_case;
             g->rvalue_case = prior->rvalue_case;
+            g->unbounded_array_case = prior->unbounded_array_case;
         }
         if (!trailing_defaults(g)) return false;
         g->next = *table;
@@ -8442,12 +8447,12 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         if (matches(part, "*")) return pending_class(g, list);
     }
     // Keep the full argument in the key, but bind T to the type left
-    // after matching a pointer, reference or top-level cv pattern.
+    // after matching an array, pointer, reference or top-level cv pattern.
     FunctionBinding applied = {};
     bool use_applied = !known && !definition && g->applied_case && applied_pack(items, &applied);
     if (state->error.message) return nullptr;
     Generic *unary_case = nullptr;
-    bool strip_pointer = false;
+    bool strip_layer = false;
     int strip_cv = 0;
     Type *subject = g->first_pack && count == 1 ? items->type : arg;
     if (subject) {
@@ -8457,7 +8462,7 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         else {
             int cv = subject->read_only + 2 * subject->is_volatile;
             if (subject->kind == POINTER && g->pointer_cases[cv]) {
-                strip_pointer = true;
+                strip_layer = true;
                 unary_case = g->pointer_cases[cv];
             } else if (cv) {
                 if (g->cv_cases[cv]) strip_cv = cv;
@@ -8469,6 +8474,16 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
                     strip_cv = g->cv_cases[1] ? 1 : 2;
                 }
                 unary_case = g->cv_cases[strip_cv];
+            }
+            if (subject->kind == ARRAY && !subject->extent && g->unbounded_array_case) {
+                // T[] preserves the element's cv. A competing const T or
+                // volatile T constrains a different part of the argument.
+                if (unary_case && !known && !definition) {
+                    fail("ambiguous array and cv partial specializations");
+                    return nullptr;
+                }
+                strip_layer = true;
+                unary_case = g->unbounded_array_case;
             }
         }
     }
@@ -8634,9 +8649,9 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
                 matched = c;
                 break;
             }
-            if (c->array_element && arg->kind == ARRAY && same_type(c->array_element, arg->base)) {
+            if (c->array_element && arg->kind == ARRAY && arg->extent && same_type(c->array_element, arg->base)) {
                 value_type = &ulong_type;
-                bound = arg->size / arg->base->size;
+                bound = arg->extent;
                 matched = c;
                 break;
             }
@@ -8808,9 +8823,9 @@ Type *Parser::instantiate(Generic *g, Generic *definition, bool *reference, bool
         }
     } else if (unary_case) {
         arg = subject;
-        if (strip_pointer) arg = subject->base;
-        if (strip_cv) arg = cv_type(subject, subject->read_only && !(strip_cv & 1),
-                                    subject->is_volatile && !(strip_cv & 2));
+        if (strip_layer) arg = subject->base;
+        else if (strip_cv) arg = cv_type(subject, subject->read_only && !(strip_cv & 1),
+                                         subject->is_volatile && !(strip_cv & 2));
         if (!arg) return nullptr;
         ref = rv = false;
         g = unary_case;
@@ -15911,16 +15926,19 @@ Node *Parser::functional(Type *type) {
     bool list = take("{");
     if (!list && !expect("(", "expected functional conversion")) return nullptr;
     const char *end = list ? "}" : ")";
-    if (take(end)) {
+    Parameter hint = {};
+    hint.type = type;
+    Node *input = nullptr;
+    if (!arguments(&input, end, nullptr, &hint)) return nullptr;
+    if (!input) {
         if (type->kind == MEMBER_POINTER) return null_member(type);
         Node *zero = node(NUM);
         if (zero) zero->type = type;
         return zero;
     }
-    Node *input = scalar(expr(1, type), type, true);
+    if (input->next) return bad("expected one conversion operand");
+    input = scalar(input, type, true);
     if (!input) return nullptr;
-    if (list) take(",");
-    if (!expect(end, "expected one conversion operand")) return nullptr;
     if (list && enum_type(type)) return enum_input(type, input);
     // A single parenthesized operand has the semantics of a cast. Keep
     // pointer-to-integer conversions out of constant expressions.
@@ -16622,6 +16640,27 @@ Node *Parser::unary(Type *expected) {
                                 array_test ? type->kind == ARRAY :
                                 void_test ? type->kind == VOID_TYPE :
                                 type->kind != VOID_TYPE && type->kind != FUNCTION_TYPE);
+        return value;
+    }
+    bool safe_ctor = is("__is_nothrow_constructible");
+    if (safe_ctor || is("__is_constructible")) {
+        next();
+        if (!expect("(", "expected '(' after construction trait")) return nullptr;
+        bool ref = false, rv = false;
+        Type *target = type_identity(&ref, &rv);
+        if (!target || !expect(",", "expected transfer source type")) return nullptr;
+        if (ref) return bad("construction trait expects an object type");
+        Type *source = type_identity(&ref, &rv);
+        if (!source || !close()) return nullptr;
+        if (!ref || !same_unqualified_type(target, source) || source->is_volatile ||
+            (rv && source->read_only) || (!rv && !source->read_only))
+            return bad("construction trait expects const T& or T&&");
+        if (target->kind == RECORD && !target->size) return bad("construction requires a complete record");
+        Node *value = node(NUM);
+        if (!value) return nullptr;
+        value->type = &bool_type;
+        value->value = target->kind != ARRAY && !abstract_object(target) &&
+                       destructible(target, false) && transfer_trait(target, rv, safe_ctor, 0, false);
         return value;
     }
     bool safe_dtor = is("__is_nothrow_destructible"), trivial_dtor = is("__is_trivially_destructible");
@@ -17558,8 +17597,15 @@ Node *Parser::record_operand(Node *object) {
         Node *init = subobject_initializer(object);
         return init && close() ? init : nullptr;
     }
-    Node *source = expr();
-    if (!source || !close()) return nullptr;
+    Node *source = nullptr;
+    if (!arguments(&source, ")")) return nullptr;
+    if (!source) {
+        // An empty pack value-initializes even uninitialized placement storage.
+        Node *zero = node(ZERO_FILL, object);
+        if (!zero) return nullptr;
+        return fill_defaults(object->type, object, node(BLOCK, zero));
+    }
+    if (source->next) return bad("expected a single class operand");
     if (source->type->kind != RECORD) return bad("expected class object for copy initialization");
     source = class_input(object->type, source, true);
     if (!source) return nullptr;
@@ -17972,6 +18018,43 @@ static bool transfer_parameter(Symbol *s) {
     Parameter *p = s->params->next;
     return p && p->reference && same_unqualified_type(s->owner, p->type->base) &&
            (!p->next || p->next->has_default);
+}
+
+// Probe the same-type copy/move operations without instantiating their bodies.
+// A deleted or inaccessible winner cannot be replaced by a worse overload.
+bool Parser::transfer_trait(Type *type, bool move, bool safe, int level, bool base) {
+    if (level > 64) return fail("object nesting limit exceeded");
+    while (type->kind == ARRAY) type = type->base;
+    if (type->kind != RECORD) return type->kind != VOID_TYPE && type->kind != FUNCTION_TYPE;
+    Node object = {}, arg = {};
+    object.kind = arg.kind = VAR;
+    object.type = type;
+    arg.type = qualified_type(type, !move || type->read_only);
+    if (!arg.type) return false;
+    arg.xvalue = move;
+    Symbol *head = special(type, true), *best = nullptr;
+    bool declared = false;
+    for (Symbol *s = head; s; s = s->overload) {
+        if (!transfer_parameter(s)) continue;
+        declared = true;
+        if (!viable(s, &object, &arg, true)) continue;
+        if (!best || better(s, best, &object, &arg, nullptr)) best = s;
+    }
+    if (declared) {
+        if (!best || best->deleted || (best->access && !(base && best->access == MEMBER_PROTECTED))) return false;
+        for (Symbol *s = head; s; s = s->overload)
+            if (s != best && transfer_parameter(s) && viable(s, &object, &arg, true) &&
+                !better(best, s, &object, &arg, nullptr)) return false;
+        if (!best->defaulted || best->defaulted_late) return !safe || best->nonthrowing;
+        move = best->params->next->rvalue;
+    } else if (special(type, false)) move = false;
+    for (Field *f = lifetime_fields(type); f; f = f->next) {
+        if (f->sharing < 0) continue;
+        if (f->reference) {
+            if (f->rvalue && !move) return false;
+        } else if (!transfer_trait(f->type, move, safe, level + 1, !f->name.length)) return false;
+    }
+    return true;
 }
 
 // A user-provided default or converting constructor alone does not

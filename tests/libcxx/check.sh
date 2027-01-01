@@ -5,8 +5,10 @@ bin=${TCPP_PLAIN:-$root/build/plain/tcpp}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
-sh "$root/tests/libcxx/streams.sh" "$bin" "$root"
-sh "$root/tests/libcxx/ordered.sh" "$bin" "$root"
+suite_failed=0
+for suite in streams ordered ownership; do
+    sh "$root/tests/libcxx/$suite.sh" "$bin" "$root" || suite_failed=1
+done
 src="$root/tests/libcxx/placement.cpp"
 for compiler in g++ clang++; do
     "$compiler" -std=c++17 -pedantic-errors "$src" -o placement
@@ -250,3 +252,4 @@ void f(){std::array<int,2> a{}; std::get<2>(a);}' \
     done
 done
 echo 'Array reference deduction, repeated bounds, constexpr size and iterator access OK'
+exit "$suite_failed"

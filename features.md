@@ -21,7 +21,7 @@ TinyCPP（命令名 `tcpp`）是一个参考 TCC 风格的小型自举 C++ 编�
 | 在 Linux 上从源码编出编译器 | [三代自举](README.md#三代自举)会逐字节比较后两代。独立版在隔离环境中使用自带的链接器与运行时重建 | 目标格式仅 Linux x86-64 ELF |
 | 编译多文件小项目 | [CMake 示例](examples/dispatch) 分开编译库与客户端，支持静态链接、异常、虚调用及运行 | 异常传播限单线程，不能跨越 G++ 或 Clang++ 生成的栈帧 |
 | 移植 C++17 源码 | 已覆盖[模板推导](tests/cxx17/template-deduction.cpp)、[泛型 Lambda](tests/cxx17/visitor-generic.cpp)、[局部静态类数组及退出析构](tests/cxx17/static-array.cpp)等常见用法 | 复杂模板替换与重载选择仍有缺口，暂不支持 `long double` 和 `thread_local` |
-| 使用标准库 | [自带头文件](libcxx/include)提供[精简控制台流](libcxx/include/iostream)、`vector`、`string`、`map`、`tuple`、算法和类型特征等子集 | 缺少 `<memory>`、`<thread>` 和 `<filesystem>` 等头文件 |
+| 使用标准库 | [自带头文件](libcxx/include)提供[精简控制台流](libcxx/include/iostream)、`vector`、`string`、`map`、`tuple`、算法和类型特征等子集 | 缺少共享所有权、`<thread>` 和 `<filesystem>` 等能力 |
 | 在 Windows 与 Android 上使用 | [应用](apps)可编译单份源码，支持 16 套配色、配置导入导出和 WebDAV 同步 | 暂不读外部头文件，不能生成本机 PE 或 ARM64 程序。macOS 仅预留接口 |
 
 各项规模差异很大。下方状态只描述对应的验收范围。[外部测试](README.md#外部测试)分别统计语法接受、诊断和运行结果，未覆盖的语言规则不会进入分母。
@@ -66,7 +66,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 ### F06 实用 C++ 和精简标准库 · implemented
 
 - **结果**　能编译并运行使用 `std::vector<std::string>` 的小程序。[通过 M4 验收](https://github.com/ht9-team/tinycpp/actions/runs/52479352951/job/162349802093)，范围见 README。
-- **实现**　include 提供基础类型和可变参数头，libcxx/include 提供六个 C 包装头、new、type_traits 的基础 value 和 _v 查询、utility 的 pair、make_pair 和 swap、array、vector、string、map、iostream、functional、algorithm 和 numeric 子集。vector 区分平凡值和显式复制及移动的对象，array、vector 和 string 支持指针区间。
+- **实现**　include 提供基础类型和可变参数头，libcxx/include 提供六个 C 包装头、new、type_traits 的基础 value 和 _v 查询、utility 的 pair、make_pair 和 swap、array、vector、string、map、iostream、functional、algorithm 和 numeric 子集。vector 只构造已插入的元素，array、vector 和 string 支持指针区间。
 - **风险与验收**　容器测试覆盖扩容、拷贝、移动、析构次数和分配失败。[控制台流和有序映射](https://github.com/ht9-team/tinycpp/actions/runs/53090943638/job/164402088556) 由宿主编译器关闭系统 C++ 头文件后测试，使用 ASan、LSan 和 UBSan 核对多次扩容及析构。完整 iostream 和系统 libstdc++ 兼容暂缓。
 
 ### F07 可选代码生成扩展 · implemented
@@ -106,6 +106,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
+- **任务队列与资源所有权（0.283.0，in progress）**　[队列示例](examples/queue) 跨静态库移动不可复制的任务。[精简 memory](libcxx/include/memory) 提供单对象和未知长度数组的 unique_ptr 与 make_unique。vector 支持原地构造、移动、按需析构及扩容异常回退。语言层补充未知长度数组偏特化、标量和同类构造的参数包展开及复制和移动查询。见[四组运行和拒绝测试](tests/libcxx/ownership.sh)与[偏特化](tests/cxx17/class-patterns.cpp)。自定义删除器及共享控制块暂缓。
 - **常见项目构建与文本流（0.282.0，已验证子集）**　[词频工具](examples/wordcount) 用现有 CMake 工程和标准 C++ 源码验证多文件、静态归档、控制台输入输出和有序映射。[流用例](tests/libcxx/streams.cpp) 验证整数、词与行的读取、边界溢出、恢复与二进制输出。字符串按需扩容，旧版布局需要重编。内置链接器按引用补入 read、memcpy、memcmp、strlen。[普通版和打包独立版](https://github.com/ht9-team/tinycpp/actions/runs/53090943638/job/164402088562) 均通过 Ninja 与 Unix Makefiles，输出与 G++、Clang++ 一致。复杂格式、区域设置和完整标准库暂缓。
 - **局部静态析构与类数组（0.281.0，已验证子集）**　登记完成构造的局部对象，在 ELF 终止表中与全局对象按序清理。[跨文件回归](tests/link/check.sh) 对照两套链接器、静态库、宿主提前退出、16 线程共享和独立登记。[数组用例](tests/cxx17/static-array.cpp) 检查异常重试、析构中的首次初始化、最终地址和常量读取。[静态库示例](examples/dispatch) 验证校准报告只输出一次。新增六份 GCC 14.2 源码。[首轮对照](https://github.com/ht9-team/tinycpp/actions/runs/53085967060) 发现命名空间作用域的 static 函数模板解析失败，已补充[链接属性与地址对照](tests/link/static-template-main.cpp)和未定义内部实例的失败恢复。[内存检测](https://github.com/ht9-team/tinycpp/actions/runs/53089070317/job/164396150335) 已通过新增的三组千轮错误恢复和受限栈测试。[两代编译器](https://github.com/ht9-team/tinycpp/actions/runs/53089070317/job/164396150632) 已通过全部新增原例和打包回归。混合宿主退出接口、静态引用成员和 thread_local 仍有限制。
 - **默认化构造、赋值和部分构造清理（0.280.0，已验证子集）**　[构造和赋值](tests/cxx17/constructor-spec-main.cpp) 对照默认实参、默认成员初值、类外默认化、继承构造和复制移动选择。[嵌套默认实参](tests/cxx17/omitted-argument.cpp) 单独记录宿主分歧，要求 TinyCPP 捕获异常并检查求值次数。[跨库客户端](examples/dispatch) 从库中调用可能抛出的复制构造函数。[复制移动](tests/cxx17/transfer-unwind.cpp)和[数组聚合](tests/cxx17/aggregate-unwind.cpp) 检查抛出位置、对象地址、存活数及销毁和释放顺序。新增 13 份固定版本的 GCC 原例和两组失败恢复。[Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/53082592120/job/164375580393) 中，128 元素数组共生成 255 处析构重定位。跨文件运行、ASan、Ninja、Unix Makefiles 和打包后回归均通过。

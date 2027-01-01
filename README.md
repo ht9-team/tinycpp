@@ -25,7 +25,15 @@ cmake --build out-words
 ctest --test-dir out-words --output-on-failure
 ```
 
-**升级提示**　0.282.0 的精简 `std::string` 新增容量字段。请重新编译用过旧版字符串的目标文件和静态库，包括间接使用字符串的容器。
+[任务队列](examples/queue) 用 `std::vector<std::unique_ptr<Job>>` 保存不能复制的任务。主程序把所有权交给静态库，再逐个取回。运行结果应为 `6 jobs, 42 units`。
+
+```sh
+cmake -G Ninja -S examples/queue -B out-queue -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/TinyCPP.cmake"
+cmake --build out-queue
+ctest --test-dir out-queue --output-on-failure
+```
+
+**升级提示**　0.283.0 改变了 vector 内部存储和析构方式，使用过旧版 vector 的源码和静态库需要一起重编。0.282.0 的精简 `std::string` 新增容量字段。请重新编译用过旧版字符串的目标文件和静态库，包括间接使用字符串的容器。
 
 ## 语言特性示例
 
@@ -593,7 +601,9 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 [字符串示例](tests/libcxx/string.cpp) 覆盖 `find`、`npos`、`replace`、`+=`、相等比较、深拷贝和移动。可写 `s.replace(0, 6, "").replace(s.find("gamma"), 5, "end");`。第二次查找使用第一次替换后的内容。替换文本可以指向原字符串内部。精简 string 在替换位置越界或分配失败时保留原值。运行 `tcpp -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/string.cpp`。
 
-`libcxx/include` 提供 new、string、vector、array、utility 中的 pair、make_pair、swap、支持左值和右值的 move 和 forward 及六个 C 包装头子集。[类型特征示例](tests/libcxx/traits.cpp) 覆盖 type_traits 的 is_same、is_class、is_trivial、is_const、is_pointer、is_reference、is_lvalue_reference、is_rvalue_reference 与对应的 _v 变量模板，remove_const、remove_pointer、remove_reference 与对应的 _t 别名，以及 integral_constant 的 value 成员，make_pair 只支持平凡值。[算法示例](tests/libcxx/algorithm.cpp) 覆盖 algorithm 的 min、max、clamp、find、fill、copy、reverse、sort 和 numeric 的 accumulate、iota。当前以普通整数和指针区间为主。示例见 [vector 与 string](tests/libcxx/main.cpp)。支持引用参数和类内返回引用的下标运算符。[普通动态分配](tests/cxx17/allocation.cpp) 无需包含 <new>，例如 `int *p = new int{42}; delete p;`。支持单对象构造实参、聚合列表、从同类或可访问的派生类对象直接初始化（如 `new Pair(flag ? a : b)` 和 `Pair(*p).right`）、带初始化的 const 对象、括号内类型、空列表或空括号初始化数组，以及 delete/delete[]。无自定义构造函数的聚合可写成 `Pair({20,22})`、`Pair p({20,22});` 和 `new Pair({20,22})`。例如 `auto rows = new int[n][3]{};` 的外层长度可在运行时计算，内层长度必须是常量，支持多维类数组的默认构造、默认成员初值和逆序析构，也可用行类型别名分配。自带链接器可直接运行 `tcpp -run tests/cxx17/allocation.cpp`。类数组的非空初始化列表尚未支持。精简 vector 的 reserve 捕获分配异常并返回 false，原有数据保持不变。[容器范围示例](tests/libcxx/ranges.cpp) 演示 array、vector 和 string 的指针区间与算法组合。vector 支持整数等平凡元素，非平凡元素须实现 copy_from、move_from 和 clear。[嵌套容器示例](tests/libcxx/nested.cpp) 演示 array 和 pair 中 string 成员的默认构造、赋值和清理。暂不兼容完整标准库的隐式拷贝、迭代器、异常及分配器。
+[精简 memory](libcxx/include/memory) 支持默认删除器的 `std::unique_ptr<T>`、`std::unique_ptr<T[]>` 和 `std::make_unique`。用 `auto p = std::make_unique<int[]>(8);` 创建零初始化数组，用 `auto q = std::move(p);` 转交所有权。支持 get、release、reset 和 swap。暂不提供自定义删除器、shared_ptr 或 weak_ptr。用例见[对象](tests/libcxx/ownership.cpp)、[数组](tests/libcxx/ownership-array.cpp)和[容器迁移](tests/libcxx/vector-objects.cpp)。
+
+`libcxx/include` 提供 new、string、vector、array、utility 中的 pair、make_pair、swap、支持左值和右值的 move 和 forward 及六个 C 包装头子集。[类型特征示例](tests/libcxx/traits.cpp) 覆盖 type_traits 的 is_same、is_class、is_trivial、is_const、is_pointer、is_reference、is_lvalue_reference、is_rvalue_reference 与对应的 _v 变量模板，remove_const、remove_pointer、remove_reference 与对应的 _t 别名，以及 integral_constant 的 value 成员，make_pair 只支持平凡值。[算法示例](tests/libcxx/algorithm.cpp) 覆盖 algorithm 的 min、max、clamp、find、fill、copy、reverse、sort 和 numeric 的 accumulate、iota。当前以普通整数和指针区间为主。示例见 [vector 与 string](tests/libcxx/main.cpp)。支持引用参数和类内返回引用的下标运算符。[普通动态分配](tests/cxx17/allocation.cpp) 无需包含 <new>，例如 `int *p = new int{42}; delete p;`。支持单对象构造实参、聚合列表、从同类或可访问的派生类对象直接初始化（如 `new Pair(flag ? a : b)` 和 `Pair(*p).right`）、带初始化的 const 对象、括号内类型、空列表或空括号初始化数组，以及 delete/delete[]。无自定义构造函数的聚合可写成 `Pair({20,22})`、`Pair p({20,22});` 和 `new Pair({20,22})`。例如 `auto rows = new int[n][3]{};` 的外层长度可在运行时计算，内层长度必须是常量，支持多维类数组的默认构造、默认成员初值和逆序析构，也可用行类型别名分配。自带链接器可直接运行 `tcpp -run tests/cxx17/allocation.cpp`。类数组的非空初始化列表尚未支持。精简 vector 的 reserve 捕获分配异常并返回 false，原有数据保持不变。[容器范围示例](tests/libcxx/ranges.cpp) 演示 array、vector 和 string 的指针区间与算法组合。vector 按实际元素数构造和析构对象，支持仅能移动的元素、列表构造、复制、移动、front、back 和 emplace_back。reserve 与 push_back 保留返回分配成功与否的扩展接口。[嵌套容器示例](tests/libcxx/nested.cpp) 演示 array 和 pair 中 string 成员的默认构造、赋值和清理。暂不兼容完整标准库的隐式拷贝、迭代器、异常及分配器。
 
 ```sh
 ./tcpp-standalone -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/main.cpp

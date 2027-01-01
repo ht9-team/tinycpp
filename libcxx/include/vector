@@ -2,20 +2,114 @@
 #define TCPP_VECTOR
 #include <new>
 #include <stdint.h>
+#include <initializer_list>
+#include <utility>
 namespace std {
-// Keep the two element protocols in separate bodies so the discarded
-// calls never instantiate operations that do not exist for the other type.
-template<class E> void __tiny_assign(E &dst, const E &src) { dst = src; }
-template<class E> void __tiny_clear(E &item) { item.clear(); }
-template<class E> bool __tiny_copy(E &dst, const E &src) { return dst.copy_from(src); }
-template<class E> void __tiny_move(E &dst, E &src) { dst.move_from(src); }
+struct __tc_vector_length_error {};
 
 template<class T> class vector {
     T *data_;
     size_t size_, capacity_;
+
+    // Capacity counts slots, only [0, size_) holds live objects.
+    static T *allocate(size_t count) {
+        if (count > SIZE_MAX / sizeof(T)) throw __tc_vector_length_error{};
+        if constexpr (alignof(T) > __STDCPP_DEFAULT_NEW_ALIGNMENT__)
+            return (T *)::operator new(count * sizeof(T), static_cast<align_val_t>(alignof(T)));
+        else return (T *)::operator new(count * sizeof(T));
+    }
+    static void release(T *p) noexcept {
+        if (!p) return;
+        if constexpr (alignof(T) > __STDCPP_DEFAULT_NEW_ALIGNMENT__)
+            ::operator delete(p, static_cast<align_val_t>(alignof(T)));
+        else ::operator delete(p);
+    }
+    static void destroy(T *p, size_t n) noexcept {
+        while (n) {
+            --n;
+            (p + n)->~T();
+        }
+    }
+    // The caller owns the new storage and any appended element.
+    void relocate(T *next, size_t count) {
+        size_t made = 0;
+        try {
+            while (made < size_) {
+                ::new ((void *)(next + made)) T(std::move_if_noexcept(data_[made]));
+                ++made;
+            }
+        } catch (...) {
+            destroy(next, made);
+            throw;
+        }
+        destroy(data_, size_);
+        release(data_);
+        data_ = next;
+        capacity_ = count;
+    }
+    template<class... Args> bool append(bool required, Args &&...args) {
+        if (size_ < capacity_) {
+            ::new ((void *)(data_ + size_)) T(std::forward<Args>(args)...);
+        } else {
+            size_t limit = SIZE_MAX / sizeof(T);
+            size_t count = capacity_ ? (capacity_ > limit / 2 ? limit : capacity_ * 2) : 4;
+            T *next;
+            try {
+                if (size_ == limit) throw __tc_vector_length_error{};
+                next = allocate(count);
+            } catch (...) {
+                if (required) throw;
+                return false;
+            }
+            // Arguments may refer to members of objects we are about to move.
+            bool tail = false;
+            try {
+                ::new ((void *)(next + size_)) T(std::forward<Args>(args)...);
+                tail = true;
+                relocate(next, count);
+            } catch (...) {
+                if (tail) (next + size_)->~T();
+                release(next);
+                throw;
+            }
+        }
+        ++size_;
+        return true;
+    }
 public:
-    vector() : data_(nullptr), size_(0), capacity_(0) {}
-    ~vector() { delete[] data_; }
+    using value_type = T;
+    using size_type = size_t;
+    using iterator = T *;
+    using const_iterator = const T *;
+    vector() noexcept : data_(nullptr), size_(0), capacity_(0) {}
+    vector(initializer_list<T> values) : data_(nullptr), size_(0), capacity_(0) {
+        vector tmp;
+        if (values.size()) {
+            tmp.data_ = allocate(values.size());
+            tmp.capacity_ = values.size();
+            for (const T &item : values) tmp.emplace_back(item);
+        }
+        move_from(tmp);
+    }
+    vector(const vector &other) : data_(nullptr), size_(0), capacity_(0) {
+        vector tmp;
+        if (other.size_) {
+            tmp.data_ = allocate(other.size_);
+            tmp.capacity_ = other.size_;
+            for (size_t i = 0; i < other.size_; ++i) tmp.emplace_back(other.data_[i]);
+        }
+        move_from(tmp);
+    }
+    vector(vector &&other) noexcept : data_(nullptr), size_(0), capacity_(0) { move_from(other); }
+    vector &operator=(const vector &other) {
+        if (this != &other) {
+            vector tmp(other);
+            move_from(tmp);
+        }
+        return *this;
+    }
+    vector &operator=(vector &&other) noexcept { move_from(other); return *this; }
+    ~vector() { clear(); release(data_); }
     size_t size() const { return size_; }
     size_t capacity() const { return capacity_; }
     bool empty() const { return !size_; }
@@ -25,46 +119,42 @@ public:
     const T *end() const { return size_ ? data_ + size_ : data_; }
     const T &operator[](size_t i) const { return data_[i]; }
     T &operator[](size_t i) { return data_[i]; }
+    T &front() { return data_[0]; }
+    const T &front() const { return data_[0]; }
+    T &back() { return data_[size_ - 1]; }
+    const T &back() const { return data_[size_ - 1]; }
     T *data() { return data_; }
     const T *data() const { return data_; }
     void pop_back() {
         if (size_) {
             --size_;
-            if constexpr (!__is_trivial(T)) __tiny_clear(data_[size_]);
+            (data_ + size_)->~T();
         }
     }
-    void clear() {
-        if constexpr (__is_trivial(T)) size_ = 0;
-        else while (size_) pop_back();
+    void clear() noexcept {
+        destroy(data_, size_);
+        size_ = 0;
     }
     bool reserve(size_t count) {
         if (count <= capacity_) return true;
+        if (count > SIZE_MAX / sizeof(T)) return false;
         T *next;
-        try { next = new T[count]; }
-        catch (const std::bad_alloc &) { return false; }
-        for (size_t i = 0; i < size_; ++i) {
-            if constexpr (__is_trivial(T)) __tiny_assign(next[i], data_[i]);
-            else __tiny_move(next[i], data_[i]);
-        }
-        delete[] data_;
-        data_ = next;
-        capacity_ = count;
+        try { next = allocate(count); }
+        catch (...) { return false; }
+        try { relocate(next, count); }
+        catch (...) { release(next); throw; }
         return true;
     }
-    bool push_back(const T &value) {
-        T copy;
-        if constexpr (__is_trivial(T)) __tiny_assign(copy, value);
-        else if (!__tiny_copy(copy, value)) return false;
-        if (size_ == capacity_ && (capacity_ > SIZE_MAX / 2 ||
-            !reserve(capacity_ ? capacity_ * 2 : 4))) return false;
-        if constexpr (__is_trivial(T)) __tiny_assign(data_[size_], copy);
-        else __tiny_move(data_[size_], copy);
-        ++size_;
-        return true;
+    bool push_back(const T &value) { return append(false, value); }
+    bool push_back(T &&value) { return append(false, std::move(value)); }
+    template<class... Args> T &emplace_back(Args &&...args) {
+        append(true, std::forward<Args>(args)...);
+        return back();
     }
-    void move_from(vector &other) {
+    void move_from(vector &other) noexcept {
         if (this == &other) return;
-        delete[] data_;
+        clear();
+        release(data_);
         data_ = other.data_;
         size_ = other.size_;
         capacity_ = other.capacity_;

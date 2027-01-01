@@ -1021,6 +1021,22 @@ int main() {
                       {static_function_error, sizeof(static_function_error)-1}, 324);
     if (status) { printf("static function template failure %d\n", status); return 1; }
     puts("1000 static function template failure/recovery cycles, identical ELF objects OK");
+    const char open_array_ok[] =
+        "template<class>struct A;template<class T>struct A<T[]>{T value;};A<int[]> a;";
+    const char open_array_error[] =
+        "template<class>struct A;template<class T>struct A<T[]>{T value;};A<int[3]> a;";
+    status = recovery(plain, enabled, a, b, {open_array_ok, sizeof(open_array_ok)-1},
+                      {open_array_error, sizeof(open_array_error)-1}, 327);
+    if (status) { printf("unknown-bound specialization failure %d\n", status); return 1; }
+    puts("1000 unknown-bound specialization failure/recovery cycles, identical ELF objects OK");
+    const char scalar_pack_ok[] =
+        "template<class... A>int f(A...a){return int(a...);}int g(){return f()+f(42);}";
+    const char scalar_pack_error[] =
+        "template<class... A>int f(A...a){return int(a...);}int g(){return f(1,2);}";
+    status = recovery(plain, enabled, a, b, {scalar_pack_ok, sizeof(scalar_pack_ok)-1},
+                      {scalar_pack_error, sizeof(scalar_pack_error)-1}, 330);
+    if (status) { printf("scalar expansion failure %d\n", status); return 1; }
+    puts("1000 scalar expansion failure/recovery cycles, identical ELF objects OK");
     const char valid[] = "static_assert(__LINE__==1);\nint main(){return __LINE__;}";
     const char mapped[] = "#line 38 \"sensor.schema\"\n#define VALUE 42\nint f(){return VALUE\n  }\n";
     const char directive[] = "#line 25 \"table.schema\"\n#line 2147483648\n";

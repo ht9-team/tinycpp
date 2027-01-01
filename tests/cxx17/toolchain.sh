@@ -16,13 +16,23 @@ cat >>"$pkg/examples/records/CMakeLists.txt" <<'CMAKE'
 target_compile_options(records PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/build policy.h")
 CMAKE
 cd "$tmp"
+queue_src="$pkg/examples/queue"
+printf '6 jobs, 42 units\n' >queue-expected
 for compiler in g++ clang++; do
     "$compiler" -std=c++17 -pedantic-errors "$pkg/examples/wordcount/main.cpp" \
         "$pkg/examples/wordcount/wordcount.cpp" -o reference
     timeout 5 ./reference <"$pkg/examples/wordcount/input.txt" >actual
     cmp "$pkg/examples/wordcount/expected.txt" actual
     echo "Word count with $compiler and its standard library OK"
+    "$compiler" -std=c++17 -pedantic-errors "$queue_src/main.cpp" "$queue_src/jobs.cpp" -o queue-reference
+    timeout 5 ./queue-reference >queue-actual
+    cmp queue-expected queue-actual
+    echo "Job queue with $compiler and its standard library OK"
 done
+timeout 15 "$pkg/tcpp-standalone" -std=c++17 -I "$pkg/libcxx/include" -I "$pkg/include" \
+    "$queue_src/jobs.cpp" -run "$queue_src/main.cpp" >queue-actual
+cmp queue-expected queue-actual
+echo "Job queue with the relocated standalone compiler and headers OK"
 for generator in Ninja 'Unix Makefiles'; do
     words="$tmp/words $generator"
     cmake -G "$generator" -S "$pkg/examples/wordcount" -B "$words" \
@@ -38,6 +48,21 @@ for generator in Ninja 'Unix Makefiles'; do
     printf 'a 1\nb 2\n' >expected
     cmp actual expected
     echo "Word count static library and console I/O with $generator OK"
+    queue="$tmp/queue $generator"
+    cmake -G "$generator" -S "$queue_src" -B "$queue" \
+        -DCMAKE_TOOLCHAIN_FILE="$pkg/cmake/TinyCPP.cmake" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+    grep -Fq "$pkg/tcpp-standalone" "$queue/compile_commands.json"
+    grep -Fq "$pkg/libcxx/include" "$queue/compile_commands.json"
+    cmake --build "$queue"
+    test -s "$queue/libjobs.a"
+    nm -g --defined-only "$queue/libjobs.a" | grep -E ' T _ZN8JobQueue4takeEv$'
+    nm -u "$queue/CMakeFiles/queue-demo.dir/main.cpp.o" | grep -E ' U _ZN8JobQueue4takeEv$'
+    ctest --test-dir "$queue" --output-on-failure --no-tests=error
+    readelf -lWd "$queue/queue-demo" >headers
+    if grep -Eq 'INTERP|NEEDED|RWE' headers; then exit 1; fi
+    timeout 5 "$queue/queue-demo" >queue-actual
+    cmp queue-expected queue-actual
+    echo "Move-only jobs across the static library and client with $generator OK"
     hooks="$tmp/hooks $generator"
     cmake -G "$generator" -S "$pkg/examples/hooks" -B "$hooks" \
         -DCMAKE_TOOLCHAIN_FILE="$pkg/cmake/TinyCPP.cmake"

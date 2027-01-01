@@ -23,6 +23,24 @@ static_assert(Form<int>::id == 0 && Form<char *>::id == 1);
 static_assert(Form<const int>::id == 2 && Form<const int *const>::id == 3);
 static_assert(Form<const int &>::id == 4 && Form<int *&&>::id == 5);
 static_assert(Form<int *>::id == 6 && Form<const int *>::id == 1);
+
+template<class> struct ArrayCase;
+template<class U> struct ArrayCase<U[]>;
+template<class T> struct ArrayCase<T[]> {
+    using element_type = T;
+    static constexpr int id = 1;
+};
+template<class> struct ArrayCase { static constexpr int id = 0; };
+template<class T, T N> struct ArrayCase<int[N]> { static constexpr int id = N; };
+using Open = int[];
+struct Incomplete;
+static_assert(ArrayCase<Open>::id == 1 && ArrayCase<int[4]>::id == 4);
+static_assert(ArrayCase<Open &>::id == 0 && ArrayCase<Open &&>::id == 0);
+static_assert(ArrayCase<Open *>::id == 0 && ArrayCase<long[3]>::id == 0);
+static_assert(ArrayCase<Incomplete[]>::id == 1 && ArrayCase<Incomplete[3]>::id == 0);
+static_assert(Equal<ArrayCase<const volatile int[]>::element_type, const volatile int>::width == sizeof(int));
+static_assert(Equal<ArrayCase<const int[][3]>::element_type, const int[3]>::width == 3 * sizeof(int));
+
 template<class... T> struct List { static constexpr int id = 0; };
 template<class T> struct List<T *> { static constexpr int id = 1; };
 static_assert(List<int *>::id == 1 && List<int *, char>::id == 0);

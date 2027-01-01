@@ -20,10 +20,15 @@ template<class T> constexpr T &&forward(remove_reference_t<T> &&value) noexcept 
     static_assert(!is_lvalue_reference_v<T>, "cannot forward an rvalue as an lvalue");
     return static_cast<T &&>(value);
 }
+template<class T> constexpr decltype(auto) move_if_noexcept(T &value) noexcept {
+    if constexpr (__is_nothrow_constructible(T, T &&) || !__is_constructible(T, const T &))
+        return std::move(value);
+    else return static_cast<const T &>(value);
+}
 template<class T> void swap(T &a, T &b) {
-    T tmp = a;
-    a = b;
-    b = tmp;
+    T tmp = std::move(a);
+    a = std::move(b);
+    b = std::move(tmp);
 }
 template<class A, class B> struct pair {
     using first_type = A;
