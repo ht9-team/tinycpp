@@ -2243,6 +2243,18 @@ for sample in cleanup-scope transfer-unwind aggregate-unwind; do
     ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 timeout 10 ./scope-asan
     echo "$sample execution and ASan OK"
 done
+cp "$root/tests/cxx17/omitted-argument.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 omitted-argument.cpp -o omitted-argument
+    status=0
+    timeout 5 ./omitted-argument || status=$?
+    echo "Subobject default argument $compiler exit $status"
+    if test "$compiler" != "$tcpp" && test "$status" = 3; then
+        echo "$compiler reports noexcept for the outer defaulted constructor"
+        continue
+    fi
+    test "$status" = 0 || exit "$status"
+done
 # A separate copy of every rollback prefix would grow quadratically.
 echo 'struct Ticket{Ticket();~Ticket();};void book(){Ticket tickets[128];}' >prefix.cpp
 "$tcpp" -std=c++17 -c prefix.cpp -o prefix.o

@@ -66,7 +66,7 @@ struct Additional : Argument {
     using Argument::Argument;
     RiskyMove extra;
 };
-static_assert(!noexcept(Folded()) && !noexcept(Omitted()));
+static_assert(!noexcept(Folded()));
 static_assert(noexcept(Argument(1)) && !noexcept(Argument()));
 static_assert(noexcept(Inherited(1)) && !noexcept(Additional(1)));
 
@@ -97,7 +97,7 @@ static int extra_checks() {
         i.value + j.value != 42 || j.extra.value != 42) return 14;
     trace = 0;
     fault = 8;
-    try { Omitted missing; return 15; }
+    try { Argument missing; return 15; }
     catch (int code) { if (code != 108 || trace != 8) return 16; }
     fault = 4;
     try { Additional aborted(1); return 17; }

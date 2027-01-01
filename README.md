@@ -114,6 +114,8 @@ CLI 每次启动时为 `__DATE__`、`__TIME__` 取一次时间，独立版使用
 
 0.280.0 从实际选中的初始化和赋值操作推导类内首次声明为 `= default` 的构造函数与赋值运算符的异常说明。默认成员初值参与默认构造，复制和移动不重新求值这些初值。显式指定的 `noexcept` 优先。参考[构造与赋值对照](tests/cxx17/constructor-spec-main.cpp)和[静态库客户端](examples/dispatch/main.cpp)。
 
+即使成员的构造函数声明为 `noexcept`，调用它时省略的实参也可能抛出。TinyCPP 把这种情况计入外层默认构造函数的异常说明。见[独立用例](tests/cxx17/omitted-argument.cpp)及[宿主编译器差异](docs/architecture.md#默认化特殊成员和部分构造清理)。
+
 [复制与移动](tests/cxx17/transfer-unwind.cpp)或[数组与聚合对象](tests/cxx17/aggregate-unwind.cpp)初始化中途抛出时，先按逆序销毁已完成的子对象，再回收动态存储。已存在的对象在赋值失败后继续存活。涉及这些路径时，请同步重编静态库和客户端。
 
 [析构函数的 try 块](tests/cxx17/destructor-try-lib.cpp) 还能捕获成员和基类在销毁时抛出的异常。处理器执行到末尾会重抛，显式 `return;` 可以结束处理。如果只有析构函数体可能抛出异常，需要显式写 `noexcept(false)` 才能向外传播。用 `tcpp -std=c++17 tests/cxx17/destructor-try-lib.cpp -run tests/cxx17/destructor-try-main.cpp` 检查。
@@ -288,6 +290,7 @@ chmod +x tcpp-standalone
 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/destructor-spec-lib.cpp -run tests/cxx17/destructor-spec-main.cpp
 ./tcpp-standalone -std=c++17 -run tests/cxx17/cleanup-scope.cpp
 ./tcpp-standalone -std=c++17 tests/cxx17/constructor-spec-lib.cpp -run tests/cxx17/constructor-spec-main.cpp
+./tcpp-standalone -std=c++17 -run tests/cxx17/omitted-argument.cpp
 ./tcpp-standalone -std=c++17 -run tests/cxx17/transfer-unwind.cpp
 ./tcpp-standalone -std=c++17 -run tests/cxx17/aggregate-unwind.cpp
 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_TRACK_NEW_HANDLER tests/cxx17/new-handler-lib.cpp -run tests/cxx17/new-handler-main.cpp

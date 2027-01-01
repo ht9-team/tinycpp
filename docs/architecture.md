@@ -870,6 +870,8 @@ x86-64 生成器在发射代码时用 ProtectedScope 临时保存嵌套处理器
 
 [except.spec](https://timsong-cpp.github.io/cppwp/n4659/except.spec) 要求区分首次声明就默认化的函数和类外才默认化的函数。class_bodies 在类布局和默认成员初值就绪后优先处理需要推导的成员。definition 在已选定重载并生成初始化或赋值树之后检查 can_throw，从而沿用实际调用的引用限定、默认实参和转换。成员初值折叠成常量时仍保留原表达式的异常属性。显式异常说明优先。继承构造在未求值上下文只检查初始化，不产生额外的函数入口。用 `tcpp -std=c++17 tests/cxx17/constructor-spec-lib.cpp -run tests/cxx17/constructor-spec-main.cpp` 核对声明、类型检查和运行结果。
 
+[默认实参对照](../tests/cxx17/omitted-argument.cpp) 使用带可抛默认实参的 noexcept 成员构造函数。N4659 [except.spec](https://timsong-cpp.github.io/cppwp/n4659/except.spec) 明确计入子对象初始化的默认实参表达式。[首次对照](https://github.com/ht9-team/tinycpp/actions/runs/53081899804/job/164373373386) 中，G++ 和 Clang++ 都将外层默认化构造函数判为不抛。独立用例在该分支返回 3，避免跨越宿主的 noexcept 边界。仅宿主可记录此结果。TinyCPP 必须判为可能抛出、恰好求值一次并捕获 42，打包后也须返回 0。
+
 按 [except.ctor](https://timsong-cpp.github.io/cppwp/n4659/except.ctor)，copy_fields、initializer 和 fill_defaults 为正在构造的每层对象分别保留已经完成的子对象。guard_subobject 在某一步可能抛出时，把之前的逆序清理链交给 ROLLBACK_SCOPE，然后才登记这一步自身的清理。显式列表和省略的尾部共用同一个前缀。构造函数顶层仍由 constructor_unwind 负责，构造函数体异常时不会重复清理成员。普通赋值不会创建这个前缀。
 
 回退清理不参与构造函数的异常说明。生成器从内向外处理回退，在释放 new 或 throw 分配的存储前完成子对象析构。每层保留当时的 Placement，使消除复制后延迟发射的析构访问最终对象。连续数组元素在相同的处理器、外部清理、目标地址和外层回退下共用析构代码。CI 对 128 个元素的目标文件核对析构重定位数量，并用[复制移动](../tests/cxx17/transfer-unwind.cpp)与[嵌套数组](../tests/cxx17/aggregate-unwind.cpp)逐项检查析构地址和顺序。

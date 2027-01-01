@@ -62,7 +62,7 @@ jobs:
               echo "$sample $compiler status $?"
             done
           done
-          for sample in cleanup-scope transfer-unwind aggregate-unwind allocation-aligned allocation-direct; do
+          for sample in cleanup-scope transfer-unwind aggregate-unwind omitted-argument allocation-aligned allocation-direct; do
             for compiler in build/plain/tcpp g++ clang++; do
               args=(-std=c++17)
               if test "$compiler" = build/plain/tcpp; then args+=(-I include -I libcxx/include); fi
@@ -319,7 +319,7 @@ jobs:
           cp tests/cxx17/allocation-{aligned,direct}.cpp dist/tests/cxx17/
           cp tests/cxx17/delete-aligned* dist/tests/cxx17/
           cp tests/cxx17/destructor-try* tests/cxx17/destructor-spec* tests/cxx17/cleanup-scope.cpp dist/tests/cxx17/
-          cp tests/cxx17/constructor-spec* tests/cxx17/{transfer,aggregate}-unwind.cpp dist/tests/cxx17/
+          cp tests/cxx17/constructor-spec* tests/cxx17/{transfer,aggregate}-unwind.cpp tests/cxx17/omitted-argument.cpp dist/tests/cxx17/
           cp tests/cxx17/{exception-aligned,sized-release,new-handler}-{main,lib}.cpp tests/cxx17/{exception-aligned,sized-release}.h tests/cxx17/implicit-storage.cpp dist/tests/cxx17/
           cp tests/libcxx/{main,map,map-order,selection,predicates,string,initializer-list,static-list,placement,traits,sfinae}.cpp dist/tests/libcxx/
           cp tests/embed.c dist/tests/
@@ -402,6 +402,7 @@ jobs:
           timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/cleanup-scope.cpp
           echo "Packaged destructor specifications and nested cleanup scopes OK"
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/constructor-spec-lib.cpp -run tests/cxx17/constructor-spec-main.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/omitted-argument.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/transfer-unwind.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/aggregate-unwind.cpp
           echo "Packaged special member specifications and construction rollback OK"
