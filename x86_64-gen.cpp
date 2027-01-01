@@ -596,7 +596,7 @@ void Generator::emit_landings(Symbol *symbol) {
 
 // The incoming stack argument area starts at rsp + 8. Its alignment is
 // set by the strongest memory argument, excluding invisible references.
-// The parser only permits unnamed variadic values aligned up to 16.
+// A variadic caller also considers the actual unnamed arguments.
 static int argument_alignment(Symbol *symbol) {
     int alignment = 16;
     if (symbol->stack_words) {
@@ -611,6 +611,7 @@ void Generator::call(Node *n) {
     int count = n->symbol->registers;
     int stack = n->symbol->stack_words;
     int vectors = n->symbol->vector_registers;
+    int alignment = argument_alignment(n->symbol);
     if (n->symbol->variadic) {
         for (Node *arg = n->left; arg; arg = arg->next) {
             int slot = arg->abi_slot;
@@ -619,6 +620,7 @@ void Generator::call(Node *n) {
             if (slot >= 6) {
                 int end = slot - 6 + (aggregate ? (arg->type->size + 7) / 8 : 1);
                 if (end > stack) stack = end;
+                if (aggregate && arg->type->align > alignment) alignment = arg->type->align;
                 continue;
             }
             int parts = aggregate && register_bytes(arg->type) > 8 ? 2 : 1;
@@ -632,7 +634,6 @@ void Generator::call(Node *n) {
     // C++17 sequences the callee before its arguments. Keep its address
     // above the outgoing area, safe from nested argument evaluations.
     if (n->right) expr(n->right);
-    int alignment = argument_alignment(n->symbol);
     int outer_depth = depth, pad = 0, slots = count + vectors;
     if (alignment > 16) {
         // Variable padding belongs *above* the arguments. Save the
@@ -818,11 +819,17 @@ void Generator::va_record(Node *n) {
     bind(&spill);
     pair(0x48, 0x8b);
     pair(0x70, 8); // mov rsi,[rax+8]
-    if (type->align > 8) {
+    // Skip any padding before this object in the overflow area.
+    if (type->align > 128) {
+        pair(0x48, 0x81);
+        emit(0xc6); word(type->align - 1);
+        pair(0x48, 0x81);
+        emit(0xe6); word(-type->align);
+    } else if (type->align > 8) {
         pair(0x48, 0x83);
-        pair(0xc6, 15);
+        pair(0xc6, type->align - 1);
         pair(0x48, 0x83);
-        pair(0xe6, 0xf0); // round overflow area up to 16 bytes
+        pair(0xe6, -type->align);
     }
     pair(0x48, 0x8d);
     emit(0x8e);
@@ -847,6 +854,17 @@ void Generator::expr(Node *n) {
         statement(n->left);
         expr(n->right);
         cleanup_result(n->third);
+        return;
+    case EXCHANGE_POINTER:
+        // The slot is an aligned global. On x86-64 its plain load is an
+        // acquire load, and xchg with memory is an atomic read-modify-write.
+        expr(n->right);
+        pair(0x48, 0x89);
+        emit(0xc1); // mov rcx,rax
+        address(n->left); // RIP-relative lea, preserving rcx
+        pair(0x48, 0x87);
+        emit(0x08); // xchg [rax],rcx
+        pair(0x48, 0x91); // return the old value in rax
         return;
     case VA_START:
         expr(n->left);

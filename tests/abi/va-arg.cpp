@@ -88,3 +88,95 @@ int rollback(int tag, ...) {
     va_end(ap);
     return 0;
 }
+
+int nested_va(int tag, ...) {
+    va_list ap;
+    va_start(ap, tag);
+    // The first memory argument leaves both register banks available.
+    VaEntry entry = va_arg(ap, VaEntry);
+    int key = va_arg(ap, int);
+    double value = va_arg(ap, double);
+    va_end(ap);
+    return entry.index == tag && entry.pair.key == key && entry.pair.value == value ? tag : -1;
+}
+
+static bool page_matches(const VaPage &page) {
+    return reinterpret_cast<unsigned long>(&page) % 4096 == 0 &&
+           page.first == 71 && page.middle == 72;
+}
+
+static int aligned_tail(va_list ap) {
+    // The named stack argument ends at offset 8. Each scalar below
+    // forces a new padding gap before the next memory argument.
+    VaPair pair = va_arg(ap, VaPair);
+    if (pair.key != 31 || pair.value != 3.25 || va_arg(ap, double) != 9.25) return 30;
+    if (va_arg(ap, VaEdge).value != 41 || va_arg(ap, int) != 42) return 31;
+    VaGroup group = va_arg(ap, VaGroup);
+    if (group.count != 51 || group.entry.index != 52 || group.entry.pair.key != 53 ||
+        group.entry.pair.value != 5.25 || va_arg(ap, long) != 7000000000L) return 32;
+    // Bind the va_arg result directly. No named local needs page alignment.
+    if (!page_matches(va_arg(ap, VaPage)) || va_arg(ap, int) != 73) return 33;
+    VaEntry last = va_arg(ap, VaEntry);
+    if (last.index != 81 || last.pair.key != 82 || last.pair.value != 8.5 ||
+        va_arg(ap, double) != 10.25) return 34;
+    return 0;
+}
+
+int aligned_va(int a, int b, int c, int d, int e, int f, int last, ...) {
+    if (a + b + c + d + e + f != 21 || last != 7) return 28;
+    va_list ap;
+    va_start(ap, last);
+    for (int i = 1; i <= 8; ++i)
+        if (va_arg(ap, double) != i + 0.25) { va_end(ap); return 29; }
+    va_list copy;
+    va_copy(copy, ap);
+    int status = aligned_tail(copy);
+    va_end(copy);
+    if (!status) status = aligned_tail(ap);
+    va_end(ap);
+    return status;
+}
+
+Large named_registers(IntReal first, Words words, Reals reals, RealInt last, ...) {
+    // Hidden result pointer plus four named GP words and four named
+    // vector words leave exactly one GP register for the first pair.
+    va_list ap;
+    va_start(ap, last);
+    IntReal next = va_arg(ap, IntReal);
+    RealInt spilled = va_arg(ap, RealInt);
+    double tail = va_arg(ap, double);
+    va_end(ap);
+    if (first.n != 11 || first.x != 1.25 || words.a != 21 || words.b != 22 ||
+        reals.x != 3.25 || reals.y != 3.5 || last.x != 4.25 || last.n != 41 ||
+        next.x != 5.25 || spilled.x != 6.25 || tail != 7.25) return Large{};
+    return Large{last.n, next.n, spilled.n};
+}
+
+int named_records(Words first, Words second, int tag, Words spilled, VaEntry last, ...) {
+    // The named two-word argument cannot fit in the remaining GP
+    // register. The aligned entry follows it on the stack at offset 64.
+    va_list ap;
+    va_start(ap, last);
+    IntReal next = va_arg(ap, IntReal);
+    Large after = va_arg(ap, Large);
+    VaGroup group = va_arg(ap, VaGroup);
+    int tail = va_arg(ap, int);
+    va_end(ap);
+    if (first.a != 11 || first.b != 12 || second.a != 21 || second.b != 22 ||
+        tag != 30 || spilled.a != 41 || spilled.b != 42 || last.index != 51 ||
+        last.pair.key != 52 || last.pair.value != 5.25 ||
+        reinterpret_cast<unsigned long>(&last) % 64) return 36;
+    if (next.n != 61 || next.x != 6.25 || after.a != 71 || after.b != 72 || after.c != 73)
+        return 37;
+    if (group.count != 81 || group.entry.index != 82 || group.entry.pair.key != 83 ||
+        group.entry.pair.value != 8.25 || tail != 90) return 38;
+    return 0;
+}
+
+int named_indirect(VaIndirect last, ...) {
+    va_list ap;
+    va_start(ap, last);
+    Words words = va_arg(ap, Words);
+    va_end(ap);
+    return last.value == 42 && words.a == 19 && words.b == 23 ? 0 : 39;
+}

@@ -931,6 +931,25 @@ int main() {
                       {split_error, sizeof(split_error)-1}, 294);
     if (status) { printf("function signature prefix failure %d\n", status); return 1; }
     puts("1000 function signature prefix failure/recovery cycles, identical ELF objects OK");
+    const char sized_ok[] =
+        "void f(void *p){::operator delete(p,42UL);}";
+    const char sized_error[] =
+        "void *operator new(unsigned long,unsigned long);struct X{X();};"
+        "void f(void *p){::operator delete(p,42UL);new(42) X;}";
+    status = recovery(plain, enabled, a, b, {sized_ok, sizeof(sized_ok)-1},
+                      {sized_error, sizeof(sized_error)-1}, 297);
+    if (status) { printf("implicit sized release failure %d\n", status); return 1; }
+    puts("1000 implicit sized release failure/recovery cycles, identical ELF objects OK");
+    const char aligned_ok[] =
+        "struct alignas(64) S{int n;};int f(S last,...){__builtin_va_list a;"
+        "__builtin_va_start(a,last);S s=__builtin_va_arg(a,S);__builtin_va_end(a);return s.n;}";
+    const char aligned_error[] =
+        "struct alignas(64) S{int n;};int f(S first,S last,...){__builtin_va_list a;"
+        "__builtin_va_start(a,first);return 0;}";
+    status = recovery(plain, enabled, a, b, {aligned_ok, sizeof(aligned_ok)-1},
+                      {aligned_error, sizeof(aligned_error)-1}, 300);
+    if (status) { printf("aligned varargs failure %d\n", status); return 1; }
+    puts("1000 aligned varargs failure/recovery cycles, identical ELF objects OK");
     const char valid[] = "static_assert(__LINE__==1);\nint main(){return __LINE__;}";
     const char mapped[] = "#line 38 \"sensor.schema\"\n#define VALUE 42\nint f(){return VALUE\n  }\n";
     const char directive[] = "#line 25 \"table.schema\"\n#line 2147483648\n";

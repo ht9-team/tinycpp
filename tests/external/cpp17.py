@@ -23,10 +23,22 @@ if len(set(cases)) != 125 or len(cases) != 125:
 root = Path.cwd()
 sources = root / "build/gcc-cases"
 compilers = ["g++", "clang++", root / "build/plain/tcpp", root / "build/standalone/tcpp2"]
+storage_suites = [
+    ("cpp1y", ["sized-dealloc1", "sized-dealloc2", "feat-sized-dealloc"], "sized-deallocation.json"),
+    ("cpp1z", [f"aligned-new{i}" for i in (1, 2, 5, 6, 7)], "aligned-new.json"),
+]
+storage_files = {f"{name}.C" for _, names, _ in storage_suites for name in names}
 
 
 def compiler_flags(index, name):
     flags = ["-std=c++17"]
+    if name in storage_files:
+        # Clang does not enable the C++14 sized operators by default.
+        # Use the same declarations for the survey and the executable.
+        if index < 2:
+            flags += ["-fsized-deallocation"]
+        else:
+            flags += ["-I", root / "libcxx/include", "-I", root / "include"]
     if index >= 2 and name in {"init-statement6.C", "nullptr13.C", "nullptr23.C", "new5.C", "new11.C"}:
         flags += ["-I", root / "libcxx/include", "-I", root / "include"]
     if index >= 2 and name in {"inh-ctor6.C", "eval-order2.C", "udlit-raw-op.C", "nullptr20.C", "virtual8.C"}:
@@ -162,6 +174,8 @@ def survey(suite, cases, report, includes=()):
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
     label = {"decltype.json": "cpp0x decltype",
+             "sized-deallocation.json": "cpp1y sized deallocation",
+             "aligned-new.json": "cpp1z aligned allocation",
              "constructor-paths.json": "cpp1z inherited constructor paths",
              "inherited-constructors.json": "cpp0x inherited constructors",
              "member-pointers.json": "cpp0x member pointers", "nullptr.json": "cpp0x nullptr", "constant-addresses.json": "cpp0x constant addresses and objects",
@@ -396,6 +410,34 @@ for row in alignment_rows:
     for i in range(len(compilers)):
         exercise(i, name, checkout / f"alignment-{name}-{i}", source)
     print("GCC cpp0x alignment runtime OK", name, flush=True)
+
+# Replay the original GCC files under C++17. The feature macro probe has
+# no entry point. The invalid placement form must fail for the right reason.
+storage_errors = []
+for suite, names, report in storage_suites:
+    checkout = sources / suite
+    for row in survey(suite, names, report):
+        name = row["name"]
+        if name == "sized-dealloc2.C":
+            if row["status"] != "all-rejected" or not all(
+                    "placement new selects a usual sized deallocation function" in d
+                    for d in row["diagnostics"][2:]):
+                storage_errors.append(f"expected usual delete in placement cleanup: {row}")
+            continue
+        if row["status"] != "accepted":
+            storage_errors.append(f"unexpected allocation rejection: {row}")
+            continue
+        if name == "feat-sized-dealloc.C":
+            continue
+        for i, label in enumerate(labels):
+            try:
+                exercise(i, name, checkout / f"storage-{name}-{i}", checkout / name)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+                storage_errors.append(f"{suite}/{name} {label}: {exc}")
+        print("GCC allocation runtime", name,
+              [r["status"] for r in runtime[f"{suite}/{name}"].values()], flush=True)
+if storage_errors:
+    raise SystemExit(f"unexpected allocation results: {storage_errors}")
 
 # Include both successful and invalid declarations from the same consecutive
 # ranges. Only add runtime drivers where ownership can be recovered and released.
@@ -1811,13 +1853,13 @@ for suite, cases, drivers in [
             exercise(i, name, checkout / f"execute-{name}-{i}", source)
         print("GCC function address runtime OK", name, flush=True)
 
-if len(syntax) != 819 or not runtime.keys() <= syntax.keys():
+if len(syntax) != 827 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 552 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 559 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1872,7 +1914,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 386 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 392 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

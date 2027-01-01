@@ -62,11 +62,13 @@ for generator in Ninja 'Unix Makefiles'; do
         -DCMAKE_TOOLCHAIN_FILE="$pkg/cmake/TinyCPP.cmake"
     cmake --build "$dispatch"
     test -s "$dispatch/libsensors.a"
+    nm -g --defined-only "$dispatch/libsensors.a" | grep -E ' W _ZnwmSt11align_val_t$'
+    nm -g --defined-only "$dispatch/CMakeFiles/monitor.dir/main.cpp.o" | grep -E ' W _ZdlPvmSt11align_val_t$'
     ctest --test-dir "$dispatch" --output-on-failure
     test "$("$dispatch/monitor")" = "calibrated to 42"
     readelf -lWd "$dispatch/monitor" >headers
     if grep -Eq 'INTERP|NEEDED' headers; then exit 1; fi
-    echo "Cross-archive dynamic_cast, covariant return and delete with $generator OK"
+    echo "Cross-archive dynamic_cast, covariant return and sized aligned delete with $generator OK"
     build="$tmp/build $generator"
     cp "$pkg/examples/records/defaults.h" "$tmp/defaults.h"
     cmake -G "$generator" -S "$pkg/examples/records" -B "$build" \

@@ -225,6 +225,7 @@ cpp0x/variadic6.C
 cpp0x/variadic7.C
 cpp0x/variadic8.C
 cpp0x/variadic9.C
+cpp1y/feat-sized-dealloc.C
 cpp1y/lambda-init.C
 cpp1y/lambda-init1.C
 cpp1y/lambda-init10.C
@@ -239,6 +240,12 @@ cpp1y/lambda-init3.C
 cpp1y/lambda-init4.C
 cpp1y/lambda-init5.C
 cpp1y/lambda-init8.C
+cpp1y/sized-dealloc1.C
+cpp1z/aligned-new1.C
+cpp1z/aligned-new2.C
+cpp1z/aligned-new5.C
+cpp1z/aligned-new6.C
+cpp1z/aligned-new7.C
 cpp1z/attributes-enum-1.C
 cpp1z/auto1.C
 cpp1z/class-deduction1.C

@@ -1428,7 +1428,8 @@ struct Parser {
     Node *destroy_named(Node *object, bool qualified);
     Node *storage(bool create, bool global = false);
     Node *destroy_prefix(Node *object, Node *index, Node *count);
-    Symbol *global_storage(Token name, bool aligned = false);
+    Symbol *global_storage(Token name, bool aligned = false, bool sized = false);
+    bool declare_storage(Token name);
     Node *array_prefix(Type *element);
     Node *deallocate(Type *element, bool global, bool array, Node *ptr, int width, bool rollback = false);
     Node *placement_cleanup(Type *element, bool global, bool array, Node *allocation, Node *ptr);
@@ -13833,7 +13834,7 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
         if (!param && sym->variadic) {
             if (count >= 1024 || arg->type->kind == VOID_TYPE) return bad("invalid variadic argument");
             if (arg->type->kind == RECORD) {
-                if (!arg->type->size || arg->type->align > 16 || indirect_parameter(arg->type, 0) ||
+                if (!arg->type->size || indirect_parameter(arg->type, 0) ||
                     copies_reference(arg->type, arg)) return bad("invalid variadic argument");
             } else if (arg->type->kind == NULLPTR_TYPE) {
                 // [expr.call] An unnamed nullptr_t argument becomes a null
@@ -13961,22 +13962,42 @@ static bool parse_fragment(TCPPState *state, Source source, Unit *unit);
 
 // Global replacements may occur after their first use. Emit fallback
 // definitions only after the whole translation unit has been parsed.
-// Process wrappers before their dependencies, and delete last because
-// synthesizing the standard exceptions also creates deleting destructors.
+// Parsing a wrapper can itself request additional operators. For example
+// synthesizing the standard exceptions creates deleting destructors.
 static const char *storage_declarations[] = {
     "void *operator new(unsigned long);", "void operator delete(void *) noexcept;",
     "void *operator new[](unsigned long);", "void operator delete[](void *) noexcept;",
     "namespace std { enum class align_val_t : unsigned long; } void *operator new(unsigned long, std::align_val_t);",
     "namespace std { enum class align_val_t : unsigned long; } void operator delete(void *, std::align_val_t) noexcept;",
     "namespace std { enum class align_val_t : unsigned long; } void *operator new[](unsigned long, std::align_val_t);",
-    "namespace std { enum class align_val_t : unsigned long; } void operator delete[](void *, std::align_val_t) noexcept;"
+    "namespace std { enum class align_val_t : unsigned long; } void operator delete[](void *, std::align_val_t) noexcept;",
+    "void operator delete(void *, unsigned long) noexcept;",
+    "void operator delete[](void *, unsigned long) noexcept;",
+    "namespace std { enum class align_val_t : unsigned long; } void operator delete(void *, unsigned long, std::align_val_t) noexcept;",
+    "namespace std { enum class align_val_t : unsigned long; } void operator delete[](void *, unsigned long, std::align_val_t) noexcept;"
 };
+
+// A single weak slot is shared by all translation units, including code
+// using the implicit allocation declarations without including <new>.
+static const char handler_source[] =
+    "namespace std {\n"
+    "  using new_handler = void (*)();\n"
+    "  inline new_handler __tcpp_current_handler = nullptr;\n"
+    "  inline new_handler get_new_handler() noexcept { return __tcpp_current_handler; }\n"
+    "  inline new_handler set_new_handler(new_handler next) noexcept {\n"
+    "    return __builtin_tcpp_exchange_pointer(__tcpp_current_handler, next);\n"
+    "  }\n"
+    "}\n";
+
 static const char *storage_definitions[] = {
     "__builtin_tcpp_standard_exceptions;\n"
-    "namespace std { class bad_alloc; }\n"
+    "namespace std { class bad_alloc; using new_handler = void (*)(); new_handler get_new_handler() noexcept; }\n"
     "extern \"C\" void *calloc(unsigned long, unsigned long);\n"
     "inline void *operator new(unsigned long n) {\n"
-    "  void *p = calloc(1, n ? n : 1UL); if (!p) throw std::bad_alloc(); return p;\n"
+    "  for (;;) {\n"
+    "    void *p = calloc(1, n ? n : 1UL); if (p) return p;\n"
+    "    std::new_handler retry = std::get_new_handler(); if (!retry) throw std::bad_alloc(); retry();\n"
+    "  }\n"
     "}\n",
     "extern \"C\" void free(void *);\n"
     "inline void operator delete(void *p) noexcept { free(p); }\n",
@@ -13996,12 +14017,17 @@ static const char *storage_definitions[] = {
     "inline void operator delete[](void *p, const std::nothrow_t &) noexcept { ::operator delete[](p); }\n",
     "__builtin_tcpp_standard_exceptions;\n"
     "namespace std { enum class align_val_t : unsigned long; class bad_alloc; }\n"
+    "namespace std { using new_handler = void (*)(); new_handler get_new_handler() noexcept; }\n"
     "extern \"C\" void *aligned_alloc(unsigned long, unsigned long);\n"
     "inline void *operator new(unsigned long n, std::align_val_t tag) {\n"
     "  unsigned long a = (unsigned long)tag;\n"
-    "  if (!a || a > 4096 || (a & (a-1)) || n > ~0UL - (a-1)) throw std::bad_alloc();\n"
-    "  void *p = aligned_alloc(a, n ? (n+a-1) & ~(a-1) : a);\n"
-    "  if (!p) throw std::bad_alloc(); return p;\n"
+    "  if (!a || a > 4096 || (a & (a-1))) throw std::bad_alloc();\n"
+    "  for (;;) {\n"
+    "    if (n <= ~0UL - (a-1)) {\n"
+    "      void *p = aligned_alloc(a, n ? (n+a-1) & ~(a-1) : a); if (p) return p;\n"
+    "    }\n"
+    "    std::new_handler retry = std::get_new_handler(); if (!retry) throw std::bad_alloc(); retry();\n"
+    "  }\n"
     "}\n",
     "namespace std { enum class align_val_t : unsigned long; }\n"
     "extern \"C\" void free(void *);\n"
@@ -14023,7 +14049,13 @@ static const char *storage_definitions[] = {
     "  try { return ::operator new[](n,a); } catch (...) { return nullptr; }\n"
     "}\n",
     "namespace std { enum class align_val_t : unsigned long; struct nothrow_t; }\n"
-    "inline void operator delete[](void *p, std::align_val_t a, const std::nothrow_t &) noexcept { ::operator delete[](p,a); }\n"
+    "inline void operator delete[](void *p, std::align_val_t a, const std::nothrow_t &) noexcept { ::operator delete[](p,a); }\n",
+    "inline void operator delete(void *p, unsigned long) noexcept { ::operator delete(p); }\n",
+    "inline void operator delete[](void *p, unsigned long) noexcept { ::operator delete[](p); }\n",
+    "namespace std { enum class align_val_t : unsigned long; }\n"
+    "inline void operator delete(void *p, unsigned long, std::align_val_t a) noexcept { ::operator delete(p,a); }\n",
+    "namespace std { enum class align_val_t : unsigned long; }\n"
+    "inline void operator delete[](void *p, unsigned long, std::align_val_t a) noexcept { ::operator delete[](p,a); }\n"
 };
 
 static int storage_index(Token name) {
@@ -14035,11 +14067,30 @@ static bool alignment_parameter(Parameter *p) {
            matches(*p->type->name, "std$align_val_t");
 }
 
+static bool size_parameter(Parameter *p) {
+    return p && !p->reference && p->type->kind == ULONG_TYPE;
+}
+
+// The last four entries of storage_definitions, and the last four
+// declarations, have the same scalar/array and ordinary/aligned ordering.
+static int sized_index(Token name, bool aligned) {
+    return (matches(name, "@da") ? 1 : 0) + (aligned ? 2 : 0);
+}
+
 static void request_storage(Unit *unit, Symbol *sym) {
-    if (sym->owner || sym->defined || !sym->params ||
-        (!allocation_name(sym->name) && !deallocation_name(sym->name))) return;
+    if (sym->owner || sym->defined) return;
+    if (matches(sym->name, "std$get_new_handler") || matches(sym->name, "std$set_new_handler")) {
+        unit->uses_new_handler = true;
+        return;
+    }
+    if (!sym->params || (!allocation_name(sym->name) && !deallocation_name(sym->name))) return;
     int index = storage_index(sym->name);
     Parameter *tag = sym->params->next;
+    if (deallocation_name(sym->name) && size_parameter(tag)) {
+        if (!tag->next || (alignment_parameter(tag->next) && !tag->next->next))
+            unit->storage_ops[16 + sized_index(sym->name, tag->next != nullptr)] = sym;
+        return;
+    }
     if (alignment_parameter(tag)) {
         index += 8;
         tag = tag->next;
@@ -14052,12 +14103,29 @@ static void request_storage(Unit *unit, Symbol *sym) {
     unit->storage_ops[index] = sym;
 }
 
-Symbol *Parser::global_storage(Token name, bool aligned) {
-    for (Symbol *s = lookup(name); s; s = s->overload)
-        if (aligned ? s->arity == 2 && alignment_parameter(s->params->next) : s->arity == 1) return s;
-    const char *code = storage_declarations[storage_index(name) + (aligned ? 4 : 0)];
+Symbol *Parser::global_storage(Token name, bool aligned, bool sized) {
+    for (Symbol *s = lookup(name); s; s = s->overload) {
+        if (s->arity != 1 + aligned + sized) continue;
+        Parameter *tag = s->params->next;
+        if (sized) {
+            if (!size_parameter(tag)) continue;
+            tag = tag->next;
+        }
+        if (!aligned || alignment_parameter(tag)) return s;
+    }
+    int index = sized ? 8 + sized_index(name, aligned) : storage_index(name) + (aligned ? 4 : 0);
+    const char *code = storage_declarations[index];
     if (!parse_fragment(state, {code, strlen(code)}, unit)) return nullptr;
     return lookup(name);
+}
+
+// Direct calls, address-taking and placement cleanup must see the same
+// overload set, even if no new-expression has requested a fallback yet.
+bool Parser::declare_storage(Token name) {
+    bool release = deallocation_name(name);
+    if (!release && !allocation_name(name)) return true;
+    return global_storage(name) && global_storage(name, true) &&
+           (!release || (global_storage(name, false, true) && global_storage(name, true, true)));
 }
 
 // Only arrays have a cookie. Store row count separately from the raw
@@ -14176,19 +14244,22 @@ static const char checked_ref_source[] =
 
 // A qualified ::delete uses the complete destructor, bypassing every
 // class-specific deallocator. Read the dynamic layout before that call
-// replaces the vptr. Only extended records carry an extra descriptor word.
+// replaces the vptr. The size and alignment are packed into one word.
 static const char global_delete_source[] =
     "namespace std { enum class align_val_t : unsigned long; }\n"
-    "static void *__tcpp_delete_top(void *p, unsigned long *align) noexcept {\n"
+    "static void *__tcpp_delete_top(void *p, unsigned long *layout) noexcept {\n"
     "  long *table = *(long **)p;\n"
     "  void **type = reinterpret_cast<void **>(table[-1]);\n"
-    "  *align = 0;\n"
+    "  *layout = 0;\n"
     "  if (type && type[1] == (void *)type && type[2] == (void *)(type + 4))\n"
-    "    *align = ((unsigned long *)type)[3];\n"
+    "    *layout = ((unsigned long *)type)[3];\n"
     "  return (char *)p + table[-2];\n"
     "}\n"
-    "static void __tcpp_delete_global(void *p, unsigned long align) noexcept {\n"
-    "  if (align) ::operator delete(p, static_cast<std::align_val_t>(align));\n"
+    "static void __tcpp_delete_global(void *p, unsigned long layout) noexcept {\n"
+    "  unsigned long size = layout >> 32, align = layout & 4294967295UL;\n"
+    "  if (size && align > 16) ::operator delete(p, size, static_cast<std::align_val_t>(align));\n"
+    "  else if (size) ::operator delete(p, size);\n"
+    "  else if (align > 16) ::operator delete(p, static_cast<std::align_val_t>(align));\n"
     "  else ::operator delete(p);\n"
     "}\n";
 
@@ -14204,13 +14275,19 @@ static const char typeid_source[] =
 // Exception objects are independent of source frames. Hold one reference
 // while propagating and one for each active handler, including rethrows
 // caught by another handler nested inside the first one.
+// The payload always starts four words after the header. The high half
+// of the reference word records any padding *before* the header, leaving
+// the pointer-conversion scratch word available even during a rethrow.
 static const char exception_source[] =
     "extern \"C\" void *calloc(unsigned long, unsigned long);\n"
     "extern \"C\" void free(void *);\n"
-    "static unsigned long *__tcpp_eh_new(void *types, unsigned long bytes, unsigned long destroy) noexcept {\n"
-    "  unsigned long *p = (unsigned long *)calloc(1, bytes + 32);\n"
-    "  if (!p) __builtin_abort();\n"
-    "  p[0] = (unsigned long)types; p[1] = 1; p[3] = destroy; return p;\n"
+    "static unsigned long *__tcpp_eh_new(void *types, unsigned long layout, unsigned long destroy) noexcept {\n"
+    "  unsigned long mask = layout >> 32;\n"
+    "  char *raw = (char *)calloc(1, (unsigned)layout + 32UL + mask);\n"
+    "  if (!raw) __builtin_abort();\n"
+    "  unsigned long pad = (0UL - (unsigned long)(raw + 32)) & mask;\n"
+    "  unsigned long *p = (unsigned long *)(raw + pad);\n"
+    "  p[0] = (unsigned long)types; p[1] = (pad << 32) | 1UL; p[3] = destroy; return p;\n"
     "}\n"
     "static void *__tcpp_eh_match(unsigned long *p, unsigned long key, int mode) noexcept {\n"
     "  long *types = (long *)p[0];\n"
@@ -14233,20 +14310,20 @@ static const char exception_source[] =
     "static void *__tcpp_eh_enter(void **state, void *object) noexcept {\n"
     "  void *previous = state[1]; state[1] = object; return previous;\n"
     "}\n"
+    "static void __tcpp_eh_cancel(unsigned long *p) noexcept {\n"
+    "  free((char *)p - (p[1] >> 32));\n"
+    "}\n"
     "static void __tcpp_eh_end(void **state, void *previous) noexcept {\n"
     "  unsigned long *p = (unsigned long *)state[1]; state[1] = previous;\n"
-    "  if (--p[1]) return;\n"
+    "  if ((unsigned)(--p[1])) return;\n"
     "  typedef void (*__tcpp_eh_drop)(void *);\n"
     "  __tcpp_eh_drop destroy = (__tcpp_eh_drop)p[3];\n"
     "  if (destroy) destroy(p+4);\n"
-    "  free(p);\n"
-    "}\n"
-    "static void __tcpp_eh_cancel(void *p) noexcept {\n"
-    "  free(p);\n"
+    "  __tcpp_eh_cancel(p);\n"
     "}\n"
     "static void *__tcpp_eh_rethrow(void **state) noexcept {\n"
     "  unsigned long *p = (unsigned long *)state[1];\n"
-    "  if (!p) __builtin_abort(); ++p[1]; return p;\n"
+    "  if (!p || (unsigned)p[1] == ~0U) __builtin_abort(); ++p[1]; return p;\n"
     "}\n";
 
 Node *Parser::runtime_call(const char *name, Node *a, Node *b, Node *c) {
@@ -14324,7 +14401,10 @@ Node *Parser::destroy_prefix(Node *object, Node *index, Node *count) {
 Node *Parser::placement_cleanup(Type *element, bool global, bool array, Node *allocation, Node *ptr) {
     Token key = {TK_WORD, tok.at, array ? "@da" : "@dl", 3};
     Symbol *head = global ? nullptr : member_symbol(element, key);
-    if (!head) head = lookup(key);
+    if (!head) {
+        if (!declare_storage(key)) return nullptr;
+        head = lookup(key);
+    }
     Symbol *selected = nullptr;
     for (Symbol *s = head; s; s = s->overload) {
         if (s->arity != allocation->symbol->arity) continue;
@@ -14340,8 +14420,8 @@ Node *Parser::placement_cleanup(Type *element, bool global, bool array, Node *al
     }
     if (!selected) return nullptr;
     if (selected->deleted) return bad("deleted placement deallocation function");
-    if (selected->arity == 2 && !selected->params->next->reference &&
-        selected->params->next->type->kind == ULONG_TYPE)
+    if (size_parameter(selected->params->next) && (selected->arity == 2 ||
+        (selected->arity == 3 && alignment_parameter(selected->params->next->next))))
         return bad("placement new selects a usual sized deallocation function");
     if (selected->owner && (!check_base(element, selected->owner) ||
                             !accessible(selected->owner, selected->access))) return nullptr;
@@ -14400,7 +14480,7 @@ Node *Parser::deallocate(Type *element, bool global, bool array, Node *ptr, int 
         int best = -1;
         for (Symbol *s = head; s; s = s->overload) {
             Parameter *p = s->params->next;
-            bool sized = p && !p->reference && p->type->kind == ULONG_TYPE;
+            bool sized = size_parameter(p);
             if (sized) p = p->next;
             if (p && (p->next || !alignment_parameter(p))) continue;
             int rank = ((p != nullptr) == aligned ? 2 : 0) + (sized ? 0 : 1);
@@ -14412,14 +14492,19 @@ Node *Parser::deallocate(Type *element, bool global, bool array, Node *ptr, int 
         if (!release) return rollback ? nullptr : bad("no usual class deallocation function");
         if (release->deleted) return bad("deleted deallocation function");
         if (!accessible(release->owner, release->access)) return nullptr;
-    } else if (ptr) release = global_storage(key, aligned);
+    } else if (ptr) {
+        // [expr.delete] Keep the unsized form for incomplete types and
+        // arrays of trivially destructible elements, regardless of cookie.
+        bool sized = width && (!array || static_destructor(element, 0));
+        release = global_storage(key, aligned, sized);
+    }
     if (!ptr || !release) return nullptr;
     Node *arg = node(CONVERT, array ? runtime_call("__tcpp_raw", ptr, array_prefix(element)) : ptr);
     if (!arg || !arg->left) return nullptr;
     arg->type = release->params->type;
     Parameter *p = release->params->next;
     Node *tail = arg;
-    if (p && p->type->kind == ULONG_TYPE) {
+    if (size_parameter(p)) {
         Node *bytes = node(NUM);
         if (!bytes) return nullptr;
         bytes->type = &ulong_type;
@@ -14533,6 +14618,7 @@ Node *Parser::storage(bool create, bool global) {
         if (allocate && !check_base(element, allocate->owner)) return nullptr;
         Symbol *aligned = element->align > 16 ? global_storage(key, true) : nullptr;
         if (element->align > 16 && !aligned) return nullptr;
+        if (!allocate && placement && !declare_storage(key)) return nullptr;
         if (!allocate) allocate = placement ? lookup(key) : aligned ? aligned : global_storage(key);
         if (!allocate) return bad("no matching allocation function");
         width->type = &ulong_type;
@@ -14630,13 +14716,13 @@ Node *Parser::storage(bool create, bool global) {
         Node *action = node(EXPR, invoke);
         if (!action) return nullptr;
         if (global) {
-            Node *alignment = hidden(&ulong_type);
-            Node *out = node(ADDR, alignment);
-            if (!alignment || !out || !(out->type = pointer(&ulong_type))) return nullptr;
+            Node *layout = hidden(&ulong_type);
+            Node *out = node(ADDR, layout);
+            if (!layout || !out || !(out->type = pointer(&ulong_type))) return nullptr;
             Node *top = runtime_call("__tcpp_delete_top", ptr, out);
             Node *saved = top ? hidden(top->type) : nullptr;
             Node *capture = node(EXPR, binary(ASSIGN, saved, top));
-            Node *release = saved ? runtime_call("__tcpp_delete_global", saved, alignment) : nullptr;
+            Node *release = saved ? runtime_call("__tcpp_delete_global", saved, layout) : nullptr;
             if (!capture || !saved || !release) return nullptr;
             Node *drop = node(EXPR, release);
             capture->next = node(ROLLBACK_SCOPE, action, drop);
@@ -14944,10 +15030,6 @@ Symbol *Parser::lambda_method(Closure *closure, Node *raw, bool probe, Type *cal
         last = last->next;
         last->type = p->reference ? pointer(type) : type;
         if (!last->type) return nullptr;
-        if (method->variadic && last->type->kind == RECORD) {
-            fail("variadic functions require scalar named parameters");
-            return nullptr;
-        }
         last->reference = p->reference;
         last->rvalue = rvalue;
         last->name = p->name;
@@ -15748,17 +15830,21 @@ Node *Parser::functional(Type *type) {
     if (list) take(",");
     if (!expect(end, "expected one conversion operand")) return nullptr;
     if (list && enum_type(type)) return enum_input(type, input);
+    // A single parenthesized operand has the semantics of a cast. Keep
+    // pointer-to-integer conversions out of constant expressions.
+    bool address = !list && type->kind < UNSCOPED_ENUM && type->size == 8 &&
+                   (pointer_like(input->type) || input->type->kind == NULLPTR_TYPE);
     if (type->kind != VOID_TYPE) {
         if (list && type->kind < VOID_TYPE && !list_integer(type, input))
             return bad("narrowing list conversion");
-        if (!accepts(type, input) && !(type->kind < VOID_TYPE && input->type->kind < VOID_TYPE &&
+        if (!address && !accepts(type, input) && !(type->kind < VOID_TYPE && input->type->kind < VOID_TYPE &&
               (enum_type(type) || (!list && input->type->kind == SCOPED_ENUM))) &&
             !(type->kind == BOOL_TYPE && !list && pointer_like(input->type)))
             return bad("invalid functional conversion");
     }
     if (method_pointer(type)) input = convert(type, input);
     if (!input) return nullptr;
-    Node *cast = node(CONVERT, input);
+    Node *cast = node(address ? REINTERPRET : CONVERT, input);
     if (cast) cast->type = type;
     return cast;
 }
@@ -16262,6 +16348,10 @@ Node *Parser::va_builtin() {
             Parameter *last = fn.symbol->params;
             while (last && last->next) last = last->next;
             Node *named = expr();
+            // A non-trivial by-value parameter is a dereference of its
+            // invisible pointer slot. A source-level reference is invalid.
+            if (last && last->abi_pointer && named && named->kind == DEREF && named->automatic_name)
+                named = named->left;
             if (!last || !named || named->kind != VAR || named->symbol ||
                 named->value != last->local_slot || last->reference)
                 return bad("va_start requires the last named parameter");
@@ -16278,7 +16368,7 @@ Node *Parser::va_builtin() {
             bool ref = false;
             Type *type = declaration_type(&ref);
             if (!type || !close()) return nullptr;
-            bool record = aggregate_abi(type) && type->size && type->align <= 16 && !indirect_parameter(type, 0);
+            bool record = aggregate_abi(type) && type->size && !indirect_parameter(type, 0);
             if (ref || !(record || type->kind == POINTER || type->kind == SCOPED_ENUM ||
                 type->kind == DOUBLE_TYPE || (type->kind < UNSCOPED_ENUM && type->size >= 4)))
                 return bad("va_arg requires a supported type after default argument promotions");
@@ -16288,6 +16378,7 @@ Node *Parser::va_builtin() {
                 int size = align_to(type->size, 8);
                 int start = align_to(fn.frame, type->align > 8 ? type->align : 8);
                 if (size > 16777216 - start) return bad("invalid va_arg object size");
+                require_alignment(type->align);
                 fn.frame = start + size;
                 value->result_slot = fn.frame;
             }
@@ -16488,6 +16579,19 @@ Node *Parser::unary(Type *expected) {
         return result;
     }
     if (take("[")) return postfix(lambda());
+    if (take("__builtin_tcpp_exchange_pointer")) {
+        if (!expect("(", "expected '('")) return nullptr;
+        Node *slot = expr();
+        if (!slot || !expect(",", "expected pointer value")) return nullptr;
+        Node *value = expr(1, slot->type);
+        if (!value || !close()) return nullptr;
+        if (slot->kind != VAR || !slot->symbol || slot->type->kind != POINTER ||
+            slot->type->read_only || !same_type(slot->type, value->type))
+            return bad("expected a writable global pointer and a matching value");
+        Node *exchange = node(EXCHANGE_POINTER, slot, value);
+        if (exchange) exchange->type = slot->type;
+        return exchange;
+    }
     if (is("__builtin_abort")) {
         Symbol *target = lookup(tok);
         if (!target) {
@@ -16570,8 +16674,7 @@ Node *Parser::unary(Type *expected) {
             next();
             Token name = keyword;
             if (!operator_name(&name)) return nullptr;
-            if ((allocation_name(name) || deallocation_name(name)) &&
-                (!global_storage(name) || (unit->alignment_name && !global_storage(name, true)))) return nullptr;
+            if (!declare_storage(name)) return nullptr;
             Symbol *op = lookup(name);
             return op ? postfix(function_use(op, expected)) : bad("unknown global operator");
         }
@@ -16939,8 +17042,7 @@ Node *Parser::unary(Type *expected) {
         next();
         if (starts_type()) return postfix(named_conversion(lexical_object()));
         if (!operator_name(&name)) return nullptr;
-        if ((allocation_name(name) || deallocation_name(name)) &&
-            (!global_storage(name) || (unit->alignment_name && !global_storage(name, true)))) return nullptr;
+        if (!declare_storage(name)) return nullptr;
         Generic *model = nullptr;
         Symbol *function = operator_lookup(name, &model);
         if (model && (model->operator_template || is("<") || !function)) n = template_call(model);
@@ -20009,17 +20111,21 @@ Node *Parser::raise_expression() {
         Node *operand = expr();
         if (!operand) return nullptr;
         Type *type = deduce(operand, false, false, false);
-        if (!type || !type->size || type->align > 16 || type->kind == FUNCTION_TYPE ||
+        if (!type || !type->size || type->align > 4096 || type->kind == FUNCTION_TYPE ||
             (type->kind == POINTER && type->base->kind == RECORD && !type->base->size))
             return bad("invalid or incomplete exception type");
         if (abstract_object(type)) return bad("abstract exception type");
         Node *destroy = exception_destructor(type);
         if (!destroy) return nullptr;
         Node *types = exception_types(type);
-        Node *width = node(NUM);
-        if (!width || !types) return nullptr;
-        width->value = type->size;
-        Node *allocate = runtime_call("__tcpp_eh_new", types, width, destroy);
+        // Object sizes fit in 32 bits. The upper half is zero for the
+        // ordinary calloc path or the maximum padding for extended alignment.
+        Node *layout = node(NUM);
+        if (!layout || !types) return nullptr;
+        layout->type = &ulong_type;
+        layout->value = type->size;
+        if (type->align > 16) layout->value |= (int64_t)(type->align - 1) << 32;
+        Node *allocate = runtime_call("__tcpp_eh_new", types, layout, destroy);
         if (!allocate) return nullptr;
         Node *saved = hidden(allocate->type);
         Node *init = node(ASSIGN, saved, allocate);
@@ -20096,7 +20202,7 @@ Type *Parser::catch_declaration(bool *reference, Token *name) {
         *name = tok;
         next();
     }
-    if (!type || !type->size || type->kind == FUNCTION_TYPE || (!*reference && type->align > 16) ||
+    if (!type || !type->size || type->kind == FUNCTION_TYPE || (!*reference && type->align > 4096) ||
         (type->kind == POINTER && type->base->kind == RECORD && !type->base->size) ||
         (!*reference && abstract_object(type))) {
         fail("invalid or unsupported catch parameter");
@@ -21864,11 +21970,6 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->block_only = local_decl;
         sym->type = type;
         sym->params = params;
-        if (variadic) {
-            for (Parameter *p = params; p; p = p->next)
-                if (p->type->kind == RECORD)
-                    return fail("variadic functions require scalar named parameters");
-        }
         if (!parameter_slots(sym)) return false;
         if (!owner && !local_decl) {
             for (ScopeName *s = names; s; s = s->next) {
@@ -22641,14 +22742,19 @@ bool parse_unit(TCPPState *state, Source source, Unit *unit) {
         s->deferred_body = nullptr;
         s->defined = s->internal = false;
     }
-    int order[16] = {14, 15, 12, 13, 10, 11, 8, 9, 6, 7, 4, 5, 2, 3, 0, 1};
-    for (int i = 0; i < 16; ++i) {
-        int index = order[i];
-        Symbol *sym = unit->storage_ops[index];
-        if (!sym || sym->defined) continue;
-        const char *code = storage_definitions[index];
-        if (!parse_fragment(state, {code, strlen(code)}, unit) || !sym->defined) return false;
-    }
+    bool added;
+    do {
+        added = false;
+        for (int i = 19; i >= 0; --i) {
+            Symbol *sym = unit->storage_ops[i];
+            if (!sym || sym->defined) continue;
+            const char *code = storage_definitions[i];
+            if (!parse_fragment(state, {code, strlen(code)}, unit) || !sym->defined) return false;
+            added = true;
+        }
+    } while (added);
+    if (unit->uses_new_handler &&
+        !parse_fragment(state, {handler_source, sizeof(handler_source) - 1}, unit)) return false;
     return true;
 }
 
@@ -23944,7 +24050,7 @@ bool ConstantEvaluation::update(Node *n, int64_t *result) {
 
 bool ConstantEvaluation::expression(Node *n, int64_t *result) {
     if (!n || --budget < 0) return false;
-    if (n->kind == REINTERPRET || n->kind == METHOD_TARGET) return false;
+    if (n->kind == REINTERPRET || n->kind == METHOD_TARGET || n->kind == EXCHANGE_POINTER) return false;
     if (n->type && n->type->is_volatile && (n->kind == VAR || n->kind == DEREF || n->kind == MEMBER))
         return false;
     if (method_pointer(n->type)) return n->kind == ASSIGN && update(n, result);
@@ -24631,9 +24737,9 @@ Symbol *Parser::type_descriptor(Type *type) {
     desc->type = &ulong_type;
     desc->offset = data_offset(unit, desc->type, 8);
     // std::type_info stores subobject, identity and spelling pointers.
-    // Preserve the three public words and the old layout for ordinary
-    // records. A name at +32 signals an intervening alignment word.
-    int spelling = has_vptr(type) && type->align > 16 ? 32 : 24;
+    // Preserve the three public words. A name at +32 signals a layout
+    // word. Older descriptors stored only the low alignment field.
+    int spelling = has_vptr(type) ? 32 : 24;
     desc->size = spelling + key.length + 1;
     int start = align_to(desc->size, 8);
     if (has_vptr(type)) {
@@ -24651,7 +24757,8 @@ Symbol *Parser::type_descriptor(Type *type) {
     desc->next = unit->symbols;
     unit->symbols = desc;
     if (info) info->descriptor = desc;
-    if (spelling > 24) data_word(unit, desc->offset + 24, type->align);
+    if (spelling > 24)
+        data_word(unit, desc->offset + 24, ((uint64_t)type->size << 32) | (uint64_t)type->align);
     memcpy(unit->data.data + desc->offset + spelling, key.text, key.length);
     if (!data_address(desc, 8, desc, 0) || !data_address(desc, 16, desc, spelling)) return nullptr;
     if (has_vptr(type)) {

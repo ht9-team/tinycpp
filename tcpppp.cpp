@@ -932,6 +932,7 @@ bool preprocess(TCPPState *state, Source source, ObjectImage *out, Unit *unit) {
     out->size = 0;
     // The target is LP64 even when the host compiler uses LLP64.
     const char *builtins[] = {"__cplusplus=201703L", "__STDC_HOSTED__=0", "__STDCPP_DEFAULT_NEW_ALIGNMENT__=16UL",
+                              "__cpp_sized_deallocation=201309L", "__cpp_aligned_new=201606L",
                               "__UINTPTR_TYPE__=unsigned long",
                               "__SIZE_TYPE__=unsigned long", "__PTRDIFF_TYPE__=long",
                               "__INTPTR_TYPE__=long", "__cpp_fold_expressions=201603L",

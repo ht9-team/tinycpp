@@ -12,7 +12,7 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [对齐查询](tests/cxx17/align-query.cpp) 演示如何使用 `std::alignment_of_v<T>` 和 `decltype(alignof(T))`。精简的 `<type_traits>` 也支持常量对象的值转换和调用。向省略号传入 `nullptr` 或 `decltype(nullptr)` 对象时，接收方可用 `va_arg(ap, void *)` 取值，见[跨文件示例](tests/abi/va-arg.cpp)。
 
-对齐超过 16 字节的类可以按值跨文件传递，也可用 `new` 或 `new[]` 分配。运行 `tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-aligned.cpp` 检查普通分配、`std::nothrow`、定位构造和构造失败后的释放。两套 Linux 运行时均提供 [aligned_alloc](tests/abi/aligned-alloc.cpp)，对齐须为不超过 4096 的正二次幂，大小须为对齐值的整数倍。[多继承示例](tests/cxx17/delete-aligned-main.cpp) 展示如何通过带虚析构的基类指针调用 `::delete`，按最派生对象的对齐释放。省略号实参和抛出的对象仍限 16 字节对齐。
+对齐超过 16 字节的类可以按值跨文件传递，也可用 `new` 或 `new[]` 分配。运行 `tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-aligned.cpp` 检查普通分配、`std::nothrow`、定位构造和构造失败后的释放。两套 Linux 运行时均提供 [aligned_alloc](tests/abi/aligned-alloc.cpp)，对齐须为不超过 4096 的正二次幂，大小须为对齐值的整数倍。[多继承示例](tests/cxx17/delete-aligned-main.cpp) 展示如何通过带虚析构的基类指针调用 `::delete`，按最派生对象的大小和对齐释放。也可参考 [CMake 静态库示例](examples/dispatch)。
 
 用 `tcpp -std=c++17 -run tests/pp/locations/main.cpp` 运行[源码定位示例](tests/pp/locations/main.cpp)。代码生成器可以插入 `#line 42 "sensor.schema"`，让下一行的 `__LINE__`、`__FILE__` 和语法诊断指向原始输入。相对包含和依赖文件继续使用实际路径。当前目标提供 `__STDC_HOSTED__=0` 和 `__STDCPP_DEFAULT_NEW_ALIGNMENT__=16UL`。
 
@@ -90,9 +90,11 @@ CLI 每次启动时为 `__DATE__`、`__TIME__` 取一次时间，独立版使用
 
 [数组参数包](tests/cxx17/array-packs.cpp) 支持用 `Cell{I, 2 * I}...` 构造对象数组，也可以写 `{I, I + 1}...` 或展开指针表达式。省略数组长度时会计入展开前后的固定元素。常量表达式可以通过下标和首尾引用读取结构体成员。精简 `<array>` 增加 front、back、empty、max_size、cbegin 和 cend。运行 `tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/array-packs.cpp`。当前 std::array 仍要求长度为正，暂未覆盖整行多维数组展开。
 
-[替换动态分配函数](tests/cxx17/replace-main.cpp) 支持全局和类内的 `operator new`、`operator new[]`、`operator delete`、`operator delete[]`，以及类内带大小的释放函数。可跨文件提供全局替换定义。运行 `tcpp -std=c++17 tests/cxx17/replace-lib.cpp -run tests/cxx17/replace-main.cpp`。单对象不再带 TinyCPP 的数组头，**升级到 0.248.0 时须重新编译参与分配和释放的目标文件与静态库**。数组仍使用 TinyCPP 专用布局。
+[替换动态分配函数](tests/cxx17/replace-main.cpp) 支持全局和类内的 `operator new`、`operator new[]`、`operator delete`、`operator delete[]`，以及全局和类内带大小的释放函数。可跨文件提供全局替换定义。运行 `tcpp -std=c++17 tests/cxx17/replace-lib.cpp -run tests/cxx17/replace-main.cpp`。单对象不再带 TinyCPP 的数组头，**升级到 0.248.0 时须重新编译参与分配和释放的目标文件与静态库**。数组仍使用 TinyCPP 专用布局。
 
-[分配重载示例](tests/cxx17/allocation-overloads.cpp) 覆盖构造失败、私有释放函数的访问检查、显式 `::new` 与 `::delete`、`new(std::nothrow)` 和异常回退。运行 `tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-overloads.cpp`。当前不支持超对齐分配、new_handler 和完整的全局带大小释放选择规则。
+[分配重载示例](tests/cxx17/allocation-overloads.cpp) 覆盖构造失败、私有释放函数的访问检查、显式 `::new` 与 `::delete`、`new(std::nothrow)` 和异常回退。运行 `tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-overloads.cpp`。默认分配失败时查找 `std::get_new_handler()`，处理函数正常返回后重试，未安装时抛出 `std::bad_alloc`。见[跨文件重试示例](tests/cxx17/new-handler-main.cpp)。
+
+[全局带大小释放](tests/cxx17/sized-release-main.cpp) 适用于完整单对象和具有非平凡析构函数的数组。类内同时有匹配的两种形式时，优先使用不带大小的重载。运行 `tcpp -std=c++17 -I include -I libcxx/include tests/cxx17/sized-release-lib.cpp -run tests/cxx17/sized-release-main.cpp`。升级到 0.278.0 后，请重编参与跨文件多态释放和异常传播的目标文件与静态库。
 
 [类模板静态回调与默认成员](tests/cxx17/lambda-members-main.cpp) 支持用无捕获 Lambda 初始化函数指针。形如 `template<class T> T (*Pipeline<T>::apply)(T) = [](T n) { return n + n; };` 的定义可以放在头文件里。相同特化在不同源文件中共享可写的回调槽。单个翻译单元内，同一默认成员初始化器的 Lambda 在多个对象间共享函数地址和函数内静态变量。运行 `tcpp -std=c++17 tests/cxx17/lambda-members-lib.cpp -run tests/cxx17/lambda-members-main.cpp`。暂未覆盖跨文件默认 Lambda 身份、类模板静态引用和带参数包的类外定义。
 
@@ -108,7 +110,7 @@ CLI 每次启动时为 `__DATE__`、`__TIME__` 取一次时间，独立版使用
 
 [运行时类型异常](tests/cxx17/exception-rtti-main.cpp) 可按具体类型或 `const std::exception &` 捕获，支持虚函数 `what()` 和重抛。抛出端使用引用 `dynamic_cast` 无需头文件。使用 `<typeinfo>` 声明两种具体异常，或仅包含 `<exception>` 使用基类。运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/exception-rtti-lib.cpp -run tests/cxx17/exception-rtti-main.cpp`。精简头文件依赖 TinyCPP 内建类型，异常传播只适用于同一套 TinyCPP 调用约定。
 
-[类异常对象](tests/cxx17/exception-objects-main.cpp) 支持直接构造不可复制的异常、按值复制和通过基类捕获。普通函数、成员函数和构造函数可以使用函数 try 块。用 `tcpp -std=c++17 tests/cxx17/exception-objects-lib.cpp -run tests/cxx17/exception-objects-main.cpp` 观察构造失败时的成员析构顺序及构造函数处理器的隐式重抛。0.233.0 扩展了异常对象的内部布局，请重编译相关目标文件。析构函数 try 块、超出 16 字节对齐的异常、自动数组部分初始化和复杂临时对象清理仍有缺口。
+[类异常对象](tests/cxx17/exception-objects-main.cpp) 支持直接构造不可复制的异常、按值复制和通过基类捕获。普通函数、成员函数和构造函数可以使用函数 try 块。用 `tcpp -std=c++17 tests/cxx17/exception-objects-lib.cpp -run tests/cxx17/exception-objects-main.cpp` 观察构造失败时的成员析构顺序及构造函数处理器的隐式重抛。0.233.0 扩展了异常对象的内部布局，请重编译相关目标文件。[过对齐异常](tests/cxx17/exception-aligned-main.cpp) 支持最高 4096 字节的对象、按值捕获与嵌套重抛。析构函数 try 块、自动数组部分初始化和复杂临时对象清理仍有缺口。
 
 [虚继承示例](tests/cxx17/virtual-base-main.cpp) 让两个分支共享一个 Root。最派生类决定 Root 的初值，每个构造和析构阶段都通过 Root 指针核对当前覆盖函数。还检查共享地址、协变返回、横向转换、复制和非多态虚基类。运行命令为 `tcpp -std=c++17 -I libcxx/include tests/cxx17/virtual-base-lib.cpp -run tests/cxx17/virtual-base-main.cpp`。0.230.0 的虚基类布局和构造入口为 TinyCPP 专用。含虚继承的所有翻译单元和静态库须用同版 TinyCPP 重编译，不能与宿主编译器生成的这类对象混链。
 
@@ -273,6 +275,9 @@ chmod +x tcpp-standalone
 ./tcpp-standalone -std=c++17 -run tests/cxx17/range-lifetime.cpp
 ./tcpp-standalone -std=c++17 -run tests/cxx17/iterators.cpp
 ./tcpp-standalone -std=c++17 -run tests/cxx17/range.cpp
+./tcpp-standalone -std=c++17 -run tests/cxx17/implicit-storage.cpp
+./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_TRACK_NEW_HANDLER tests/cxx17/new-handler-lib.cpp -run tests/cxx17/new-handler-main.cpp
+./tcpp-standalone -std=c++17 -DTCPP_CHECK_EXCEPTION_ALIGNMENT tests/cxx17/exception-aligned-lib.cpp -run tests/cxx17/exception-aligned-main.cpp
 ./tcpp-standalone -std=c++17 -run tests/cxx17/alignment-pack.cpp
 ./tcpp-standalone -std=c++17 tests/cxx17/alignment-lib.cpp -run tests/cxx17/alignment-main.cpp
 ./tcpp-standalone -std=c++17 tests/cxx17/value-abi-lib.cpp -run tests/cxx17/value-abi-main.cpp
@@ -281,7 +286,7 @@ chmod +x tcpp-standalone
 
 ## 语言范围
 
-[C 风格变参](tests/abi/va-arg-main.cpp) 可用 `tcpp -std=c++17 -I include -I libcxx/include tests/abi/va-arg.cpp -run tests/abi/va-arg-main.cpp` 运行。提供 `<stdarg.h>`、`<cstdarg>`、`va_start`、`va_arg`、`va_copy` 和 `va_end`。Linux x86-64 SysV 下可将 va_list 转发给其他编译器生成的函数。按默认提升后的类型读取，float 用 double，窄整数用 int。限定枚举保留类型。可传入并读取按值传递、对齐不超过 16 字节的平凡聚合，包括整数和浮点混合布局。暂不支持读取非平凡拷贝或析构的类、引用、long double 或未提升的普通枚举。
+[C 风格变参](tests/abi/va-arg-main.cpp) 可用 `tcpp -std=c++17 -I include -I libcxx/include tests/abi/va-arg.cpp -run tests/abi/va-arg-main.cpp` 运行。提供 `<stdarg.h>`、`<cstdarg>`、`va_start`、`va_arg`、`va_copy` 和 `va_end`。Linux x86-64 SysV 下可将 va_list 转发给其他编译器生成的函数。按默认提升后的类型读取，float 用 double，窄整数用 int。限定枚举保留类型。普通函数和 Lambda 的具名参数可以是类对象。省略号允许按值传递最高 4096 字节对齐的平凡聚合，包括整数和浮点混合布局。暂不支持读取非平凡拷贝或析构的类、引用、long double 或未提升的普通枚举。
 
 [普通枚举的类型推导](tests/cxx17/enum-inferred.cpp) 适用于全局、命名空间、类和代码块中的具名或匿名定义。按枚举值范围选择 32 位或 64 位存储，另行决定运算时的整数提升。例子中 `Limits::Count` 的底层类型为 unsigned，重载选择会优先匹配 int。没有固定底层类型时不能用整数直接列表初始化。运行 `tcpp -std=c++17 -run tests/cxx17/enum-inferred.cpp`。跨文件示例还会把普通枚举传给 G++ 生成的重载函数。
 
@@ -549,10 +554,11 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 ## 外部测试
 
-从 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml) 下载 `tinycpp-comparison`。GCC 专项调查选择了 819 份源码，涵盖正例、反例和编译器扩展。以下数字不能换算为 C++17 标准覆盖率。
+从 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml) 下载 `tinycpp-comparison`。GCC 专项调查选择了 827 份源码，涵盖正例、反例和编译器扩展。以下数字不能换算为 C++17 标准覆盖率。
 
 | 报告 | 用途 |
 |---|---|
+| `sized-deallocation.json` 和 `aligned-new.json` | 比较带大小释放、定位分配冲突、特性宏和对齐分配的八份原例 |
 | `gcc-summary.json` | 按文件查看语法分类，核查必过清单的变化 |
 | `gcc-strict.json` | 对参考接受而 TinyCPP 拒绝的原例去掉 `-w` 复查，另列四份移除扩展的运行对照，原例统计保持独立 |
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
@@ -560,13 +566,13 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 [0.277.0 的对照报告](https://github.com/ht9-team/tinycpp/actions/runs/52999870212/artifacts/18344482368) 中，原调查有 9 份源码两套参考均接受而 TinyCPP 拒绝。移除 `-w` 后，两套参考共同拒绝其中 7 份，只有 G++ 接受 nullptr22.C，两套均接受含扩展汇编的 noexcept-type14.C。另取 4 个去掉扩展的可移植对照，四方编译和运行均通过，原调查计数不变。
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 386 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 392 份，部分需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 552 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 559 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
-819 份源码中的首组 125 个 GCC cpp1z 原始文件用于 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 26 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C、decomp29.C、decomp31.C 与 decomp34.C 另补入口或缺失函数，decomp57.C 直接链接运行，decomp17.C 仅做语法检查。这 33 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
+827 份源码中的首组 125 个 GCC cpp1z 原始文件用于 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 26 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C、decomp29.C、decomp31.C 与 decomp34.C 另补入口或缺失函数，decomp57.C 直接链接运行，decomp17.C 仅做语法检查。这 33 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
 
 返回值专项见 `move-return.json`。move-return1.C 和 elision_conv.C 附加调用入口，move-return3.C 使用原有 main，G++ 和两代 TinyCPP 必须直接链接原例。Clang++ 的驱动给原例缺失的 X(const T &) 增加一个返回退出码 93 的定义，若选中则单列为 `reference-const-copy`，不计入成功。move-return5.C 检查被删除的移动构造不能回退到复制。ref-qual19.C 与 ref-qual20.C 使用原有 main，在两代 TinyCPP 上包含自研 `<utility>`，比较隐式移动和 std::move 的结果。
 

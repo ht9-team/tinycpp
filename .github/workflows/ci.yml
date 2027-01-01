@@ -72,6 +72,26 @@ jobs:
           done
           timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include tests/cxx17/delete-aligned-lib.cpp -run tests/cxx17/delete-aligned-main.cpp
           echo "Dynamic aligned delete status $?"
+          probe_storage() {
+            sample=$1
+            shift
+            timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include "$@" "tests/cxx17/$sample-lib.cpp" -run "tests/cxx17/$sample-main.cpp"
+            echo "$sample $* status $?"
+          }
+          probe_storage sized-release
+          probe_storage delete-aligned -DTCPP_EXPECT_SIZED
+          probe_storage exception-aligned -DTCPP_CHECK_EXCEPTION_ALIGNMENT
+          probe_storage exception-aligned -DTCPP_CHECK_EXCEPTION_ALIGNMENT -DTCPP_TRACK_EXCEPTION_STORAGE
+          probe_storage new-handler
+          probe_storage new-handler -DTCPP_TRACK_NEW_HANDLER
+          timeout 15 build/plain/tcpp -std=c++17 -run tests/cxx17/implicit-storage.cpp
+          echo "Implicit storage status $?"
+          timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include tests/abi/va-arg.cpp -run tests/abi/va-arg-main.cpp
+          echo "Extended va_list ABI status $?"
+          for script in storage new-handler; do
+            sh "tests/cxx17/$script.sh" "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/build/plain/tcpp"
+            echo "$script suite status $?"
+          done
           for runtime in '' '-DTCPP_FREESTANDING libc/linux.cpp'; do
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_CHECK_ALLOCATOR $runtime -run tests/abi/aligned-alloc.cpp
             echo "Aligned allocation $runtime status $?"
@@ -121,6 +141,15 @@ jobs:
           # Collect independent pinned probes in the same run even when
           # an earlier local fixture stopped the full comparison job.
           revision=04696df09633baf97cdbbdd6e9929b9d472161d3
+          for sample in cpp1y/{sized-dealloc1,sized-dealloc2,feat-sized-dealloc} cpp1z/aligned-new{1,2,5,6,7}; do
+            url="https://raw.githubusercontent.com/gcc-mirror/gcc/$revision/gcc/testsuite/g++.dg/$sample.C"
+            if curl -fsSL --max-time 12 "$url" -o build/probe.cpp; then
+              mode=-run
+              case "$sample" in cpp1y/sized-dealloc2|cpp1y/feat-sized-dealloc) mode=-fsyntax-only ;; esac
+              timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include "$mode" build/probe.cpp
+              echo "$sample $mode status $?"
+            fi
+          done
           (cd build && sh ../tests/link/weak.sh "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/build/plain/tcpp")
           echo "Weak hooks status $?"
           timeout 15 build/plain/tcpp -std=c++17 examples/forward/pricing.cpp -run examples/forward/main.cpp
@@ -285,6 +314,7 @@ jobs:
           cp tests/abi/{aligned-alloc,line-input,buffer-format,storage,library,va-arg,va-arg-main}.cpp tests/abi/va-records.h dist/tests/abi/
           cp tests/cxx17/allocation-{aligned,direct}.cpp dist/tests/cxx17/
           cp tests/cxx17/delete-aligned* dist/tests/cxx17/
+          cp tests/cxx17/{exception-aligned,sized-release,new-handler}-{main,lib}.cpp tests/cxx17/{exception-aligned,sized-release}.h tests/cxx17/implicit-storage.cpp dist/tests/cxx17/
           cp tests/libcxx/{main,map,map-order,selection,predicates,string,initializer-list,static-list,placement,traits,sfinae}.cpp dist/tests/libcxx/
           cp tests/embed.c dist/tests/
           cp README.md dist/
@@ -359,6 +389,15 @@ jobs:
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-aligned.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -run tests/cxx17/allocation-direct.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include tests/cxx17/delete-aligned-lib.cpp -run tests/cxx17/delete-aligned-main.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_EXPECT_SIZED tests/cxx17/delete-aligned-lib.cpp -run tests/cxx17/delete-aligned-main.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/implicit-storage.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include tests/cxx17/sized-release-lib.cpp -run tests/cxx17/sized-release-main.cpp
+          for mode in '' -DTCPP_TRACK_EXCEPTION_STORAGE; do
+            timeout 10 ./tcpp-standalone -std=c++17 -DTCPP_CHECK_EXCEPTION_ALIGNMENT $mode tests/cxx17/exception-aligned-lib.cpp -run tests/cxx17/exception-aligned-main.cpp
+          done
+          for mode in '' -DTCPP_TRACK_NEW_HANDLER; do
+            timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include $mode tests/cxx17/new-handler-lib.cpp -run tests/cxx17/new-handler-main.cpp
+          done
           for runtime in '' '-DTCPP_FREESTANDING libc/linux.cpp'; do
             timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_CHECK_ALLOCATOR $runtime -run tests/abi/aligned-alloc.cpp
           done

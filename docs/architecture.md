@@ -12,7 +12,7 @@
 
 精简 type_traits 在目标 LP64 下用 unsigned long 作为 alignment_of 的值类型。类模板与变量模板复用 alignof 的完整性检查。integral_constant 提供 constexpr 转换和调用运算符。[对齐样例](../tests/cxx17/align-query.cpp) 从第二个实参推导 T，再代入首个形参的 `decltype(alignof(T))`。
 
-按值传入的具名记录按各自的对齐要求排入栈参数区。x86_64-gen.cpp 将整个传参区向下对齐到最强要求，原栈指针和间接调用目标放在最后一个参数之上。被调方保留原始帧地址，以它为基准读取参数，再复制到自己的对齐栈帧。返回时恢复原栈指针，异常路径从帧指针恢复。局部对象、隐藏返回槽、默认实参、初始化列表后备数组和全局初始化函数均向所属函数传递对齐要求。参见[跨文件调用](../tests/cxx17/alignment-main.cpp)和[异常恢复](../tests/cxx17/exception-main.cpp)。超过 16 字节对齐的省略号实参、异常对象和按值捕获仍未支持。
+按值传入的具名记录按各自的对齐要求排入栈参数区。x86_64-gen.cpp 将整个传参区向下对齐到最强要求，原栈指针和间接调用目标放在最后一个参数之上。被调方保留原始帧地址，以它为基准读取参数，再复制到自己的对齐栈帧。返回时恢复原栈指针，异常路径从帧指针恢复。局部对象、隐藏返回槽、默认实参、初始化列表后备数组和全局初始化函数均向所属函数传递对齐要求。参见[跨文件调用](../tests/cxx17/alignment-main.cpp)和[异常恢复](../tests/cxx17/exception-main.cpp)。省略号的平凡聚合、异常对象及按值捕获也支持最高 4096 字节对齐。
 
 按 [C++17 函数调用](https://timsong-cpp.github.io/cppwp/n4659/expr.call)，finish_call 对省略号的 nullptr_t 实参生成空 void 指针。调用等含副作用的表达式先执行一次，常量求值也保留这一顺序。整数零和已有类型的指针仍遵循各自的传参规则。[变参用例](../tests/abi/va-arg-main.cpp) 用三种编译器分别生成主调与被调对象，交叉验证寄存器和栈上的取值。
 
@@ -418,7 +418,7 @@ template_value 针对已确定的整数目标查找非 explicit 的标量转换�
 
 tests/cxx17/lambda-pointer.cpp 和 lambda-pointer-lib.cpp 三种编译器交叉链接九种组合，检查调用约定、泛型特化、静态存储共享、引用返回和字面量地址重定位。另用内置链接器执行纯 TinyCPP 版本，并运行 GCC noexcept-type27.C。
 
-static_cast 与 C 风格转换使用 type_id 读取完整函数指针类型，区分 `(int (*)(int))f` 和 `int(*p)`。一元解引用先查重载，再把无捕获闭包转换为函数地址并保留函数左值。C 式变参保存在函数签名中，由普通变参调用路径处理。具名参数仍限标量或引用。宿主编译器对变参 Lambda 转指针的代码生成支持不一致，VARIADIC_CALLBACK 只在 TinyCPP 额外调用该指针，直接调用在三方均运行。
+static_cast 与 C 风格转换使用 type_id 读取完整函数指针类型，区分 `(int (*)(int))f` 和 `int(*p)`。一元解引用先查重载，再把无捕获闭包转换为函数地址并保留函数左值。C 式变参保存在函数签名中，由普通变参调用路径处理。具名类参数沿用普通函数的寄存器分类和间接传递规则。宿主编译器对变参 Lambda 转指针的代码生成支持不一致，VARIADIC_CALLBACK 只在 TinyCPP 额外调用该指针，直接调用在三方均运行。
 
 GCC 调查以相对 testsuite/g++.dg 的完整路径标识语法与执行记录，保留 cpp0x/lambda 这一层目录。lambda-conv.C 在 C++17 下运行 main，不套用其 C++11 专用的弱符号扫描。
 
@@ -764,11 +764,13 @@ using_list 解析带前导 :: 的导入时临时从全局域查找。为已有�
 
 libc/linux.cpp 的 FormatOutput 共用文件和内存两条写入路径。format_bytes 按完整长度累计并检查 int 溢出，输出到缓冲区时最多复制剩余容量减一。vsnprintf 在容量非零时追加终止符，包括截断和格式错误路径。tests/abi/buffer-format.cpp 对照宿主及独立运行时，逐容量检查两侧哨兵、内嵌零、指针和混合变参。GCC nullptr20.C 使用未修改的原入口链接独立运行时。打包时使用 dist 中的独立编译器和运行时重新运行缓冲区示例，逐字节检查两行输出。包内另跑全局 using 和双文件 nullptr_t 示例，避免依赖源码目录的头文件。
 
-libc/linux.cpp 的 vfprintf 使用同一组内建函数读取实参。tests/abi/va-arg*.cpp 在 TinyCPP、G++ 和 Clang++ 之间双向转发游标，覆盖寄存器耗尽、栈上具名参数、窄枚举和副本独立推进。GCC enum12、13 使用默认 C++17 ABI 运行。暂不提供旧版 GCC ABI 选择和对应警告。[聚合变参](../tests/abi/va-records.h) 复用具名实参的 ArgumentSlots 分类。每个对象同时检查通用和向量寄存器的容量，两者任一不足时整个对象按栈对齐传递，保留寄存器供后续参数使用。va_record 从两个保存区按字段所在的八字节块重组结果，或从栈区对齐后复制实际对象大小。三种编译器分别作调用方和接收方，九种组合核对两种寄存器耗尽次序、复制游标、24 字节对象和 16 字节栈对齐。暂不支持 long double、对齐超过 16 字节或需间接传递的类。
+libc/linux.cpp 的 vfprintf 使用同一组内建函数读取实参。tests/abi/va-arg*.cpp 在 TinyCPP、G++ 和 Clang++ 之间双向转发游标，覆盖寄存器耗尽、栈上具名参数、窄枚举和副本独立推进。GCC enum12、13 使用默认 C++17 ABI 运行。暂不提供旧版 GCC ABI 选择和对应警告。[聚合变参](../tests/abi/va-records.h) 复用具名实参的 ArgumentSlots 分类。每个对象同时检查通用和向量寄存器的容量，两者任一不足时整个对象按栈对齐传递，保留寄存器供后续参数使用。va_record 从两个保存区按字段所在的八字节块重组结果，或从栈区对齐后复制实际对象大小。三种编译器分别作调用方和接收方，九种组合核对寄存器耗尽次序、复制游标、隐藏返回指针、嵌套调用和 32 至 4096 字节的栈对齐。调用方同时考虑具名和匿名的栈上传值对象，va_arg 先将溢出区游标向上对齐再复制，结果槽也采用对象的对齐。最后一个具名参数可以是非平凡的按值对象，va_start 将其隐式地址还原到形参槽核对。仍拒绝用引用、同名局部变量或字段代替最后的具名参数。匿名参数仍不支持 long double 和需间接传递的类。
 
 ### GCC C++17 专项语法调查
 
-[专项脚本](../tests/external/cpp17.py) 按固定提交下载 GCC 14.2 的 819 份原始文件，以子目录和文件名构造唯一键。首组 125 份 cpp1z 原例覆盖结构化绑定、常量条件、选择初始化和求值顺序，详见 cpp17.json。其余组按主题写入各自的 JSON。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -w -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。调查比较整份文件的接受情况，未处理 DejaGNU 的预期警告、平台限制或特殊选项。共同拒绝不能证明诊断正确。下载失败、异常退出、超时、双方参考均拒绝而 TinyCPP 接受、两代 TinyCPP 不一致都会导致作业失败。
+[专项脚本](../tests/external/cpp17.py) 按固定提交下载 GCC 14.2 的 827 份原始文件，以子目录和文件名构造唯一键。首组 125 份 cpp1z 原例覆盖结构化绑定、常量条件、选择初始化和求值顺序，详见 cpp17.json。其余组按主题写入各自的 JSON。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -w -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。调查比较整份文件的接受情况，未处理 DejaGNU 的预期警告、平台限制或特殊选项。共同拒绝不能证明诊断正确。下载失败、异常退出、超时、双方参考均拒绝而 TinyCPP 接受、两代 TinyCPP 不一致都会导致作业失败。
+
+新增的八份分配用例在 G++、Clang++ 下显式传入 -fsized-deallocation，TinyCPP 使用随包头文件和默认 C++17 模式。sized-dealloc2.C 要求拒绝并检查 TinyCPP 的首条错误，feat-sized-dealloc.C 核对宏值，其余六份使用原始入口运行。aligned-new1、2、5 原例没有释放全部存储，仅在独立进程中检查语义。泄漏判定另用 [storage.sh](../tests/cxx17/storage.sh)、[分配跟踪](../tests/cxx17/new-handler.sh) 和 memory 作业。
 
 [回归清单](../tests/external/gcc-required.txt) 逐项列出两代 TinyCPP 都必须接受的文件。清单缺项、重复、低于脚本规定的数量或丢失任一必过项都会令验证失败。参考编译器出现分歧也不能掩盖退步。gcc-summary.json 分别记录 lost 和 gained，后者列出清单外四方共同接受的候选项。
 
@@ -838,7 +840,9 @@ noexcept 查询识别 throw 和可能抛出的调用。隐式特殊成员尚未�
 
 ## Linux x86-64 异常传播
 
-用 `tcpp -std=c++17 tests/cxx17/exception-lib.cpp -run tests/cxx17/exception-main.cpp` 检查两个翻译单元。解析器在 CALL、RAISE 和 PROTECTED_BLOCK 保存当前自动对象清理链。try 块和每个处理器建立独立的作用域，禁止通过 goto 或 case 跳入。标量操作数先求值再分配。非平凡类先用 calloc 分配异常，在最终地址构造。对象前 32 字节存放类型匹配表地址、引用计数、指针转换暂存字和析构入口。nullptr 转成员函数指针时后两字同时构成空值。每个活动处理器持有一个引用，重抛先增加传播引用，退出处理器恢复原捕获对象并释放引用，最后一个引用调用 free。
+用 `tcpp -std=c++17 tests/cxx17/exception-lib.cpp -run tests/cxx17/exception-main.cpp` 检查两个翻译单元。解析器在 CALL、RAISE 和 PROTECTED_BLOCK 保存当前自动对象清理链。try 块和每个处理器建立独立的作用域，禁止通过 goto 或 case 跳入。标量操作数先求值再分配。非平凡类先用 calloc 分配异常，在最终地址构造。对象前 32 字节存放类型匹配表地址、填充偏移和引用计数、指针转换暂存字及析构入口。nullptr 转成员函数指针时后两字同时构成空值。每个活动处理器持有一个引用，重抛先增加传播引用，退出处理器恢复原捕获对象并释放引用，最后一个引用调用 free。
+
+普通对象按原大小加 32 字节申请。对齐超过 16 时额外预留对齐值减一，将对象地址向上取整，头仍紧邻对象。第二个字的高 32 位保存头相对于原始分配地址的偏移，低 32 位保存引用计数。最终释放和构造失败都先恢复原地址。按值 catch 使用与局部变量相同的对齐布局。[异常边界测试](../tests/cxx17/exception-aligned-main.cpp) 用故意错开页边界的存储检查八次申请与原址释放、两侧哨兵和普通 int 的 36 字节申请。
 
 抛出点按源类型布局枚举公开无歧义基类，写入类型描述符重定位与偏移。捕获时从前到后按同一类型身份匹配。对象按子对象偏移取址，指针转换保留空值，nullptr 还可以匹配普通指针和成员指针。不同翻译单元由静态链接器合并弱符号。每个程序共用 `__tinycpp_exception_state_v1` 的待传播和当前捕获两个字，暂限单线程异常。普通路径在可能抛出的调用返回时检查待传播字，保留整数和浮点返回寄存器。
 
@@ -1480,17 +1484,21 @@ Field、Symbol、MemberAlias 和 Generic 记录三种成员访问级别。查找
 
 ### 普通动态分配和独立链接
 
-分配运算符沿用 Itanium 名称 nw、na、dl 和 da。storage 先查类及基类，显式全局限定跳过这一步。global_storage 按需加入普通全局声明，request_storage 记录实际引用的重载。parse_unit 在用户定义全部可见后才用 parse_fragment 补齐缺少的弱定义。先生成 nothrow 和数组包装函数，再生成单对象分配和释放。用户在另一个目标文件中定义的强符号同样可以覆盖默认实现。tests/cxx17/replace-main.cpp 和 replace-lib.cpp 验证两种链接顺序及四个符号的绑定。静态归档仍按未解析符号抽取成员，需要确保包含替换函数的对象参与链接。
+分配运算符沿用 Itanium 名称 nw、na、dl 和 da。storage 先查类及基类，显式全局限定跳过这一步。global_storage 按需加入普通全局声明，request_storage 记录实际引用的重载。parse_unit 在用户定义全部可见后才用 parse_fragment 补齐缺少的弱定义。遍历待生成的重载，直到包装函数和异常类型新引入的依赖也都有定义。只使用定位构造的程序无需堆分配。用户在另一个目标文件中定义的强符号同样可以覆盖默认实现。tests/cxx17/replace-main.cpp 和 replace-lib.cpp 验证两种链接顺序及四个符号的绑定。静态归档仍按未解析符号抽取成员，需要确保包含替换函数的对象参与链接。
 
 按 [C++17 new 表达式](https://timsong-cpp.github.io/cppwp/n4659/expr.new)，元素对齐超过 16 时，先在字节数之后插入 std::align_val_t，只有找不到可行候选时才去掉它重试。默认实现按需生成弱符号，显式调用也能由程序提供全局替换。各解析片段共享同一枚举类型标识。类内普通释放函数优先匹配对齐形式，然后优先不带大小的重载。标准定位数组直接使用传入地址，不写数组头。[重载用例](../tests/cxx17/allocation-aligned.cpp) 验证大小、地址和逆序析构，[直接调用](../tests/cxx17/allocation-direct.cpp) 验证后置替换。[数组构造失败对照](../tests/cxx17/allocation-aligned.cpp) 区分异常值、逆序析构、未调用释放函数、调用重复及传参错误。两种 TinyCPP 均须通过带大小的释放检查。宿主若只缺少该次调用，单独记录退出码 19。不带大小的对照要求三方均成功。
 
-显式 `::delete` 经带虚析构的基类指针释放对象时，先读取最派生对象的地址与对齐。仅对齐超过 16 的多态对象在三字类型描述符之后增加一字，名称地址从偏移 24 移至 32。虚析构完成或抛出时，都使用保存的地址和对齐调用全局释放函数，跳过类内释放函数。[跨文件用例](../tests/cxx17/delete-aligned-main.cpp) 通过多继承的第二个基类观察普通对象和 128 字节对齐的对象。全局带大小释放函数及 new_handler 仍未完整实现。
+依照 [C++17 delete 表达式](https://timsong-cpp.github.io/cppwp/n4659/expr.delete)，完整单对象和元素具有非平凡析构的数组优先选择全局带大小重载。平凡析构数组使用无大小重载。数组传入请求的完整字节数，包含计数头。默认带大小版本转发到对应的无大小版本，保留已有的用户替换。显式调用和取址能在未包含头文件时找到隐式声明。定位构造失败时按形参类型精确匹配，如果匹配到通常的带大小释放函数则诊断。参见[直接取址](../tests/cxx17/implicit-storage.cpp)和[跨单元测试](../tests/cxx17/sized-release-main.cpp)。
+
+显式 `::delete` 经带虚析构的基类指针释放对象时，先读取最派生对象的地址、大小和对齐。多态类型描述符的前三字不变，偏移 24 的高低各 32 位分别记录大小和对齐，名称地址移至偏移 32。旧描述符缺少大小时使用无大小版本。虚析构完成或抛出时，都使用事先保存的布局调用全局释放函数，跳过类内释放函数。[跨文件用例](../tests/cxx17/delete-aligned-main.cpp) 通过多继承的第二个基类观察普通对象和 128 字节对齐的对象。[CMake 示例](../examples/dispatch) 由静态库创建按 64 字节对齐的派生对象，客户端经次基类分别执行普通和全局限定的删除。
 
 [Linux 运行时](../libc/linux.cpp)和[链接器内置分配器](../lib/linux-start.h)依赖 x86-64 的 4096 字节页。每块独占匿名映射，页首存长度，返回地址与页首相距 16 到 4096 字节。free 和 realloc 将地址减一后向下取整找回映射，扩容失败保留旧块。aligned_alloc 拒绝零对齐、非二次幂、超出一页和大小非整数倍的请求。默认对齐 new 对任意合法字节数先检查溢出，再向上取整。测试通过 mincore 核对回收页。若程序定义了分配器家族的任一函数，链接器不再补入内置实现。
 
 0.248.0 起单对象直接使用分配器返回的指针，升级时必须重编分配方与释放方。普通数组保留 16 字节计数头。元素对齐超过 16 时，头部扩至元素的对齐值，行数始终放在首个元素前 16 字节处。行数和总字节数分别保存在隐藏槽中，乘加不得超过 LP64 的 PTRDIFF_MAX。无效长度在调用分配器之前抛出 std::bad_array_new_length，非抛出重载则返回空指针。deallocate 为数组恢复原始地址，类内同时有两种普通释放函数时优先选择不带大小的重载，只有带大小的重载时传入完整分配大小。即使对象平凡初始化、没有运行期回退代码，new 表达式仍检查匹配释放函数的可访问性。此时只查找声明，不引入释放调用。delete 空指针不调用析构或释放。数组不能跨用不同编译器的存储布局。
 
-若有未解析的 malloc、calloc 或 free 且没有外部分配器定义，tcpplink.cpp 按需编译 lib/linux-start.h 中的整套分配函数，以 mmap 和 munmap 分配与回收匿名页。-nostdlib 禁用此路径。普通全局单对象分配通过 calloc 请求至少一个字节，失败时抛 std::bad_alloc。默认 nothrow 入口捕获分配函数抛出的异常，构造异常仍向调用者传播。异常对象自身无法分配时仍会终止。暂未实现 new_handler、超对齐重载与完整的全局带大小释放规则。
+若有未解析的 malloc、calloc 或 free 且没有外部分配器定义，tcpplink.cpp 按需编译 lib/linux-start.h 中的整套分配函数，以 mmap 和 munmap 分配与回收匿名页。-nostdlib 禁用此路径。普通全局单对象分配通过 calloc 请求至少一个字节，默认对齐扩展分配使用 aligned_alloc。默认 nothrow 入口捕获分配函数抛出的异常，构造异常仍向调用者传播。异常对象自身无法分配时仍会终止。
+
+[默认分配函数](https://timsong-cpp.github.io/cppwp/n4659/new.delete.single)每次失败都重新读取 std::new_handler，空值抛出 std::bad_alloc，否则调用处理函数，正常返回后重试。[测试](../tests/cxx17/new-handler-main.cpp) 覆盖替换、清除、抛出派生异常、nothrow 和对齐取整溢出。get/set 和当前回调指针按需生成弱定义，包含头文件的客户端与仅使用 new 表达式的库共享同一槽。x86-64 上自然对齐的指针读取为单条加载，写入由内建 EXCHANGE_POINTER 生成带隐式锁的内存 xchg，返回被换出的旧值。[并发驱动](../tests/cxx17/new-handler-thread.cpp) 核对八个调用者和最终值形成的完整集合。该同步只覆盖处理函数的注册和读取，异常传播仍为单线程。
 
 构造阶段由 ROLLBACK_SCOPE 包裹，分配和保存首地址在进入保护范围前完成。Generator::guarded_init 与异常对象原地构造共用回退链。嵌套分配按从内到外的顺序回退。动态数组每次完整构造后递增索引，失败时 destroy_prefix 从当前索引逆序执行析构。正常 delete[] 复用同一段循环，从分配头读取总数。多维数组按最内层元素计数，不重复求值行数。最后释放初始地址。调用者的自动对象随后按原作用域展开。测试见 [跨单元构造失败](../tests/cxx17/exception-allocation-main.cpp) 与[独立分配计数](../tests/cxx17/allocation-failure.cpp)。
 
@@ -1584,7 +1592,7 @@ tests/cxx17/global-bindings.cpp 检查嵌套字段偏移、数组副本、初始
 
 ### GCC 语法调查汇总
 
-tests/external/cpp17.py 按上游目录与文件名去重，将 819 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。members.json 保留 nsdmi1 至 17、nsdmi-defer1 至 6 和五份专项输入。对递归初值要求四方拒绝。nsdmi10.C 要求两代编译器明确诊断外层类尚未完成。只有实际需要缺省字段的构造才触发该检查。base_type 在解析限定类型后合并前后 const，重复限定报错，指针自身的 const 仍由 stars 处理。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
+tests/external/cpp17.py 按上游目录与文件名去重，将 827 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。members.json 保留 nsdmi1 至 17、nsdmi-defer1 至 6 和五份专项输入。对递归初值要求四方拒绝。nsdmi10.C 要求两代编译器明确诊断外层类尚未完成。只有实际需要缺省字段的构造才触发该检查。base_type 在解析限定类型后合并前后 const，重复限定报错，指针自身的 const 仍由 stars 处理。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
 
 ## 未求值操作数与函数原型
 

@@ -1,6 +1,6 @@
 #include "sensor.h"
 
-class Sensor final : public Reading, public Calibration {
+class alignas(64) Sensor final : public Reading, public Calibration {
     int sample;
 public:
     explicit Sensor(int initial) : sample(initial) {}

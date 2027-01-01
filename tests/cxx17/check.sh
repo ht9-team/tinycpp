@@ -13,6 +13,7 @@ reject_source() {
         set -- -std=c++17 -fsyntax-only bad.cpp
         if test "$compiler" != "$tcpp"; then
             set -- -pedantic-errors "$@"
+            if test "$extension" = sized; then set -- -fsized-deallocation "$@"; fi
             if test "$compiler" = clang++ && test "$extension" = nested; then
                 set -- -Wno-nested-anon-types "$@"
             fi
@@ -3933,14 +3934,34 @@ cc -fsanitize=address -no-pie aligned-new.o -o aligned-new-asan
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 timeout 10 ./aligned-new-asan
 echo 'C++17 over-aligned new, placement fallback and constructor rollback OK'
 
-cp "$root"/tests/cxx17/delete-aligned* .
-"$tcpp" -std=c++17 -I "$root/include" -I "$root/libcxx/include" -c delete-aligned-lib.cpp -o delete-lib.o
-"$tcpp" -std=c++17 -c delete-aligned-main.cpp -o delete-main.o
-for order in 'delete-main.o delete-lib.o' 'delete-lib.o delete-main.o'; do
-    "$tcpp" $order -o delete-aligned
-    timeout 5 ./delete-aligned || { echo "Qualified delete $order returned $?"; exit 1; }
+sh "$root/tests/cxx17/storage.sh" "$root" "$tcpp"
+sh "$root/tests/cxx17/new-handler.sh" "$root" "$tcpp"
+for compiler in "$tcpp" g++ clang++; do
+    set -- -pedantic-errors -fsized-deallocation
+    if test "$compiler" = "$tcpp"; then set --; fi
+    "$compiler" -std=c++17 "$@" "$root/tests/cxx17/implicit-storage.cpp" -o direct-storage
+    timeout 5 ./direct-storage
 done
-echo 'Qualified delete with dynamic alignment and throwing virtual destructor OK'
+for code in \
+    'void *operator new(unsigned long,unsigned long); struct X{X();}; void f(){new(42) X;}' \
+    'void *operator new[](unsigned long,unsigned long); struct X{X();}; void f(){new(42) X[2];}' \
+    'struct X{X(); void *operator new(unsigned long,unsigned long); void operator delete(void*,unsigned long);}; void f(){new(42) X;}'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code" sized
+    "$tcpp" -std=c++17 -fsyntax-only bad.cpp 2>log && exit 1
+    grep -Fq 'placement new selects a usual sized deallocation function' log
+done
+for code in \
+    'int f(int *p){return int(p);}' \
+    'double f(int *p){return double(p);}' \
+    'long f(int *p){return long{p};}' \
+    'int n; constexpr long address=long(&n);'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+echo 'Implicit storage declarations and pointer-to-integer cast boundaries OK'
 
 cp "$root"/tests/cxx17/allocation.cpp .
 for compiler in g++ clang++; do
