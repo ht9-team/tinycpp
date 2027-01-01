@@ -1,0 +1,6 @@
+C++ 2
+apple 3
+apple! 1
+pear 2
+猫 2
+苹果 1

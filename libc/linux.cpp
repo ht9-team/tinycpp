@@ -157,7 +157,14 @@ int fchmod(int fd, unsigned mode) { return os(91, fd, mode); }
 int rename(const char *from, const char *to) { return os(82, (long)from, (long)to); }
 int unlink(const char *path) { return os(87, (long)path); }
 int rmdir(const char *path) { return os(84, (long)path); }
-ssize_t write(int fd, const void *p, size_t n) { return os(1, fd, (long)p, n); }
+// Retry only an interrupted syscall. Short reads and writes are observable.
+static ssize_t io_call(int operation, int fd, long data, size_t size) {
+    ssize_t n;
+    do { n = os(operation, fd, data, size); } while (n < 0 && errno == EINTR);
+    return n;
+}
+ssize_t read(int fd, void *p, size_t n) { return io_call(0, fd, (long)p, n); }
+ssize_t write(int fd, const void *p, size_t n) { return io_call(1, fd, (long)p, n); }
 int close(int fd) { return os(3, fd); }
 int isatty(int fd) {
     char settings[64];
@@ -206,8 +213,7 @@ static size_t transfer(int operation, long data, size_t size, size_t count, FILE
     size_t total = size * count;
     size_t pos = 0;
     while (pos < total) {
-        long n = os(operation, descriptor(f), data + pos, total - pos);
-        if (n < 0 && errno == EINTR) continue;
+        long n = io_call(operation, descriptor(f), data + pos, total - pos);
         if (n <= 0) break;
         pos += (size_t)n;
     }
@@ -222,9 +228,7 @@ size_t fwrite(const void *p, size_t width, size_t n, FILE *f) {
 // Read exactly the requested line, leaving the next byte available
 // even when callers mix fgets, fgetc and fread on an unbuffered handle.
 static int read_byte(FILE *f, unsigned char *out) {
-    long n;
-    do { n = os(0, descriptor(f), (long)out, 1); } while (n < 0 && errno == EINTR);
-    return (int)n;
+    return (int)read(descriptor(f), out, 1);
 }
 int fgetc(FILE *f) {
     unsigned char byte;

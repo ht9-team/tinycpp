@@ -5,6 +5,7 @@ typedef long ssize_t;
 typedef int pid_t;
 #define STDERR_FILENO 2
 extern "C" int isatty(int);
+extern "C" ssize_t read(int, void *, size_t);
 extern "C" ssize_t write(int, const void *, size_t);
 extern "C" int close(int);
 extern "C" int unlink(const char *);

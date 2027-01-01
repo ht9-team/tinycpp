@@ -1,6 +1,18 @@
 #include <string>
 
 int main() {
+    std::string bytes("a\0b", 3);
+    if (bytes.length() != 3 || bytes[1] || bytes[2] != 'b') return 20;
+    bytes.reserve(128);
+    size_t reserved = bytes.capacity();
+    if (reserved < 128 || bytes[2] != 'b') return 21;
+    bytes.clear();
+    for (int i = 0; i < 127; ++i) bytes.push_back('a');
+    bytes += 'x';
+    if (bytes.capacity() != reserved || bytes[127] != 'x' || bytes.c_str()[128]) return 22;
+    std::string grown(static_cast<std::string &&>(bytes));
+    bytes.push_back('z');
+    if (bytes != "z" || grown[127] != 'x' || grown.capacity() < 128) return 23;
     std::string s = "alpha beta gamma";
     s.replace(0, 6, "").replace(s.find("gamma"), 5, "end");
     if (s != "beta end" || s.find("end", 6) != std::string::npos) return 1;

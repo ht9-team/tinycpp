@@ -16,7 +16,28 @@ cat >>"$pkg/examples/records/CMakeLists.txt" <<'CMAKE'
 target_compile_options(records PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/build policy.h")
 CMAKE
 cd "$tmp"
+for compiler in g++ clang++; do
+    "$compiler" -std=c++17 -pedantic-errors "$pkg/examples/wordcount/main.cpp" \
+        "$pkg/examples/wordcount/wordcount.cpp" -o reference
+    timeout 5 ./reference <"$pkg/examples/wordcount/input.txt" >actual
+    cmp "$pkg/examples/wordcount/expected.txt" actual
+    echo "Word count with $compiler and its standard library OK"
+done
 for generator in Ninja 'Unix Makefiles'; do
+    words="$tmp/words $generator"
+    cmake -G "$generator" -S "$pkg/examples/wordcount" -B "$words" \
+        -DCMAKE_TOOLCHAIN_FILE="$pkg/cmake/TinyCPP.cmake"
+    cmake --build "$words"
+    test -s "$words/libcounts.a"
+    ctest --test-dir "$words" --output-on-failure
+    readelf -lWd "$words/wordcount" >headers
+    if grep -Eq 'INTERP|NEEDED|RWE' headers; then exit 1; fi
+    timeout 5 "$words/wordcount" </dev/null >empty
+    test ! -s empty
+    printf 'b a b' | timeout 5 "$words/wordcount" >actual
+    printf 'a 1\nb 2\n' >expected
+    cmp actual expected
+    echo "Word count static library and console I/O with $generator OK"
     hooks="$tmp/hooks $generator"
     cmake -G "$generator" -S "$pkg/examples/hooks" -B "$hooks" \
         -DCMAKE_TOOLCHAIN_FILE="$pkg/cmake/TinyCPP.cmake"

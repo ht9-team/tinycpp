@@ -14,6 +14,7 @@ reject() {
     grep -F '[ERROR]' err
 }
 sh "$root/tests/link/weak.sh" "$root" "$tcpp"
+sh "$root/tests/link/stream-runtime.sh" "$root" "$tcpp"
 for directive in '#pragma weak' '#pragma weak a = b' '#pragma weak 17'; do
     echo "$directive" >bad-weak.cpp
     reject -c bad-weak.cpp -o bad-weak.o

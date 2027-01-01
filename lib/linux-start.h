@@ -27,8 +27,18 @@ static const unsigned char exit_code[] = {
     0xb8, 60, 0, 0, 0,            // SYS_exit
     0x0f, 0x05, 0xf4
 };
+// Raw descriptor I/O. Retry -EINTR, returning other kernel results unchanged.
+static const unsigned char read_code[] = {
+    0x31, 0xc0,                   // xor eax,eax (SYS_read)
+    0x0f, 0x05,                   // syscall
+    0x48, 0x83, 0xf8, 0xfc,       // cmp rax,-4
+    0x74, 0xf6, 0xc3              // je read; ret
+};
 static const unsigned char write_code[] = {
-    0xb8, 1, 0, 0, 0, 0x0f, 0x05, 0xc3 // SYS_write
+    0xb8, 1, 0, 0, 0,             // mov eax,1 (SYS_write)
+    0x0f, 0x05,                   // syscall
+    0x48, 0x83, 0xf8, 0xfc,       // cmp rax,-4
+    0x74, 0xf3, 0xc3              // je write; ret
 };
 
 // Adapt the SysV function ABI to Linux's six-argument syscall ABI.
@@ -97,13 +107,38 @@ static const char allocation_source[] =
     "}\n"
     "#endif\n";
 
+// Compile only the missing byte operations, even when a user supplies
+// some of these functions in an object or archive.
+static const char memory_source[] =
+    "#ifdef TCPP_USE_MEMCPY\n"
+    "extern \"C\" void *memcpy(void *dst, const void *src, unsigned long n) {\n"
+    "  unsigned char *to = (unsigned char *)dst;\n"
+    "  const unsigned char *from = (const unsigned char *)src;\n"
+    "  for (unsigned long i = 0; i < n; ++i) to[i] = from[i];\n"
+    "  return dst;\n"
+    "}\n"
+    "#endif\n"
+    "#ifdef TCPP_USE_MEMCMP\n"
+    "extern \"C\" int memcmp(const void *a, const void *b, unsigned long n) {\n"
+    "  const unsigned char *x = (const unsigned char *)a;\n"
+    "  const unsigned char *y = (const unsigned char *)b;\n"
+    "  for (unsigned long i = 0; i < n; ++i) if (x[i] != y[i]) return x[i] - y[i];\n"
+    "  return 0;\n"
+    "}\n"
+    "#endif\n"
+    "#ifdef TCPP_USE_STRLEN\n"
+    "extern \"C\" unsigned long strlen(const char *s) {\n"
+    "  unsigned long n = 0; while (s[n]) ++n; return n;\n"
+    "}\n"
+    "#endif\n";
+
 // Compile this source with TinyCPP only when puts is referenced.
 static const char puts_source[] =
-    "extern \"C\" int write(int, const char *, int);\n"
+    "extern \"C\" long write(int, const void *, unsigned long);\n"
     "extern \"C\" int puts(const char *s) {\n"
-    "  int length = 0; while (s[length]) ++length;\n"
-    "  int sent = 0; while (sent < length) {\n"
-    "    int n = write(1, s + sent, length - sent);\n"
+    "  unsigned long length = 0; while (s[length]) ++length;\n"
+    "  unsigned long sent = 0; while (sent < length) {\n"
+    "    long n = write(1, s + sent, length - sent);\n"
     "    if (n <= 0) return -1;\n"
     "    sent += n;\n"
     "  }\n"

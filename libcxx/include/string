@@ -9,6 +9,7 @@ namespace std {
 class string {
     char *data_;
     size_t size_;
+    size_t capacity_;
     // Keep the old buffer alive while reading a substring of ourselves.
     bool splice(size_t pos, size_t count, const char *text, size_t n) {
         if (!text || pos > size_) return false;
@@ -23,26 +24,47 @@ class string {
         next[keep + n] = 0;
         free(data_);
         data_ = next;
-        size_ = keep + n;
+        size_ = capacity_ = keep + n;
         return true;
     }
 public:
     static constexpr size_t npos = SIZE_MAX;
-    string(const char *s = nullptr) : data_(nullptr), size_(0) {
+    string(const char *s = nullptr) : data_(nullptr), size_(0), capacity_(0) {
         if (s) assign(s);
     }
-    string(const string &other) : data_(nullptr), size_(0) { copy_from(other); }
-    string(string &&other) : data_(nullptr), size_(0) { move_from(other); }
+    string(const char *s, size_t n) : data_(nullptr), size_(0), capacity_(0) { splice(0, 0, s, n); }
+    string(const string &other) : data_(nullptr), size_(0), capacity_(0) { copy_from(other); }
+    string(string &&other) : data_(nullptr), size_(0), capacity_(0) { move_from(other); }
     string &operator=(const string &other) { copy_from(other); return *this; }
     string &operator=(string &&other) { move_from(other); return *this; }
     string &operator=(const char *text) { assign(text); return *this; }
-    ~string() { clear(); }
+    ~string() { free(data_); }
     void clear() {
-        free(data_);
-        data_ = nullptr;
         size_ = 0;
+        if (data_) data_[0] = 0;
     }
     size_t size() const { return size_; }
+    size_t length() const { return size_; }
+    size_t capacity() const { return capacity_; }
+    void reserve(size_t n) {
+        if (n <= capacity_ || n == npos) return;
+        char *next = (char *)malloc(n + 1);
+        if (!next) return;
+        if (size_) memcpy(next, data_, size_);
+        next[size_] = 0;
+        free(data_);
+        data_ = next;
+        capacity_ = n;
+    }
+    void push_back(char c) {
+        if (size_ == capacity_) {
+            if (size_ >= npos / 2) return;
+            reserve(size_ ? size_ * 2 : 32);
+            if (size_ == capacity_) return;
+        }
+        data_[size_++] = c;
+        data_[size_] = 0;
+    }
     bool empty() const { return !size_; }
     char *begin() { return data_; }
     char *end() { return size_ ? data_ + size_ : data_; }
@@ -89,6 +111,7 @@ public:
     bool assign(const char *s) { return s && splice(0, size_, s, strlen(s)); }
     bool append(const char *s) { return s && splice(size_, 0, s, strlen(s)); }
     string &operator+=(const char *text) { append(text); return *this; }
+    string &operator+=(char c) { push_back(c); return *this; }
     string &operator+=(const string &other) {
         splice(size_, 0, other.c_str(), other.size_);
         return *this;
@@ -98,11 +121,12 @@ public:
     }
     void move_from(string &source) {
         if (this == &source) return;
-        clear();
+        free(data_);
         data_ = source.data_;
         size_ = source.size_;
+        capacity_ = source.capacity_;
         source.data_ = nullptr;
-        source.size_ = 0;
+        source.size_ = source.capacity_ = 0;
     }
 };
 }

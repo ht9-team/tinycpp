@@ -1,0 +1,185 @@
+#ifndef TCPP_IOSTREAM
+#define TCPP_IOSTREAM
+
+#include <string>
+#include <unistd.h>
+
+// Narrow streams for the Linux target. Keep the standard descriptors
+// independent of the different FILE layouts used by the two C runtimes.
+namespace std {
+struct ostream {
+    int __fd;
+    bool __error;
+
+    bool good() const { return !__error; }
+    bool fail() const { return __error; }
+    bool bad() const { return __error; }
+    explicit operator bool() const { return !__error; }
+    void clear() { __error = false; }
+    ostream &flush() { return *this; } // writes are unbuffered
+    ostream &write(const char *s, long length) {
+        while (!__error && length > 0) {
+            ssize_t n = ::write(__fd, s, length);
+            if (n <= 0) __error = true;
+            else {
+                s += n;
+                length -= n;
+            }
+        }
+        return *this;
+    }
+    ostream &put(char c) { return write(&c, 1); }
+    ostream &operator<<(char c) { return put(c); }
+    ostream &operator<<(signed char c) { return put((char)c); }
+    ostream &operator<<(unsigned char c) { return put((char)c); }
+    ostream &operator<<(const char *s) {
+        if (!s) { __error = true; return *this; }
+        return write(s, strlen(s));
+    }
+    ostream &operator<<(const string &s) { return write(s.c_str(), s.size()); }
+    ostream &operator<<(ostream &(*apply)(ostream &)) { return apply(*this); }
+    ostream &operator<<(bool n) { return put(n ? '1' : '0'); }
+    ostream &operator<<(int n) { return digits(n, n < 0); }
+    ostream &operator<<(unsigned n) { return digits(n, false); }
+    ostream &operator<<(long n) { return digits(n, n < 0); }
+    ostream &operator<<(unsigned long n) { return digits(n, false); }
+    ostream &operator<<(long long n) { return digits(n, n < 0); }
+    ostream &operator<<(unsigned long long n) { return digits(n, false); }
+
+private:
+    ostream &digits(unsigned long n, bool negative) {
+        char buf[21];
+        int i = 21;
+        if (negative) n = 0UL - n;
+        do {
+            buf[--i] = (char)('0' + n % 10);
+            n /= 10;
+        } while (n);
+        if (negative) buf[--i] = '-';
+        return write(buf + i, 21 - i);
+    }
+};
+
+inline ostream &flush(ostream &out) { return out.flush(); }
+inline ostream &endl(ostream &out) { return out.put('\n').flush(); }
+
+class istream {
+    unsigned char input_[1024];
+    int pos_, end_;
+    bool eof_, fail_, bad_;
+
+    // Keep the first unconsumed character for the next extraction,
+    // including getline immediately after a formatted read.
+    int look() {
+        if (eof_ || bad_) return -1;
+        if (pos_ == end_) {
+            ssize_t n = ::read(0, input_, sizeof(input_));
+            if (n <= 0) {
+                if (n == 0) eof_ = true;
+                else bad_ = true;
+                return -1;
+            }
+            pos_ = 0;
+            end_ = (int)n;
+        }
+        return input_[pos_];
+    }
+    bool space(int c) const { return c == ' ' || (c >= '\t' && c <= '\r'); }
+    bool ready(bool skip) {
+        if (!good()) { fail_ = true; return false; }
+        if (skip) {
+            while (space(look())) ++pos_;
+            if (look() < 0) { fail_ = true; return false; }
+        }
+        return true;
+    }
+    unsigned long number(unsigned long maximum, bool is_signed) {
+        int c = look();
+        bool negative = c == '-';
+        if (negative || c == '+') { ++pos_; c = look(); }
+        if (c < '0' || c > '9') { fail_ = true; return 0; }
+        unsigned long limit = maximum;
+        if (negative && is_signed) ++limit;
+        unsigned long n = 0;
+        do {
+            unsigned digit = c - '0';
+            if (n > (limit - digit) / 10) {
+                fail_ = true;
+                n = limit;
+            } else n = n * 10 + digit;
+            ++pos_;
+            c = look();
+        } while (c >= '0' && c <= '9');
+        if (negative && (is_signed || !fail_)) return 0UL - n;
+        return n;
+    }
+    istream &text(string &s, bool word, unsigned char delimiter) {
+        if (!ready(word)) return *this;
+        s.clear();
+        for (;;) {
+            int c = look();
+            if (c < 0) {
+                if (s.empty()) fail_ = true;
+                break;
+            }
+            if (word && space(c)) break;
+            ++pos_;
+            if (!word && c == delimiter) break;
+            size_t before = s.size();
+            s.push_back((char)c);
+            if (s.size() == before) { bad_ = true; break; }
+        }
+        return *this;
+    }
+public:
+    bool eof() const { return eof_; }
+    bool bad() const { return bad_; }
+    bool fail() const { return fail_ || bad_; }
+    bool good() const { return !eof_ && !fail(); }
+    explicit operator bool() const { return !fail(); }
+    void clear() { eof_ = fail_ = bad_ = false; }
+    istream &operator>>(string &s) { return text(s, true, 0); }
+    istream &__line(string &s, char delimiter) { return text(s, false, (unsigned char)delimiter); }
+    istream &operator>>(char &c) {
+        if (ready(true)) c = (char)input_[pos_++];
+        return *this;
+    }
+    istream &operator>>(int &n) {
+        if (ready(true)) n = (int)number(INT32_MAX, true);
+        return *this;
+    }
+    istream &operator>>(unsigned &n) {
+        if (ready(true)) n = (unsigned)number(UINT32_MAX, false);
+        return *this;
+    }
+    istream &operator>>(long &n) {
+        if (ready(true)) n = (long)number(INT64_MAX, true);
+        return *this;
+    }
+    istream &operator>>(unsigned long &n) {
+        if (ready(true)) n = number(UINT64_MAX, false);
+        return *this;
+    }
+    istream &operator>>(long long &n) {
+        if (ready(true)) n = (long long)number(INT64_MAX, true);
+        return *this;
+    }
+    istream &operator>>(unsigned long long &n) {
+        if (ready(true)) n = number(UINT64_MAX, false);
+        return *this;
+    }
+};
+
+inline istream &getline(istream &in, string &s, char delimiter = '\n') {
+    return in.__line(s, delimiter);
+}
+
+// The same inline definitions are visible from every translation unit.
+namespace __tc_streams {
+inline istream cin;
+inline ostream cout{1, false};
+inline ostream cerr{2, false};
+}
+using __tc_streams::cin, __tc_streams::cout, __tc_streams::cerr;
+}
+#endif

@@ -1,0 +1,4 @@
+pear  猫 apple  pear
+apple	C++ 苹果
+
+C++ apple! 猫 apple

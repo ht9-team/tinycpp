@@ -74,6 +74,14 @@ jobs:
           echo "Static exit order status $? (expected 42)"
           timeout 15 build/plain/tcpp -std=c++17 tests/link/static-template-lib.cpp -run tests/link/static-template-main.cpp
           echo "Static template status $? (expected 42)"
+          for sample in tests/libcxx/streams.cpp examples/wordcount/{main,wordcount}.cpp; do
+            timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -c "$sample" -o build/stream-probe.o
+            echo "$sample compile status $?"
+          done
+          timeout 15 build/plain/tcpp -I include -I libcxx/include examples/wordcount/wordcount.cpp -run examples/wordcount/main.cpp <examples/wordcount/input.txt
+          echo "Word count status $?"
+          (root=$PWD; cd build && sh "$root/tests/link/stream-runtime.sh" "$root" "$root/build/plain/tcpp")
+          echo "Descriptor runtime status $?"
           timeout 40 sh tests/link/check.sh
           echo "Static link suite status $?"
           timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include tests/cxx17/delete-aligned-lib.cpp -run tests/cxx17/delete-aligned-main.cpp
@@ -366,6 +374,10 @@ jobs:
           rm buffer.log
           echo 'Packaged nullptr, global using and bounded formatting OK'
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -run tests/libcxx/placement.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include examples/wordcount/wordcount.cpp -run examples/wordcount/main.cpp <examples/wordcount/input.txt >words.out
+          cmp examples/wordcount/expected.txt words.out
+          rm words.out
+          echo "Packaged word count direct run OK"
           for example in initializer-list static-list traits sfinae; do
             timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include -run "tests/libcxx/$example.cpp"
           done
@@ -525,6 +537,13 @@ jobs:
             timeout 15 build/container-sanitized
             echo "Bundled $sample ASan, LSan and UBSan OK"
           done
+          g++ -std=c++17 -nostdinc++ -I libcxx/include -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -no-pie examples/wordcount/{main,wordcount}.cpp -o build/words-sanitized
+          timeout 15 build/words-sanitized <examples/wordcount/input.txt >build/words.out
+          cmp examples/wordcount/expected.txt build/words.out
+          printf '%016385d x x' 0 | timeout 15 build/words-sanitized >build/words.out
+          printf '%016385d 1\nx 2\n' 0 >build/words.expected
+          cmp build/words.expected build/words.out
+          echo "Bundled streams, growing strings and word count ASan, LSan and UBSan OK"
       - name: Exercise shared configuration, persistence and synchronization with sanitizers
         env:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1

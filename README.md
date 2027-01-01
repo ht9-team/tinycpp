@@ -6,6 +6,27 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 **兼容性**　首个完整目标是 C++17，当前实现仍是子集。异常处理、虚继承、成员函数指针、long double、模板和标准库仍有缺口。0.243.0 在函数模板实例的内部符号中加入返回类型模式，升级时请重新编译引用或定义这些实例的目标文件与静态库。
 
+## 从一个小项目开始
+
+优先支持常见 C++17 项目的编译、链接与运行。自带库按项目实际用到的接口扩展。Linux 开发包里有一个[词频工具](examples/wordcount)，主程序从标准输入读取单词，静态库负责按键输出计数。源文件使用标准头和标准写法，可以交给 G++ 或 Clang++ 编译。
+
+在解压目录中直接运行，输入 `pear apple pear` 会依次输出 `apple 1` 和 `pear 2`。
+
+```sh
+printf 'pear apple pear\n' | ./tcpp-standalone -std=c++17 -I include -I libcxx/include \
+  examples/wordcount/wordcount.cpp -run examples/wordcount/main.cpp
+```
+
+也可以用工程自带的 CMakeLists.txt 生成静态库和可执行文件。
+
+```sh
+cmake -G Ninja -S examples/wordcount -B out-words -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/TinyCPP.cmake"
+cmake --build out-words
+ctest --test-dir out-words --output-on-failure
+```
+
+**升级提示**　0.282.0 的精简 `std::string` 新增容量字段。请重新编译用过旧版字符串的目标文件和静态库，包括间接使用字符串的容器。
+
 ## 语言特性示例
 
 [固定前缀回调](tests/cxx17/callback-prefix.cpp) 可以把通道号留给库来填。对于 `R (*fn)(int, A...)`，传入 `long read(int, long, int)` 时，R 为 long，A 仅包含 long 和 int。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/callback-selection.cpp` 验证重载、取址和偏特化。[静态库示例](examples/adapters) 在库内实例化 on_channel，客户端通过 extern template 引用同一实例。
@@ -435,7 +456,7 @@ ctest --test-dir out-app --output-on-failure
 ```
 
 - [CMake 示例](examples/cxx17/CMakeLists.txt) 用 `cmake -S examples/cxx17 -B out -G Ninja -DCMAKE_CXX_COMPILER="$PWD/plain/tcpp"` 配置，执行 `cmake --build out && ctest --test-dir out` 构建并运行。需要 CMake、Ninja、ar 和 ranlib。CMake 将编译器标为 unknown，可探测目标指针宽度。TinyCPP 负责源码编译和可执行文件链接。
-- `-static` 显式选择静态链接，最多接受 64 个输入文件。内置启动代码、简化的 write、puts 和 abort，支持 GNU/LLVM 普通静态归档。用 `tcpp main.o -Llib -lwide -o demo` 按顺序链接，库只在显式 `-L` 目录中查找。指定 `-nostdlib` 时需要输入提供 `_start`。
+- `-static` 显式选择静态链接，最多接受 64 个输入文件。内置启动代码，按需提供 read、write、puts、abort、memcpy、memcmp 和 strlen，支持 GNU/LLVM 普通静态归档。用 `tcpp main.o -Llib -lwide -o demo` 按顺序链接，库只在显式 `-L` 目录中查找。指定 `-nostdlib` 时需要输入提供 `_start`。
 - `-E` 只预处理，默认输出到标准输出。`-I DIR` 增加头文件目录，`-D NAME[=VALUE]` 预定义宏。支持对象宏、函数宏、条件编译、文件包含、[C++17 头文件探测](tests/pp/availability.cpp)、[替代运算符与双字符记号](tests/pp/alternatives.cpp)、#pragma once 和 push_macro/pop_macro。[宏示例](tests/pp/macros.cpp) 覆盖字符串化、记号拼接、可变参数、嵌套展开、跨行调用和由宏指定的头文件。`#if __has_include(<value.h>)` 使用与包含指令相同的搜索目录，只探测的文件不会写入依赖清单。预处理条件的整数字面量使用 64 位有符号或无符号类型，浮点字面量会报错。暂不支持 GNU 省略逗号扩展和完整递归重扫描规则。
 - `tcpp -imacros build-flags.h -include prefix.h -c main.cpp -o main.o` 在每个翻译单元前加载构建配置。先处理全部 `-D` 和 `-U`，再依次读取只保留宏的 `-imacros` 文件和保留声明的 `-include` 文件。文件名作为独立参数，两组选项总计最多 64 项。相对路径先查工作目录，再查 `-I`。两组文件和传递包含均计入依赖。
 - @FILE 展开响应文件中的编译或链接参数，支持单双引号、反斜线转义和嵌套。相对路径基于当前工作目录。选项单独接收的值以 @ 开头时按字面量处理。-D 与 -U 按传入顺序定义或取消宏。例如 tcpp @flags.rsp -UDEBUG -c main.cpp -o main.o。-run 后的参数原样传给程序。
@@ -562,6 +583,10 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 ## 精简 C++ 库
 
+[控制台输入输出](libcxx/include/iostream) 支持常见的 `std::cin >> n`、`std::getline(std::cin, line)`、`std::cout << word << ' ' << count << '\n'` 和 `std::cerr << message << std::endl`。输入支持窄字符、字符串和十进制整数。可以检查 eof、fail、bad、good，用 clear 清除错误状态。UTF-8 按字节处理，只按 ASCII 空白分词。暂不支持浮点格式化、文件流、宽字符及区域设置。读取同一输入时请避免混用 cin 和 C 的输入函数。
+
+[精简字符串](libcxx/include/string) 支持带显式长度的构造、length、reserve、capacity、push_back 和单字符追加。clear 保留已分配的缓冲区。按长度构造和输出可以保留中间的零字节。
+
 [有序映射](tests/libcxx/map.cpp) 支持 `std::map<int, std::string>`、只读键、下标、insert、find、count、lower_bound、upper_bound、erase、clear、swap、复制和移动。按键有序遍历，支持自定义比较器和 `std::greater<int>`。当前不提供分配器参数、节点句柄、透明查找、emplace 或迭代器与常量迭代器之间的隐式转换。字符串可按字典序比较。
 
 [输入与条件语句](tests/libcxx/selection.cpp) 用 if 初始化语句读取真实标准输入，再用 std::any_of 检索关键词。运行 `printf 'while\n' | tcpp -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/selection.cpp`。精简 cstdio 新增 fgets、fgetc、getchar，独立运行时按字节读取，保留换行符。[谓词算法](tests/libcxx/predicates.cpp) 还覆盖 all_of、none_of、find_if、find_if_not 和 count_if。
@@ -589,9 +614,9 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-[0.280.0 的对照报告](https://github.com/ht9-team/tinycpp/actions/runs/53082592120/artifacts/18378587828) 中，四方共同接受 573 份、共同拒绝 224 份，两套参考编译器对 39 份有分歧。另有 9 份源码两套参考均接受而 TinyCPP 拒绝。移除 `-w` 后，两套参考共同拒绝其中 7 份，只有 G++ 接受 nullptr22.C，两套均接受含扩展汇编的 noexcept-type14.C。另取 4 个去掉扩展的可移植对照，四方编译和运行均通过，原调查计数不变。
+[0.281.0 的对照报告](https://github.com/ht9-team/tinycpp/actions/runs/53089070317/artifacts/18381987552) 中，四方共同接受 578 份、共同拒绝 225 份，两套参考编译器对 39 份有分歧。另有 9 份源码两套参考均接受而 TinyCPP 拒绝。移除 `-w` 后，两套参考共同拒绝其中 7 份，只有 G++ 接受 nullptr22.C，两套均接受含扩展汇编的 noexcept-type14.C。另取 4 个去掉扩展的可移植对照，四方编译和运行均通过，原调查计数不变。
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。0.280.0 的两代 TinyCPP 各运行通过 407 份，其中 402 份四方均通过。部分用例需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。0.281.0 的两代 TinyCPP 各运行通过 412 份，其中 407 份四方均通过。部分用例需要附加驱动。
 
 [语法回归清单](tests/external/gcc-required.txt) 列出 580 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 

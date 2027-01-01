@@ -135,7 +135,6 @@ struct Linker {
     InputObject *objects, *last;
     Reference *references;
     Definition *definitions;
-    bool wants_puts, wants_write, wants_syscall;
     ObjectImage *out;
     size_t objects_start, objects_end;
     const char **error;
@@ -187,12 +186,15 @@ struct Linker {
             return fail("out of memory");
         *r = {name, references};
         references = r;
-        if (!strcmp(name, "puts"))
-            wants_puts = true;
-        if (!strcmp(name, "write"))
-            wants_write = true;
-        if (!strcmp(name, "__tcpp_syscall"))
-            wants_syscall = true;
+        return true;
+    }
+
+    bool add_stub(const char *name, const unsigned char *code, size_t size) {
+        if (!needed(name)) return true;
+        size_t offset = out->size;
+        if (!define(name, nullptr, base + offset) || !out->resize(offset + size))
+            return false;
+        memcpy(out->data + offset, code, size);
         return true;
     }
 
@@ -446,7 +448,7 @@ bool link_linux(ObjectImage *objects, size_t count, bool no_runtime,
         if (!l.add(&objects[i]))
             return false;
 
-    ObjectImage runtime = {}, abort_runtime = {}, allocation_runtime = {};
+    ObjectImage runtime = {}, abort_runtime = {}, allocation_runtime = {}, memory_runtime = {};
     bool aligned = !no_runtime && l.needed("aligned_alloc");
     bool resize = !no_runtime && l.needed("realloc");
     if (!no_runtime && (aligned || resize || l.needed("calloc") || l.needed("malloc") || l.needed("free")) &&
@@ -467,11 +469,26 @@ bool link_linux(ObjectImage *objects, size_t count, bool no_runtime,
             !l.add(&abort_runtime))
             return l.fail("cannot compile built-in abort");
     }
-    if (!no_runtime && l.wants_puts && !l.find("puts")) {
+    if (!no_runtime && l.needed("puts")) {
         TCPPState compiler = {};
         if (!tcpp_compile(&compiler, {puts_source, sizeof(puts_source) - 1}, &runtime) ||
             !l.add(&runtime))
             return l.fail("cannot compile built-in puts");
+    }
+    if (!no_runtime) {
+        const char *options[3] = {};
+        size_t n = 0;
+        if (l.needed("memcpy")) options[n++] = "TCPP_USE_MEMCPY";
+        if (l.needed("memcmp")) options[n++] = "TCPP_USE_MEMCMP";
+        if (l.needed("strlen")) options[n++] = "TCPP_USE_STRLEN";
+        if (n) {
+            TCPPState compiler = {};
+            compiler.pp.defines = options;
+            compiler.pp.define_count = n;
+            if (!tcpp_compile(&compiler, {memory_source, sizeof(memory_source) - 1}, &memory_runtime) ||
+                !l.add(&memory_runtime))
+                return l.fail("cannot compile built-in memory helpers");
+        }
     }
     Definition *entry = l.find(no_runtime ? "_start" : "main");
     if (!entry || !entry->section || !(entry->section->header.sh_flags & SHF_EXECINSTR))
@@ -499,20 +516,12 @@ bool link_linux(ObjectImage *objects, size_t count, bool no_runtime,
         size_t stop = output->size;
         if (!output->resize(stop + sizeof(exit_code))) return l.fail("out of memory");
         memcpy(output->data + stop, exit_code, sizeof(exit_code));
-        if (l.wants_syscall && !l.find("__tcpp_syscall")) {
-            size_t offset = output->size;
-            if (!l.define("__tcpp_syscall", nullptr, base + offset) ||
-                !output->resize(offset + sizeof(syscall_code)))
-                return l.fail("cannot add Linux system call entry");
-            memcpy(output->data + offset, syscall_code, sizeof(syscall_code));
-        }
-        if (l.wants_write && !l.find("write")) {
-            size_t offset = output->size;
-            if (!l.define("write", nullptr, base + offset) ||
-                !output->resize(offset + sizeof(write_code)))
-                return l.fail("cannot add built-in write");
-            memcpy(output->data + offset, write_code, sizeof(write_code));
-        }
+        if (!l.add_stub("__tcpp_syscall", syscall_code, sizeof(syscall_code)))
+            return l.fail("cannot add Linux system call entry");
+        if (!l.add_stub("read", read_code, sizeof(read_code)))
+            return l.fail("cannot add built-in read");
+        if (!l.add_stub("write", write_code, sizeof(write_code)))
+            return l.fail("cannot add built-in write");
     }
     l.objects_start = output->size;
     if (!l.segment(&ph[0], PF_R | PF_X, 0)) return false;
