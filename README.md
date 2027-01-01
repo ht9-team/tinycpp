@@ -35,7 +35,17 @@ cmake --build out-queue
 ctest --test-dir out-queue --output-on-failure
 ```
 
+[投票排名](examples/ranking) 把候选人姓名写成 `std::vector<std::string> labels{"Pine", "Elm", "Ash", "Oak", "Fir"};`。主程序用 `std::vector<int> votes(labels.size(), 0);` 计票。静态库调整索引数组长度，用捕获票数和姓名的 lambda 排序。得票最多的 Oak 和 Pine 同为 3 票，按名字排出先后。可以用下面的命令构建，再用 CTest 核对[完整结果](examples/ranking/expected.txt)。
+
+```sh
+cmake -G Ninja -S examples/ranking -B out-ranking -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/TinyCPP.cmake"
+cmake --build out-ranking
+ctest --test-dir out-ranking --output-on-failure
+```
+
 **升级提示**　0.283.0 改变了 vector 内部存储和析构方式，使用过旧版 vector 的源码和静态库需要一起重编。0.282.0 的精简 `std::string` 新增容量字段。请重新编译用过旧版字符串的目标文件和静态库，包括间接使用字符串的容器。
+
+[容器测试](tests/libcxx/vector-resize.cpp) 演示 `vector(n)`、`vector(n, value)` 和两种 `resize`。圆括号指定数量，花括号优先表示元素。例如 `vector<int>(3, 5)` 有三个 5，`vector<int>{3, 5}` 有两个不同元素。[字符串排序](tests/libcxx/list-strings.cpp) 演示默认顺序和自定义比较器。
 
 ## 语言特性示例
 
@@ -81,7 +91,7 @@ CLI 每次启动时为 `__DATE__`、`__TIME__` 取一次时间，独立版使用
 
 [类模板成员](tests/cxx17/member-instantiation.cpp) 可以等到实际调用或取地址时再实例化。这样 `Pointer<Item>` 能在 Item 的定义里声明，等 Item 布局完成后再计算 `ptr + 1`。显式实例化整个类仍检查已有的成员定义。函数模板调用只替换实际使用的形参默认值。运行 `tcpp -std=c++17 -run tests/cxx17/member-instantiation.cpp`。
 
-[变量模板](tests/cxx17/direct-variables.cpp) 支持 `template<auto N> auto add([](auto x) { return N + x; });`。圆括号和直接花括号初始化的 auto 只接受一个初值。`std::initializer_list<T>` 可用嵌套花括号逐个构造具有平凡复制与析构的类元素，见[列表样例](tests/cxx17/list-elements.cpp)。[常量构造样例](tests/cxx17/constant-links.cpp) 演示嵌套成员的复制和更新。
+[变量模板](tests/cxx17/direct-variables.cpp) 支持 `template<auto N> auto add([](auto x) { return N + x; });`。圆括号和直接花括号初始化的 auto 只接受一个初值。`std::initializer_list<T>` 可用嵌套花括号逐个构造类元素，见[列表样例](tests/cxx17/list-elements.cpp)。[常量构造样例](tests/cxx17/constant-links.cpp) 演示嵌套成员的复制和更新。
 
 [成员函数指针模板实参](tests/cxx17/method-values.cpp) 可以使用前面的类和返回类型，例如 `template<class C, class R, R(C::*M)(int) const = nullptr>`。实例化时按完整签名选择重载。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/method-specializations.cpp` 可检查同名方法在不同签名下的[偏特化选择](tests/cxx17/method-specializations.cpp)。仍有限制，见[成员指针声明](docs/architecture.md#成员指针声明)。
 
@@ -288,7 +298,7 @@ tcpp -std=c++17 -run tests/cxx17/methods-address.cpp
 
 [静态库客户端](examples/dispatch)和库函数通过同一个 inline 函数访问局部静态校准报告，结束时输出一行。涉及全局与局部静态对象混合销毁顺序时，请用同版 TinyCPP 重编全部源文件。详见[退出顺序和宿主限制](docs/architecture.md#局部静态对象与退出顺序)。
 
-[初始化列表示例](tests/libcxx/initializer-list.cpp) 使用精简 `<initializer_list>`，支持函数内的 `std::initializer_list<int> a{20,22};`、`auto b = {20,22};`、`for (int x : {20,22})` 和按值传参。副本共享只读元素数组，不能将局部数组的地址带出其生命周期。[静态列表示例](tests/libcxx/static-list.cpp) 支持全局和函数内 static 列表，元素限常量标量及可重定位地址。对 `constexpr auto xs = {20, 22};` 可在编译期读取 `xs.size()`、`xs.begin()[0]` 和 `xs.end()[-1]`。函数内的空列表可声明为 `constexpr`。常量函数可以声明局部列表、复制描述符并遍历列表参数或临时列表。可以立即读取临时列表实参返回的迭代器，不能保留到下一条语句。可用 `*--p` 反向读取。执行 `tcpp -std=c++17 -I libcxx/include -run tests/libcxx/initializer-list.cpp` 验证。函数模板定义时会诊断直接以固定类型标量形参初始化外层 constexpr 标量或数组的常见写法。暂不支持静态列表的动态初值、通用 constexpr 迭代器、非平凡元素和列表构造函数的重载优先级。
+[初始化列表示例](tests/libcxx/initializer-list.cpp) 使用精简 `<initializer_list>`，支持函数内的 `std::initializer_list<int> a{20,22};`、`auto b = {20,22};`、`for (int x : {20,22})` 和按值传参。副本共享只读元素数组，不能将局部数组的地址带出其生命周期。[静态列表示例](tests/libcxx/static-list.cpp) 支持全局和函数内 static 列表，元素限常量标量及可重定位地址。对 `constexpr auto xs = {20, 22};` 可在编译期读取 `xs.size()`、`xs.begin()[0]` 和 `xs.end()[-1]`。函数内的空列表可声明为 `constexpr`。常量函数可以声明局部列表、复制描述符并遍历列表参数或临时列表。可以立即读取临时列表实参返回的迭代器，不能保留到下一条语句。可用 `*--p` 反向读取。执行 `tcpp -std=c++17 -I libcxx/include -run tests/libcxx/initializer-list.cpp` 验证。函数模板定义时会诊断直接以固定类型标量形参初始化外层 constexpr 标量或数组的常见写法。[类元素列表](tests/libcxx/list-lifetime.cpp) 支持按值和常量引用传参、作用域结束时逆序析构及构造失败回滚。临时列表在完整表达式结束后销毁。暂不支持静态列表的动态初值、通用 constexpr 迭代器和多个可行列表构造函数之间的排序。
 
 [委托构造函数](tests/cxx17/constant-constructors.cpp) 支持 `A() : A(42) {}` 和花括号委托。目标构造函数初始化当前对象，返回后再执行外层构造函数体。可从 `Series<Values...>` 推导构造模板的整数参数包，再委托给接收数组引用的构造模板。类内已初始化的静态常量数组允许在类外用 `template<int... I> constexpr int Series<I...>::data[];` 重声明。支持普通重载及多级常量委托，空括号委托给首次声明即默认化的构造函数时先进行零初始化。非平凡默认构造用于常量求值时须初始化所有标量。拒绝与其他成员初值混用、直接自调用和同一翻译单元内可见的委托环。
 

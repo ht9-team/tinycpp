@@ -1,5 +1,6 @@
 #ifndef TCPP_ALGORITHM
 #define TCPP_ALGORITHM
+#include <functional>
 #include <utility>
 #include <initializer_list>
 
@@ -56,25 +57,30 @@ template<class It> void reverse(It first, It last) {
     }
 }
 
-// In-place heapsort for random access ranges of plain values.
-template<class It> void __tiny_sift(It first, long root, long size) {
+// Keep the element that comes last under the chosen ordering at the root.
+template<class It, class Compare> void __tiny_sift(It first, long root, long size, Compare &before) {
     while (root < size / 2) {
         long child = root * 2 + 1;
-        if (child + 1 < size && first[child] < first[child + 1]) ++child;
-        if (!(first[root] < first[child])) return;
+        if (child + 1 < size && before(first[child], first[child + 1])) ++child;
+        if (!before(first[root], first[child])) return;
         std::swap(first[root], first[child]);
         root = child;
     }
 }
-template<class It> void sort(It first, It last) {
+template<class It, class Compare> void sort(It first, It last, Compare before) {
+    if (first == last) return;
     long size = last - first;
     for (long root = size / 2; root > 0; --root)
-        __tiny_sift(first, root - 1, size);
+        __tiny_sift(first, root - 1, size, before);
     while (size > 1) {
         --size;
         std::swap(first[0], first[size]);
-        __tiny_sift(first, 0, size);
+        __tiny_sift(first, 0, size, before);
     }
+}
+template<class It> void sort(It first, It last) {
+    using Value = remove_reference_t<decltype(*first)>;
+    std::sort(first, last, less<Value>{});
 }
 }
 #endif

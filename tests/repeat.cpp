@@ -1037,6 +1037,21 @@ int main() {
                       {scalar_pack_error, sizeof(scalar_pack_error)-1}, 330);
     if (status) { printf("scalar expansion failure %d\n", status); return 1; }
     puts("1000 scalar expansion failure/recovery cycles, identical ELF objects OK");
+#define RECORD_LIST "namespace std{template<class T>struct initializer_list{const T*p;unsigned long n;};}" \
+    "struct S{S(int);S(const S&)=delete;~S();};using L=std::initializer_list<S>;"
+    const char list_temp_ok[] = RECORD_LIST "int use(L,L);int f(){return use({1,2},{3,4});}";
+    const char list_temp_error[] = RECORD_LIST "int use(L,L);int f(){S s(1);return use({1,2},{3,s});}";
+    status = recovery(plain, enabled, a, b, {list_temp_ok, sizeof(list_temp_ok)-1},
+                      {list_temp_error, sizeof(list_temp_error)-1}, 333);
+    if (status) { printf("temporary list failure %d\n", status); return 1; }
+    puts("1000 temporary list failure/recovery cycles, identical ELF objects OK");
+    const char list_local_ok[] = RECORD_LIST "int f(){const L &a={1,2};return a.n;}";
+    const char list_local_error[] = RECORD_LIST "int f(){const L &a={1,2};return missing(a);}";
+    status = recovery(plain, enabled, a, b, {list_local_ok, sizeof(list_local_ok)-1},
+                      {list_local_error, sizeof(list_local_error)-1}, 336);
+    if (status) { printf("local list failure %d\n", status); return 1; }
+    puts("1000 local list failure/recovery cycles, identical ELF objects OK");
+#undef RECORD_LIST
     const char valid[] = "static_assert(__LINE__==1);\nint main(){return __LINE__;}";
     const char mapped[] = "#line 38 \"sensor.schema\"\n#define VALUE 42\nint f(){return VALUE\n  }\n";
     const char directive[] = "#line 25 \"table.schema\"\n#line 2147483648\n";

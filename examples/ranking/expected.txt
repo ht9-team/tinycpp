@@ -1,0 +1,5 @@
+1 Oak 3
+2 Pine 3
+3 Ash 2
+4 Elm 2
+5 Fir 0

@@ -1008,6 +1008,7 @@ struct Parser {
                       bool *reference = nullptr, bool *rvalue = nullptr, Type *deduced = nullptr, FunctionBinding *binding = nullptr);
     Node *list_literal(Type *list = nullptr, bool deferred = false);
     Node *list_values(Type *list, Node *values, bool deferred);
+    void retain_list(Node *value);
     Node *store_list(Node *literal, Symbol *storage, int offset);
 
     bool fail(const char *msg) {
@@ -13005,8 +13006,12 @@ bool Parser::arguments(Node **out, const char *end, Symbol *sym, Parameter *hint
                 // pattern expands to several braced class initializers.
                 Type *target = element ? element : hint && (!sym || !sym->overload) ? hint->type : nullptr;
                 Node *arg = nullptr;
-                if (target && target->kind == RECORD && is("{"))
+                if (!element && target && hint && hint->reference && is("{") &&
+                    initializer_list_type(target->base)) target = target->base;
+                if (target && target->kind == RECORD && is("{")) {
+                    if (target->read_only && !(target = qualified_type(target, false))) return false;
                     arg = temporary_record(target, element != nullptr);
+                }
                 else if (target && !element && hint && !hint->reference && is("{")) {
                     // A known by-value scalar can be value-initialized by
                     // an empty list. Do not guess a type for overloads.
@@ -13404,8 +13409,13 @@ Node *Parser::constructor_args(Symbol *ctor, Node *object, bool copy, bool base,
             if (!data || data->type->kind != POINTER || !data->type->base)
                 return bad("invalid initializer_list layout");
             bool accepts_all = true;
+            Parameter item = {};
+            item.type = data->type->base;
             for (Node *arg = raw; arg; arg = arg->next)
-                if (!accepts(data->type->base, arg)) accepts_all = false;
+                if (!accepts(item.type, arg) && conversion_rank(&item, arg) < 0) {
+                    accepts_all = false;
+                    break;
+                }
             if (!accepts_all) continue;
             if (choice) return bad("multiple initializer_list constructors are unsupported");
             choice = s;
@@ -13767,10 +13777,12 @@ Node *Parser::default_expression(DefaultExpression *saved, Node *object, Node *d
     child.template_depth = template_depth + 1;
     child.global_expression = true;
     child.fn.frame = fn.frame;
+    child.fn.list_flags = fn.list_flags;
     Node *arg = dest ? child.subobject_initializer(dest) : child.expr();
     if (!arg || child.lexer.offset != saved->end)
         return bad(object ? "invalid default member initializer" : "invalid default argument expression");
     fn.frame = child.fn.frame;
+    fn.list_flags = child.fn.list_flags;
     require_alignment(child.fn.stack_alignment);
     temporary.absorb(&child.temporary);
     return arg;
@@ -18667,6 +18679,7 @@ Node *Parser::reference_address(Type *target, Node *value, bool rvalue) {
 Node *Parser::binding(Type *type, Token name, Node *value, bool reference, bool rvalue, int alignment, bool direct) {
     if (!type || !value) return nullptr;
     if (reference && !(value = reference_input(type, value, rvalue, direct))) return nullptr;
+    if (initializer_list_type(type)) retain_list(value);
     // A class prvalue already occupies its final storage. A local binding
     // (including a lifetime-extending reference) owns its cleanup instead.
     Node *owner = temporary_owner(value);
@@ -18716,7 +18729,16 @@ static bool initializer_list_type(Type *type) {
            !memcmp(type->name->text, prefix, strlen(prefix));
 }
 
-// Local lists own a read-only backing array for the enclosing frame.
+// Only the original descriptor extends the backing array's lifetime.
+// Keep the individual destructor links intact for partial construction.
+void Parser::retain_list(Node *value) {
+    if (value->kind != TEMPORARY || !value->third || !initializer_list_type(value->type)) return;
+    value->third->next = cleanups;
+    cleanups = value->third;
+    value->third = nullptr;
+}
+
+// Local lists expose a read-only view of the backing array.
 // Copying a list copies just the pointer and size. Evaluate elements once,
 // in source order, before publishing the descriptor.
 Node *Parser::list_literal(Type *list, bool deferred) {
@@ -18749,11 +18771,10 @@ Node *Parser::list_values(Type *list, Node *values, bool deferred) {
         data->next->next || data->offset != 0 || data->next->offset != 8 || list->size != 16)
         return bad("invalid initializer_list layout");
     Type *element = data->type->base;
-    // A user-defined converting constructor does not make copying or
-    // destruction non-trivial. Static backing arrays still require constants.
-    if (!element->size || element->kind == ARRAY || indirect_parameter(element, 0) ||
-        static_destructor(element, 0) || (deferred && nontrivial(element, 0)))
-        return bad("expected a complete list element with trivial copy and destruction");
+    if (!element->size || element->kind == ARRAY || abstract_object(element))
+        return bad("expected a complete non-abstract list element");
+    if (deferred && nontrivial(element, 0))
+        return bad("expected trivial static list elements");
     int count = 0;
     for (Node *v = values; v; v = v->next)
         if (++count > (16777216 - fn.frame) / element->size) return bad("initializer list too large");
@@ -18771,6 +18792,11 @@ Node *Parser::list_values(Type *list, Node *values, bool deferred) {
     int backing = fn.frame;
     Node *object = hidden(list), *group = node(BLOCK);
     if (!object || !group) return nullptr;
+    Type *actual = element->kind == RECORD ? qualified_type(element, false) : element;
+    if (!actual) return nullptr;
+    Symbol *ctor = actual->kind == RECORD ? special(actual, true) : nullptr;
+    bool construct = ctor || (actual->kind == RECORD && constructor_template(actual));
+    Node *prefix = nullptr;
     Node **tail = &group->left;
     int offset = 0;
     while (values) {
@@ -18779,7 +18805,13 @@ Node *Parser::list_values(Type *list, Node *values, bool deferred) {
         v->next = nullptr;
         if (element->kind < SCOPED_ENUM && !list_integer(element, v))
             return bad("narrowing initializer list element");
-        *tail = init_value(element, backing, nullptr, offset, v);
+        // Construct class elements once at their final addresses. The public
+        // pointer remains const even while the constructor needs a mutable this.
+        Node *part = actual->kind == RECORD ? stored_part(actual, backing, nullptr, offset) : nullptr;
+        if (actual->kind == RECORD && !part) return nullptr;
+        *tail = construct ? constructor_args(ctor, part, true, false, v, false, false)
+                          : init_value(actual, backing, nullptr, offset, v);
+        if (part) *tail = guard_subobject(*tail, &prefix, part, false);
         if (!*tail) return nullptr;
         tail = &(*tail)->next;
         offset += element->size;
@@ -18804,6 +18836,11 @@ Node *Parser::list_values(Type *list, Node *values, bool deferred) {
     if (result) {
         result->value = object->value;
         result->type = list;
+        if (prefix) {
+            result->third = node(BLOCK, prefix);
+            if (!result->third) return nullptr;
+            result->third->value = ++fn.list_flags;
+        }
     }
     return result;
 }
@@ -18871,6 +18908,7 @@ Symbol *Parser::range_function(Type *type, Token name) {
 // C++17 allows the iterator and sentinel to have different types.
 Node *Parser::range_element(Node *loop, Node *range, Node *group) {
     if (!range) return nullptr;
+    retain_list(range);
     // The hidden range reference outlives every per-iteration binding.
     if (range->kind == SEQUENCE && range->result_slot) {
         if (!schedule(range->right, 0)) return nullptr;
@@ -20001,7 +20039,9 @@ Node *Parser::declaration(Node *loop, Node **decision, Node **iteration_stop, in
             if (!equal && !braces && !parens) return bad("expected initializer");
             Local pending_name = {name, nullptr, 0, scope, locals, false, false, false, false, false, false, nullptr, nullptr, nullptr, nullptr, nullptr};
             locals = &pending_name;
-            Node *value = equal && is("{") && inferred && !exact ? list_literal(nullptr, persistent) : expr(1, inferred ? nullptr : type);
+            Node *value = equal && is("{") && inferred && !exact ? list_literal(nullptr, persistent) :
+                          equal && is("{") && reference && !inferred && initializer_list_type(type) ?
+                          list_literal(type) : expr(1, inferred ? nullptr : type);
             locals = pending_name.next;
             if (!value || (braces && !expect("}", "expected '}'")) || (parens && !close()))
                 return nullptr;
@@ -20411,7 +20451,7 @@ Node *Parser::exception_destructor(Type *type) {
     entry->arity = entry->registers = 1;
     entry->type = &void_type;
     entry->params = param;
-    Function wrapper = {entry, node(BLOCK, actions), 8, 0, 0};
+    Function wrapper = {entry, node(BLOCK, actions), 8, 0, 0, 0};
     if (!wrapper.body || !emit_function(&wrapper)) return nullptr;
     entry->next = unit->symbols;
     unit->symbols = entry;
@@ -25067,7 +25107,7 @@ Symbol *Parser::deleting_entry(Symbol *dtor) {
     first = node(ROLLBACK_SCOPE, first, drop);
     if (!first || !drop) return nullptr;
     first->next = drop;
-    Function wrapper = {entry, node(BLOCK, first), 8, 0, 0};
+    Function wrapper = {entry, node(BLOCK, first), 8, 0, 0, 0};
     if (!first->next || !wrapper.body || !emit_function(&wrapper)) {
         fail("cannot emit deleting destructor");
         return nullptr;
@@ -25277,7 +25317,7 @@ Symbol *Parser::adjusted_entry(Symbol *target, int delta, int result_delta, int 
     jump->left->base_slot = result_slot;
     jump->symbol = target;
     jump->value = delta;
-    Function wrapper = {entry, node(BLOCK, jump), 0, 0, 0};
+    Function wrapper = {entry, node(BLOCK, jump), 0, 0, 0, 0};
     if (!wrapper.body || !emit_function(&wrapper)) return nullptr;
     entry->next = unit->symbols;
     unit->symbols = entry;
@@ -25479,6 +25519,7 @@ bool Parser::lifetime_function(Symbol *global, Node *action, bool finish, Symbol
     fn_init.symbol = entry;
     if (!drain && !callback) {
         fn_init.frame = fn.frame;
+        fn_init.list_flags = fn.list_flags;
         fn_init.stack_alignment = fn.stack_alignment;
     }
     fn_init.body = node(BLOCK, action);
@@ -25561,6 +25602,8 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
     if (type->kind == RECORD) n = class_input(type, n, false);
     if (!n || !accepts(type, n))
         return bad("invalid initializer type");
+    if (!global && !offset && locals && locals->slot == slot && initializer_list_type(type))
+        retain_list(n);
     if (method_pointer(type)) {
         n = convert(type, n);
         if (!n) return nullptr;

@@ -56,7 +56,7 @@ struct Node {
 struct Function {
     Symbol *symbol;
     Node *body;
-    int frame, save_area, stack_alignment;
+    int frame, save_area, stack_alignment, list_flags;
 };
 
 Symbol *exception_storage(Unit *unit);

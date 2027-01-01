@@ -17,6 +17,7 @@ target_compile_options(records PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/bui
 CMAKE
 cd "$tmp"
 queue_src="$pkg/examples/queue"
+ranking_src="$pkg/examples/ranking"
 printf '6 jobs, 42 units\n' >queue-expected
 for compiler in g++ clang++; do
     "$compiler" -std=c++17 -pedantic-errors "$pkg/examples/wordcount/main.cpp" \
@@ -28,11 +29,19 @@ for compiler in g++ clang++; do
     timeout 5 ./queue-reference >queue-actual
     cmp queue-expected queue-actual
     echo "Job queue with $compiler and its standard library OK"
+    "$compiler" -std=c++17 -pedantic-errors "$ranking_src/main.cpp" "$ranking_src/votes.cpp" -o ranking-reference
+    timeout 5 ./ranking-reference >ranking-actual
+    cmp "$ranking_src/expected.txt" ranking-actual
+    echo "Vote ranking with $compiler and its standard library OK"
 done
 timeout 15 "$pkg/tcpp-standalone" -std=c++17 -I "$pkg/libcxx/include" -I "$pkg/include" \
     "$queue_src/jobs.cpp" -run "$queue_src/main.cpp" >queue-actual
 cmp queue-expected queue-actual
 echo "Job queue with the relocated standalone compiler and headers OK"
+timeout 15 "$pkg/tcpp-standalone" -std=c++17 -I "$pkg/libcxx/include" -I "$pkg/include" \
+    "$ranking_src/votes.cpp" -run "$ranking_src/main.cpp" >ranking-actual
+cmp "$ranking_src/expected.txt" ranking-actual
+echo "Vote ranking with the relocated standalone compiler and headers OK"
 for generator in Ninja 'Unix Makefiles'; do
     words="$tmp/words $generator"
     cmake -G "$generator" -S "$pkg/examples/wordcount" -B "$words" \
@@ -63,6 +72,23 @@ for generator in Ninja 'Unix Makefiles'; do
     timeout 5 "$queue/queue-demo" >queue-actual
     cmp queue-expected queue-actual
     echo "Move-only jobs across the static library and client with $generator OK"
+    ranking="$tmp/ranking $generator"
+    cmake -G "$generator" -S "$ranking_src" -B "$ranking" \
+        -DCMAKE_TOOLCHAIN_FILE="$pkg/cmake/TinyCPP.cmake" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+    grep -Fq "$pkg/tcpp-standalone" "$ranking/compile_commands.json"
+    grep -Fq "$pkg/libcxx/include" "$ranking/compile_commands.json"
+    cmake --build "$ranking"
+    test -s "$ranking/libvotes.a"
+    nm -g --defined-only "$ranking/libvotes.a" | awk '$2=="T" && $3 ~ /^_Z10rank_votes/ {print $3}' >ranking-exports
+    nm -u "$ranking/CMakeFiles/ranking.dir/main.cpp.o" | awk '$1=="U" && $2 ~ /^_Z10rank_votes/ {print $2}' >ranking-imports
+    test "$(wc -l <ranking-exports)" -eq 1
+    cmp ranking-exports ranking-imports
+    ctest --test-dir "$ranking" --output-on-failure --no-tests=error
+    readelf -lWd "$ranking/ranking" >headers
+    if grep -Eq 'INTERP|NEEDED|RWE' headers; then exit 1; fi
+    timeout 5 "$ranking/ranking" >ranking-actual
+    cmp "$ranking_src/expected.txt" ranking-actual
+    echo "Vote ranking across the static library and client with $generator OK"
     hooks="$tmp/hooks $generator"
     cmake -G "$generator" -S "$pkg/examples/hooks" -B "$hooks" \
         -DCMAKE_TOOLCHAIN_FILE="$pkg/cmake/TinyCPP.cmake"

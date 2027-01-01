@@ -32,10 +32,18 @@ struct Rollback {
     Placement *placement;
 };
 
+// Completed backing arrays awaiting the end of the full-expression.
+// A landing may still refer to this chain after codegen leaves the call.
+struct ListCleanup {
+    Node *action;
+    ListCleanup *previous;
+};
+
 struct Landing {
     Label label, suffix;
     Node *cleanups, *handler, *parameters, *guard, *completed;
     Rollback *rollback;
+    ListCleanup *lists;
     Landing *next;
 };
 
@@ -50,8 +58,9 @@ struct Generator {
     Node *guard, *completed;
     Landing *landings;
     Rollback *rollback;
-    int exception_slot, frame_bytes;
-    bool unwinding;
+    ListCleanup *lists;
+    int exception_slot, frame_bytes, list_base;
+    bool unwinding, evaluating;
     Label terminate;
 
     void emit(unsigned byte) {
@@ -404,6 +413,7 @@ struct Generator {
     void call(Node *n);
     void va_record(Node *n);
     void transfer(Node *n, int condition);
+    void push_rollback(Node *release);
     void guarded_init(Node *init, Node *release);
     void emit_landings(Symbol *symbol);
     void load_exit_top() {
@@ -429,6 +439,13 @@ struct Generator {
         relocate(state, 2);
     }
     void immediate(Type *type, int64_t value);
+    void list_flag(int index, bool active) {
+        pair(0xc6, 0x85); // mov byte ptr [rbp-offset], imm8
+        word(-(list_base + index));
+        emit(active);
+    }
+    void finish_lists();
+    void evaluate(Node *n);
     void expr(Node *n);
     void statement(Node *n);
 };
@@ -515,7 +532,7 @@ void Generator::transfer(Node *n, int condition) {
     // A handler inside the body keeps the constructed subobjects alive.
     Node *members = !handler || handler->value ? completed : nullptr;
     for (Landing *p = landings; p; p = p->next) {
-        if (p->guard == guard && p->rollback == rollback && p->handler == handler &&
+        if (p->guard == guard && p->rollback == rollback && p->lists == lists && p->handler == handler &&
             p->completed == members && p->cleanups == n->unwind && p->parameters == params) {
             jump(&p->label, condition);
             return;
@@ -531,6 +548,7 @@ void Generator::transfer(Node *n, int condition) {
     path->handler = handler;
     path->guard = guard;
     path->rollback = rollback;
+    path->lists = lists;
     path->parameters = params;
     path->next = landings;
     landings = path;
@@ -539,7 +557,7 @@ void Generator::transfer(Node *n, int condition) {
 
 // Only guard initialization after the allocation has returned. A landing
 // can outlive this recursive walk and shares the outer rollback chain.
-void Generator::guarded_init(Node *init, Node *release) {
+void Generator::push_rollback(Node *release) {
     Rollback *r = (Rollback *)unit->persistent.alloc(sizeof(Rollback));
     if (!r) {
         failed = true;
@@ -549,8 +567,13 @@ void Generator::guarded_init(Node *init, Node *release) {
     r->previous = rollback;
     r->placement = placement;
     rollback = r;
+}
+
+void Generator::guarded_init(Node *init, Node *release) {
+    Rollback *saved = rollback;
+    push_rollback(release);
     statement(init);
-    rollback = r->previous;
+    rollback = saved;
 }
 
 void Generator::emit_landings(Symbol *symbol) {
@@ -559,7 +582,7 @@ void Generator::emit_landings(Symbol *symbol) {
                    (symbol->link_name && !strcmp(symbol->link_name, "main"));
     for (Landing *p = landings; p && !failed; p = p->next) {
         bind(&p->label);
-        if (!p->handler && !p->parameters && !p->cleanups && !p->guard && !p->rollback && !p->completed) {
+        if (!p->handler && !p->parameters && !p->cleanups && !p->guard && !p->rollback && !p->completed && !p->lists) {
             if (barrier) jump(&terminate);
             else {
                 exception_word(true);
@@ -597,7 +620,7 @@ void Generator::emit_landings(Symbol *symbol) {
             Landing *q = p->next;
             for (Node *s = r->release->left; s; s = s->next) {
                 if (q && q->handler == p->handler && q->guard == p->guard && q->cleanups == p->cleanups &&
-                    q->completed == p->completed && q->rollback && !q->suffix.position &&
+                    q->completed == p->completed && q->lists == p->lists && q->rollback && !q->suffix.position &&
                     q->rollback->previous == r->previous && q->rollback->placement == placement &&
                     q->rollback->release->kind == BLOCK && !q->rollback->release->right &&
                     q->rollback->release->left == s) {
@@ -608,6 +631,10 @@ void Generator::emit_landings(Symbol *symbol) {
             }
         }
         placement = nullptr;
+        lists = p->lists;
+        evaluating = true;
+        finish_lists();
+        evaluating = false;
         // A retry must not reuse the static storage while its previous
         // attempt is still destroying partially constructed subobjects.
         if (p->guard) {
@@ -722,8 +749,10 @@ void Generator::call(Node *n) {
     }
     // Stage register values below the outgoing stack area. Nested calls
     // use lower addresses, so a partial argument list stays intact.
+    Rollback *before_args = rollback;
     for (Node *arg = n->left; arg; arg = arg->next) {
         expr(arg);
+        if (arg->after_call && (arg->next || n->construction)) push_rollback(arg->after_call);
         int pos = arg->abi_slot;
         if (pos < -8) continue; // empty argument, still evaluated above
         if (pos < 0) pos = count - 1 - pos;
@@ -761,6 +790,8 @@ void Generator::call(Node *n) {
         pair(0x49, 0x89);
         emit(0xc2); // mov r10, rax (base construction context)
     }
+    // Once all arguments are ready the call's own cleanup covers them.
+    rollback = before_args;
     if (n->right) {
         pair(0x4c, 0x8b);
         pair(0x9c, 0x24);
@@ -896,7 +927,39 @@ void Generator::va_record(Node *n) {
     local_address(n->result_slot);
 }
 
+void Generator::finish_lists() {
+    if (!lists) return;
+    emit(0x50); // preserve scalar bits or the result address
+    ++depth;
+    while (lists && !failed) {
+        Node *action = lists->action;
+        lists = lists->previous;
+        // An untaken conditional or short-circuit arm built no array.
+        Label skip = {};
+        pair(0x80, 0xbd); // cmp byte ptr [rbp-offset], 0
+        word(-(list_base + action->value));
+        emit(0);
+        jump(&skip, 0x84);
+        list_flag(action->value, false);
+        statement(action);
+        bind(&skip);
+    }
+    --depth;
+    emit(0x58);
+}
+
 void Generator::expr(Node *n) {
+    if (evaluating) {
+        evaluate(n);
+        return;
+    }
+    evaluating = true;
+    evaluate(n);
+    finish_lists();
+    evaluating = false;
+}
+
+void Generator::evaluate(Node *n) {
     if (failed)
         return;
     switch (n->kind) {
@@ -1075,6 +1138,16 @@ void Generator::expr(Node *n) {
         return;
     case TEMPORARY:
         statement(n->left);
+        if (n->third) {
+            ListCleanup *entry = (ListCleanup *)unit->persistent.alloc(sizeof(ListCleanup));
+            if (!entry) {
+                failed = true;
+                return;
+            }
+            *entry = {n->third, lists};
+            lists = entry;
+            list_flag(n->third->value, true);
+        }
         pair(0x48, 0x8d);
         emit(0x85);
         word(-n->value);
@@ -1458,7 +1531,8 @@ void Generator::statement(Node *n) {
     }
     case RETURN: {
         statement(n->third);
-        expr(n->left);
+        evaluating = true;
+        evaluate(n->left);
         Type *result = n->left->type;
         bool small = aggregate_abi(result) && !indirect_result(result);
         if (aggregate_abi(result)) {
@@ -1483,6 +1557,8 @@ void Generator::statement(Node *n) {
             word(result->size);
             pair(0xf3, 0xa4);
         }
+        finish_lists();
+        evaluating = false;
         cleanup_result(n->right);
         if (small) {
             emit(0x58); // pop rax
@@ -1803,6 +1879,8 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
         }
         frame = align_to(frame, 8) + 8;
         g.exception_slot = frame;
+        g.list_base = frame;
+        frame += fn->list_flags;
         g.frame_bytes = align_to(frame, 16);
         if (frame) {
             g.pair(0x48, 0x81);
@@ -1897,6 +1975,7 @@ bool x86_64_generate(Unit *unit, const Function *fn) {
                 g.word(-offset + 8 * part);
             }
         }
+        for (int i = 1; i <= fn->list_flags; ++i) g.list_flag(i, false);
         g.statement(fn->body);
         g.pair(0x31, 0xc0); // implicit return 0 for main
         g.finish_frame();
