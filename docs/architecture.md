@@ -874,7 +874,7 @@ x86-64 生成器在发射代码时用 ProtectedScope 临时保存嵌套处理器
 
 按 [except.ctor](https://timsong-cpp.github.io/cppwp/n4659/except.ctor)，copy_fields、initializer 和 fill_defaults 为正在构造的每层对象分别保留已经完成的子对象。guard_subobject 在某一步可能抛出时，把之前的逆序清理链交给 ROLLBACK_SCOPE，然后才登记这一步自身的清理。显式列表和省略的尾部共用同一个前缀。构造函数顶层仍由 constructor_unwind 负责，构造函数体异常时不会重复清理成员。普通赋值不会创建这个前缀。
 
-回退清理不参与构造函数的异常说明。生成器从内向外处理回退，在释放 new 或 throw 分配的存储前完成子对象析构。每层保留当时的 Placement，使消除复制后延迟发射的析构访问最终对象。连续数组元素在相同的处理器、外部清理、目标地址和外层回退下共用析构代码。CI 对 128 个元素的目标文件核对析构重定位数量，并用[复制移动](../tests/cxx17/transfer-unwind.cpp)与[嵌套数组](../tests/cxx17/aggregate-unwind.cpp)逐项检查析构地址和顺序。
+回退清理不参与构造函数的异常说明。生成器从内向外处理回退，在释放 new 或 throw 分配的存储前完成子对象析构。每层保留当时的 Placement，使消除复制后延迟发射的析构访问最终对象。连续数组元素在相同的处理器、外部清理、目标地址和外层回退下共用析构代码。[0.280.0 的检测](https://github.com/ht9-team/tinycpp/actions/runs/53082592120/job/164375580411)中，128 个元素的数组有 255 处析构重定位，其中 128 处用于正常销毁，127 处供失败路径共用。CI 另用[复制移动](../tests/cxx17/transfer-unwind.cpp)与[嵌套数组](../tests/cxx17/aggregate-unwind.cpp)逐项检查析构地址和顺序。
 
 复杂友元下的可析构性、隐式删除的特殊成员、临时实参在完整表达式末尾抛出、联合体活动成员和跨线程传播仍有缺口。
 

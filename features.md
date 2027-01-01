@@ -16,6 +16,16 @@ TinyCPP（命令名 `tcpp`）是一个参考 TCC 风格的小型自举 C++ 编�
 
 ## 当前能力
 
+| 想做什么 | 已验证的范围 | 仍有限制的地方 |
+|---|---|---|
+| 在 Linux 上从源码编出编译器 | [三代自举](README.md#三代自举)会逐字节比较后两代。独立版在隔离环境中使用自带的链接器与运行时重建 | 目标格式仅 Linux x86-64 ELF |
+| 编译多文件小项目 | [CMake 示例](examples/dispatch) 分开编译库与客户端，支持静态链接、异常、虚调用及运行 | 异常传播限单线程，不能跨越 G++ 或 Clang++ 生成的栈帧 |
+| 移植 C++17 源码 | 已覆盖[模板推导](tests/cxx17/template-deduction.cpp)、[泛型 Lambda](tests/cxx17/visitor-generic.cpp)、[静态局部对象](tests/cxx17/static-local.cpp)等常见用法 | 复杂模板替换与重载选择仍有缺口，暂不支持 `long double` 和需要非平凡析构的函数局部静态对象 |
+| 使用标准库 | [自带头文件](libcxx/include)提供 `vector`、`string`、`map`、`tuple`、算法和类型特征等子集 | 缺少 `<iostream>`、`<memory>`、`<thread>` 和 `<filesystem>` 等头文件 |
+| 在 Windows 与 Android 上使用 | [应用](apps)可编译单份源码，支持 16 套配色、配置导入导出和 WebDAV 同步 | 暂不读外部头文件，不能生成本机 PE 或 ARM64 程序。macOS 仅预留接口 |
+
+各项规模差异很大。下方状态只描述对应的验收范围。[外部测试](README.md#外部测试)分别统计语法接受、诊断和运行结果，未覆盖的语言规则不会进入分母。
+
 M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/52462321646)。[M1 首轮 CI](https://github.com/ht9-team/tinycpp/actions/runs/52464464562) 已验证整数表达式、局部与全局变量、控制流、递归、跨文件函数调用和 ELF64 重定位。Windows x64、Android arm64 静态内核已交叉编译并链接 C 调用程序。已验证完整编译器的三代重建和隔离环境独立自举。[M4 与多端验收](https://github.com/ht9-team/tinycpp/actions/runs/52479352951) 已覆盖精简库、Windows 原生控件与 Android 模拟器。
 
 [架构设计](docs/architecture.md) 描述数据所有权、扩展接口、配置同步和平台边界。所有构建和测试只在 GitHub Actions 运行。
@@ -86,7 +96,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **结果**　[工作流](.github/workflows/ci.yml) 交付纯静态 Linux CLI 和三个宿主平台的静态内核包。支持 `--version`、`--verison`、`-h`、`-d` 和 `-color`。
 - **实现**　普通版和扩展版独立构建。Linux 发布型 CLI 超过 20 MiB 时才使用 UPX，随后执行校验和回归。检测构建独立启用 ASan、LeakSanitizer、UBSan。
-- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 105 类各 1,000 轮失败恢复测试，包含析构异常说明、虚析构覆盖、析构函数处理器、过对齐变参、带大小释放、回调前缀、函数签名前缀、源码位置、无效行控制、尾置返回类型、全局类纯右值、decltype 基类与成员指针、菱形继承中的普通构造与构造模板、直接继承构造与构造模板、引入成员函数模板的调用与取址、泛型访问者与回调目标、导入重载调用与取址、多值前缀、值包偏特化、显式值形参函数、回调字段初始化、回调重载、单项偏特化、偏特化歧义、双包长度错误、依赖形参替换失败、无效模板表达式、捕获包长度冲突、空包折叠失败、双包折叠及重复推导冲突。CI 另检查 ELF 重定位和关闭系统 C++ 头文件时的 utility、string 与 map。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
+- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 [107 类各 1,000 轮失败恢复测试](https://github.com/ht9-team/tinycpp/actions/runs/53082592120/job/164375580411)，包含默认化构造异常说明、数组部分构造清理、析构异常说明、虚析构覆盖、析构函数处理器、过对齐变参、带大小释放、回调前缀、函数签名前缀、源码位置、无效行控制、尾置返回类型、全局类纯右值、decltype 基类与成员指针、菱形继承中的普通构造与构造模板、直接继承构造与构造模板、引入成员函数模板的调用与取址、泛型访问者与回调目标、导入重载调用与取址、多值前缀、值包偏特化、显式值形参函数、回调字段初始化、回调重载、单项偏特化、偏特化歧义、双包长度错误、依赖形参替换失败、无效模板表达式、捕获包长度冲突、空包折叠失败、双包折叠及重复推导冲突。CI 另检查 ELF 重定位和关闭系统 C++ 头文件时的 utility、string 与 map。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
 
 ### F12 外部测试集与差分验证 · implemented
 
@@ -96,11 +106,11 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
-- **默认化构造、赋值和部分构造清理（0.280.0，待远端验证）**　[构造和赋值](tests/cxx17/constructor-spec-main.cpp) 对照默认实参、默认成员初值、类外默认化、继承构造和复制移动选择。[嵌套默认实参](tests/cxx17/omitted-argument.cpp) 单独记录宿主分歧，要求 TinyCPP 捕获异常并检查求值次数。[跨库客户端](examples/dispatch) 从库中调用可能抛出的复制构造函数。[复制移动](tests/cxx17/transfer-unwind.cpp)和[数组聚合](tests/cxx17/aggregate-unwind.cpp) 检查抛出位置、对象地址、存活数及销毁和释放顺序。增加 13 份固定版本的 GCC 原例、两组失败恢复和 128 元素数组的重定位数量检查。
-- **析构异常说明与嵌套清理（0.279.0，已验证子集）**　[声明与定义](tests/cxx17/destructor-spec.h) 覆盖后声明成员、数组、模板、显式实例化和共享虚基。检查显式与隐式虚覆盖的异常约束、类外定义、终止和两组失败恢复。[作用域回归](tests/cxx17/cleanup-scope.cpp) 追踪提前返回、跳出循环和跳转时的处理器与析构顺序。[类型特征](tests/external/traits.py) 添加三类析构查询，[上游对照](tests/external/cpp17.py) 增加五份 GCC 原例。[CMake 示例](examples/dispatch) 验证静态库向客户代码传播析构异常。[Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/53078513895/job/164362441750) 已通过三方执行、ASan、两套 CMake 生成器和打包后回归。默认构造与赋值的隐式异常说明、复杂友元的析构访问检查仍待完善。
+- **默认化构造、赋值和部分构造清理（0.280.0，已验证子集）**　[构造和赋值](tests/cxx17/constructor-spec-main.cpp) 对照默认实参、默认成员初值、类外默认化、继承构造和复制移动选择。[嵌套默认实参](tests/cxx17/omitted-argument.cpp) 单独记录宿主分歧，要求 TinyCPP 捕获异常并检查求值次数。[跨库客户端](examples/dispatch) 从库中调用可能抛出的复制构造函数。[复制移动](tests/cxx17/transfer-unwind.cpp)和[数组聚合](tests/cxx17/aggregate-unwind.cpp) 检查抛出位置、对象地址、存活数及销毁和释放顺序。新增 13 份固定版本的 GCC 原例和两组失败恢复。[Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/53082592120/job/164375580393) 中，128 元素数组共生成 255 处析构重定位。跨文件运行、ASan、Ninja、Unix Makefiles 和打包后回归均通过。
+- **析构异常说明与嵌套清理（0.279.0，已验证子集）**　[声明与定义](tests/cxx17/destructor-spec.h) 覆盖后声明成员、数组、模板、显式实例化和共享虚基。检查显式与隐式虚覆盖的异常约束、类外定义、终止和两组失败恢复。[作用域回归](tests/cxx17/cleanup-scope.cpp) 追踪提前返回、跳出循环和跳转时的处理器与析构顺序。[类型特征](tests/external/traits.py) 添加三类析构查询，[上游对照](tests/external/cpp17.py) 增加五份 GCC 原例。[CMake 示例](examples/dispatch) 验证静态库向客户代码传播析构异常。[Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/53078513895/job/164362441750) 已通过三方执行、ASan、两套 CMake 生成器和打包后回归。复杂友元的析构访问检查仍待完善。
 - **析构函数 try 块（0.278.0，已验证子集）**　[跨单元用例](tests/cxx17/destructor-try-main.cpp) 区分体内抛出、成员与基类清理、处理器重抛和显式返回。另测处理器次序、异常展开期间再次抛出和失败恢复。[三方执行、静态库与 ASan](https://github.com/ht9-team/tinycpp/actions/runs/53074931361/job/164350916551) 均通过。
 - **分配、异常与变参（0.278.0，已验证子集）**　[全局带大小释放](tests/cxx17/storage.sh) 核对替换、回退、最派生类型布局和静态库链接。[分配失败](tests/cxx17/new-handler.sh) 核对跨单元处理函数、原子替换、重试和异常。扩展[异常对象](tests/cxx17/exception-aligned-main.cpp)与[平凡聚合变参](tests/abi/va-arg-main.cpp)至 4096 字节对齐。接入八份 GCC 原例、两组错误恢复和 [CMake 客户端](examples/dispatch)。[首轮](https://github.com/ht9-team/tinycpp/actions/runs/53073687387) 的普通版通过分配、异常、变参与六份新增上游运行原例，发现全局运算符取址误要求形参列表，Android 启动器弹窗后编译按钮首次点击未生效。修复后通过限定与非限定取址、九种调用组合、并发读写和 [Android 35 模拟器](https://github.com/ht9-team/tinycpp/actions/runs/53074931361/job/164350916616) 验证。异常传播仍限单线程。
-- **验收进度**　[0.279.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/53078513895) 中，832 份 GCC 源码有 561 份共同接受、223 份共同拒绝、39 份参考分歧、9 份两套参考接受但 TinyCPP 拒绝。去掉 -w 后复查这 9 份，7 份被两套参考共同拒绝，nullptr22.C 仅 G++ 接受，含扩展汇编的 noexcept-type14.C 两套均接受。两代 TinyCPP 均接受全部 563 份必过项，分别通过 396 份运行样例。391 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **验收进度**　[0.280.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/53082592120) 中，845 份 GCC 源码有 573 份共同接受、224 份共同拒绝、39 份参考分歧、9 份两套参考接受但 TinyCPP 拒绝。去掉 -w 后复查这 9 份，7 份被两套参考共同拒绝，nullptr22.C 仅 G++ 接受，含扩展汇编的 noexcept-type14.C 两套均接受。两代 TinyCPP 均接受全部 575 份必过项，分别通过 407 份运行样例。402 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
 - **类和字段的扩展对齐（已验证子集）**　[首轮](https://github.com/ht9-team/tinycpp/actions/runs/52994740017) 的回调通过三方执行，align-query.cpp 暴露类布局的 16 字节限制。现将上限扩至 4096 字节，补充[混合调用](tests/cxx17/alignment-main.cpp)、[分配重载](tests/cxx17/allocation-aligned.cpp)、[独立运行时与页回收](tests/abi/aligned-alloc.cpp)及异常恢复。0.278.0 将该上限扩展到省略号中的平凡聚合和异常对象。
 - **带固定形参的回调、对齐和变参（已验证子集）**　[推导](tests/cxx17/callback-prefix.cpp) 和[候选选择](tests/cxx17/callback-selection.cpp) 覆盖普通及成员回调，安装工程核对静态库的显式实例化。另有[对齐特征](tests/cxx17/align-query.cpp)、nullptr_t 省略号传参、14 份反例、两组失败恢复和 [GCC 扩展对照](tests/external/strict.py)。实现与边界见[架构](docs/architecture.md#回调参数包前的固定形参)。
 - **预处理与源码定位（已验证子集）**　[多文件示例](tests/pp/locations/main.cpp) 覆盖行控制、文件名、时间宏和环境宏。[位置回归](tests/pp/locations.sh) 核对虚拟文件、真实依赖、词法和语法诊断。另有嵌入接口、两类错误恢复、GCC 原例首错行和安装后增量构建验证。实现与限制见[架构](docs/architecture.md#预处理与源码定位)。
@@ -229,6 +239,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 
 ## 变更记录
 
+- 2027-01-01　0.280.0 推导默认化构造和赋值的异常说明，修复部分构造失败时的清理顺序。[首轮](https://github.com/ht9-team/tinycpp/actions/runs/53081899804) 发现恢复用例重名和嵌套默认实参的宿主差异。[修复提交 `c4bbd40` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/53082592120)。stage2 与 stage3 逐字节一致，隔离环境中的种子与两代重建也逐字节一致。[Linux 制品](https://github.com/ht9-team/tinycpp/actions/runs/53082592120/artifacts/18379391764) 普通静态版保持 1,523,912 字节，独立版增加 4 KiB 至 2,236,416 字节，均未压缩。[对照报告](https://github.com/ht9-team/tinycpp/actions/runs/53082592120/artifacts/18378587828) 包含 845 份 GCC 原例，两代均通过 575 份必过语法和 407 份运行样例。四方各通过 2,760 组类型的 34,988 条断言。[内存检测](https://github.com/ht9-team/tinycpp/actions/runs/53082592120/job/164375580411) 通过 30 万次编译和 107 类各千轮失败恢复。制品保留至 2027-04-01 UTC。
 - 2027-01-01　0.279.0 推导析构异常说明，补齐三种析构特征并修正嵌套 try 提前退出时的清理范围。[提交 `43497a4` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/53078513895)。stage2 与 stage3 逐字节一致，隔离环境下的 seed、tcpp1、tcpp2 也逐字节一致。[Linux 制品](https://github.com/ht9-team/tinycpp/actions/runs/53078513895/artifacts/18377084240) 普通静态版保持 1,523,912 字节，独立版增加 8 KiB 至 2,232,320 字节，均未压缩。[对照报告](https://github.com/ht9-team/tinycpp/actions/runs/53078513895/artifacts/18377472764) 包含 832 份 GCC 原例，两代 TinyCPP 均通过 563 份必过语法和 396 份运行样例。四方各通过 2,760 组类型的 34,988 条断言，四份可移植对照均通过。[内存检测](https://github.com/ht9-team/tinycpp/actions/runs/53078513895/job/164362442011) 通过 30 万次编译和 105 类各千轮失败恢复。制品保留至 2027-04-01 UTC。
 - 2027-01-01　0.278.0 支持带大小的全局释放、分配失败重试、析构函数 try 块、过对齐异常和变参。[提交 `410d0d2` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/53074931361)。stage2 与 stage3 逐字节一致，独立版 seed、tcpp1、tcpp2 也一致。Ninja 和 Unix Makefiles 均通过静态库跨文件多态释放。[Linux 制品](https://github.com/ht9-team/tinycpp/actions/runs/53074931361/artifacts/18376246842) 普通静态版 1,523,912 字节，独立版 2,224,128 字节，各增加约 8 KiB，均未压缩。[四方报告](https://github.com/ht9-team/tinycpp/actions/runs/53074931361/artifacts/18376596422) 中两代均通过 559 份必过语法和 392 份运行样例，未丢失任何必过项。四方各通过 2,728 组类型的 34,424 条断言和四份可移植对照。[内存检测](https://github.com/ht9-team/tinycpp/actions/runs/53074931361/job/164350916359) 完成 30 万次编译和 103 类各千轮失败恢复。制品保留至 2027-04-01 UTC。
 - 2027-01-01　0.277.0 支持回调固定形参、对齐查询、nullptr_t 省略号传参和最高 4096 字节的类对齐。[提交 `3b9f6fb` 七项验收通过](https://github.com/ht9-team/tinycpp/actions/runs/52999870212)。两条自举路径各自逐字节一致，Ninja 与 Unix Makefiles 均验证安装客户端引用静态库的 on_channel 实例。[Linux 制品](https://github.com/ht9-team/tinycpp/actions/runs/52999870212/artifacts/18344487232) 普通静态版为 1,515,688 字节，独立版为 2,215,936 字节，较上版分别增加 8 KiB 和 32 KiB，均未压缩。[对照报告](https://github.com/ht9-team/tinycpp/actions/runs/52999870212/artifacts/18344482368) 中两代均通过 552 份必过语法和 386 份运行样例，四方各通过 2,728 组类型的 34,424 条断言及四份可移植对照。[内存检测](https://github.com/ht9-team/tinycpp/actions/runs/52999870212/job/164103122754) 完成 30 万次编译和 100 类各千轮失败恢复。制品保留至 2027-03-31 UTC。

@@ -2,7 +2,7 @@
 
 TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重建自身，内置 x86-64 代码生成器、ELF 静态链接器和最小 Linux 运行时。所有宿主目前都生成 **Linux x86-64 ELF**。仅 Linux CLI 支持链接和直接运行。
 
-[下载与选择](#下载与选择) · [Linux CLI](#使用-linux-cli) · [语言范围](#语言范围) · [外部测试](#外部测试) · [进度](features.md) · [架构](docs/architecture.md) · [依赖评审](docs/dependencies.md)
+[下载与选择](#下载与选择) · [Linux CLI](#使用-linux-cli) · [语言范围](#语言范围) · [外部测试](#外部测试) · [当前能力与限制](features.md#当前能力) · [架构](docs/architecture.md) · [依赖评审](docs/dependencies.md)
 
 **兼容性**　首个完整目标是 C++17，当前实现仍是子集。异常处理、虚继承、成员函数指针、long double、模板和标准库仍有缺口。0.243.0 在函数模板实例的内部符号中加入返回类型模式，升级时请重新编译引用或定义这些实例的目标文件与静态库。
 
@@ -583,11 +583,11 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-[0.279.0 的对照报告](https://github.com/ht9-team/tinycpp/actions/runs/53078513895/artifacts/18377472764) 中，四方共同接受 561 份、共同拒绝 223 份，两套参考编译器对 39 份有分歧。另有 9 份源码两套参考均接受而 TinyCPP 拒绝。移除 `-w` 后，两套参考共同拒绝其中 7 份，只有 G++ 接受 nullptr22.C，两套均接受含扩展汇编的 noexcept-type14.C。另取 4 个去掉扩展的可移植对照，四方编译和运行均通过，原调查计数不变。
+[0.280.0 的对照报告](https://github.com/ht9-team/tinycpp/actions/runs/53082592120/artifacts/18378587828) 中，四方共同接受 573 份、共同拒绝 224 份，两套参考编译器对 39 份有分歧。另有 9 份源码两套参考均接受而 TinyCPP 拒绝。移除 `-w` 后，两套参考共同拒绝其中 7 份，只有 G++ 接受 nullptr22.C，两套均接受含扩展汇编的 noexcept-type14.C。另取 4 个去掉扩展的可移植对照，四方编译和运行均通过，原调查计数不变。
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。0.279.0 的两代 TinyCPP 各运行通过 396 份，其中 391 份四方均通过。部分用例需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。0.280.0 的两代 TinyCPP 各运行通过 407 份，其中 402 份四方均通过。部分用例需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 575 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 575 份必须由普通版和自举独立版同时接受的上游源码。[0.280.0](https://github.com/ht9-team/tinycpp/actions/runs/53082592120/job/164375580393) 两版全部通过。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
