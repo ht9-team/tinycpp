@@ -268,6 +268,8 @@ libc/linux.cpp 以文件描述符加一表示 FILE 句柄。标准输入对应 1
 
 完整运行时的 scanf 和 sscanf 共用 scan_input。ScanInput 在内存中读到零字节时返回 EOF，标准输入则保留完整的 0 至 255。整数转换按进制在无符号数上累积，字段宽度包含符号和进制前缀，最终按长度修饰符取出对应指针。调用方负责提供匹配类型和足够空间，数值须能用目标类型表示。输入失败与匹配失败分开处理，抑制项不取实参。暂不含浮点、字符集合、宽字符和 %n。
 
+[首轮输入回归](https://github.com/ht9-team/tinycpp/actions/runs/53102315740/job/164437820384) 中，空字符串上的 sscanf 未能返回 EOF。条件表达式的两个算术操作数类型不同，先对两侧应用整数提升，再选择公共类型。这样 unsigned char 的 255 与 int 的 -1 可以在同一表达式中区分。相同窄类型的纯右值仍保留原类型，两个相同类型的左值保留左值属性。见 [条件表达式测试](../tests/abi/narrow-main.cpp)。
+
 从管道读取整数需要预读一个分隔符。运行时在 pending_input 中保存字节加一，下一次读取描述符 0 时先交还该字节。fread 对短读继续填充，ftell 与 fseek 在可定位文件上计入暂存字节，close 清除它。[输入用例](../tests/abi/scan-input.cpp) 以普通文件和管道混合检查格式读取和原始字节读取。
 
 GCC init-statement6.C 中的 Lambda 会读取未经初始化的指针，因此仅检查原文件语法。tests/libcxx/selection.cpp 设置有效的指针，用管道输入验证 if 初始化语句、map 和短路谓词的组合。tests/abi/line-input.cpp 覆盖分段读取、空行、高位字节、零字节及无换行结尾。

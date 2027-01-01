@@ -623,7 +623,7 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 [按条件删除](tests/libcxx/erase-remove.cpp) 支持 `v.erase(std::remove_if(v.begin(), v.end(), pred), v.end())`。单独调用 remove 或 remove_if 只移动元素，保持保留项的相对顺序。需要调用 erase 才会减小容器长度。
 
-[格式化输入](tests/abi/scan-input.cpp) 通过完整 Linux 运行时支持 `std::scanf` 和 `std::sscanf`。可以用 d、i、u、o、x、X 读取整数，支持 hh、h、l、ll、z、字段宽度和跳过赋值。读取字符用 %c，读取单词应限制宽度，例如给 8 字节数组使用 %7s。未实现浮点、宽字符和字符集合。构建时加上 `-DTCPP_FREESTANDING libc/linux.cpp`。
+[格式化输入](tests/abi/scan-input.cpp) 通过完整 Linux 运行时支持 `std::scanf` 和 `std::sscanf`。可以用 d、i、u、o、x、X 读取整数，支持 hh、h、l、ll、z、字段宽度和跳过赋值。[条件表达式](tests/abi/narrow-main.cpp) 在字节值和 EOF 之间选择时会保留完整的 int 结果。读取字符用 %c，读取单词应限制宽度，例如给 8 字节数组使用 %7s。未实现浮点、宽字符和字符集合。构建时加上 `-DTCPP_FREESTANDING libc/linux.cpp`。
 
 ## 外部测试
 

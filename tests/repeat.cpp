@@ -1052,6 +1052,14 @@ int main() {
     if (status) { printf("local list failure %d\n", status); return 1; }
     puts("1000 local list failure/recovery cycles, identical ELF objects OK");
 #undef RECORD_LIST
+    const char byte_end_ok[] =
+        "int f(bool b,unsigned char c){return b?c:-1;}static_assert((false?(unsigned char)0:-1)==-1);";
+    const char byte_end_error[] =
+        "int f(bool b,unsigned char c){return b?c:-1;}static_assert((false?(unsigned char)0:-1)==255);";
+    status = recovery(plain, enabled, a, b, {byte_end_ok, sizeof(byte_end_ok)-1},
+                      {byte_end_error, sizeof(byte_end_error)-1}, 339);
+    if (status) { printf("conditional promotion failure %d\n", status); return 1; }
+    puts("1000 conditional promotion failure/recovery cycles, identical ELF objects OK");
     const char valid[] = "static_assert(__LINE__==1);\nint main(){return __LINE__;}";
     const char mapped[] = "#line 38 \"sensor.schema\"\n#define VALUE 42\nint f(){return VALUE\n  }\n";
     const char directive[] = "#line 25 \"table.schema\"\n#line 2147483648\n";

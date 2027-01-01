@@ -17780,10 +17780,14 @@ Node *Parser::expr(int minimum, Type *expected, bool template_argument) {
                     lhs->right = convert(lhs->type, yes);
                     no = convert(lhs->type, no);
                 } else {
-                    if ((a->kind == UNSCOPED_ENUM || b->kind == UNSCOPED_ENUM || wide_character(a) || wide_character(b)) &&
-                        !same_unqualified_type(a, b)) {
+                    // Equal scalar types retain their type. Different arithmetic
+                    // operands undergo integral promotion on both sides, even
+                    // when the narrow operand is written first (byte vs EOF).
+                    if (a->kind < SCOPED_ENUM && b->kind < SCOPED_ENUM && !same_unqualified_type(a, b)) {
                         yes = promote_enum(yes);
                         no = promote_enum(no);
+                        if (yes && (yes->type->size < 4 || promote_bits(yes))) yes = convert(&int_type, yes);
+                        if (no && (no->type->size < 4 || promote_bits(no))) no = convert(&int_type, no);
                         if (!yes || !no) return nullptr;
                         a = yes->type;
                         b = no->type;
