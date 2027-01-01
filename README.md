@@ -567,9 +567,9 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-[0.277.0 的对照报告](https://github.com/ht9-team/tinycpp/actions/runs/52999870212/artifacts/18344482368) 中，原调查有 9 份源码两套参考均接受而 TinyCPP 拒绝。移除 `-w` 后，两套参考共同拒绝其中 7 份，只有 G++ 接受 nullptr22.C，两套均接受含扩展汇编的 noexcept-type14.C。另取 4 个去掉扩展的可移植对照，四方编译和运行均通过，原调查计数不变。
+[0.278.0 的对照报告](https://github.com/ht9-team/tinycpp/actions/runs/53074931361/artifacts/18376596422) 中，四方共同接受 557 份、共同拒绝 222 份，两套参考编译器对 39 份有分歧。另有 9 份源码两套参考均接受而 TinyCPP 拒绝。移除 `-w` 后，两套参考共同拒绝其中 7 份，只有 G++ 接受 nullptr22.C，两套均接受含扩展汇编的 noexcept-type14.C。另取 4 个去掉扩展的可移植对照，四方编译和运行均通过，原调查计数不变。
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。当前运行门槛为 392 份，部分需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。两代 TinyCPP 各运行通过 392 份，其中 387 份四方均通过。部分用例需要附加驱动。
 
 [语法回归清单](tests/external/gcc-required.txt) 列出 559 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
