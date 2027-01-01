@@ -243,7 +243,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 
 ## 变更记录
 
-- 2027-01-01　0.285.0 · in progress　[AtCoder 官方示例](tests/external/dsu.sh) 与 [分组回归](tests/external/dsu-groups.cpp) 覆盖嵌套 vector 和按条件删除。增加[整数及字符输入](tests/abi/scan-input.cpp)、[删除与异常恢复](tests/libcxx/erase-remove.cpp) 和 GCC initlist-eh1.C 原例。外部代码仅用作验证输入。[首轮回归](https://github.com/ht9-team/tinycpp/actions/runs/53102315740) 在空字符串输入上暴露了条件表达式左端窄整数截断 EOF 的问题，补充双向整数提升和编译失败恢复测试。
+- 2027-01-01　0.285.0 · in progress　[AtCoder 官方示例](tests/external/dsu.sh) 与 [分组回归](tests/external/dsu-groups.cpp) 覆盖嵌套 vector 和按条件删除。增加[整数及字符输入](tests/abi/scan-input.cpp)、[删除与异常恢复](tests/libcxx/erase-remove.cpp) 和 GCC initlist-eh1.C 原例。外部代码仅用作验证输入。[首轮回归](https://github.com/ht9-team/tinycpp/actions/runs/53102315740) 在空字符串输入上暴露了条件表达式左端窄整数截断 EOF 的问题，补充双向整数提升和编译失败恢复测试。[后续诊断](https://github.com/ht9-team/tinycpp/actions/runs/53102820692/job/164439386819) 确认格式化输入和并查集通过，位域表达式的符号问题单独按编译器跟踪。
 
 - 2027-01-01　0.284.0 · implemented　[提交 9c7403e 七项通过](https://github.com/ht9-team/tinycpp/actions/runs/53100531806)。以[投票排名](examples/ranking) 验证跨文件字符串列表、计票和捕获比较器。增加[列表生命周期](tests/libcxx/list-lifetime.cpp)、[容器扩缩](tests/libcxx/vector-resize.cpp)、[字符串排序](tests/libcxx/list-strings.cpp) 及失败恢复测试。静态列表仍限常量标量和可重定位地址。[打包与自举](https://github.com/ht9-team/tinycpp/actions/runs/53100531806/job/164432314929) 核对了 Ninja 与 Unix Makefiles 下的静态库和客户程序。stage2 与 stage3 逐字节相同，隔离环境的 seed、tcpp1 和 tcpp2 也相同。[Linux 开发包](https://github.com/ht9-team/tinycpp/actions/runs/53100531806/artifacts/18386567392) 普通版 1,532,104 字节，独立版 2,269,184 字节，未压缩。[内存检查](https://github.com/ht9-team/tinycpp/actions/runs/53100531806/job/164432315126) 在同一进程中完成 30 万次编译和 114 类各千轮失败恢复。
 

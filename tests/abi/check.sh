@@ -206,9 +206,25 @@ for src in narrow narrow-main; do
 done
 for main in narrow-main.o host-narrow-main.o; do
     for lib in narrow.o host-narrow.o; do
+        echo "Narrow arithmetic ABI $main $lib"
         c++ "$main" "$lib" -o narrow-test
         ./narrow-test
     done
+done
+# Keep bit-field expression types separate from inter-object ABI results.
+# C++17 [conv.prom] promotes a five-bit unsigned field to int.
+for compiler in g++ clang++ "$tcpp"; do
+    set -- -std=c++17
+    if test "$compiler" = "$tcpp"; then set -- "$@" -I "$root/libcxx/include" -I "$root/include"; fi
+    "$compiler" "$@" "$root/tests/abi/conditional-field.cpp" -o conditional-field
+    status=0
+    timeout 5 ./conditional-field || status=$?
+    echo "Conditional bit-field promotion $compiler exit $status"
+    if test "$status" = 6 && test "$compiler" != "$tcpp"; then
+        echo "Reference $compiler selected unsigned int for the five-bit conditional"
+    elif test "$status" != 0; then
+        exit "$status"
+    fi
 done
 export LC_ALL=C
 src="$root/tests/abi/scan-input.cpp"
