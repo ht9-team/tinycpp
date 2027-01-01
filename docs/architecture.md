@@ -2,6 +2,14 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## 花括号实参与返回值
+
+解析 `edges.push_back({from, {to}})` 时，arguments 按实参在参数包展开后的位置查找形参，跳过非静态成员的隐式对象。braced_argument 去掉引用和顶层 cv，重载共享同一类目标时只调用一次 temporary_record。聚合和构造函数路径都能将列表中单个同类或派生类表达式交回引用绑定，避免复制已有左值。其余列表按复制列表初始化处理，选中 explicit 构造函数会报错。临时对象复用调用后的清理链。
+
+标量非空列表保留子表达式的类型和值类别。standard_rank 和 better 按原始类型选择，finish_call 对胜出目标检查窄化并按需转换。标量空列表需要唯一目标类型。返回值复用 scalar_list，拒绝从列表推导 auto。不同类之间的列表转换排序、模板推导中的无类型列表仍有限制。用 `tcpp -std=c++17 -I include -I libcxx/include -run tests/libcxx/braced-overloads.cpp` 检查绑定地址、求值顺序和析构。
+
+精简 cstdlib 提供 int、long 和 long long 的 abs 重载。使用系统 C 头时复用全局 int 版本。自带头为三种宽度提供内联实现，输入的绝对值须能由原类型表示。图算法示例使用的 iostream 包含该头。外部库只在 Actions 的临时目录中作为源码输入，详见[依赖评审](dependencies.md)。
+
 ## 回调参数包前的固定形参
 
 依据 C++17 草案的[类型推导](https://timsong-cpp.github.io/cppwp/n4659/temp.deduct.type)和[函数模板偏序](https://timsong-cpp.github.io/cppwp/n4659/temp.deduct.partial)，`R (*)(int, A...)` 先匹配 int，再将剩余形参逐一绑定到 A。callback_parameters 使用 TypeTerm 保存前缀中的具体类型或类型参数位置，保留简单指针、引用和 cv 限定。match_prefix 从候选独有的绑定中检查返回类型、所属类及重复出现的模板参数。signature_pack 只接收剩余形参，仍区分空包和未绑定的包。候选签名和跨文件模板实例标识都包含前缀。

@@ -106,6 +106,8 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
+- **列表实参与图算法（0.286.0，待验收）**　[嵌套花括号和引用重载](tests/libcxx/braced-overloads.cpp) 涵盖聚合、构造函数、标量返回及临时生命周期。[原版图算法](tests/external/scc.sh) 覆盖强连通分量和 2-SAT。不同类目标间的完整列表重载排序待补。
+
 - **原版外部项目与输入（0.285.0，已验证子集）**　[并查集用例](tests/external/dsu.sh) 直接使用 AtCoder Library v1.6 的原始头和示例。验证 remove_if、remove、vector 的两种 erase、按值返回嵌套容器和完整运行时的整数及字符输入。未验证该库的其他模块。
 - **列表与排序（0.284.0，已验证子集）**　[投票排名](examples/ranking) 使用字符串字面量直接初始化 vector，按数量填充值，用 resize 调整索引个数，用捕获两个引用的 lambda 排序。支持非平凡元素局部列表和完整表达式末尾的临时数组析构。
 - **任务队列与资源所有权（0.283.0，已验证子集）**　[队列示例](examples/queue) 跨静态库移动不可复制的任务。[精简 memory](libcxx/include/memory) 提供单对象和未知长度数组的 unique_ptr 与 make_unique。vector 支持原地构造、移动、按需析构及扩容异常回退。语言层补充未知长度数组偏特化、标量和同类构造的参数包展开及复制和移动查询。见[四组运行和拒绝测试](tests/libcxx/ownership.sh)、[偏特化和返回类对象的变参函数](tests/cxx17/class-patterns.cpp)与[指定缓冲区分配失败](tests/libcxx/vector-allocation.cpp)。[普通版与独立版](https://github.com/ht9-team/tinycpp/actions/runs/53096343301/job/164419078636) 均通过两套 CMake 生成器。自定义删除器及共享控制块暂缓。
@@ -243,6 +245,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　优先处理能阻止普通控制台工具、静态库或多文件项目构建的缺口。以同份源码在参考编译器和 TinyCPP 的编译、链接、运行结果为依据，同时保留自举、体积和内存回归。低频库接口与大型依赖按实际项目需要评估。
 
 ## 变更记录
+
+- 2027-01-01　0.286.0 · in progress　增加花括号实参、标量列表返回、整数 abs 和两组各千轮失败恢复。用上游图算法示例与独立的传递闭包和赋值枚举对照，等待远端验收。
 
 - 2027-01-01　0.285.0 · implemented　[提交 751412a 七项通过](https://github.com/ht9-team/tinycpp/actions/runs/53103429413)。[AtCoder 官方示例](tests/external/dsu.sh) 与 [分组回归](tests/external/dsu-groups.cpp) 覆盖嵌套 vector 和按条件删除。增加[整数及字符输入](tests/abi/scan-input.cpp)、[删除与异常恢复](tests/libcxx/erase-remove.cpp) 和 GCC initlist-eh1.C 原例。外部代码仅用作验证输入。[首轮回归](https://github.com/ht9-team/tinycpp/actions/runs/53102315740) 在空字符串输入上暴露了条件表达式左端窄整数截断 EOF 的问题，补充双向整数提升和编译失败恢复测试。[后续诊断](https://github.com/ht9-team/tinycpp/actions/runs/53102820692/job/164439386819) 确认格式化输入和并查集通过，位域表达式的符号问题单独按编译器跟踪。
 

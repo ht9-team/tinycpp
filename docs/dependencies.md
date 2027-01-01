@@ -22,7 +22,9 @@ Android 界面只使用系统 SDK 控件、系统文件选择器和 HTTPS API。
 
 固定 GCC 样本中的 cpp0x/lambda/lambda-conv10.C 和 lambda-conv12.C 纳入语法必过清单。两份源码都省略了非 void 函数的返回值，执行测试使用独立编写的回调字段和闭包组合样例。
 
-2027-01-01 核对 [AtCoder Library v1.6](https://github.com/atcoder/ac-library/tree/864245a00b00dd008d1abfdc239618fdb7d139da) 的源码、许可及 GitHub 公开安全公告。项目约 2,400 星，未归档，最近一次推送为 2025-05-01，查询时未见公开的仓库安全公告。采用 CC0-1.0。这里只将 [并查集](https://github.com/atcoder/ac-library/blob/864245a00b00dd008d1abfdc239618fdb7d139da/atcoder/dsu.hpp) 和官方示例用作编译输入，未将该库作为 TinyCPP 依赖。[验证脚本](../tests/external/dsu.sh) 仅下载头文件、转发头及 dsu_practice.cpp，依赖 algorithm、cassert、vector 和 cstdio。源码保留在 CI 临时目录，不打入 SDK。
+2027-01-01 核对 [AtCoder Library v1.6](https://github.com/atcoder/ac-library/tree/864245a00b00dd008d1abfdc239618fdb7d139da) 的源码、许可及 GitHub 公开安全公告。项目约 2,400 星，未归档，最近一次推送为 2025-05-01，查询时未见公开的仓库安全公告。采用 CC0-1.0。这里将 [并查集](https://github.com/atcoder/ac-library/blob/864245a00b00dd008d1abfdc239618fdb7d139da/atcoder/dsu.hpp) 和官方示例用作编译输入，未将该库作为 TinyCPP 依赖。[验证脚本](../tests/external/dsu.sh) 仅下载头文件、转发头及 dsu_practice.cpp，依赖 algorithm、cassert、vector 和 cstdio。源码保留在 CI 临时目录，不打入 SDK。
+
+0.286.0 按相同提交核对 [scc.hpp](https://github.com/atcoder/ac-library/blob/864245a00b00dd008d1abfdc239618fdb7d139da/atcoder/scc.hpp)、[twosat.hpp](https://github.com/atcoder/ac-library/blob/864245a00b00dd008d1abfdc239618fdb7d139da/atcoder/twosat.hpp)、internal_scc.hpp、internal_csr.hpp 及两个官方练习程序。[测试](../tests/external/scc.sh) 只下载以上源码和对应转发头。直接及传递包含 algorithm、cassert、utility、vector、cstdio 和 iostream，不引入新的第三方依赖。与并查集相同，上游文件只用作 Actions 临时输入。
 
 GCC 的 cpp0x/initlist-eh1.C 使用原始入口验证含转换构造的临时列表在调用抛出后完全析构。保留 noipa 函数属性。TinyCPP 始终生成独立调用，无跨函数优化或函数合并。
 

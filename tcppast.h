@@ -33,6 +33,7 @@ struct Node {
     ConstantAddress *constant_address;
     ConstantObject *constant_object;
     bool zero_literal; // integer literal eligible for a null pointer conversion
+    bool braced_scalar; // delay list narrowing checks until overload selection
     bool declared_reference, declared_rvalue, xvalue, mutable_member, function_designator, captured_name;
     bool automatic_name; // eligible local or by-value parameter in a return operand
     bool table_install; // runtime vptr writes, relocated separately for constant objects

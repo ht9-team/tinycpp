@@ -247,6 +247,16 @@ for code in \
     'void f(short);void g(int x){f({x});}' \
     'void f(int);void g(){f({1,2});}' \
     'void f(int);void f(long);void g(){f({});}' \
+    'void f(const int&);void f(int&&);void g(double x){f({x});}' \
+    'void f(const int&);void f(int&&);void g(){f({1,2});}' \
+    'struct A{int n;};void f(const A&);void f(A&&)=delete;void g(){f({1});}' \
+    'struct A{int n;};void f(const A&);void f(A&&);void g(){f({1,2});}' \
+    'void f(short);void f(int);void g(){f({});}' \
+    'struct A{explicit A(int);};void f(const A&);void f(A&&);void g(){f({1});}' \
+    'int f(double x){return {x};}' \
+    'int f(){return {1,2};}' \
+    'auto f(){return {42};}' \
+    'void f(){return {};}' \
     'template<class... T>struct A{};template<class T>struct A<T>{};template<class U>struct A<U>{};' \
     'template<class... T,class R=int>struct A{};' \
     'template<class... T,class T=int>int f(T...);' \

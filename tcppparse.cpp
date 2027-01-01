@@ -964,6 +964,8 @@ struct Parser {
     bool address_match(CallCandidate *entry, Type *signature);
     Node *template_address(CallCandidate *pending_choices, Symbol *ordinary, Type *expected, Type *qualifier);
     Node *function_address(Symbol *sym, Type *qualifier = nullptr, MemberUsing *via = nullptr);
+    Node *braced_argument(Symbol *sym, Parameter *hint, int index);
+    Node *scalar_list(Type *target);
     bool arguments(Node **out, const char *end, Symbol *sym = nullptr, Parameter *hint = nullptr,
                    bool *expanded = nullptr, Type *element = nullptr);
     bool pack_name(Token name);
@@ -988,7 +990,8 @@ struct Parser {
     Node *mixed_call(Symbol *head, Node *object);
     Node *finish_call(Symbol *sym, Node *object, Node *raw, bool braces = false, bool converting = false, bool selected = false, MemberUsing *via = nullptr, Node *callee = nullptr);
     Node *indirect_call(Node *callee);
-    Node *construct(Symbol *ctor, Node *object, bool copy, bool base = false, Node *input = nullptr);
+    Node *construct(Symbol *ctor, Node *object, bool copy, bool base = false, Node *input = nullptr,
+                    Node **binding = nullptr);
     bool literal_name(Token *name, Token suffix);
     Symbol *operator_lookup(Token name, Generic **model = nullptr);
     Node *literal_call(Token suffix, Node *arg);
@@ -1484,8 +1487,9 @@ struct Parser {
     Node *quoted();
     bool strings(ObjectImage *out, Type **element = nullptr, Token *suffix = nullptr);
     Node *record_operand(Node *object);
-    Node *temporary_record(Type *type, bool copy_list = false);
-    Node *initializer(Type *type, int slot, Symbol *global, int offset, int level, ClassInit *parsed = nullptr, bool base_target = false);
+    Node *temporary_record(Type *type, bool copy_list = false, bool reference = false);
+    Node *initializer(Type *type, int slot, Symbol *global, int offset, int level, ClassInit *parsed = nullptr,
+                      bool base_target = false, Node **binding = nullptr);
     bool data_address(Symbol *global, int offset, Symbol *target, int addend);
     bool method_data(Symbol *global, int offset, Symbol *target, int64_t adjustment);
     Node *init_value(Type *type, int slot, Symbol *global, int offset, Node *n, Field *variant = nullptr, bool base = false);
@@ -12350,6 +12354,13 @@ static bool same_parameters(Parameter *a, Parameter *b) {
     return !a && !b;
 }
 
+// A single reference-related clause binds directly. A different arithmetic
+// type requires a converted temporary even if the clause is an lvalue.
+static bool list_temporary(Type *target, Node *arg) {
+    return arg->braced_scalar && target->kind < VOID_TYPE && arg->type->kind < VOID_TYPE &&
+           !same_unqualified_type(target, arg->type);
+}
+
 // Smaller ranks are better. Conversion sequences for different arguments
 // are compared independently; a sum would incorrectly break some ties.
 static int standard_rank(Parameter *param, Node *arg) {
@@ -12368,7 +12379,7 @@ static int standard_rank(Parameter *param, Node *arg) {
     if (param->reference && !retains_cv(dst, src) &&
         (same_unqualified_type(dst, src) || base_offset(src, dst) >= 0)) return -1;
     if (param->rvalue) {
-        if (lvalue(arg)) return -1;
+        if (lvalue(arg) && !list_temporary(dst, arg)) return -1;
     } else if (param->reference && !dst->read_only &&
                (!lvalue(arg) || src->read_only ||
                 (!same_unqualified_type(dst, src) && base_offset(src, dst) < 0))) return -1;
@@ -12755,6 +12766,7 @@ bool Parser::better(Symbol *a, Symbol *b, Node *object, Node *raw, bool *equival
         if (x == y && p && q && p->reference && q->reference &&
             same_unqualified_type(p->type->base, q->type->base)) {
             bool source_lvalue = first.method ? first.method->returns_reference && !first.method->returns_rvalue : lvalue(arg);
+            if (list_temporary(p->type->base, arg)) source_lvalue = false;
             if (p->rvalue != q->rvalue && !source_lvalue) {
                 x = !p->rvalue;
                 y = !q->rvalue;
@@ -12945,11 +12957,62 @@ bool Parser::pack_name(Token name) {
     return name.kind == TK_WORD && name.length && (same(name, pack_type) || same(name, pack_argument));
 }
 
+// Keep a nonempty scalar clause in its original type until we know the
+// winning conversion. Empty lists need a unique value-initialization type.
+Node *Parser::scalar_list(Type *target) {
+    next();
+    if (take("}")) {
+        if (!target) return bad("ambiguous empty list argument");
+        Node *zero = target->kind == MEMBER_POINTER ? null_member(target) : node(NUM);
+        if (zero) zero->type = target;
+        return zero;
+    }
+    Node *value = expr(1, target);
+    if (!value) return nullptr;
+    take(",");
+    if (!expect("}", "expected a single scalar initializer")) return nullptr;
+    return value;
+}
+
+// The common T of f(const T&) and f(T&&) lets us build a nested list
+// exactly once. The normal overload resolver still decides how to bind it.
+Node *Parser::braced_argument(Symbol *sym, Parameter *hint, int index) {
+    Type *target = nullptr;
+    bool reference = false, mixed = false;
+    for (Symbol *s = sym; s; s = s->overload) {
+        Parameter *p = s->params;
+        if (p && s->owner && !s->is_static) p = p->next;
+        for (int i = 0; p && i < index; ++i) p = p->next;
+        if (!p) continue;
+        Type *t = p->reference ? p->type->base : p->type;
+        if (target && !same_unqualified_type(target, t)) {
+            if (target->kind == RECORD || t->kind == RECORD)
+                return bad("incompatible class targets for braced argument");
+            mixed = true;
+        }
+        target = t;
+        if (p->reference) reference = true;
+    }
+    if (!sym && hint) {
+        reference = hint->reference;
+        target = reference ? hint->type->base : hint->type;
+    }
+    if (!target || target->kind == VOID_TYPE || target->kind == ARRAY || target->kind == FUNCTION_TYPE)
+        return bad("cannot determine braced argument type");
+    target = qualified_type(target, false);
+    if (!target) return nullptr;
+    if (target->kind == RECORD) return temporary_record(target, true, reference);
+    Node *value = scalar_list(mixed ? nullptr : target);
+    if (value) value->braced_scalar = true;
+    return value;
+}
+
 // Expand a trailing ellipsis in one argument before overload selection or
 // template deduction. Keep the argument nodes in source order, including
 // the zero-argument case, and leave nested calls to their own parser.
 bool Parser::arguments(Node **out, const char *end, Symbol *sym, Parameter *hint, bool *expanded, Type *element) {
     if (take(end)) return true;
+    int index = 0;
     do {
         Token first = tok;
         Lexer resume = lexer;
@@ -13000,40 +13063,22 @@ bool Parser::arguments(Node **out, const char *end, Symbol *sym, Parameter *hint
                     if (item && same(first, pack_type)) tok = item->type_name;
                     if (item && same(first, pack_argument)) tok = item->argument;
                 }
-                if (sym && sym->overload && !element && is("{"))
-                    return fail("overloaded braced argument is unsupported");
                 // Array clauses share one target, even when a single
                 // pattern expands to several braced class initializers.
                 Type *target = element ? element : hint && (!sym || !sym->overload) ? hint->type : nullptr;
                 Node *arg = nullptr;
-                if (!element && target && hint && hint->reference && is("{") &&
-                    initializer_list_type(target->base)) target = target->base;
-                if (target && target->kind == RECORD && is("{")) {
-                    if (target->read_only && !(target = qualified_type(target, false))) return false;
-                    arg = temporary_record(target, element != nullptr);
-                }
-                else if (target && !element && hint && !hint->reference && is("{")) {
-                    // A known by-value scalar can be value-initialized by
-                    // an empty list. Do not guess a type for overloads.
-                    next();
-                    if (take("}")) {
-                        arg = target->kind == MEMBER_POINTER ? null_member(target) : node(NUM);
-                        if (arg) arg->type = target;
-                    } else {
-                        arg = scalar(expr(1, target), target);
-                        if (!arg || !accepts(target, arg) ||
-                            (target->kind < VOID_TYPE && !list_integer(target, arg)))
-                            return fail("invalid scalar list argument");
-                        take(",");
-                        if (!expect("}", "expected a single scalar argument")) return false;
-                        arg = convert(target, arg);
-                    }
+                if (!element && is("{")) arg = braced_argument(sym, hint, index);
+                else if (element && element->kind == RECORD && is("{")) {
+                    target = qualified_type(element, false);
+                    if (!target) return false;
+                    arg = temporary_record(target, true);
                 } else arg = expr(1, target);
                 if (!arg) return false;
                 if (expansion && (!is("...") || lexer.offset != resume.offset))
                     return fail("invalid argument pack pattern");
                 *out = arg;
                 out = &arg->next;
+                ++index;
                 if (hint) hint = hint->next;
                 if (item) item = item->next;
                 if (outer) outer = outer->next;
@@ -13334,7 +13379,7 @@ Symbol *Parser::select_constructor(Generic *templates, Symbol *ordinary, Node *o
 
 // Copy-initialization from an expression excludes explicit candidates.
 // Copy-list-initialization selects first and then rejects an explicit winner.
-Node *Parser::construct(Symbol *ctor, Node *object, bool copy, bool base, Node *input) {
+Node *Parser::construct(Symbol *ctor, Node *object, bool copy, bool base, Node *input, Node **binding) {
     bool braces = !input && take("{");
     bool implicit = copy && !braces;
     bool parens = !braces && !implicit && take("(");
@@ -13361,6 +13406,11 @@ Node *Parser::construct(Symbol *ctor, Node *object, bool copy, bool base, Node *
         }
         if (!arguments(&raw, braces ? "}" : ")", ctor, ctor ? ctor->params->next : nullptr,
                        nullptr, element)) return nullptr;
+    }
+    if (binding && braces && raw && !raw->next && raw->type->kind == RECORD &&
+        base_offset(raw->type, object->type) >= 0) {
+        *binding = raw;
+        return nullptr;
     }
     return constructor_args(ctor, object, copy, base, raw, braces, parens);
 }
@@ -13963,6 +14013,19 @@ Node *Parser::finish_call(Symbol *sym, Node *object, Node *raw, bool braces, boo
             Node *temporary = nullptr;
             if (param) {
                 Type *target = param->reference ? param->type->base : param->type;
+                if (arg->braced_scalar) {
+                    if (arg->type->kind == RECORD) arg = scalar(arg, target);
+                    if (!arg || !accepts(target, arg) ||
+                        (target->kind < VOID_TYPE && !list_integer(target, arg)))
+                        return bad("invalid or narrowing scalar list argument");
+                    if (param->reference && list_temporary(target, arg)) {
+                        if (!param->rvalue && !target->read_only)
+                            return bad("non-const reference to a converted temporary");
+                        arg = convert(target, arg);
+                        if (!arg) return nullptr;
+                    }
+                    arg->braced_scalar = false;
+                }
                 if (param->reference) arg = reference_input(target, arg, param->rvalue);
                 else if (target->kind == RECORD && !accepts(target, arg)) arg = implicit_object(target, arg);
                 if (!arg) return nullptr;
@@ -17626,16 +17689,17 @@ Node *Parser::record_operand(Node *object) {
     return copy_part(object, source, false, false, 0);
 }
 
-Node *Parser::temporary_record(Type *t, bool copy_list) {
-    if (abstract_object(t)) return bad("cannot instantiate an abstract class");
+Node *Parser::temporary_record(Type *t, bool copy_list, bool reference) {
+    if (!reference && abstract_object(t)) return bad("cannot instantiate an abstract class");
     if (is("{") && initializer_list_type(t)) return list_literal(t);
     Node *object = hidden(t);
     if (!object) return nullptr;
+    Node *bound = nullptr;
     Node *init = nullptr;
     Symbol *ctor = special(t, true);
     if (ctor || constructor_template(t)) {
         if (!is("(") && !is("{")) return bad("expected object initializer");
-        init = construct(ctor, object, copy_list);
+        init = construct(ctor, object, copy_list, false, nullptr, reference ? &bound : nullptr);
     } else if (take("(")) {
         if (take(")")) {
             Node *zero = node(ZERO_FILL, object);
@@ -17644,8 +17708,10 @@ Node *Parser::temporary_record(Type *t, bool copy_list) {
         } else init = record_operand(object);
     } else {
         if (!is("{")) return bad("expected record initializer");
-        init = initializer(t, object->value, nullptr, 0, 0);
+        init = initializer(t, object->value, nullptr, 0, 0, nullptr, false, reference ? &bound : nullptr);
     }
+    if (bound) return bound;
+    if (reference && abstract_object(t)) return bad("cannot instantiate an abstract class");
     return class_prvalue(object, init);
 }
 
@@ -20793,8 +20859,22 @@ Node *Parser::statement() {
         }
         if (fn.symbol->constructor || fn.symbol->destructor)
             return bad("constructor or destructor cannot return an expression");
-        Node *value = !fn.symbol->infer_return && fn.symbol->type->kind == RECORD && is("{") ?
-                      temporary_record(fn.symbol->type, true) : expr(0, fn.symbol->infer_return ? nullptr : fn.symbol->type);
+        Node *value = nullptr;
+        if (is("{")) {
+            if (fn.symbol->infer_return || fn.symbol->type == &void_type)
+                return bad("braced return requires a declared non-void result");
+            Type *target = fn.symbol->returns_reference ? fn.symbol->type->base : fn.symbol->type;
+            target = qualified_type(target, false);
+            if (!target) return nullptr;
+            if (target->kind == RECORD) value = temporary_record(target, true, fn.symbol->returns_reference);
+            else {
+                value = scalar_list(target);
+                if (!fn.symbol->returns_reference) value = scalar(value, target);
+                if (!value || !accepts(target, value) ||
+                    (target->kind < VOID_TYPE && !list_integer(target, value)))
+                    return bad("invalid or narrowing scalar list return");
+            }
+        } else value = expr(0, fn.symbol->infer_return ? nullptr : fn.symbol->type);
         if (value && dependent_receiver(value)) {
             if (!semi()) return nullptr;
             --depth;
@@ -25807,7 +25887,8 @@ Node *Parser::init_value(Type *type, int slot, Symbol *global, int offset, Node 
     return node(EXPR, assign);
 }
 
-Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int level, ClassInit *parsed, bool base_target) {
+Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int level, ClassInit *parsed,
+                          bool base_target, Node **binding) {
     if (level > 64)
         return bad("initializer nesting limit exceeded");
     bool aggregate = type->kind == RECORD || type->kind == ARRAY;
@@ -25932,6 +26013,10 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
                 if (flat) return init_value(type, slot, global, offset, input, nullptr, base_target);
                 take(",");
                 if (!expect("}", "expected a single class initializer")) return nullptr;
+                if (binding) {
+                    *binding = input;
+                    return nullptr;
+                }
                 return init_value(type, slot, global, offset, input, nullptr, base_target);
             }
         }

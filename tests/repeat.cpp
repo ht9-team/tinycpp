@@ -1060,6 +1060,24 @@ int main() {
                       {byte_end_error, sizeof(byte_end_error)-1}, 339);
     if (status) { printf("conditional promotion failure %d\n", status); return 1; }
     puts("1000 conditional promotion failure/recovery cycles, identical ELF objects OK");
+    const char braced_record_ok[] =
+        "struct A{int n;~A();};int pick(const A&);int pick(A&&);"
+        "int test(){return pick({42});}";
+    const char braced_record_error[] =
+        "struct A{int n;~A();};int pick(const A&);int pick(A&&)=delete;"
+        "int test(){return pick({42});}";
+    status = recovery(plain, enabled, a, b, {braced_record_ok, sizeof(braced_record_ok)-1},
+                      {braced_record_error, sizeof(braced_record_error)-1}, 342);
+    if (status) { printf("braced record overload failure %d\n", status); return 1; }
+    puts("1000 braced record overload failure/recovery cycles, identical ELF objects OK");
+    const char braced_scalar_ok[] =
+        "int pick(short);int pick(int);int test(short n){return pick({n})+pick({42});}";
+    const char braced_scalar_error[] =
+        "int pick(short);int pick(int);int test(short n){return pick({n})+pick({});}";
+    status = recovery(plain, enabled, a, b, {braced_scalar_ok, sizeof(braced_scalar_ok)-1},
+                      {braced_scalar_error, sizeof(braced_scalar_error)-1}, 345);
+    if (status) { printf("braced scalar overload failure %d\n", status); return 1; }
+    puts("1000 braced scalar overload failure/recovery cycles, identical ELF objects OK");
     const char valid[] = "static_assert(__LINE__==1);\nint main(){return __LINE__;}";
     const char mapped[] = "#line 38 \"sensor.schema\"\n#define VALUE 42\nint f(){return VALUE\n  }\n";
     const char directive[] = "#line 25 \"table.schema\"\n#line 2147483648\n";

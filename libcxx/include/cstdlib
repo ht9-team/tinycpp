@@ -3,4 +3,13 @@
 #include <stdlib.h>
 namespace std {
     using ::malloc, ::calloc, ::aligned_alloc, ::realloc, ::free;
+
+#ifdef TCPP_STDLIB_H
+    inline int abs(int n) noexcept { return n < 0 ? -n : n; }
+#else
+    // Hosted builds with -nostdinc++ already have ::abs(int) from the C header.
+    using ::abs;
+#endif
+    inline long abs(long n) noexcept { return n < 0 ? -n : n; }
+    inline long long abs(long long n) noexcept { return n < 0 ? -n : n; }
 }

@@ -49,6 +49,8 @@ ctest --test-dir out-ranking --output-on-failure
 
 ## 语言特性示例
 
+[花括号实参](tests/libcxx/braced-overloads.cpp) 演示 `edges.push_back({from, {to}})`。当两个重载分别接收 `const Edge&` 和 `Edge&&` 时，嵌套列表构造一个临时对象，`{e}` 中已有的同类左值则保留原地址。标量函数可以写 `return {};` 或 `return {n + 1};`。暂不处理需要分别尝试多个不同类目标的列表重载。
+
 [固定前缀回调](tests/cxx17/callback-prefix.cpp) 可以把通道号留给库来填。对于 `R (*fn)(int, A...)`，传入 `long read(int, long, int)` 时，R 为 long，A 仅包含 long 和 int。运行 `tcpp -std=c++17 -I libcxx/include -run tests/cxx17/callback-selection.cpp` 验证重载、取址和偏特化。[静态库示例](examples/adapters) 在库内实例化 on_channel，客户端通过 extern template 引用同一实例。
 
 [对齐查询](tests/cxx17/align-query.cpp) 演示如何使用 `std::alignment_of_v<T>` 和 `decltype(alignof(T))`。精简的 `<type_traits>` 也支持常量对象的值转换和调用。向省略号传入 `nullptr` 或 `decltype(nullptr)` 对象时，接收方可用 `va_arg(ap, void *)` 取值，见[跨文件示例](tests/abi/va-arg.cpp)。
@@ -628,6 +630,8 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 ## 外部测试
 
 [AtCoder Library 并查集](https://github.com/atcoder/ac-library/tree/864245a00b00dd008d1abfdc239618fdb7d139da) 用作独立项目样本。[验证脚本](tests/external/dsu.sh) 直接编译原版头文件和 dsu_practice.cpp，用 16 次操作核对 9 条查询结果。另用[分组程序](tests/external/dsu-groups.cpp) 检查嵌套 vector 的复制、移动和删除。[0.285.0 的验证](https://github.com/ht9-team/tinycpp/actions/runs/53103429413/job/164441248158) 中，G++、Clang++、普通版和独立版的两个程序都输出了预期结果。此项与 GCC 语法调查分开计数。上游源码只供 CI 验证，未加入开发包。
+
+[图算法测试](tests/external/scc.sh) 直接编译同一版本的 scc_practice.cpp 和 twosat_practice.cpp。除核对原程序的输出，还分别用[传递闭包](tests/external/scc-groups.cpp)验证强连通分量，用[枚举赋值](tests/external/twosat-groups.cpp)验证 256 个两变量公式的可满足性和具体解。
 
 从 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml) 下载 `tinycpp-comparison`。GCC 专项调查选择了 852 份源码，涵盖正例、反例和编译器扩展。以下数字不能换算为 C++17 标准覆盖率。
 
