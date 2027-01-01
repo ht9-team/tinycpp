@@ -2232,7 +2232,7 @@ do
 done
 echo 'Captureless lambda callback conversion and nine cross-compiler combinations OK'
 
-for sample in exception exception-objects exception-rtti exception-allocation; do
+for sample in exception exception-objects exception-rtti exception-allocation destructor-try; do
     cp "$root/tests/cxx17/$sample-main.cpp" "$root/tests/cxx17/$sample-lib.cpp" "$root/tests/cxx17/$sample.h" .
     for compiler in "$tcpp" g++ clang++; do
         set -- -std=c++17
@@ -2258,6 +2258,10 @@ for code in 'void f(){try{}}' 'void f(){try{}catch(...){}catch(int){}}' \
     'void g(); void f(){throw g();}' 'struct T; void f(T *p){throw p;}' \
     'struct T; void f(){try{}catch(T&){}}' 'void f() try {}' \
     'struct X{X() try {} catch(...){return;}};' \
+    'struct X{~X() try {}};' \
+    'struct X{~X() try {} catch(...){} catch(int){}};' \
+    'void f();struct X{~X() try {} catch(...){return f();}};' \
+    'void f();struct X{X(){return f();}};' \
     'struct X{X(const X&)=delete;}; void f(const X &x){throw x;}' \
     'struct X{X(const X&)=delete;}; void f(){try{}catch(X x){}}' \
     'struct X{virtual void f()=0;}; void f(){try{}catch(X x){}}' \
@@ -2266,6 +2270,8 @@ for code in 'void f(){try{}}' 'void f(){try{}catch(...){}catch(int){}}' \
     reject_source "$code"
 done
 for code in 'int main(){throw 42;}' 'int main(){throw;}' \
+    'struct X{~X() try {throw 1;}catch(int){}}; int main(){try{X x;}catch(...){return 9;}}' \
+    'struct Part{~Part() noexcept(false){throw 2;}};struct X{Part p;~X() noexcept(false) try {throw 1;}catch(...){return;}};int main(){X x;}' \
     'void f() noexcept {throw 42;} int main(){try{f();}catch(...){return 9;}}' \
     'struct T{T(){} T(const T&){throw 2;}}; int main(){try{try{throw T();}catch(T t){return 1;}}catch(...){return 2;}}' \
     'struct T{~T() noexcept(false){throw 2;}}; int main(){try{T t;throw 1;}catch(...){return 9;}}'; do
@@ -3945,12 +3951,25 @@ done
 for code in \
     'void *operator new(unsigned long,unsigned long); struct X{X();}; void f(){new(42) X;}' \
     'void *operator new[](unsigned long,unsigned long); struct X{X();}; void f(){new(42) X[2];}' \
+    'void *operator new(unsigned long,const unsigned long); struct X{X();}; void f(){new(42) X;}' \
     'struct X{X(); void *operator new(unsigned long,unsigned long); void operator delete(void*,unsigned long);}; void f(){new(42) X;}'
 do
     echo "$code" >bad.cpp
     reject_source "$code" sized
     "$tcpp" -std=c++17 -fsyntax-only bad.cpp 2>log && exit 1
     grep -Fq 'placement new selects a usual sized deallocation function' log
+done
+for code in \
+    'void operator delete(void*) noexcept(false);' \
+    'void operator delete[](void*,unsigned long) noexcept(false);' \
+    'namespace std{enum class align_val_t:unsigned long;} void operator delete(void*,std::align_val_t) noexcept(false);' \
+    'namespace std{enum class align_val_t:unsigned long;} void operator delete[](void*,unsigned long,std::align_val_t) noexcept(false);'
+do
+    echo "$code" >bad.cpp
+    status=0
+    timeout 5 "$tcpp" -std=c++17 -fsyntax-only bad.cpp 2>log || status=$?
+    test "$status" = 1 && grep -Fq 'conflicting exception specification for global deallocation' log ||
+        { cat log >&2; echo "unexpected global delete result for $code"; exit 1; }
 done
 for code in \
     'int f(int *p){return int(p);}' \

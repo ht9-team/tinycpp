@@ -52,7 +52,7 @@ jobs:
           for src in tcpp.cpp tcpppp.cpp tcpplex.cpp tcppparse.cpp; do
             timeout 30 build/plain/tcpp -I include -std=c++17 -fsyntax-only "$src"
           done
-          for sample in alignment replace lambda-members methods-cv exception exception-objects exception-rtti exception-allocation typeid dynamic virtual virtual-base virtual-delete virtual-destroy; do
+          for sample in alignment replace lambda-members methods-cv exception exception-objects exception-rtti exception-allocation destructor-try typeid dynamic virtual virtual-base virtual-delete virtual-destroy; do
             files=("tests/cxx17/$sample-lib.cpp" "tests/cxx17/$sample-main.cpp")
             if [[ "$sample" = virtual-delete || "$sample" = virtual-destroy ]]; then files=("tests/cxx17/$sample.cpp"); fi
             for compiler in build/plain/tcpp g++ clang++; do
@@ -84,8 +84,12 @@ jobs:
           probe_storage exception-aligned -DTCPP_CHECK_EXCEPTION_ALIGNMENT -DTCPP_TRACK_EXCEPTION_STORAGE
           probe_storage new-handler
           probe_storage new-handler -DTCPP_TRACK_NEW_HANDLER
-          timeout 15 build/plain/tcpp -std=c++17 -run tests/cxx17/implicit-storage.cpp
-          echo "Implicit storage status $?"
+          for compiler in build/plain/tcpp g++ clang++; do
+            args=(-std=c++17)
+            if test "$compiler" != build/plain/tcpp; then args+=(-pedantic-errors -fsized-deallocation); fi
+            timeout 15 "$compiler" "${args[@]}" tests/cxx17/implicit-storage.cpp -o build/implicit && timeout 5 build/implicit
+            echo "Implicit storage $compiler status $?"
+          done
           timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include tests/abi/va-arg.cpp -run tests/abi/va-arg-main.cpp
           echo "Extended va_list ABI status $?"
           for script in storage new-handler; do
@@ -314,6 +318,7 @@ jobs:
           cp tests/abi/{aligned-alloc,line-input,buffer-format,storage,library,va-arg,va-arg-main}.cpp tests/abi/va-records.h dist/tests/abi/
           cp tests/cxx17/allocation-{aligned,direct}.cpp dist/tests/cxx17/
           cp tests/cxx17/delete-aligned* dist/tests/cxx17/
+          cp tests/cxx17/destructor-try* dist/tests/cxx17/
           cp tests/cxx17/{exception-aligned,sized-release,new-handler}-{main,lib}.cpp tests/cxx17/{exception-aligned,sized-release}.h tests/cxx17/implicit-storage.cpp dist/tests/cxx17/
           cp tests/libcxx/{main,map,map-order,selection,predicates,string,initializer-list,static-list,placement,traits,sfinae}.cpp dist/tests/libcxx/
           cp tests/embed.c dist/tests/
@@ -391,6 +396,7 @@ jobs:
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include tests/cxx17/delete-aligned-lib.cpp -run tests/cxx17/delete-aligned-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_EXPECT_SIZED tests/cxx17/delete-aligned-lib.cpp -run tests/cxx17/delete-aligned-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/implicit-storage.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/destructor-try-lib.cpp -run tests/cxx17/destructor-try-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include tests/cxx17/sized-release-lib.cpp -run tests/cxx17/sized-release-main.cpp
           for mode in '' -DTCPP_TRACK_EXCEPTION_STORAGE; do
             timeout 10 ./tcpp-standalone -std=c++17 -DTCPP_CHECK_EXCEPTION_ALIGNMENT $mode tests/cxx17/exception-aligned-lib.cpp -run tests/cxx17/exception-aligned-main.cpp

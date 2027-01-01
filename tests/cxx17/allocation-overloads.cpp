@@ -29,7 +29,9 @@ struct Cell {
 int tag() { ++tags; return 42; }
 struct Placed {
     int id;
-    void *operator new[](unsigned long n, int t) noexcept {
+    // Top-level const on this by-value parameter does not change the
+    // placement signature used to find the matching delete[] below.
+    void *operator new[](unsigned long n, const int t) noexcept {
         if (n > sizeof(area) || t != 42) ++errors;
         return area;
     }

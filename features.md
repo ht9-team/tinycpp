@@ -96,7 +96,8 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
-- **分配、异常与变参（0.278.0，进行中）**　[全局带大小释放](tests/cxx17/storage.sh) 核对替换、回退、最派生类型布局和静态库链接。[分配失败](tests/cxx17/new-handler.sh) 核对跨单元处理函数、原子替换、重试和异常。扩展[异常对象](tests/cxx17/exception-aligned-main.cpp)与[平凡聚合变参](tests/abi/va-arg-main.cpp)至 4096 字节对齐。接入八份 GCC 原例，两组错误恢复和 [CMake 客户端](examples/dispatch)，待合批验收。异常传播仍限单线程。
+- **析构函数 try 块（0.278.0，进行中）**　[跨单元用例](tests/cxx17/destructor-try-main.cpp) 区分体内抛出、成员与基类清理、处理器重抛和显式返回。另测处理器次序、异常展开期间再次抛出和失败恢复。待远端对照。
+- **分配、异常与变参（0.278.0，进行中）**　[全局带大小释放](tests/cxx17/storage.sh) 核对替换、回退、最派生类型布局和静态库链接。[分配失败](tests/cxx17/new-handler.sh) 核对跨单元处理函数、原子替换、重试和异常。扩展[异常对象](tests/cxx17/exception-aligned-main.cpp)与[平凡聚合变参](tests/abi/va-arg-main.cpp)至 4096 字节对齐。接入八份 GCC 原例、两组错误恢复和 [CMake 客户端](examples/dispatch)。[首轮](https://github.com/ht9-team/tinycpp/actions/runs/53073687387) 的普通版通过分配、异常、变参与六份新增上游运行原例，发现全局运算符取址误要求形参列表，Android 启动器弹窗后编译按钮首次点击未生效。补充按目标签名选取运算符和就绪态下的有界点击重试。异常传播仍限单线程。
 - **验收进度**　[0.277.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/52999870212) 中，819 份 GCC 源码有 550 份共同接受、221 份共同拒绝、39 份参考分歧、9 份两套参考接受但 TinyCPP 拒绝。去掉 -w 后复查这 9 份，7 份被两套参考共同拒绝，nullptr22.C 仅 G++ 接受，含扩展汇编的 noexcept-type14.C 两套均接受。两代 TinyCPP 均接受全部 552 份必过项，分别通过 386 份运行样例。381 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
 - **类和字段的扩展对齐（已验证子集）**　[首轮](https://github.com/ht9-team/tinycpp/actions/runs/52994740017) 的回调通过三方执行，align-query.cpp 暴露类布局的 16 字节限制。现将上限扩至 4096 字节，补充[混合调用](tests/cxx17/alignment-main.cpp)、[分配重载](tests/cxx17/allocation-aligned.cpp)、[独立运行时与页回收](tests/abi/aligned-alloc.cpp)及异常恢复。0.277.0 尚未将该上限应用到省略号和异常对象。
 - **带固定形参的回调、对齐和变参（已验证子集）**　[推导](tests/cxx17/callback-prefix.cpp) 和[候选选择](tests/cxx17/callback-selection.cpp) 覆盖普通及成员回调，安装工程核对静态库的显式实例化。另有[对齐特征](tests/cxx17/align-query.cpp)、nullptr_t 省略号传参、14 份反例、两组失败恢复和 [GCC 扩展对照](tests/external/strict.py)。实现与边界见[架构](docs/architecture.md#回调参数包前的固定形参)。

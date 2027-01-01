@@ -110,7 +110,9 @@ CLI 每次启动时为 `__DATE__`、`__TIME__` 取一次时间，独立版使用
 
 [运行时类型异常](tests/cxx17/exception-rtti-main.cpp) 可按具体类型或 `const std::exception &` 捕获，支持虚函数 `what()` 和重抛。抛出端使用引用 `dynamic_cast` 无需头文件。使用 `<typeinfo>` 声明两种具体异常，或仅包含 `<exception>` 使用基类。运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/exception-rtti-lib.cpp -run tests/cxx17/exception-rtti-main.cpp`。精简头文件依赖 TinyCPP 内建类型，异常传播只适用于同一套 TinyCPP 调用约定。
 
-[类异常对象](tests/cxx17/exception-objects-main.cpp) 支持直接构造不可复制的异常、按值复制和通过基类捕获。普通函数、成员函数和构造函数可以使用函数 try 块。用 `tcpp -std=c++17 tests/cxx17/exception-objects-lib.cpp -run tests/cxx17/exception-objects-main.cpp` 观察构造失败时的成员析构顺序及构造函数处理器的隐式重抛。0.233.0 扩展了异常对象的内部布局，请重编译相关目标文件。[过对齐异常](tests/cxx17/exception-aligned-main.cpp) 支持最高 4096 字节的对象、按值捕获与嵌套重抛。析构函数 try 块、自动数组部分初始化和复杂临时对象清理仍有缺口。
+[类异常对象](tests/cxx17/exception-objects-main.cpp) 支持直接构造不可复制的异常、按值复制和通过基类捕获。普通函数、成员函数、构造函数和析构函数可以使用函数 try 块。用 `tcpp -std=c++17 tests/cxx17/exception-objects-lib.cpp -run tests/cxx17/exception-objects-main.cpp` 观察构造失败时的成员析构顺序及构造函数处理器的隐式重抛。0.233.0 扩展了异常对象的内部布局，请重编译相关目标文件。[过对齐异常](tests/cxx17/exception-aligned-main.cpp) 支持最高 4096 字节的对象、按值捕获与嵌套重抛。自动数组部分初始化和复杂临时对象清理仍有缺口。
+
+[析构函数的 try 块](tests/cxx17/destructor-try-lib.cpp) 还能捕获成员和基类在销毁时抛出的异常。处理器执行到末尾会重抛，显式 `return;` 可以结束处理。异常需要向外传播时请显式写 `noexcept(false)`。用 `tcpp -std=c++17 tests/cxx17/destructor-try-lib.cpp -run tests/cxx17/destructor-try-main.cpp` 检查。
 
 [虚继承示例](tests/cxx17/virtual-base-main.cpp) 让两个分支共享一个 Root。最派生类决定 Root 的初值，每个构造和析构阶段都通过 Root 指针核对当前覆盖函数。还检查共享地址、协变返回、横向转换、复制和非多态虚基类。运行命令为 `tcpp -std=c++17 -I libcxx/include tests/cxx17/virtual-base-lib.cpp -run tests/cxx17/virtual-base-main.cpp`。0.230.0 的虚基类布局和构造入口为 TinyCPP 专用。含虚继承的所有翻译单元和静态库须用同版 TinyCPP 重编译，不能与宿主编译器生成的这类对象混链。
 
@@ -276,6 +278,7 @@ chmod +x tcpp-standalone
 ./tcpp-standalone -std=c++17 -run tests/cxx17/iterators.cpp
 ./tcpp-standalone -std=c++17 -run tests/cxx17/range.cpp
 ./tcpp-standalone -std=c++17 -run tests/cxx17/implicit-storage.cpp
+./tcpp-standalone -std=c++17 tests/cxx17/destructor-try-lib.cpp -run tests/cxx17/destructor-try-main.cpp
 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_TRACK_NEW_HANDLER tests/cxx17/new-handler-lib.cpp -run tests/cxx17/new-handler-main.cpp
 ./tcpp-standalone -std=c++17 -DTCPP_CHECK_EXCEPTION_ALIGNMENT tests/cxx17/exception-aligned-lib.cpp -run tests/cxx17/exception-aligned-main.cpp
 ./tcpp-standalone -std=c++17 -run tests/cxx17/alignment-pack.cpp

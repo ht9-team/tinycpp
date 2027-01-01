@@ -993,7 +993,7 @@ struct Parser {
     Node *number_literal(Node *arg);
     Node *store_string(Token first, ObjectImage *data, Type *element);
     Node *function_use(Symbol *sym, Type *expected = nullptr);
-    bool operator_name(Token *name, bool importing = false);
+    bool operator_name(Token *name, bool name_only = false);
     bool free_operator_name(Token *name);
     bool operator_shape(Token name, int count);
     bool operator_pattern(Generic *g);
@@ -10492,7 +10492,7 @@ static bool deallocation_name(Token name) {
     return matches(name, "@dl") || matches(name, "@da");
 }
 
-bool Parser::operator_name(Token *name, bool importing) {
+bool Parser::operator_name(Token *name, bool name_only) {
     if (!matches(*name, "operator")) return true;
     if (tok.kind == TK_QUOTED) {
         Token quotes = tok;
@@ -10527,7 +10527,7 @@ bool Parser::operator_name(Token *name, bool importing) {
         next();
     }
     name->length = 3;
-    return importing || is("(") || is("<") || fail("expected operator parameter list");
+    return name_only || is("(") || is("<") || fail("expected operator parameter list");
 }
 
 bool Parser::free_operator_name(Token *name) {
@@ -14408,13 +14408,9 @@ Node *Parser::placement_cleanup(Type *element, bool global, bool array, Node *al
     Symbol *selected = nullptr;
     for (Symbol *s = head; s; s = s->overload) {
         if (s->arity != allocation->symbol->arity) continue;
-        Parameter *a = allocation->symbol->params->next, *b = s->params->next;
-        while (a && b && a->reference == b->reference && a->rvalue == b->rvalue &&
-               same_type(a->type, b->type)) {
-            a = a->next;
-            b = b->next;
-        }
-        if (a || b) continue;
+        // Compare the transformed parameter types, ignoring top-level
+        // qualification on by-value placement arguments.
+        if (!same_parameters(allocation->symbol->params->next, s->params->next)) continue;
         if (selected) return nullptr;
         selected = s;
     }
@@ -16673,7 +16669,7 @@ Node *Parser::unary(Type *expected) {
             lexer = look;
             next();
             Token name = keyword;
-            if (!operator_name(&name)) return nullptr;
+            if (!operator_name(&name, true)) return nullptr;
             if (!declare_storage(name)) return nullptr;
             Symbol *op = lookup(name);
             return op ? postfix(function_use(op, expected)) : bad("unknown global operator");
@@ -17041,12 +17037,12 @@ Node *Parser::unary(Type *expected) {
         Token name = tok;
         next();
         if (starts_type()) return postfix(named_conversion(lexical_object()));
-        if (!operator_name(&name)) return nullptr;
+        if (!operator_name(&name, true)) return nullptr;
         if (!declare_storage(name)) return nullptr;
         Generic *model = nullptr;
         Symbol *function = operator_lookup(name, &model);
         if (model && (model->operator_template || is("<") || !function)) n = template_call(model);
-        else if (function) n = function_use(function);
+        else if (function) n = function_use(function, expected);
         else return bad("unknown operator function");
     } else if (identifier()) {
         Token name = tok;
@@ -20238,6 +20234,7 @@ Node *Parser::try_block(bool function_body) {
     if (!expect("{", "expected try body")) return nullptr;
     Node *region = node(PROTECTED_BLOCK);
     bool ctor = function_body && fn.symbol->constructor;
+    bool dtor = function_body && fn.symbol->destructor;
     Node *object = hidden(pointer(&ulong_type));
     if (!region || !object) return nullptr;
     region->result_slot = object->value;
@@ -20248,6 +20245,13 @@ Node *Parser::try_block(bool function_body) {
     if (!add_local(marker, &int_type)) return nullptr;
     locals->barrier = true;
     region->left = block();
+    // A destructor's function-try-block covers destruction of subobjects.
+    // On a throw, unwind the full chain before matching the handler. On
+    // normal exit, emit that same chain inside the protected region.
+    if (dtor && region->left) {
+        region->unwind = nullptr;
+        region->left = leave_scope(region->left, nullptr);
+    }
     locals = saved;
     --scope;
     if (!region->left || !is("catch")) return bad("expected catch after try block");
@@ -20325,9 +20329,9 @@ Node *Parser::try_block(bool function_body) {
         Node *body = block();
         constructor_handler = prior_handler;
         if (!body) return nullptr;
-        if (ctor) {
-            // Reaching the end of a constructor handler rethrows the
-            // current exception after its block locals have been destroyed.
+        if (ctor || dtor) {
+            // Falling off either handler rethrows after its locals die.
+            // Only a destructor handler may suppress it with return.
             Node *propagate = node(RAISE, runtime_call("__tcpp_eh_rethrow", exception_address()));
             if (!propagate || !propagate->left) return nullptr;
             propagate->type = &void_type;
@@ -20420,6 +20424,8 @@ Node *Parser::statement() {
                 return nullptr;
             return node(RETURN, node(NUM), cleanup(nullptr));
         }
+        if (fn.symbol->constructor || fn.symbol->destructor)
+            return bad("constructor or destructor cannot return an expression");
         Node *value = !fn.symbol->infer_return && fn.symbol->type->kind == RECORD && is("{") ?
                       temporary_record(fn.symbol->type, true) : expr(0, fn.symbol->infer_return ? nullptr : fn.symbol->type);
         if (value && dependent_receiver(value)) {
@@ -21840,6 +21846,12 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             (params->next && params->next->has_default) || (owner && !is_static))
             return fail("invalid allocation or deallocation function");
         Type *address = allocation ? type : params->type;
+        if (!owner && !allocation && !nonthrowing) {
+            Parameter *tail = params->next;
+            if (size_parameter(tail)) tail = tail->next;
+            if (!tail || (alignment_parameter(tail) && !tail->next))
+                return fail("conflicting exception specification for global deallocation");
+        }
         if (address->kind != POINTER || address->base->kind != VOID_TYPE || address->base->read_only ||
             address->base->is_volatile || (!owner && allocation && nonthrowing &&
               (arity == 1 || (arity == 2 && alignment_parameter(params->next)))) ||
@@ -22171,7 +22183,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
     pending = body;
     sym->is_inline = true;
     if (sym->defaulted) return true;
-    bool handlers = !destructor && take("try");
+    bool handlers = take("try");
     if (constructor && !skip_member_initializers()) return false;
     if (!expect("{", "expected member body"))
         return false;
@@ -22586,7 +22598,7 @@ bool Parser::definition(Symbol *sym) {
         fn.save_area = fn.frame;
     }
     bool generated = sym->defaulted || sym->inherited;
-    bool handlers = !generated && !sym->destructor && take("try");
+    bool handlers = !generated && take("try");
     Node *initial = nullptr;
     bool transfer = sym->defaulted && sym->arity == 2;
     if (transfer) {

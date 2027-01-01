@@ -8,6 +8,9 @@ using Release = void (*)(void *, Size) noexcept;
 int main() {
     Release release = &::operator delete;
     Release release_array = &::operator delete[];
+    Release local_name = &operator delete;
+    Release array_name = operator delete[];
+    if (local_name != release || array_name != release_array) return 2;
     void *one = ::operator new(17);
     void *many = ::operator new[](43);
     bool ok = Size(one) == reinterpret_cast<Size>(one) &&

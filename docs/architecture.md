@@ -848,7 +848,7 @@ noexcept 查询识别 throw 和可能抛出的调用。隐式特殊成员尚未�
 
 生成器按处理器、清理链、调用参数清理及局部静态初始化保护字共享函数末尾的展开代码。异常入口恢复栈顶，保存异常，清空传播字，回退失败的初始化，逆序执行清理并跳到最近的处理器。未匹配时转交外层作用域或调用方。协变返回跳过异常路径的指针调整。异常逃出 main、noexcept 函数或全局初始化及收尾函数，或在清理时再次逸出，默认以 SIGABRT 终止。无当前异常的重抛也终止。
 
-该调用约定独立于宿主的异常展开器。传播路径须全部用同版 TinyCPP 编译。目前拒绝对齐要求超过 16 的异常对象。线程局部状态、完整的标准异常库与宿主 ABI 互操作留待后续实现。
+该调用约定独立于宿主的异常展开器。传播路径须全部用同版 TinyCPP 编译。线程局部状态、完整的标准异常库与宿主 ABI 互操作留待后续实现。
 
 ### 非平凡异常对象与构造失败
 
@@ -856,7 +856,9 @@ noexcept 查询识别 throw 和可能抛出的调用。隐式特殊成员尚未�
 
 constructor_unwind 按声明顺序为普通构造函数记录已完成的基类和成员。展开先销毁局部对象，再逆序销毁这个前缀。函数内部的局部处理器保留已构造部分。构造函数的函数 try 块覆盖初始化列表和函数体，进入处理器前完成清理，处理器自然结束时重抛，禁止显式 return。延迟解析的成员和函数模板保存处理器供定义阶段读取。可用 `tcpp -std=c++17 tests/cxx17/exception-objects-lib.cpp -run tests/cxx17/exception-objects-main.cpp` 检查。
 
-当前未完整覆盖析构函数 try 块、默认复制或移动中途失败、数组已完成元素的清理、联合体活动成员、复杂实参临时对象、new 表达式的构造失败释放和跨线程传播。
+析构函数的函数 try 块按 [except.ctor](https://timsong-cpp.github.io/cppwp/n4659/except.ctor) 将成员和基类的销毁放进保护范围。正常返回和展开共用逆序清理链。先销毁尚未开始析构的子对象，再匹配处理器，进入处理器时不再挂着已销毁对象的清理动作。按 [except.handle](https://timsong-cpp.github.io/cppwp/n4659/except.handle)，处理器自然结束时隐式重抛，析构处理器允许显式 return 结束处理。构造与析构处理器都不应访问已销毁对象的成员。见[跨单元用例](../tests/cxx17/destructor-try-main.cpp)。
+
+尚未从全部子对象推导隐式析构异常说明，需传播时使用显式 noexcept(false)。默认复制或移动中途失败、自动数组的部分清理、联合体活动成员、嵌套作用域提前返回时的清理异常和跨线程传播仍有缺口。
 
 ### decltype 与尾置返回
 
@@ -1488,7 +1490,7 @@ Field、Symbol、MemberAlias 和 Generic 记录三种成员访问级别。查找
 
 按 [C++17 new 表达式](https://timsong-cpp.github.io/cppwp/n4659/expr.new)，元素对齐超过 16 时，先在字节数之后插入 std::align_val_t，只有找不到可行候选时才去掉它重试。默认实现按需生成弱符号，显式调用也能由程序提供全局替换。各解析片段共享同一枚举类型标识。类内普通释放函数优先匹配对齐形式，然后优先不带大小的重载。标准定位数组直接使用传入地址，不写数组头。[重载用例](../tests/cxx17/allocation-aligned.cpp) 验证大小、地址和逆序析构，[直接调用](../tests/cxx17/allocation-direct.cpp) 验证后置替换。[数组构造失败对照](../tests/cxx17/allocation-aligned.cpp) 区分异常值、逆序析构、未调用释放函数、调用重复及传参错误。两种 TinyCPP 均须通过带大小的释放检查。宿主若只缺少该次调用，单独记录退出码 19。不带大小的对照要求三方均成功。
 
-依照 [C++17 delete 表达式](https://timsong-cpp.github.io/cppwp/n4659/expr.delete)，完整单对象和元素具有非平凡析构的数组优先选择全局带大小重载。平凡析构数组使用无大小重载。数组传入请求的完整字节数，包含计数头。默认带大小版本转发到对应的无大小版本，保留已有的用户替换。显式调用和取址能在未包含头文件时找到隐式声明。定位构造失败时按形参类型精确匹配，如果匹配到通常的带大小释放函数则诊断。参见[直接取址](../tests/cxx17/implicit-storage.cpp)和[跨单元测试](../tests/cxx17/sized-release-main.cpp)。
+依照 [C++17 delete 表达式](https://timsong-cpp.github.io/cppwp/n4659/expr.delete)，完整单对象和元素具有非平凡析构的数组优先选择全局带大小重载。平凡析构数组使用无大小重载。数组传入请求的完整字节数，包含计数头。默认带大小版本转发到对应的无大小版本，保留已有的用户替换。显式调用和取址能在未包含头文件时找到隐式声明。定位构造失败时按调整后的形参类型精确匹配，忽略按值形参的顶层 cv。如果匹配到通常的带大小释放函数则诊断。参见[直接取址](../tests/cxx17/implicit-storage.cpp)和[跨单元测试](../tests/cxx17/sized-release-main.cpp)。
 
 显式 `::delete` 经带虚析构的基类指针释放对象时，先读取最派生对象的地址、大小和对齐。多态类型描述符的前三字不变，偏移 24 的高低各 32 位分别记录大小和对齐，名称地址移至偏移 32。旧描述符缺少大小时使用无大小版本。虚析构完成或抛出时，都使用事先保存的布局调用全局释放函数，跳过类内释放函数。[跨文件用例](../tests/cxx17/delete-aligned-main.cpp) 通过多继承的第二个基类观察普通对象和 128 字节对齐的对象。[CMake 示例](../examples/dispatch) 由静态库创建按 64 字节对齐的派生对象，客户端经次基类分别执行普通和全局限定的删除。
 
@@ -1498,7 +1500,7 @@ Field、Symbol、MemberAlias 和 Generic 记录三种成员访问级别。查找
 
 若有未解析的 malloc、calloc 或 free 且没有外部分配器定义，tcpplink.cpp 按需编译 lib/linux-start.h 中的整套分配函数，以 mmap 和 munmap 分配与回收匿名页。-nostdlib 禁用此路径。普通全局单对象分配通过 calloc 请求至少一个字节，默认对齐扩展分配使用 aligned_alloc。默认 nothrow 入口捕获分配函数抛出的异常，构造异常仍向调用者传播。异常对象自身无法分配时仍会终止。
 
-[默认分配函数](https://timsong-cpp.github.io/cppwp/n4659/new.delete.single)每次失败都重新读取 std::new_handler，空值抛出 std::bad_alloc，否则调用处理函数，正常返回后重试。[测试](../tests/cxx17/new-handler-main.cpp) 覆盖替换、清除、抛出派生异常、nothrow 和对齐取整溢出。get/set 和当前回调指针按需生成弱定义，包含头文件的客户端与仅使用 new 表达式的库共享同一槽。x86-64 上自然对齐的指针读取为单条加载，写入由内建 EXCHANGE_POINTER 生成带隐式锁的内存 xchg，返回被换出的旧值。[并发驱动](../tests/cxx17/new-handler-thread.cpp) 核对八个调用者和最终值形成的完整集合。该同步只覆盖处理函数的注册和读取，异常传播仍为单线程。
+[默认分配函数](https://timsong-cpp.github.io/cppwp/n4659/new.delete.single)每次失败都重新读取 std::new_handler，空值抛出 std::bad_alloc，否则调用处理函数，正常返回后重试。[测试](../tests/cxx17/new-handler-main.cpp) 覆盖替换、清除、抛出派生异常、nothrow 和对齐取整溢出。get/set 和当前回调指针按需生成弱定义，包含头文件的客户端与仅使用 new 表达式的库共享同一槽。x86-64 上自然对齐的指针读取为单条加载，写入由内建 EXCHANGE_POINTER 生成带隐式锁的内存 xchg，返回被换出的旧值。[并发驱动](../tests/cxx17/new-handler-thread.cpp) 核对八个调用者和最终值形成的完整集合，混用宿主和 TinyCPP 调用并检查最终可执行文件中的交换指令。该同步只覆盖处理函数的注册和读取，异常传播仍为单线程。
 
 构造阶段由 ROLLBACK_SCOPE 包裹，分配和保存首地址在进入保护范围前完成。Generator::guarded_init 与异常对象原地构造共用回退链。嵌套分配按从内到外的顺序回退。动态数组每次完整构造后递增索引，失败时 destroy_prefix 从当前索引逆序执行析构。正常 delete[] 复用同一段循环，从分配头读取总数。多维数组按最内层元素计数，不重复求值行数。最后释放初始地址。调用者的自动对象随后按原作用域展开。测试见 [跨单元构造失败](../tests/cxx17/exception-allocation-main.cpp) 与[独立分配计数](../tests/cxx17/allocation-failure.cpp)。
 

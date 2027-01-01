@@ -950,6 +950,16 @@ int main() {
                       {aligned_error, sizeof(aligned_error)-1}, 300);
     if (status) { printf("aligned varargs failure %d\n", status); return 1; }
     puts("1000 aligned varargs failure/recovery cycles, identical ELF objects OK");
+    const char dtor_ok[] =
+        "struct A{~A() noexcept(false);};"
+        "struct B{A a;~B() try {}catch(...){return;}};void f(){B b;}";
+    const char dtor_error[] =
+        "struct A{~A() noexcept(false);};"
+        "struct B{A a;~B() try {}catch(...){return;}catch(int){}};void f(){B b;}";
+    status = recovery(plain, enabled, a, b, {dtor_ok, sizeof(dtor_ok)-1},
+                      {dtor_error, sizeof(dtor_error)-1}, 303);
+    if (status) { printf("destructor handler failure %d\n", status); return 1; }
+    puts("1000 destructor handler failure/recovery cycles, identical ELF objects OK");
     const char valid[] = "static_assert(__LINE__==1);\nint main(){return __LINE__;}";
     const char mapped[] = "#line 38 \"sensor.schema\"\n#define VALUE 42\nint f(){return VALUE\n  }\n";
     const char directive[] = "#line 25 \"table.schema\"\n#line 2147483648\n";
