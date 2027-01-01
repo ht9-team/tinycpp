@@ -45,6 +45,7 @@ struct Node {
     Node *construction; // selected construction table for base initialization
     bool base_subobject; // implicit base path, not a new object expression
     bool mixed_bits; // conditional glvalue with different storage layouts
+    bool implicit_throw; // potentially throwing operation lowered without a function symbol
     Field *bits; // bit-field glvalue, including a structured binding
     Field *variant; // union member selected by a constant expression
     Type *calculation_type; // promoted operands for compound assignment

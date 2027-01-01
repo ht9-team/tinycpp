@@ -2232,7 +2232,16 @@ do
 done
 echo 'Captureless lambda callback conversion and nine cross-compiler combinations OK'
 
-for sample in exception exception-objects exception-rtti exception-allocation destructor-try; do
+cp "$root/tests/cxx17/cleanup-scope.cpp" .
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 cleanup-scope.cpp -o cleanup-scope
+    timeout 5 ./cleanup-scope || { echo "$compiler cleanup-scope exited $?"; exit 1; }
+done
+"$tcpp" -std=c++17 -c cleanup-scope.cpp -o cleanup-scope.o
+g++ -no-pie -fsanitize=address cleanup-scope.o -o cleanup-scope-asan
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 timeout 10 ./cleanup-scope-asan
+echo 'Nested protected scopes and cleanup exceptions OK'
+for sample in exception exception-objects exception-rtti exception-allocation destructor-try destructor-spec; do
     cp "$root/tests/cxx17/$sample-main.cpp" "$root/tests/cxx17/$sample-lib.cpp" "$root/tests/cxx17/$sample.h" .
     for compiler in "$tcpp" g++ clang++; do
         set -- -std=c++17
@@ -2260,6 +2269,11 @@ for code in 'void f(){try{}}' 'void f(){try{}catch(...){}catch(int){}}' \
     'struct X{X() try {} catch(...){return;}};' \
     'struct X{~X() try {}};' \
     'struct X{~X() try {} catch(...){} catch(int){}};' \
+    'struct P{~P() noexcept(false);};struct B{virtual ~B() noexcept{}};struct D:B{~D(){} P p;};void f(){D d;}' \
+    'struct P{~P() noexcept(false);};struct B{virtual ~B() noexcept{}};struct D:B{P p;};void f(){D d;}' \
+    'struct P{~P() noexcept(false);};struct B{virtual ~B() noexcept{}};struct D:B{~D()=default; P p[2];};void f(){D d;}' \
+    'struct P{~P() noexcept(false);};struct X{~X(); P p;};X::~X() noexcept{}' \
+    'struct X{~X();};X::~X() noexcept(false){}' \
     'void f();struct X{~X() try {} catch(...){return f();}};' \
     'void f();struct X{X(){return f();}};' \
     'struct X{X(const X&)=delete;}; void f(const X &x){throw x;}' \
@@ -2270,6 +2284,8 @@ for code in 'void f(){try{}}' 'void f(){try{}catch(...){}catch(int){}}' \
     reject_source "$code"
 done
 for code in 'int main(){throw 42;}' 'int main(){throw;}' \
+    'struct X{~X(){throw 1;}};int main(){try{X x;}catch(...){return 9;}}' \
+    'struct P{~P() noexcept(false){throw 2;}};struct X{P p;~X() noexcept{}};int main(){try{X x;}catch(...){return 9;}}' \
     'struct X{~X() try {throw 1;}catch(int){}}; int main(){try{X x;}catch(...){return 9;}}' \
     'struct Part{~Part() noexcept(false){throw 2;}};struct X{Part p;~X() noexcept(false) try {throw 1;}catch(...){return;}};int main(){X x;}' \
     'void f() noexcept {throw 42;} int main(){try{f();}catch(...){return 9;}}' \

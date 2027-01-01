@@ -1339,8 +1339,9 @@ struct Parser {
     Type *callback(Type *result, Token *name, bool global = false, bool result_ref = false, bool result_rv = false, Type **scope = nullptr);
     Type *typedef_declarator(Type *type, Token *name, bool *reference, bool *rvalue, bool global);
     Type *callback_signature(Type *result, bool bare = false, bool method = false,
-                             bool result_ref = false, bool result_rv = false, ExceptionPattern *condition = nullptr);
-    Type *instance_signature(Instantiation *request, bool method);
+                             bool result_ref = false, bool result_rv = false, ExceptionPattern *condition = nullptr,
+                             bool *explicit_spec = nullptr);
+    Type *instance_signature(Instantiation *request, bool method, bool *explicit_spec = nullptr);
     Type *function_type(Symbol *signature);
     Type *type_id(bool *reference, bool *rvalue, ExceptionPattern *condition = nullptr,
                   bool alignment_query = false, bool identity_query = false);
@@ -1540,6 +1541,8 @@ struct Parser {
     bool base_list(Type *type, int default_access, int *size, int *extent);
     Node *call(Symbol *sym, Node *object, bool implicit = false);
     Symbol *special(Type *owner, bool constructor);
+    bool nothrow_subobjects(Type *owner, int level = 0);
+    bool destructible(Type *type, bool trivial, int level = 0, bool base = false);
     bool inherit_constructors(Type *owner, Type *base);
     bool collect_constructors(Type *owner);
     ConstructorPath *constructor_path(Type *owner, Symbol *target, Generic *pattern);
@@ -6204,8 +6207,8 @@ Symbol *Parser::materialize_function(Generic *g, FunctionBinding *args, Instanti
     return sym;
 }
 
-Type *Parser::instance_signature(Instantiation *request, bool method) {
-    Type *signature = callback_signature(request->result, true, method);
+Type *Parser::instance_signature(Instantiation *request, bool method, bool *explicit_spec) {
+    Type *signature = callback_signature(request->result, true, method, false, false, nullptr, explicit_spec);
     if (!signature) return nullptr;
     signature->signature->returns_reference = request->reference;
     signature->signature->returns_rvalue = request->rvalue;
@@ -6313,10 +6316,11 @@ bool Parser::explicit_instantiation(bool external) {
                 return semi() && explicit_member(data, external);
             }
         }
-        Type *signature = instance_signature(&request, true);
+        bool explicit_spec = false;
+        Type *signature = instance_signature(&request, true, &explicit_spec);
         if (!signature || !semi()) return false;
-        if (matches(name, "~")) signature->signature->nonthrowing = true;
         for (Symbol *s = lookup(name, owner); s; s = s->overload) {
+            if (!explicit_spec) signature->signature->nonthrowing = s->nonthrowing;
             if (!matches_instance(signature, s)) continue;
             return explicit_member(s, external);
         }
@@ -9476,7 +9480,8 @@ bool Parser::signature_parameter(Parameter *param) {
     return true;
 }
 
-Type *Parser::callback_signature(Type *result, bool bare, bool method, bool result_ref, bool result_rv, ExceptionPattern *condition) {
+Type *Parser::callback_signature(Type *result, bool bare, bool method, bool result_ref, bool result_rv,
+                                 ExceptionPattern *condition, bool *explicit_spec) {
     if (!expect("(", "expected callback parameters")) return nullptr;
     if (result_ref) result = pointer(result);
     if (!result) return nullptr;
@@ -9579,6 +9584,7 @@ Type *Parser::callback_signature(Type *result, bool bare, bool method, bool resu
         condition->matched = match_exception(condition->parameter);
         if (!condition->matched && condition->model && is("noexcept") && !save_condition(condition)) return nullptr;
     }
+    if (explicit_spec) *explicit_spec = is("noexcept") || is("throw");
     if (!parameter_slots(sym) || (!(condition && (condition->matched || condition->deferred)) &&
         !exception_spec(&sym->nonthrowing))) return nullptr;
     locals = saved;
@@ -11405,6 +11411,17 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
             }
         }
         if (polymorphic(t) && !implicit_overrides(t)) return nullptr;
+        // A destructor may precede every member that determines its spec.
+        // Resolve pure virtual overrides before testing abstractness.
+        Symbol *dtor = special(t, false);
+        if (dtor && dtor->infer_destructor_spec) {
+            dtor->nonthrowing = nothrow_subobjects(t);
+            dtor->infer_destructor_spec = false;
+            if (dtor->requires_nothrow && !dtor->nonthrowing) {
+                fail("looser virtual exception specification");
+                return nullptr;
+            }
+        }
         if (t->info && t->info->virtuals) {
             for (DispatchTable *table = &t->info->primary; table; table = table->next)
                 for (VirtualSlot *v = table->slots; v; v = v->next)
@@ -15502,9 +15519,15 @@ Node *Parser::object_expression(Node *object, Node *setup, Node *result) {
 }
 
 // Inspect every potentially evaluated operand, even a short-circuited one.
-static bool can_throw(Node *n) {
-    for (; n; n = n->next) {
-        if (n->kind == RAISE || (n->kind == CALL && !n->symbol->nonthrowing)) return true;
+static bool can_throw(Node *n, Node *stop = nullptr) {
+    for (; n && n != stop; n = n->next) {
+        if (n->implicit_throw || n->kind == RAISE || (n->kind == CALL && !n->symbol->nonthrowing)) return true;
+        // A cleanup block's right edge is the enclosing live list, not
+        // an evaluated operand of the current full-expression.
+        if (n->kind == BLOCK) {
+            if (can_throw(n->left, n->right)) return true;
+            continue;
+        }
         if (can_throw(n->left) || can_throw(n->right) ||
             can_throw(n->third) || can_throw(n->fourth)) return true;
     }
@@ -16528,6 +16551,27 @@ Node *Parser::unary(Type *expected) {
                                 type->kind != VOID_TYPE && type->kind != FUNCTION_TYPE);
         return value;
     }
+    bool safe_dtor = is("__is_nothrow_destructible"), trivial_dtor = is("__is_trivially_destructible");
+    if (safe_dtor || trivial_dtor || is("__is_destructible")) {
+        next();
+        if (!expect("(", "expected '(' after destructor trait")) return nullptr;
+        bool ref = false, rv = false;
+        Type *type = type_identity(&ref, &rv);
+        if (!type || !close()) return nullptr;
+        if (!ref && type->kind == RECORD && !type->size) return bad("destruction requires a complete record");
+        Node *value = node(NUM);
+        if (!value) return nullptr;
+        value->type = &bool_type;
+        value->value = ref || destructible(type, trivial_dtor);
+        if (!ref && safe_dtor && value->value) {
+            while (type->kind == ARRAY) type = type->base;
+            if (type->kind == RECORD) {
+                Symbol *dtor = special(type, false);
+                value->value = dtor ? dtor->nonthrowing : nothrow_subobjects(type);
+            }
+        }
+        return value;
+    }
     bool data_test = is("__is_member_object_pointer"), method_test = is("__is_member_function_pointer");
     bool member_test = is("__is_member_pointer") || data_test || method_test;
     bool integral_test = is("__is_integral"), real_test = is("__is_floating_point");
@@ -17286,6 +17330,9 @@ Node *Parser::destroy_named(Node *object, bool qualified) {
     Node *result = node(SEQUENCE, node(BLOCK, first), node(NUM));
     if (!result || !result->left || !result->right) return nullptr;
     result->type = &void_type;
+    // A base destructor's specification can include a virtual base whose
+    // actual cleanup is performed only by the most-derived object.
+    if (unevaluated) result->implicit_throw = !nothrow_subobjects(type);
     return result;
 }
 
@@ -17648,6 +17695,44 @@ Symbol *Parser::special(Type *owner, bool constructor) {
             (constructor ? s->constructor && !s->template_constructor : s->destructor))
             return s;
     return nullptr;
+}
+
+// [except.spec] uses the potentially constructed subobjects, never a
+// throw-expression in the destructor body. For an implicit nonvirtual
+// destructor there is no function symbol, so visit its subobjects directly.
+bool Parser::nothrow_subobjects(Type *owner, int level) {
+    if (level > 64) return fail("object nesting limit exceeded");
+    for (Field *f = lifetime_fields(owner); f; f = f->next) {
+        if (f->reference || f->sharing < 0 || (f->sharing > 0 && abstract_object(owner))) continue;
+        Type *part = f->type;
+        while (part->kind == ARRAY) part = part->base;
+        if (part->kind != RECORD) continue;
+        Symbol *dtor = special(part, false);
+        if (dtor ? !dtor->nonthrowing : !nothrow_subobjects(part, level + 1)) return false;
+    }
+    return true;
+}
+
+// Traits use an unrelated access context. A defaulted destructor must
+// itself be able to call the destructors of bases and nonstatic members.
+bool Parser::destructible(Type *type, bool trivial, int level, bool base) {
+    if (level > 64) return fail("object nesting limit exceeded");
+    while (type->kind == ARRAY) {
+        if (!type->extent) return false;
+        type = type->base;
+    }
+    if (type->kind != RECORD) return type->kind != VOID_TYPE && type->kind != FUNCTION_TYPE;
+    Symbol *dtor = special(type, false);
+    if (dtor) {
+        if (dtor->deleted || (dtor->access && !(base && dtor->access == MEMBER_PROTECTED))) return false;
+        if (trivial && dtor->virtual_slot) return false;
+        if (!dtor->defaulted || dtor->defaulted_late) return !trivial;
+    }
+    for (Field *f = lifetime_fields(type); f; f = f->next) {
+        if (f->reference || f->sharing < 0 || (f->sharing > 0 && abstract_object(type))) continue;
+        if (!destructible(f->type, trivial || union_type(type), level + 1, !f->name.length)) return false;
+    }
+    return true;
 }
 
 // Cleanup lists are persistent during one function. Each exit captures the
@@ -18243,7 +18328,7 @@ bool Parser::schedule(Node *object, int level, bool base) {
     } else {
         if (union_type(type)) return true;
         for (Field *f = lifetime_fields(type); f; f = f->next) {
-            if (f->sharing < 0 || (base && f->sharing > 0) || !nontrivial(f->type, level + 1))
+            if (f->sharing < 0 || (f->sharing > 0 && (base || abstract_object(type))) || !nontrivial(f->type, level + 1))
                 continue;
             Node *field = direct_base(object, f);
             if (!field) return false;
@@ -21503,6 +21588,7 @@ bool Parser::implicit_overrides(Type *type) {
         method->type = base->type;
         method->returns_reference = base->returns_reference;
         method->destructor = base->destructor;
+        method->infer_destructor_spec = method->destructor;
         method->nonthrowing = true;
         method->defined = true;
         method->is_inline = true;
@@ -21572,6 +21658,7 @@ bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool override
             bool deleted = !method->defaulted && is("=") &&
                 next_token(&look, &marker, &state->error) && matches(marker, "delete");
             if (prior->deleted != deleted) return fail("inconsistent deleted virtual override");
+            if (prior->nonthrowing && method->infer_destructor_spec) method->requires_nothrow = true;
             if (prior->nonthrowing && !method->nonthrowing) return fail("looser virtual exception specification");
             int delta = 0;
             if (!virtual_result(prior, method, &delta)) return fail("incompatible virtual return type");
@@ -21808,7 +21895,9 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         next();
         if (is("&") || is("&&")) return fail("multiple ref-qualifiers");
     }
+    bool implicit_dtor = destructor && !is("noexcept") && !is("throw");
     bool nonthrowing = prototype_type ? prototype_type->nonthrowing : destructor || deallocation_name(name);
+    if (implicit_dtor && !in_class) nonthrowing = nothrow_subobjects(owner);
     if (arity >= 0 && (is("noexcept") || is("throw") || is("->"))) {
         Type *prior_object = signature_object, *prior_scope = class_scope;
         if (owner) class_scope = owner;
@@ -21954,6 +22043,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->infer_reference = infer && returns_reference;
         sym->infer_forwarding = sym->infer_reference && returns_rvalue;
         sym->infer_const = sym->infer_reference && type->base->read_only;
+        sym->infer_destructor_spec = in_class && implicit_dtor;
         sym->exact_return = exact_return;
         sym->returns_reference = returns_reference;
         sym->returns_rvalue = returns_rvalue;
@@ -22652,7 +22742,7 @@ bool Parser::definition(Symbol *sym) {
         }
         for (Field *f = lifetime_fields(sym->owner); f; f = f->next) {
             if (union_type(sym->owner)) break;
-            if (f->sharing < 0 || !nontrivial(f->type, 0)) continue;
+            if (f->sharing < 0 || (f->sharing > 0 && abstract_object(sym->owner)) || !nontrivial(f->type, 0)) continue;
             Node *stop = cleanups;
             Node *self = receiver();
             Node *field = f->name.length ? member(self, f->name) : direct_base(self, f);

@@ -92,11 +92,12 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **范围**　引入 Writing a C Compiler 前九章与 GCC 14.2 的六个 C++ 回归用例。记录正例、反例、参考编译器差异和不支持的输入。
 - **验收**　tests/external/run.py 对照 GCC、Clang，比较普通版与独立版对象，运行并核对结果。上游源码仅供 CI 测试。[第一轮修复后的 Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/52485617863/job/162370727894) 对照通过 270 个正例与 186 个反例。后续增加 6 个 C++ 专属反例、64 个模板组合及布局版复验。
-- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 827 份源码，其中 392 份要求运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
+- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 832 份源码，其中 396 份要求运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
 
 ### F13 自研 C++17 语法与构建 · in progress
 
-- **析构函数 try 块（0.278.0，已验证子集）**　[跨单元用例](tests/cxx17/destructor-try-main.cpp) 区分体内抛出、成员与基类清理、处理器重抛和显式返回。另测处理器次序、异常展开期间再次抛出和失败恢复。[三方执行、静态库与 ASan](https://github.com/ht9-team/tinycpp/actions/runs/53074931361/job/164350916551) 均通过。仍需完善隐式异常说明推导。
+- **析构异常说明与嵌套清理（0.279.0，待远端验证）**　[声明与定义](tests/cxx17/destructor-spec.h) 覆盖后声明成员、数组、模板、显式实例化和共享虚基。检查显式与隐式虚覆盖的异常约束、类外定义、终止和两组失败恢复。[作用域回归](tests/cxx17/cleanup-scope.cpp) 追踪提前返回、跳出循环和跳转时的处理器与析构顺序。[类型特征](tests/external/traits.py) 添加三类析构查询，[上游对照](tests/external/cpp17.py) 增加五份 GCC 原例。[CMake 示例](examples/dispatch) 验证静态库向客户代码传播析构异常。
+- **析构函数 try 块（0.278.0，已验证子集）**　[跨单元用例](tests/cxx17/destructor-try-main.cpp) 区分体内抛出、成员与基类清理、处理器重抛和显式返回。另测处理器次序、异常展开期间再次抛出和失败恢复。[三方执行、静态库与 ASan](https://github.com/ht9-team/tinycpp/actions/runs/53074931361/job/164350916551) 均通过。
 - **分配、异常与变参（0.278.0，已验证子集）**　[全局带大小释放](tests/cxx17/storage.sh) 核对替换、回退、最派生类型布局和静态库链接。[分配失败](tests/cxx17/new-handler.sh) 核对跨单元处理函数、原子替换、重试和异常。扩展[异常对象](tests/cxx17/exception-aligned-main.cpp)与[平凡聚合变参](tests/abi/va-arg-main.cpp)至 4096 字节对齐。接入八份 GCC 原例、两组错误恢复和 [CMake 客户端](examples/dispatch)。[首轮](https://github.com/ht9-team/tinycpp/actions/runs/53073687387) 的普通版通过分配、异常、变参与六份新增上游运行原例，发现全局运算符取址误要求形参列表，Android 启动器弹窗后编译按钮首次点击未生效。修复后通过限定与非限定取址、九种调用组合、并发读写和 [Android 35 模拟器](https://github.com/ht9-team/tinycpp/actions/runs/53074931361/job/164350916616) 验证。异常传播仍限单线程。
 - **验收进度**　[0.278.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/53074931361) 中，827 份 GCC 源码有 557 份共同接受、222 份共同拒绝、39 份参考分歧、9 份两套参考接受但 TinyCPP 拒绝。去掉 -w 后复查这 9 份，7 份被两套参考共同拒绝，nullptr22.C 仅 G++ 接受，含扩展汇编的 noexcept-type14.C 两套均接受。两代 TinyCPP 均接受全部 559 份必过项，分别通过 392 份运行样例。387 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
 - **类和字段的扩展对齐（已验证子集）**　[首轮](https://github.com/ht9-team/tinycpp/actions/runs/52994740017) 的回调通过三方执行，align-query.cpp 暴露类布局的 16 字节限制。现将上限扩至 4096 字节，补充[混合调用](tests/cxx17/alignment-main.cpp)、[分配重载](tests/cxx17/allocation-aligned.cpp)、[独立运行时与页回收](tests/abi/aligned-alloc.cpp)及异常恢复。0.278.0 将该上限扩展到省略号中的平凡聚合和异常对象。

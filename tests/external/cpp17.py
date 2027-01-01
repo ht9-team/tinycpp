@@ -174,6 +174,8 @@ def survey(suite, cases, report, includes=()):
     out.mkdir(exist_ok=True)
     (out / report).write_text(json.dumps(result, indent=2) + "\n")
     label = {"decltype.json": "cpp0x decltype",
+             "destructor-noexcept.json": "cpp0x implicit destructor exception specifications",
+             "function-try.json": "eh function try blocks and exception destruction",
              "sized-deallocation.json": "cpp1y sized deallocation",
              "aligned-new.json": "cpp1z aligned allocation",
              "constructor-paths.json": "cpp1z inherited constructor paths",
@@ -591,6 +593,60 @@ for number in (2, 5, 8, 12, 13, 15, 16, 17, 18, 22, 24, 25, 26, 27):
     for i in range(len(compilers)):
         exercise(i, name, checkout / f"exception-{number}-{i}", source)
     print("GCC cpp1z runtime OK", name, flush=True)
+
+# Keep the upstream static assertions, then exercise destruction on scope
+# exit. True3 deliberately throws from a non-throwing destructor, so it
+# belongs only in the original unevaluated operands.
+destructor_drivers = {
+    "noexcept17": """
+        int destroyed;
+        True2::~True2() { ++destroyed; }
+        False::~False() noexcept(false) { throw 1; }
+        int main() {
+            int caught = 0;
+            try { A<False> x; } catch (int n) { caught += n; }
+            try { B<False> x; } catch (int n) { caught += n; }
+            try { C<False, True2> x; } catch (int n) { caught += n; }
+            return caught != 3 || destroyed != 1;
+        }""",
+    "noexcept21": """
+        int main() {
+            int caught = 0;
+            try { ExplicitA x; } catch (int n) { caught += n; }
+            try { ExplicitB x; } catch (int n) { caught += n; }
+            try { ExplicitC x; } catch (int n) { caught += n; }
+            try { ExplicitD x; } catch (int n) { caught += n; }
+            ExplicitE e; ExplicitF f; ExplicitG g; ExplicitH h;
+            return caught != 4;
+        }""",
+}
+destructor_errors = []
+for suite, names, report in [
+        ("cpp0x", list(destructor_drivers), "destructor-noexcept.json"),
+        ("eh", ["ctor-fntry1", "dtor1", "dtor4"], "function-try.json")]:
+    for row in survey(suite, names, report):
+        name = row["name"]
+        if name == "dtor4.C":
+            if row["status"] != "all-rejected" or not all(
+                    "dtor4.C:14:" in msg and "member is private" in msg for msg in row["diagnostics"][2:]):
+                destructor_errors.append(row)
+            continue
+        if row["status"] != "accepted":
+            destructor_errors.append(row)
+            continue
+        source = sources / suite / name
+        body = destructor_drivers.get(source.stem)
+        if body:
+            source = source.with_name(f"driver-{name}")
+            source.write_text(f'#include "{name}"\n{body}\n')
+        for i in range(len(compilers)):
+            try:
+                exercise(i, name, source.with_name(f"run-{name}-{i}"), source)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+                destructor_errors.append(f"{name} {labels[i]}: {exc}")
+        print("GCC destruction runtime", name, [r["status"] for r in runtime[f"{suite}/{name}"].values()], flush=True)
+if destructor_errors:
+    raise SystemExit(f"unexpected destructor exception results: {destructor_errors}")
 
 deduction = survey("cpp1z", [f"class-deduction{i}" for i in range(1, 31)], "deduction.json")
 for i, row in enumerate(deduction, 1):
@@ -1853,13 +1909,13 @@ for suite, cases, drivers in [
             exercise(i, name, checkout / f"execute-{name}-{i}", source)
         print("GCC function address runtime OK", name, flush=True)
 
-if len(syntax) != 827 or not runtime.keys() <= syntax.keys():
+if len(syntax) != 832 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 559 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 563 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1914,7 +1970,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 392 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 396 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

@@ -768,7 +768,7 @@ libc/linux.cpp 的 vfprintf 使用同一组内建函数读取实参。tests/abi/
 
 ### GCC C++17 专项语法调查
 
-[专项脚本](../tests/external/cpp17.py) 按固定提交下载 GCC 14.2 的 827 份原始文件，以子目录和文件名构造唯一键。首组 125 份 cpp1z 原例覆盖结构化绑定、常量条件、选择初始化和求值顺序，详见 cpp17.json。其余组按主题写入各自的 JSON。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -w -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。调查比较整份文件的接受情况，未处理 DejaGNU 的预期警告、平台限制或特殊选项。共同拒绝不能证明诊断正确。下载失败、异常退出、超时、双方参考均拒绝而 TinyCPP 接受、两代 TinyCPP 不一致都会导致作业失败。
+[专项脚本](../tests/external/cpp17.py) 按固定提交下载 GCC 14.2 的 832 份原始文件，以子目录和文件名构造唯一键。首组 125 份 cpp1z 原例覆盖结构化绑定、常量条件、选择初始化和求值顺序，详见 cpp17.json。其余组按主题写入各自的 JSON。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -w -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。调查比较整份文件的接受情况，未处理 DejaGNU 的预期警告、平台限制或特殊选项。共同拒绝不能证明诊断正确。下载失败、异常退出、超时、双方参考均拒绝而 TinyCPP 接受、两代 TinyCPP 不一致都会导致作业失败。
 
 新增的八份分配用例在 G++、Clang++ 下显式传入 -fsized-deallocation，TinyCPP 使用随包头文件和默认 C++17 模式。sized-dealloc2.C 要求拒绝并检查 TinyCPP 的首条错误，feat-sized-dealloc.C 核对宏值，其余六份使用原始入口运行。aligned-new1、2、5 原例没有释放全部存储，仅在独立进程中检查语义。泄漏判定另用 [storage.sh](../tests/cxx17/storage.sh)、[分配跟踪](../tests/cxx17/new-handler.sh) 和 memory 作业。
 
@@ -858,7 +858,15 @@ constructor_unwind 按声明顺序为普通构造函数记录已完成的基类�
 
 析构函数的函数 try 块按 [except.ctor](https://timsong-cpp.github.io/cppwp/n4659/except.ctor) 将成员和基类的销毁放进保护范围。正常返回和展开共用逆序清理链。先销毁尚未开始析构的子对象，再匹配处理器，进入处理器时不再挂着已销毁对象的清理动作。按 [except.handle](https://timsong-cpp.github.io/cppwp/n4659/except.handle)，处理器自然结束时隐式重抛，析构处理器允许显式 return 结束处理。构造与析构处理器都不应访问已销毁对象的成员。见[跨单元用例](../tests/cxx17/destructor-try-main.cpp)。
 
-尚未从全部子对象推导隐式析构异常说明，需传播时使用显式 noexcept(false)。默认复制或移动中途失败、自动数组的部分清理、联合体活动成员、嵌套作用域提前返回时的清理异常和跨线程传播仍有缺口。
+### 析构异常说明与嵌套清理
+
+按 [C++17 except.spec](https://timsong-cpp.github.io/cppwp/n4659/except.spec)，未写异常说明的析构函数从潜在构造的子对象推导是否可抛。Parser 在类布局和虚函数覆盖完成后才求值，以便识别后声明的成员和抽象类。nothrow_subobjects 遍历按值成员、数组元素、普通基类和去重后的虚基类，跳过引用和抽象类不负责的虚基类。没有独立析构入口时递归检查子对象。显式异常说明优先，析构函数体内的 throw 不参与推导。覆盖多个基类时，任一被覆盖函数的非抛出约束都必须满足。类外定义重新计算说明并核对声明。显式实例化可以省略说明，写出时必须匹配。
+
+自研 type_traits 用 destructible 从无关调用者的角度检查访问权限、删除定义和默认化析构。引用自身不需要销毁目标。定长数组沿元素检查，未知界数组、函数和 void 不可析构。仅有其他虚函数不影响析构平凡性。用户提供的析构函数和虚析构函数非平凡。可运行 `tcpp -std=c++17 -I libcxx/include tests/cxx17/destructor-spec-lib.cpp -run tests/cxx17/destructor-spec-main.cpp`。CMake [静态库示例](../examples/dispatch) 还检查分开编译的客户能收到校准错误。
+
+x86-64 生成器在发射代码时用 ProtectedScope 临时保存嵌套处理器。return、break、continue 和 goto 可能一次清理多层对象。每到 try 入口已有的清理节点，就退出对应保护范围，同一节点可以结束多层保护。处理完该路径后恢复外层代码生成状态。运行时无需另建作用域栈。can_throw 也在清理链的停止节点结束遍历，避免把外围局部对象的析构算进当前 noexcept 表达式。见[逐项顺序检查](../tests/cxx17/cleanup-scope.cpp)。
+
+默认构造和赋值的异常说明、复杂友元下的可析构性、默认复制或移动中途失败、自动数组的部分清理、联合体活动成员和跨线程传播仍有缺口。
 
 ### decltype 与尾置返回
 
@@ -1108,7 +1116,7 @@ type_identity 读取别名和模板实参时保留未知的数组外层长度。
 
 nullptr 的类型是 NULLPTR_TYPE，在 LP64 下大小和对齐均为 8，Itanium 名字编码为 Dn。整数零字面量另留来源标记，避免把值相同的 int 变量当作空指针常量。模板键分开记录 0 和 nullptr。转换到数据成员指针时，常量求值器和 x86-64 后端先计算来源，再写入空偏移 -1。tests/cxx17/nullptr-main.cpp 与 nullptr-lib.cpp 检查按值、引用、重载选择和调用次数。GCC 的 46 份 nullptr 原例另存 nullptr.json。保留未支持的扩展和异常用例，独立执行六份上游 main。普通指针和数据成员指针都只接受整数字面量零或 nullptr_t 的空指针转换，字符零和 false 不能替代整数字面量。
 
-tests/external/traits.py 在 CI 按十九种基础类型、零至两层指针、每层独立的 const 和三种引用形式生成 798 个类型。每个类型检查十八项判断和三项移除操作。另有 42 组数组、void、前置声明类及其指针和引用。预期结果由声明的层次直接构造，G++ 和 Clang++ 使用宿主头文件，两代 TinyCPP 使用自研头文件。另为 32 种函数签名各生成五种指针与引用组合。再加入 36 种数据成员指针和 48 种成员函数指针组合和 156 种类、联合体、常量、指针与引用组合，覆盖非多态虚继承、菱形共享、纯虚函数和虚析构。限定和非限定枚举分别按九种底层类型各生成十二种包装，比较枚举身份、整数、算术、类和底层类型。另用六组枚举值范围分别检查十二种包装。指针限定转换另有 48 组，成员函数指针分解有 1,152 组，分别带有或省去两个固定形参，分别检查所属类、返回类型、形参包、异常说明和指针自身的 cv 限定。四方分别对相同的预期执行 34,424 条静态断言，结果随对照制品发布。
+tests/external/traits.py 在 CI 按十九种基础类型、零至两层指针、每层独立的 const 和三种引用形式生成 798 个类型。每个类型检查十八项判断和三项移除操作。另有 42 组数组、void、前置声明类及其指针和引用。预期结果由声明的层次直接构造，G++ 和 Clang++ 使用宿主头文件，两代 TinyCPP 使用自研头文件。另为 32 种函数签名各生成五种指针与引用组合。再加入 36 种数据成员指针和 48 种成员函数指针组合和 156 种类、联合体、常量、指针与引用组合，覆盖非多态虚继承、菱形共享、纯虚函数和虚析构。对这 156 组和另外 32 组析构专项类型分别核对可析构性、析构的异常说明和平凡性。限定和非限定枚举分别按九种底层类型各生成十二种包装，比较枚举身份、整数、算术、类和底层类型。另用六组枚举值范围分别检查十二种包装。指针限定转换另有 48 组，成员函数指针分解有 1,152 组，分别带有或省去两个固定形参，分别检查所属类、返回类型、形参包、异常说明和指针自身的 cv 限定。四方分别对相同的预期执行 34,988 条静态断言，结果随对照制品发布。
 
 ### 非虚基类子对象
 
@@ -1594,7 +1602,7 @@ tests/cxx17/global-bindings.cpp 检查嵌套字段偏移、数组副本、初始
 
 ### GCC 语法调查汇总
 
-tests/external/cpp17.py 按上游目录与文件名去重，将 827 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。members.json 保留 nsdmi1 至 17、nsdmi-defer1 至 6 和五份专项输入。对递归初值要求四方拒绝。nsdmi10.C 要求两代编译器明确诊断外层类尚未完成。只有实际需要缺省字段的构造才触发该检查。base_type 在解析限定类型后合并前后 const，重复限定报错，指针自身的 const 仍由 stars 处理。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
+tests/external/cpp17.py 按上游目录与文件名去重，将 832 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。members.json 保留 nsdmi1 至 17、nsdmi-defer1 至 6 和五份专项输入。对递归初值要求四方拒绝。nsdmi10.C 要求两代编译器明确诊断外层类尚未完成。只有实际需要缺省字段的构造才触发该检查。base_type 在解析限定类型后合并前后 const，重复限定报错，指针自身的 const 仍由 stars 处理。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
 
 ## 未求值操作数与函数原型
 

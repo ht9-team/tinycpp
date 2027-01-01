@@ -115,6 +115,8 @@ cpp0x/move-return1.C
 cpp0x/move-return2.C
 cpp0x/move-return3.C
 cpp0x/move-return4.C
+cpp0x/noexcept17.C
+cpp0x/noexcept21.C
 cpp0x/nsdmi-aggr1.C
 cpp0x/nsdmi-array1.C
 cpp0x/nsdmi-array2.C
@@ -450,6 +452,8 @@ cpp1z/using7.C
 cpp1z/using8.C
 cpp1z/utf8-2.C
 cpp1z/utf8.C
+eh/ctor-fntry1.C
+eh/dtor1.C
 inherit/access1.C
 inherit/access3.C
 inherit/access4.C

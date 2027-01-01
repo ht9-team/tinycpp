@@ -17,3 +17,19 @@ struct SetPoint {
     virtual int target() const = 0;
 };
 const SetPoint &factory_setting();
+
+enum class CalibrationCode { ok, off_target = 17 };
+struct CalibrationResult {
+    int sample;
+    ~CalibrationResult() noexcept(false);
+};
+
+// Validate one snapshot when its scope ends. Only one object owns the check.
+class CalibrationCheck {
+    CalibrationResult result;
+public:
+    explicit CalibrationCheck(int sample) noexcept : result{sample} {}
+    CalibrationCheck(const CalibrationCheck &) = delete;
+    CalibrationCheck &operator=(const CalibrationCheck &) = delete;
+    ~CalibrationCheck();
+};

@@ -11,6 +11,11 @@ struct Loop {
     bool selection;
 };
 
+struct ProtectedScope {
+    Node *region;
+    ProtectedScope *outer;
+};
+
 // Only the initialization subtree sees the destination substitution. Nested
 // initializers may target a field of an enclosing result under construction.
 struct Placement {
@@ -40,7 +45,8 @@ struct Generator {
     int depth, result_pointer, incoming_frame;
     bool failed;
     Placement *placement;
-    Node *handler, *guard, *completed;
+    ProtectedScope *protection;
+    Node *guard, *completed;
     Landing *landings;
     Rollback *rollback;
     int exception_slot, frame_bytes;
@@ -492,6 +498,7 @@ void Generator::transfer(Node *n, int condition) {
         return;
     }
     Node *params = n->kind == CALL ? n->third : nullptr;
+    Node *handler = protection ? protection->region : nullptr;
     // A handler inside the body keeps the constructed subobjects alive.
     Node *members = !handler || handler->value ? completed : nullptr;
     for (Landing *p = landings; p; p = p->next) {
@@ -1340,11 +1347,11 @@ void Generator::statement(Node *n) {
         guarded_init(n->left, n->right);
         break;
     case PROTECTED_BLOCK: {
-        Node *outer = handler;
-        handler = n;
+        ProtectedScope inner = {n, protection};
+        protection = &inner;
         statement(n->left);
         if (n->value) completed = nullptr; // constructor handler sees a destroyed object
-        handler = outer;
+        protection = inner.outer;
         Label done = {};
         jump(&done);
         bind(&n->target);
@@ -1383,13 +1390,21 @@ void Generator::statement(Node *n) {
         placement = target.previous;
         break;
     }
-    case BLOCK:
+    case BLOCK: {
+        ProtectedScope *saved = protection;
         for (Node *s = n->left; s && s != n->right; s = s->next) {
+            // A jump's cleanup list can cross several try boundaries.
+            // The first cleanup already active on entry belongs outside
+            // that try, even if multiple regions share the same boundary.
+            while (protection && s == protection->region->unwind)
+                protection = protection->outer;
             statement(s);
             if (s->unwind && (s->kind == EXPR || s->kind == BLOCK || s->kind == IF))
                 completed = s->unwind;
         }
+        protection = saved;
         break;
+    }
     case RETURN: {
         statement(n->third);
         expr(n->left);

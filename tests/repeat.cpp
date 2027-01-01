@@ -960,6 +960,25 @@ int main() {
                       {dtor_error, sizeof(dtor_error)-1}, 303);
     if (status) { printf("destructor handler failure %d\n", status); return 1; }
     puts("1000 destructor handler failure/recovery cycles, identical ELF objects OK");
+    const char spec_ok[] =
+        "struct P{~P() noexcept(false);};struct X{~X();P p;};X::~X(){}"
+        "void f(){X x;static_assert(!noexcept(x.~X()));}";
+    const char spec_error[] =
+        "struct P{~P() noexcept(false);};struct X{~X();P p;};X::~X() noexcept{}";
+    status = recovery(plain, enabled, a, b, {spec_ok, sizeof(spec_ok)-1},
+                      {spec_error, sizeof(spec_error)-1}, 306);
+    if (status) { printf("destructor exception specification failure %d\n", status); return 1; }
+    puts("1000 destructor exception specification failure/recovery cycles, identical ELF objects OK");
+    const char override_ok[] =
+        "struct P{~P() noexcept(false);};struct B{virtual ~B() noexcept{}};"
+        "struct D:B{~D() noexcept{} P p;};void f(){D d;}";
+    const char override_error[] =
+        "struct P{~P() noexcept(false);};struct B{virtual ~B() noexcept{}};"
+        "struct D:B{~D(){} P p;};void f(){D d;}";
+    status = recovery(plain, enabled, a, b, {override_ok, sizeof(override_ok)-1},
+                      {override_error, sizeof(override_error)-1}, 309);
+    if (status) { printf("destructor override failure %d\n", status); return 1; }
+    puts("1000 destructor override failure/recovery cycles, identical ELF objects OK");
     const char valid[] = "static_assert(__LINE__==1);\nint main(){return __LINE__;}";
     const char mapped[] = "#line 38 \"sensor.schema\"\n#define VALUE 42\nint f(){return VALUE\n  }\n";
     const char directive[] = "#line 25 \"table.schema\"\n#line 2147483648\n";

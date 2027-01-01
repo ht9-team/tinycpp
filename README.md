@@ -112,7 +112,9 @@ CLI 每次启动时为 `__DATE__`、`__TIME__` 取一次时间，独立版使用
 
 [类异常对象](tests/cxx17/exception-objects-main.cpp) 支持直接构造不可复制的异常、按值复制和通过基类捕获。普通函数、成员函数、构造函数和析构函数可以使用函数 try 块。用 `tcpp -std=c++17 tests/cxx17/exception-objects-lib.cpp -run tests/cxx17/exception-objects-main.cpp` 观察构造失败时的成员析构顺序及构造函数处理器的隐式重抛。0.233.0 扩展了异常对象的内部布局，请重编译相关目标文件。[过对齐异常](tests/cxx17/exception-aligned-main.cpp) 支持最高 4096 字节的对象、按值捕获与嵌套重抛。自动数组部分初始化和复杂临时对象清理仍有缺口。
 
-[析构函数的 try 块](tests/cxx17/destructor-try-lib.cpp) 还能捕获成员和基类在销毁时抛出的异常。处理器执行到末尾会重抛，显式 `return;` 可以结束处理。异常需要向外传播时请显式写 `noexcept(false)`。用 `tcpp -std=c++17 tests/cxx17/destructor-try-lib.cpp -run tests/cxx17/destructor-try-main.cpp` 检查。
+[析构函数的 try 块](tests/cxx17/destructor-try-lib.cpp) 还能捕获成员和基类在销毁时抛出的异常。处理器执行到末尾会重抛，显式 `return;` 可以结束处理。如果只有析构函数体可能抛出异常，需要显式写 `noexcept(false)` 才能向外传播。用 `tcpp -std=c++17 tests/cxx17/destructor-try-lib.cpp -run tests/cxx17/destructor-try-main.cpp` 检查。
+
+从 0.279.0 起，省略异常说明时，析构函数的 `noexcept` 取决于按值成员、数组元素和基类的析构函数。成员可以写在析构声明之后。显式 `noexcept` 仍会阻止异常逸出。使用 `<type_traits>` 中的 `is_destructible`、`is_nothrow_destructible` 和 `is_trivially_destructible` 或对应的 `_v` 查询。请用同一版本重编可能传播析构异常的静态库和调用方。见[跨文件示例](tests/cxx17/destructor-spec-main.cpp)和[嵌套 try 退出测试](tests/cxx17/cleanup-scope.cpp)。
 
 [虚继承示例](tests/cxx17/virtual-base-main.cpp) 让两个分支共享一个 Root。最派生类决定 Root 的初值，每个构造和析构阶段都通过 Root 指针核对当前覆盖函数。还检查共享地址、协变返回、横向转换、复制和非多态虚基类。运行命令为 `tcpp -std=c++17 -I libcxx/include tests/cxx17/virtual-base-lib.cpp -run tests/cxx17/virtual-base-main.cpp`。0.230.0 的虚基类布局和构造入口为 TinyCPP 专用。含虚继承的所有翻译单元和静态库须用同版 TinyCPP 重编译，不能与宿主编译器生成的这类对象混链。
 
@@ -279,6 +281,8 @@ chmod +x tcpp-standalone
 ./tcpp-standalone -std=c++17 -run tests/cxx17/range.cpp
 ./tcpp-standalone -std=c++17 -run tests/cxx17/implicit-storage.cpp
 ./tcpp-standalone -std=c++17 tests/cxx17/destructor-try-lib.cpp -run tests/cxx17/destructor-try-main.cpp
+./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/destructor-spec-lib.cpp -run tests/cxx17/destructor-spec-main.cpp
+./tcpp-standalone -std=c++17 -run tests/cxx17/cleanup-scope.cpp
 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_TRACK_NEW_HANDLER tests/cxx17/new-handler-lib.cpp -run tests/cxx17/new-handler-main.cpp
 ./tcpp-standalone -std=c++17 -DTCPP_CHECK_EXCEPTION_ALIGNMENT tests/cxx17/exception-aligned-lib.cpp -run tests/cxx17/exception-aligned-main.cpp
 ./tcpp-standalone -std=c++17 -run tests/cxx17/alignment-pack.cpp
@@ -557,10 +561,11 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 ## 外部测试
 
-从 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml) 下载 `tinycpp-comparison`。GCC 专项调查选择了 827 份源码，涵盖正例、反例和编译器扩展。以下数字不能换算为 C++17 标准覆盖率。
+从 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml) 下载 `tinycpp-comparison`。GCC 专项调查选择了 832 份源码，涵盖正例、反例和编译器扩展。以下数字不能换算为 C++17 标准覆盖率。
 
 | 报告 | 用途 |
 |---|---|
+| `destructor-noexcept.json` 和 `function-try.json` | 调查 GCC 的两份析构异常说明、两份函数 try 块和一份私有析构诊断 |
 | `sized-deallocation.json` 和 `aligned-new.json` | 比较带大小释放、定位分配冲突、特性宏和对齐分配的八份原例 |
 | `gcc-summary.json` | 按文件查看语法分类，核查必过清单的变化 |
 | `gcc-strict.json` | 对参考接受而 TinyCPP 拒绝的原例去掉 `-w` 复查，另列四份移除扩展的运行对照，原例统计保持独立 |
@@ -569,13 +574,13 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 [0.278.0 的对照报告](https://github.com/ht9-team/tinycpp/actions/runs/53074931361/artifacts/18376596422) 中，四方共同接受 557 份、共同拒绝 222 份，两套参考编译器对 39 份有分歧。另有 9 份源码两套参考均接受而 TinyCPP 拒绝。移除 `-w` 后，两套参考共同拒绝其中 7 份，只有 G++ 接受 nullptr22.C，两套均接受含扩展汇编的 noexcept-type14.C。另取 4 个去掉扩展的可移植对照，四方编译和运行均通过，原调查计数不变。
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。两代 TinyCPP 各运行通过 392 份，其中 387 份四方均通过。部分用例需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。0.278.0 的两代 TinyCPP 各运行通过 392 份，其中 387 份四方均通过。部分用例需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 559 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 563 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
-827 份源码中的首组 125 个 GCC cpp1z 原始文件用于 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 26 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C、decomp29.C、decomp31.C 与 decomp34.C 另补入口或缺失函数，decomp57.C 直接链接运行，decomp17.C 仅做语法检查。这 33 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
+832 份源码中的首组 125 个 GCC cpp1z 原始文件用于 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 26 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C、decomp29.C、decomp31.C 与 decomp34.C 另补入口或缺失函数，decomp57.C 直接链接运行，decomp17.C 仅做语法检查。这 33 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
 
 返回值专项见 `move-return.json`。move-return1.C 和 elision_conv.C 附加调用入口，move-return3.C 使用原有 main，G++ 和两代 TinyCPP 必须直接链接原例。Clang++ 的驱动给原例缺失的 X(const T &) 增加一个返回退出码 93 的定义，若选中则单列为 `reference-const-copy`，不计入成功。move-return5.C 检查被删除的移动构造不能回退到复制。ref-qual19.C 与 ref-qual20.C 使用原有 main，在两代 TinyCPP 上包含自研 `<utility>`，比较隐式移动和 std::move 的结果。
 
@@ -645,6 +650,6 @@ GCC cpp0x/nullptr01.C 至 nullptr46.C 全部纳入 `nullptr.json`，不跳过涉
 
 [位域布局对照](tests/external/bitfields.py) 遍历 64 位单元内的全部起始位、可用宽度和两种符号，共 4,160 种布局。G++、Clang++ 和两代 TinyCPP 分别核对自增前后的内存字节、表达式旧值和字段新值。每个编译器检查 16,640 项，清单保存在 `bitfields.json`。
 
-[类型特征对照](tests/external/traits.py) 枚举 798 个对象类型组合、42 个数组及不完整类型等组合、160 个函数相关组合、84 个成员指针相关组合、1,152 个成员函数指针分解组合、48 个指针限定转换组合、156 个类和联合体相关组合，216 个固定底层类型的枚举组合和 72 个按值域推导底层类型的枚举组合。函数组合还检查偏特化选择、结果类型和参数包。每个编译器分别核对 34,424 条静态断言，预期值和类型清单写入 `traits.json`。
+[类型特征对照](tests/external/traits.py) 枚举 798 个对象类型组合、42 个数组及不完整类型等组合、160 个函数相关组合、84 个成员指针相关组合、1,152 个成员函数指针分解组合、48 个指针限定转换组合、156 个类和联合体相关组合、32 个析构特征专项组合，216 个固定底层类型的枚举组合和 72 个按值域推导底层类型的枚举组合。函数组合还检查偏特化选择、结果类型和参数包。每个编译器分别核对 34,988 条静态断言，预期值和类型清单写入 `traits.json`。
 
 [浮点按位对照](tests/external/floating.py) 使用固定种子。对每种浮点宽度，G++、Clang++、普通 TinyCPP 和独立 TinyCPP 各核对 1,248 个字面量的原始位模式和 512 项运行时算术结果。舍入边界按相邻浮点数的精确十进制中点构造，汇总写入 `floating.json`。

@@ -30,6 +30,11 @@ def categories(*, obj=True, array=False, void=False, signed=False, unsigned=Fals
                 is_object=obj, is_array=array, is_void=void, is_signed=signed, is_unsigned=unsigned)
 
 
+def destruction(valid=True, *, nothrow=True, trivial=True):
+    return dict(is_destructible=valid, is_nothrow_destructible=valid and nothrow,
+                is_trivially_destructible=valid and trivial)
+
+
 def cases(base):
     for depth in range(3):
         for cv in product((False, True), repeat=depth + 1):
@@ -275,14 +280,17 @@ with tempfile.TemporaryDirectory() as directory:
         for prefix, suffix in product(("", "const "), ("", " &", " &&", " *", " *const", " **")):
             name = prefix + base + suffix
             plain = not suffix
+            virtual_dtor = plain and base in ("Managed", "Owner", "ManagedShared")
             expected = {
                 **categories(obj="&" not in suffix, pointer="*" in suffix),
+                # Other virtual methods and virtual bases can coexist with a trivial destructor.
+                **destruction(trivial=not virtual_dtor),
                 "is_class": plain and base != "Variant",
                 "is_union": plain and base == "Variant",
                 "is_final": plain and base in ("Sealed", "Reader", "Owner"),
                 "is_abstract": plain and base in ("Interface", "StillAbstract", "AbstractShared"),
                 "is_polymorphic": plain and base not in ("Empty", "Sealed", "Variant", "Shared", "Joined"),
-                "has_virtual_destructor": plain and base in ("Managed", "Owner", "ManagedShared"),
+                "has_virtual_destructor": virtual_dtor,
             }
             records.append(dict(type=name, expected=expected))
             lines.extend(assertions(name, expected))
@@ -291,14 +299,45 @@ with tempfile.TemporaryDirectory() as directory:
         print(f"Checking virtual class traits on {name}", flush=True)
         subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
 
+    # Access is checked from an unrelated context. A derived destructor
+    # can still call its protected base destructor. Only query Forward by reference.
+    first_destruction = len(records)
+    lines = ["#include <type_traits>", "struct Forward;", "using Fn = int(double) noexcept;",
+             "using Bounded = int[2][3];", "using Unknown = int[];",
+             "class Hidden { ~Hidden() = default; };", "using HiddenArray = Hidden[2];",
+             "struct Protected { protected: ~Protected() = default; };",
+             "struct Public : Protected {};", "struct Deleted { ~Deleted() = delete; };",
+             "struct Risk { ~Risk() noexcept(false) {} };", "using RiskArray = Risk[2][3];",
+             "struct Inherited : Risk {};", "struct Contained { Risk part; };",
+             "struct Body { ~Body() {} Risk part; };",
+             "struct Forced { ~Forced() noexcept {} Risk part; };", "struct Quiet { ~Quiet() {} };"]
+    for types, expected in [
+            (("void", "const void", "Fn", "Unknown", "Hidden", "Protected", "Deleted", "HiddenArray"),
+             destruction(False)),
+            (("int", "const int", "int *", "Fn *", "Fn &", "Fn &&", "Bounded", "Unknown &", "Public",
+              "Hidden &", "Protected &&", "Deleted &", "Risk &", "Risk &&", "Risk *", "Forward &"),
+             destruction()),
+            (("Risk", "const Risk", "Inherited", "Contained", "Body", "RiskArray"),
+             destruction(nothrow=False, trivial=False)),
+            (("Forced", "Quiet"), destruction(trivial=False))]:
+        for t in types:
+            records.append(dict(type=t, expected=expected))
+            lines.extend(assertions(t, expected))
+    src.write_text("\n".join(lines) + "\n")
+    for name, cmd in compilers.items():
+        print(f"Checking destructor access and exception specifications on {name}", flush=True)
+        subprocess.run([*cmd, "-std=c++17", "-fsyntax-only", src], check=True, timeout=30)
+
 count = sum(len(record["expected"]) for record in records)
-# Class wrappers each contribute nine common and six class-specific checks.
-class_rows = records[first_class:]
-if len(class_rows) != 156 or any(len(row["expected"]) != 15 for row in class_rows):
-    raise RuntimeError(f"incomplete class matrix: {len(class_rows)} rows, expected 156 x 15")
-if len(records) != 2728 or count != 34424:
+class_rows = records[first_class:first_destruction]
+if len(class_rows) != 156 or any(len(row["expected"]) != 18 for row in class_rows):
+    raise RuntimeError(f"incomplete class matrix: {len(class_rows)} rows, expected 156 x 18")
+destruction_rows = records[first_destruction:]
+if len(destruction_rows) != 32 or any(len(row["expected"]) != 3 for row in destruction_rows):
+    raise RuntimeError(f"incomplete destructor matrix: {len(destruction_rows)} rows, expected 32 x 3")
+if len(records) != 2760 or count != 34988:
     raise RuntimeError(f"incomplete trait matrix: got {len(records)} types and {count} assertions, "
-                       "expected 2728 types and 34424 assertions")
+                       "expected 2760 types and 34988 assertions")
 out = root / "build/comparison/traits.json"
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps(dict(compilers=list(compilers), assertions=count, cases=records), indent=2) + "\n")

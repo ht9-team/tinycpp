@@ -23,3 +23,8 @@ struct Preset final : SetPoint {
 constexpr Preset factory(42);
 static_assert(factory.limit == 42);
 const SetPoint &factory_setting() { return factory; }
+
+CalibrationResult::~CalibrationResult() noexcept(false) {
+    if (sample != factory_setting().target()) throw CalibrationCode::off_target;
+}
+CalibrationCheck::~CalibrationCheck() = default;

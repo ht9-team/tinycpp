@@ -52,7 +52,7 @@ jobs:
           for src in tcpp.cpp tcpppp.cpp tcpplex.cpp tcppparse.cpp; do
             timeout 30 build/plain/tcpp -I include -std=c++17 -fsyntax-only "$src"
           done
-          for sample in alignment replace lambda-members methods-cv exception exception-objects exception-rtti exception-allocation destructor-try typeid dynamic virtual virtual-base virtual-delete virtual-destroy; do
+          for sample in alignment replace lambda-members methods-cv exception exception-objects exception-rtti exception-allocation destructor-try destructor-spec typeid dynamic virtual virtual-base virtual-delete virtual-destroy; do
             files=("tests/cxx17/$sample-lib.cpp" "tests/cxx17/$sample-main.cpp")
             if [[ "$sample" = virtual-delete || "$sample" = virtual-destroy ]]; then files=("tests/cxx17/$sample.cpp"); fi
             for compiler in build/plain/tcpp g++ clang++; do
@@ -62,7 +62,7 @@ jobs:
               echo "$sample $compiler status $?"
             done
           done
-          for sample in allocation-aligned allocation-direct; do
+          for sample in cleanup-scope allocation-aligned allocation-direct; do
             for compiler in build/plain/tcpp g++ clang++; do
               args=(-std=c++17)
               if test "$compiler" = build/plain/tcpp; then args+=(-I include -I libcxx/include); fi
@@ -145,11 +145,11 @@ jobs:
           # Collect independent pinned probes in the same run even when
           # an earlier local fixture stopped the full comparison job.
           revision=04696df09633baf97cdbbdd6e9929b9d472161d3
-          for sample in cpp1y/{sized-dealloc1,sized-dealloc2,feat-sized-dealloc} cpp1z/aligned-new{1,2,5,6,7}; do
+          for sample in cpp0x/noexcept{17,21} eh/{ctor-fntry1,dtor1,dtor4} cpp1y/{sized-dealloc1,sized-dealloc2,feat-sized-dealloc} cpp1z/aligned-new{1,2,5,6,7}; do
             url="https://raw.githubusercontent.com/gcc-mirror/gcc/$revision/gcc/testsuite/g++.dg/$sample.C"
             if curl -fsSL --max-time 12 "$url" -o build/probe.cpp; then
               mode=-run
-              case "$sample" in cpp1y/sized-dealloc2|cpp1y/feat-sized-dealloc) mode=-fsyntax-only ;; esac
+              case "$sample" in cpp0x/noexcept*|eh/dtor4|cpp1y/sized-dealloc2|cpp1y/feat-sized-dealloc) mode=-fsyntax-only ;; esac
               timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include "$mode" build/probe.cpp
               echo "$sample $mode status $?"
             fi
@@ -318,7 +318,7 @@ jobs:
           cp tests/abi/{aligned-alloc,line-input,buffer-format,storage,library,va-arg,va-arg-main}.cpp tests/abi/va-records.h dist/tests/abi/
           cp tests/cxx17/allocation-{aligned,direct}.cpp dist/tests/cxx17/
           cp tests/cxx17/delete-aligned* dist/tests/cxx17/
-          cp tests/cxx17/destructor-try* dist/tests/cxx17/
+          cp tests/cxx17/destructor-try* tests/cxx17/destructor-spec* tests/cxx17/cleanup-scope.cpp dist/tests/cxx17/
           cp tests/cxx17/{exception-aligned,sized-release,new-handler}-{main,lib}.cpp tests/cxx17/{exception-aligned,sized-release}.h tests/cxx17/implicit-storage.cpp dist/tests/cxx17/
           cp tests/libcxx/{main,map,map-order,selection,predicates,string,initializer-list,static-list,placement,traits,sfinae}.cpp dist/tests/libcxx/
           cp tests/embed.c dist/tests/
@@ -397,6 +397,9 @@ jobs:
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_EXPECT_SIZED tests/cxx17/delete-aligned-lib.cpp -run tests/cxx17/delete-aligned-main.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/implicit-storage.cpp
           timeout 10 ./tcpp-standalone -std=c++17 tests/cxx17/destructor-try-lib.cpp -run tests/cxx17/destructor-try-main.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 -I libcxx/include tests/cxx17/destructor-spec-lib.cpp -run tests/cxx17/destructor-spec-main.cpp
+          timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/cleanup-scope.cpp
+          echo "Packaged destructor specifications and nested cleanup scopes OK"
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include tests/cxx17/sized-release-lib.cpp -run tests/cxx17/sized-release-main.cpp
           for mode in '' -DTCPP_TRACK_EXCEPTION_STORAGE; do
             timeout 10 ./tcpp-standalone -std=c++17 -DTCPP_CHECK_EXCEPTION_ALIGNMENT $mode tests/cxx17/exception-aligned-lib.cpp -run tests/cxx17/exception-aligned-main.cpp
