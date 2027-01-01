@@ -253,6 +253,8 @@ tcpp -std=c++17 -run tests/cxx17/methods-address.cpp
 
 [局部静态变量](tests/cxx17/static-local.cpp) 支持标量、指针、左值引用、类和定长类数组。动态初值只在控制流首次到达时执行，其他线程等待初始化完成。0.281.0 起，带析构的局部静态对象在初始化成功后登记，正常退出时按构造完成的逆序销毁。构造抛出时，已经完成的数组元素和成员先逆序析构，下次进入可以重试。见[类数组验收](tests/cxx17/static-array.cpp)与[跨文件示例](tests/link/static-exit-main.cpp)。普通标量数组仍要求零初始化或常量初值。暂不支持 thread_local、静态引用成员的通用列表初始化和多线程并发抛出。
 
+在头文件中写 `template<class T> static int next(T n) { static int count; return count += n; }` 时，两个源文件各有自己的 `next<int>` 和计数器。去掉函数前的 `static` 后，两处调用共享计数器。可用 `tcpp -std=c++17 tests/link/static-template-lib.cpp -run tests/link/static-template-main.cpp` 验证[函数地址和状态](tests/link/static-template.h)，成功退出码为 42。前置声明写过 `static` 时，定义可以省略它。
+
 [静态库客户端](examples/dispatch)和库函数通过同一个 inline 函数访问局部静态校准报告，结束时输出一行。涉及全局与局部静态对象混合销毁顺序时，请用同版 TinyCPP 重编全部源文件。详见[退出顺序和宿主限制](docs/architecture.md#局部静态对象与退出顺序)。
 
 [初始化列表示例](tests/libcxx/initializer-list.cpp) 使用精简 `<initializer_list>`，支持函数内的 `std::initializer_list<int> a{20,22};`、`auto b = {20,22};`、`for (int x : {20,22})` 和按值传参。副本共享只读元素数组，不能将局部数组的地址带出其生命周期。[静态列表示例](tests/libcxx/static-list.cpp) 支持全局和函数内 static 列表，元素限常量标量及可重定位地址。对 `constexpr auto xs = {20, 22};` 可在编译期读取 `xs.size()`、`xs.begin()[0]` 和 `xs.end()[-1]`。函数内的空列表可声明为 `constexpr`。常量函数可以声明局部列表、复制描述符并遍历列表参数或临时列表。可以立即读取临时列表实参返回的迭代器，不能保留到下一条语句。可用 `*--p` 反向读取。执行 `tcpp -std=c++17 -I libcxx/include -run tests/libcxx/initializer-list.cpp` 验证。函数模板定义时会诊断直接以固定类型标量形参初始化外层 constexpr 标量或数组的常见写法。暂不支持静态列表的动态初值、通用 constexpr 迭代器、非平凡元素和列表构造函数的重载优先级。

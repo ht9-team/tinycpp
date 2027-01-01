@@ -166,6 +166,51 @@ reject -nostdlib start.o final-only.o -o bare
 grep -Fq 'initializers require' err
 echo 'Global constructors, reverse finalization and preserved main status OK'
 
+# Both translation units include the same definitions. Compare function
+# pointers as well as state, then verify the ELF binding before linking.
+check_static_template() {
+    status=0
+    timeout 5 "./$1" >static-template-output || status=$?
+    if test "$status" -ne 42 || test -s static-template-output; then
+        cat static-template-output >&2
+        echo "$1 static template status $status" >&2
+        exit 1
+    fi
+}
+for compiler in g++ clang++; do
+    "$compiler" -std=c++17 -pedantic-errors "$root/tests/link/static-template-lib.cpp" \
+        "$root/tests/link/static-template-main.cpp" -o "static-template-$compiler"
+    check_static_template "static-template-$compiler"
+done
+for unit in static-template-lib static-template-main; do
+    "$tcpp" -std=c++17 -c "$root/tests/link/$unit.cpp" -o "$unit.o"
+    readelf -sW "$unit.o" >"$unit.symbols"
+    if ! awk '
+        $4=="FUNC" && /seeded[$]fn[$]/ && $5=="LOCAL" {body=1}
+        $4=="OBJECT" && /[$]local.*seeded[$]fn[$]/ && $5=="LOCAL" {value=1}
+        $4=="OBJECT" && /[$]guard.*seeded[$]fn[$]/ && $5=="LOCAL" {guard=1}
+        $4=="FUNC" && /shared[$]fn[$]/ && $5=="WEAK" {shared=1}
+        $4=="OBJECT" && /[$]local.*shared[$]fn[$]/ && $5=="WEAK" {common=1}
+        END {exit !(body && value && guard && shared && common)}
+    ' "$unit.symbols"; then cat "$unit.symbols" >&2; exit 1; fi
+done
+PATH=/nonexistent "$tcpp" static-template-lib.o static-template-main.o -o static-template
+check_image static-template
+check_static_template static-template
+g++ -no-pie static-template-main.o static-template-lib.o -o static-template-host
+check_static_template static-template-host
+for code in 'template<class T> static int f(T); int g(){return f(1);}' \
+            'template<class T> static int f(T); int (*p)(int)=&f<int>;'; do
+    echo "$code" >missing-static.cpp
+    reject -std=c++17 -c missing-static.cpp -o missing-static.o
+    grep -Fq 'missing internal function definition' err
+done
+echo 'template<class T> static int f(T); using R=decltype(f(1)); R n;' >unused-static.cpp
+"$tcpp" -std=c++17 -c unused-static.cpp -o unused-static.o
+readelf -sW unused-static.o >unused-symbols
+if grep -Fq 'f$fn$' unused-symbols; then cat unused-symbols >&2; exit 1; fi
+echo 'Internal template functions, guards, specializations and shared external addresses OK'
+
 # Record the whole process. Startup completes after early, and a failed
 # attempt does not discard the nested static it successfully initialized.
 check_static_exit() {

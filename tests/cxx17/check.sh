@@ -1927,6 +1927,29 @@ for body in 'auto f=[](int, int){}; f(1);' 'auto f=[](void, int){};' \
 done
 echo 'Lambda capture, nested references, mutable copies, unnamed parameters, per-element folds and init-captures OK'
 
+for code in \
+    'template<class T> static inline static int bad(T);' \
+    'template<class T> int f(T); template<> static int f<int>(int){return 1;}' \
+    'struct C{template<class T> static int f(T);};template<class T> inline static int C::f(T){return 0;}' \
+    'template<class T> struct C{static int n;};template<class T> static int C<T>::n=0;'
+do
+    echo "$code" >bad.cpp
+    reject_source "$code"
+done
+# Check linkage diagnostics directly, independently of host extensions.
+for code in \
+    'template<class T> int f(T); template<class T> static int f(T){return 1;}' \
+    'template<class T> static int f(T){return 1;} extern template int f<int>(int);'
+do
+    echo "$code" >bad.cpp
+    status=0
+    timeout 10 "$tcpp" -std=c++17 -fsyntax-only bad.cpp >out 2>log || status=$?
+    if test "$status" -ne 1 || ! grep -Eq 'static follows external|extern template requires external' log; then
+        cat log >&2
+        echo "expected template linkage diagnostic for $code" >&2
+        exit 1
+    fi
+done
 cp "$root/tests/cxx17/static-local.cpp" .
 for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 static-local.cpp -o static-local

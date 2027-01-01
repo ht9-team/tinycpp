@@ -20,7 +20,7 @@ TinyCPP（命令名 `tcpp`）是一个参考 TCC 风格的小型自举 C++ 编�
 |---|---|---|
 | 在 Linux 上从源码编出编译器 | [三代自举](README.md#三代自举)会逐字节比较后两代。独立版在隔离环境中使用自带的链接器与运行时重建 | 目标格式仅 Linux x86-64 ELF |
 | 编译多文件小项目 | [CMake 示例](examples/dispatch) 分开编译库与客户端，支持静态链接、异常、虚调用及运行 | 异常传播限单线程，不能跨越 G++ 或 Clang++ 生成的栈帧 |
-| 移植 C++17 源码 | 已覆盖[模板推导](tests/cxx17/template-deduction.cpp)、[泛型 Lambda](tests/cxx17/visitor-generic.cpp)、[静态局部对象](tests/cxx17/static-local.cpp)等常见用法 | 复杂模板替换与重载选择仍有缺口，暂不支持 `long double` 和需要非平凡析构的函数局部静态对象 |
+| 移植 C++17 源码 | 已覆盖[模板推导](tests/cxx17/template-deduction.cpp)、[泛型 Lambda](tests/cxx17/visitor-generic.cpp)、[局部静态类数组及退出析构](tests/cxx17/static-array.cpp)等常见用法 | 复杂模板替换与重载选择仍有缺口，暂不支持 `long double` 和 `thread_local` |
 | 使用标准库 | [自带头文件](libcxx/include)提供 `vector`、`string`、`map`、`tuple`、算法和类型特征等子集 | 缺少 `<iostream>`、`<memory>`、`<thread>` 和 `<filesystem>` 等头文件 |
 | 在 Windows 与 Android 上使用 | [应用](apps)可编译单份源码，支持 16 套配色、配置导入导出和 WebDAV 同步 | 暂不读外部头文件，不能生成本机 PE 或 ARM64 程序。macOS 仅预留接口 |
 
@@ -96,7 +96,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **结果**　[工作流](.github/workflows/ci.yml) 交付纯静态 Linux CLI 和三个宿主平台的静态内核包。支持 `--version`、`--verison`、`-h`、`-d` 和 `-color`。
 - **实现**　普通版和扩展版独立构建。Linux 发布型 CLI 超过 20 MiB 时才使用 UPX，随后执行校验和回归。检测构建独立启用 ASan、LeakSanitizer、UBSan。
-- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 [107 类各 1,000 轮失败恢复测试](https://github.com/ht9-team/tinycpp/actions/runs/53082592120/job/164375580411)，包含默认化构造异常说明、数组部分构造清理、析构异常说明、虚析构覆盖、析构函数处理器、过对齐变参、带大小释放、回调前缀、函数签名前缀、源码位置、无效行控制、尾置返回类型、全局类纯右值、decltype 基类与成员指针、菱形继承中的普通构造与构造模板、直接继承构造与构造模板、引入成员函数模板的调用与取址、泛型访问者与回调目标、导入重载调用与取址、多值前缀、值包偏特化、显式值形参函数、回调字段初始化、回调重载、单项偏特化、偏特化歧义、双包长度错误、依赖形参替换失败、无效模板表达式、捕获包长度冲突、空包折叠失败、双包折叠及重复推导冲突。CI 另检查 ELF 重定位和关闭系统 C++ 头文件时的 utility、string 与 map。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
+- **验收与限制**　检查静态链接、真实目标文件执行和同进程 30 万次编译。另有 [109 类各 1,000 轮失败恢复测试](https://github.com/ht9-team/tinycpp/actions/runs/53085967060/job/164386280737)，包含静态析构登记、静态类数组、默认化构造异常说明、数组部分构造清理、析构异常说明、虚析构覆盖、析构函数处理器、过对齐变参、带大小释放、回调前缀、函数签名前缀、源码位置、无效行控制、尾置返回类型、全局类纯右值、decltype 基类与成员指针、菱形继承中的普通构造与构造模板、直接继承构造与构造模板、引入成员函数模板的调用与取址、泛型访问者与回调目标、导入重载调用与取址、多值前缀、值包偏特化、显式值形参函数、回调字段初始化、回调重载、单项偏特化、偏特化歧义、双包长度错误、依赖形参替换失败、无效模板表达式、捕获包长度冲突、空包折叠失败、双包折叠及重复推导冲突。CI 另检查 ELF 重定位和关闭系统 C++ 头文件时的 utility、string 与 map。当前产物未触发压缩分支。Windows 原生测试和 Android 模拟器测试独立运行，有限轮次不能证明无限期运行无泄漏。
 
 ### F12 外部测试集与差分验证 · implemented
 
@@ -106,7 +106,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
-- **局部静态析构与类数组（0.281.0，待远端验证）**　登记完成构造的局部对象，在 ELF 终止表中与全局对象按序清理。[跨文件回归](tests/link/check.sh) 对照两套链接器、静态库、宿主提前退出、16 线程共享和独立登记。[数组用例](tests/cxx17/static-array.cpp) 检查异常重试、析构中的首次初始化、最终地址和常量读取。[静态库示例](examples/dispatch) 验证校准报告只输出一次。新增六份 GCC 14.2 源码和两组千轮错误恢复。混合宿主退出接口、静态引用成员和 thread_local 仍有限制。
+- **局部静态析构与类数组（0.281.0，待远端验证）**　登记完成构造的局部对象，在 ELF 终止表中与全局对象按序清理。[跨文件回归](tests/link/check.sh) 对照两套链接器、静态库、宿主提前退出、16 线程共享和独立登记。[数组用例](tests/cxx17/static-array.cpp) 检查异常重试、析构中的首次初始化、最终地址和常量读取。[静态库示例](examples/dispatch) 验证校准报告只输出一次。新增六份 GCC 14.2 源码。[首轮对照](https://github.com/ht9-team/tinycpp/actions/runs/53085967060) 发现命名空间作用域的 static 函数模板解析失败，已补充[链接属性与地址对照](tests/link/static-template-main.cpp)和未定义内部实例的失败恢复。[内存检测](https://github.com/ht9-team/tinycpp/actions/runs/53085967060/job/164386280737) 已通过两组千轮错误恢复和受限栈测试。混合宿主退出接口、静态引用成员和 thread_local 仍有限制。
 - **默认化构造、赋值和部分构造清理（0.280.0，已验证子集）**　[构造和赋值](tests/cxx17/constructor-spec-main.cpp) 对照默认实参、默认成员初值、类外默认化、继承构造和复制移动选择。[嵌套默认实参](tests/cxx17/omitted-argument.cpp) 单独记录宿主分歧，要求 TinyCPP 捕获异常并检查求值次数。[跨库客户端](examples/dispatch) 从库中调用可能抛出的复制构造函数。[复制移动](tests/cxx17/transfer-unwind.cpp)和[数组聚合](tests/cxx17/aggregate-unwind.cpp) 检查抛出位置、对象地址、存活数及销毁和释放顺序。新增 13 份固定版本的 GCC 原例和两组失败恢复。[Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/53082592120/job/164375580393) 中，128 元素数组共生成 255 处析构重定位。跨文件运行、ASan、Ninja、Unix Makefiles 和打包后回归均通过。
 - **析构异常说明与嵌套清理（0.279.0，已验证子集）**　[声明与定义](tests/cxx17/destructor-spec.h) 覆盖后声明成员、数组、模板、显式实例化和共享虚基。检查显式与隐式虚覆盖的异常约束、类外定义、终止和两组失败恢复。[作用域回归](tests/cxx17/cleanup-scope.cpp) 追踪提前返回、跳出循环和跳转时的处理器与析构顺序。[类型特征](tests/external/traits.py) 添加三类析构查询，[上游对照](tests/external/cpp17.py) 增加五份 GCC 原例。[CMake 示例](examples/dispatch) 验证静态库向客户代码传播析构异常。[Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/53078513895/job/164362441750) 已通过三方执行、ASan、两套 CMake 生成器和打包后回归。复杂友元的析构访问检查仍待完善。
 - **析构函数 try 块（0.278.0，已验证子集）**　[跨单元用例](tests/cxx17/destructor-try-main.cpp) 区分体内抛出、成员与基类清理、处理器重抛和显式返回。另测处理器次序、异常展开期间再次抛出和失败恢复。[三方执行、静态库与 ASan](https://github.com/ht9-team/tinycpp/actions/runs/53074931361/job/164350916551) 均通过。

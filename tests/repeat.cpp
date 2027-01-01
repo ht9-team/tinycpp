@@ -1012,6 +1012,15 @@ int main() {
                       {static_array_error, sizeof(static_array_error)-1}, 321);
     if (status) { printf("static array failure %d\n", status); return 1; }
     puts("1000 static array failure/recovery cycles, identical ELF objects OK");
+    const char static_function_ok[] =
+        "template<class T>static int f(T);int g(){return f(1);}"
+        "template<class U>int f(U n){static int x=n;return ++x;}";
+    const char static_function_error[] =
+        "template<class T>static int f(T);int g(){return f(1);}";
+    status = recovery(plain, enabled, a, b, {static_function_ok, sizeof(static_function_ok)-1},
+                      {static_function_error, sizeof(static_function_error)-1}, 324);
+    if (status) { printf("static function template failure %d\n", status); return 1; }
+    puts("1000 static function template failure/recovery cycles, identical ELF objects OK");
     const char valid[] = "static_assert(__LINE__==1);\nint main(){return __LINE__;}";
     const char mapped[] = "#line 38 \"sensor.schema\"\n#define VALUE 42\nint f(){return VALUE\n  }\n";
     const char directive[] = "#line 25 \"table.schema\"\n#line 2147483648\n";

@@ -72,6 +72,8 @@ jobs:
           done
           timeout 15 build/plain/tcpp -std=c++17 tests/link/static-exit-lib.cpp -run tests/link/static-exit-main.cpp X
           echo "Static exit order status $? (expected 42)"
+          timeout 15 build/plain/tcpp -std=c++17 tests/link/static-template-lib.cpp -run tests/link/static-template-main.cpp
+          echo "Static template status $? (expected 42)"
           timeout 40 sh tests/link/check.sh
           echo "Static link suite status $?"
           timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include tests/cxx17/delete-aligned-lib.cpp -run tests/cxx17/delete-aligned-main.cpp
@@ -327,6 +329,7 @@ jobs:
           cp tests/cxx17/static-array.cpp dist/tests/cxx17/
           mkdir -p dist/tests/link
           cp tests/link/static-exit-{lib,main}.cpp tests/link/static-exit.{h,expected} dist/tests/link/
+          cp tests/link/static-template-{lib,main}.cpp tests/link/static-template.h dist/tests/link/
           cp tests/cxx17/{exception-aligned,sized-release,new-handler}-{main,lib}.cpp tests/cxx17/{exception-aligned,sized-release}.h tests/cxx17/implicit-storage.cpp dist/tests/cxx17/
           cp tests/libcxx/{main,map,map-order,selection,predicates,string,initializer-list,static-list,placement,traits,sfinae}.cpp dist/tests/libcxx/
           cp tests/embed.c dist/tests/
@@ -421,6 +424,10 @@ jobs:
           diff -u tests/link/static-exit.expected exit-result
           rm array-result exit-result
           echo "Packaged static destruction, array retry and preserved status OK"
+          status=0
+          timeout 10 ./tcpp-standalone -std=c++17 tests/link/static-template-lib.cpp -run tests/link/static-template-main.cpp || status=$?
+          test "$status" = 42
+          echo "Packaged static template linkage and address identity OK"
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include tests/cxx17/sized-release-lib.cpp -run tests/cxx17/sized-release-main.cpp
           for mode in '' -DTCPP_TRACK_EXCEPTION_STORAGE; do
             timeout 10 ./tcpp-standalone -std=c++17 -DTCPP_CHECK_EXCEPTION_ALIGNMENT $mode tests/cxx17/exception-aligned-lib.cpp -run tests/cxx17/exception-aligned-main.cpp

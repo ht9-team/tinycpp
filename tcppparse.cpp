@@ -696,9 +696,11 @@ struct Generic {
     Type *owner;
     int access;
     bool is_static, is_const, is_volatile;
+    bool internal_linkage; // namespace scope, independent of a static member's receiver
     char ref_qualifier;
     FunctionBinding *pending_calls;
     Alias *captured;
+    Import *captured_imports;
     ModelBinding *captured_models;
     Enumerator *captured_values;
     Lexer cursor;
@@ -2941,7 +2943,7 @@ bool Parser::function_specialization() {
         sym->is_constexpr = constant;
         sym->is_inline = false;
     }
-    if (!declarator(result, args.unique, nullptr, false, 0, false, false, false, false,
+    if (!declarator(result, args.unique, nullptr, false, 0, primary->internal_linkage, false, false, false,
                     constant, shared || constant, false, ref, false, false, false, rv)) return false;
     return lookup(args.unique) == sym || fail("specialization does not match function template");
 }
@@ -4768,6 +4770,7 @@ bool Parser::member_qualifier(Generic *g) {
 }
 
 bool Parser::class_member_definition(Generic *head, Generic *primary) {
+    if (head->internal_linkage) return fail("static on out-of-class member definition");
     if (primary->alias_template || primary->forward || primary->owner || primary->model_pack ||
         primary->two_values() || !same_template_head(primary, head, true) ||
         head->first_default || head->second_default || head->model_default)
@@ -5029,13 +5032,17 @@ bool Parser::attach_member(Generic *head, ClassArguments *args) {
 // Save patterns for deduction. Parse each body on first use of its specialization.
 bool Parser::function_template(Generic *g) {
     g->function = true;
+    g->captured_imports = imports;
     bool shared = false, required = false;
-    while (is("inline") || is("constexpr") || (g->owner && (is("static") || is("explicit")))) {
+    while (is("inline") || is("constexpr") || is("static") || (g->owner && is("explicit"))) {
         if (g->owner && !g->direct_only && take("explicit")) g->direct_only = true;
         else if (!shared && take("inline")) shared = true;
         else if (!required && take("constexpr")) required = true;
-        else if (g->owner && !g->is_static && take("static")) g->is_static = true;
-        else return fail("duplicate template specifier");
+        else if (!g->is_static && !g->internal_linkage && take("static")) {
+            if (g->outside) return fail("static on out-of-class member definition");
+            if (g->owner) g->is_static = true;
+            else g->internal_linkage = true;
+        } else return fail("duplicate template specifier");
     }
     g->constant_function = required;
     bool plain_auto = is("auto");
@@ -5176,9 +5183,13 @@ bool Parser::function_template(Generic *g) {
         Generic *container = generic(tok);
         Lexer look = lexer;
         Token angle;
-        if (container && next_token(&look, &angle, &state->error) && matches(angle, "<"))
+        if (container && next_token(&look, &angle, &state->error) && matches(angle, "<")) {
+            if (g->internal_linkage) return fail("static on out-of-class member declaration");
             return array_redeclaration(container, g, result->fixed);
+        }
     }
+    if (g->owner && g->internal_linkage) return fail("static on out-of-class member definition");
+    if (!g->owner && unnamed_scope) g->internal_linkage = true;
     Token function_name = tok;
     g->name_end = lexer.offset;
     if (g->conversion_template) {
@@ -5289,6 +5300,9 @@ bool Parser::function_template(Generic *g) {
            !matching_pattern(g->parameters, prior->parameters))) prior = prior->overload;
     if (prior) {
         if (!merge_template(g, prior)) return false;
+        if (g->internal_linkage && !prior->internal_linkage)
+            return fail("static follows external function template declaration");
+        g->internal_linkage = prior->internal_linkage;
         prior->replaced = true;
         if (g->constant_function != prior->constant_function)
             return fail("conflicting function template signature");
@@ -6080,6 +6094,7 @@ bool Parser::prepare_function(Parser &child, Generic *g, FunctionBinding *args) 
     if (g->two_values() && !child.bind_second_value(g, args->items)) return false;
     child.names = names;
     child.area = g->area;
+    child.imports = g->captured_imports;
     child.generics = generics;
     child.instantiating = g;
     child.instance_name = args->unique;
@@ -6167,9 +6182,37 @@ bool Parser::valid_result(Generic *g, FunctionBinding *args, Symbol *view) {
     return true;
 }
 
+// Local types, closure serial numbers and internal object addresses have
+// no cross-unit identity, even as arguments to an external template.
+static bool local_argument(Type *type, Symbol *address) {
+    if (address && address->internal) return true;
+    while (type && (type->kind == POINTER || type->kind == ARRAY)) type = type->base;
+    if (!type || type->kind != RECORD) return false;
+    if (type->info && (type->info->local || type->info->anonymous)) return true;
+    if (!type->name) return true;
+    Token name = *type->name;
+    if (name.length && name.text[0] == '$') return true;
+    for (size_t i = 0; i + 12 <= name.length; ++i)
+        if ((!i || name.text[i-1] == '$') && !memcmp(name.text + i, "_GLOBAL__N_1", 12) &&
+            (i + 12 == name.length || name.text[i+12] == '$')) return true;
+    return false;
+}
+
+static bool local_arguments(FunctionBinding *args) {
+    if (local_argument(args->type, args->address) || local_argument(args->second, nullptr)) return true;
+    PackItem *packs[3] = {args->items, args->leading, args->extra};
+    for (int i = 0; i < 3; ++i)
+        for (PackItem *p = packs[i]; p; p = p->next)
+            if (local_argument(p->type, p->address)) return true;
+    return false;
+}
+
 Symbol *Parser::substitute_function(Generic *g, FunctionBinding *args, bool declare) {
     Parser child = {};
     if (!prepare_function(child, g, args)) return nullptr;
+    // Replay the linkage of the first declaration, even if the definition
+    // omits static. Storage and guards are emitted while parsing the body.
+    child.unnamed_scope = g->internal_linkage || (!g->owner && local_arguments(args));
     child.declaration_only = declare && !g->variable;
     if (!(g->owner ? child.member_instance(g) : child.top_level()) || !child.finish_pending())
         return nullptr;
@@ -6178,7 +6221,7 @@ Symbol *Parser::substitute_function(Generic *g, FunctionBinding *args, bool decl
         fail("missing function specialization");
         return nullptr;
     }
-    if (!g->variable) sym->internal = sym->defined;
+    if (!g->variable) sym->internal = child.unnamed_scope || (sym->defined && !sym->shared_template_address);
     else if (!sym->internal) sym->is_inline = true;
     return sym;
 }
@@ -7885,6 +7928,13 @@ Node *Parser::template_address(CallCandidate *pending_choices, Symbol *ordinary,
     if (signature && !matches_instance(signature, sym, true)) return bad("incompatible function template address");
     if (winner->via && sym->is_static && !accessible(winner->via->owner, winner->via->access))
         return nullptr;
+    // Direct calls may use a local copy. A function pointer escaping the
+    // translation unit must identify the same external specialization.
+    if (!unevaluated && !discarded && !winner->source->owner && !winner->source->internal_linkage &&
+        !sym->specialization && !local_arguments(&winner->binding)) {
+        sym->shared_template_address = sym->is_inline = true;
+        sym->internal = false;
+    }
     return function_address(sym, qualifier, winner->via);
 }
 
@@ -8035,6 +8085,9 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, in
         return g->is_static ? sequence_receiver(object, result) : result;
     }
     g = winner->source;
+    bool local_instance = request && (g->internal_linkage || (!g->owner && local_arguments(&winner->binding)));
+    if (request && request->external && local_instance)
+        return bad("extern template requires external linkage");
     Symbol *sym = materialize_function(g, &winner->binding, request);
     if (!sym) return nullptr;
     if (request) {
@@ -8044,8 +8097,8 @@ Node *Parser::template_call(Generic *g, Instantiation *request, Node *object, in
         if (request->external && sym->defined) return bad("late extern template declaration");
         sym->extern_template = request->external;
         sym->explicit_definition = !request->external;
-        sym->internal = false;
-        sym->is_inline = !request->external;
+        sym->internal = local_instance;
+        sym->is_inline = !request->external && !local_instance;
         Node *entry = node(VAR);
         if (!entry) return nullptr;
         entry->symbol = sym;
@@ -22993,6 +23046,29 @@ bool parse_unit(TCPPState *state, Source source, Unit *unit) {
     } while (added);
     if (unit->uses_new_handler &&
         !parse_fragment(state, {handler_source, sizeof(handler_source) - 1}, unit)) return false;
+    // A discarded use may have needed a signature without a definition.
+    // Never turn an actual call or data reference into a LOCAL UND import.
+    bool pending = false;
+    Symbol **link = &unit->symbols;
+    while (*link) {
+        Symbol *s = *link;
+        if (s->internal && !s->defined && s->arity >= 0 && !s->deleted && !s->deferred_body) {
+            pending = true;
+            *link = s->next;
+        } else link = &s->next;
+    }
+    if (pending) {
+        Symbol *missing = nullptr;
+        for (Relocation *r = unit->relocs; r && !missing; r = r->next)
+            if (r->symbol->internal && !r->symbol->defined && r->symbol->arity >= 0) missing = r->symbol;
+        for (DataRelocation *r = unit->data_relocs; r && !missing; r = r->next)
+            if (r->symbol->internal && !r->symbol->defined && r->symbol->arity >= 0) missing = r->symbol;
+        if (missing) {
+            state->error = {missing->name.at, "missing internal function definition"};
+            source_location(state, source, unit->origins);
+            return false;
+        }
+    }
     return true;
 }
 
