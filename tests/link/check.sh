@@ -151,7 +151,7 @@ for lib in lifetime-lib.o host-lifetime-lib.o; do
         done
     done
 done
-# A destructor alone also requires exit handling, even with no init entries.
+# A destructor alone also requires exit handling even without a constructor.
 cat >final-only.cpp <<'EOF_CPP'
 extern "C" int puts(const char *);
 struct Final { ~Final() { puts("done"); } };
@@ -165,6 +165,94 @@ grep -Fx done final-output
 reject -nostdlib start.o final-only.o -o bare
 grep -Fq 'initializers require' err
 echo 'Global constructors, reverse finalization and preserved main status OK'
+
+# Record the whole process. Startup completes after early, and a failed
+# attempt does not discard the nested static it successfully initialized.
+check_static_exit() {
+    echo "Checking static destruction with $1"
+    status=0
+    ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 timeout 10 "./$1" X >static-exit-actual || status=$?
+    if test "$status" -ne 42; then
+        cat static-exit-actual >&2
+        echo "$1 exit $status" >&2
+        exit 1
+    fi
+    diff -u "$root/tests/link/static-exit.expected" static-exit-actual
+}
+for compiler in g++ clang++; do
+    "$compiler" -std=c++17 -pedantic-errors "$root/tests/link/static-exit-lib.cpp" \
+        "$root/tests/link/static-exit-main.cpp" -o "static-exit-$compiler"
+    check_static_exit "static-exit-$compiler"
+done
+for unit in static-exit-lib static-exit-main; do
+    "$tcpp" -std=c++17 -c "$root/tests/link/$unit.cpp" -o "$unit.o"
+    nm -g --defined-only "$unit.o" | grep -E ' V __tinycpp_exit_top_v1$'
+    if nm -u "$unit.o" | grep -E '(__cxa_atexit|__cxa_guard_|__dso_handle)'; then exit 1; fi
+done
+if nm main.o | grep -F __tinycpp_exit_top_v1; then exit 1; fi
+PATH=/nonexistent "$tcpp" static-exit-lib.o static-exit-main.o -o static-exit
+check_image static-exit
+check_static_exit static-exit
+g++ -no-pie static-exit-lib.o static-exit-main.o -o static-exit-host
+check_static_exit static-exit-host
+# Extract the library after the client. Both sides of exception propagation
+# use TinyCPP objects, including when the host supplies ASan and allocation.
+ar rcs libstatic-exit.a static-exit-lib.o
+PATH=/nonexistent "$tcpp" static-exit-main.o libstatic-exit.a -o static-exit-archive
+check_image static-exit-archive
+check_static_exit static-exit-archive
+g++ -no-pie -fsanitize=address static-exit-main.o libstatic-exit.a -o static-exit-asan
+check_static_exit static-exit-asan
+echo 'Global and local static completion order, nested initialization and retry OK'
+
+for side in left right; do
+    "$tcpp" -std=c++17 "-DSTATIC_EXIT_ENTRY=exit_$side" -c "$root/tests/link/static-exit-thread.cpp" \
+        -o "static-exit-$side.o"
+done
+g++ -std=c++17 -pthread -no-pie "$root/tests/link/static-exit-thread.cpp" \
+    static-exit-left.o static-exit-right.o -o static-exit-thread
+printf 'joined\neight lanes released\nthread exit\n' >thread-expected
+timeout 15 ./static-exit-thread >thread-actual
+diff -u thread-expected thread-actual
+echo 'Shared inline guards and eight concurrent static registrations across two objects and 16 threads OK'
+
+# An early hosted exit can reach a fini slot before the corresponding
+# constructor has run. Do not destroy its object or wait for a missing mark.
+cat >early.cpp <<'EOF_CPP'
+extern "C" void exit(int);
+extern "C" int puts(const char *);
+struct Global {
+    int value;
+    Global(int n) : value(n) { if (n == 2) exit(27); }
+    ~Global() { puts(value == 1 ? "first" : "unexpected"); }
+};
+Global one(1);
+Global two(2);
+Global three(3);
+int main() { return 1; }
+EOF_CPP
+"$tcpp" -std=c++17 -c early.cpp -o early.o
+g++ -no-pie early.o -o early
+status=0
+timeout 5 ./early >early-output || status=$?
+test "$status" -eq 27
+printf 'first\n' >early-expected
+diff -u early-expected early-output
+
+# A large static aggregate should not reserve its size in the caller's frame.
+cat >large-static.cpp <<'EOF_CPP'
+struct Page { char data[131072]; ~Page() { if (data[7] != 42) __builtin_abort(); } };
+Page *pages() { static Page buffers[2] = {}; return buffers; }
+int main() {
+    Page *p = pages();
+    if (p[0].data[7] || p[1].data[7]) return 1;
+    p[0].data[7] = p[1].data[7] = 42;
+    return p != pages();
+}
+EOF_CPP
+"$tcpp" -std=c++17 large-static.cpp -o large-static
+(ulimit -s 128; timeout 5 ./large-static)
+echo 'Hosted early exit and 256 KiB static array on a 128 KiB stack OK'
 
 cat >argv.cpp <<'EOF_CPP'
 extern "C" int puts(const char *);

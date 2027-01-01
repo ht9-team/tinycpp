@@ -1932,7 +1932,25 @@ for compiler in "$tcpp" g++ clang++; do
     "$compiler" -std=c++17 static-local.cpp -o static-local
     timeout 5 ./static-local
 done
+cp "$root/tests/cxx17/static-array.cpp" .
+printf 'static cleanup complete\n' >static-expected
+for compiler in "$tcpp" g++ clang++; do
+    "$compiler" -std=c++17 static-array.cpp -o static-array
+    timeout 5 ./static-array >static-result || { echo "$compiler static-array exit $?"; exit 1; }
+    diff -u static-expected static-result
+done
+"$tcpp" -std=c++17 -c static-array.cpp -o static-array.o
+g++ -no-pie -fsanitize=address static-array.o -o static-asan
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 timeout 10 ./static-asan >static-result
+diff -u static-expected static-result
+echo 'Static class array retry, aggregate identity and nested exit callbacks OK'
 for code in 'void f(){static const int n;}' \
+    'struct X{~X()=delete;};void f(){static X x;}' \
+    'class X{~X()=default;};void f(){static X x;}' \
+    'class X{~X(){}};void f(){static X x[2];}' \
+    'struct X{X(int);~X();};void f(){static X x[2]={{1}};}' \
+    'struct X{int n;~X(){}};void f(){static constexpr X x[1]={{42}};}' \
+    'struct X{int n;};void f(){static X x[1]={{2}};static_assert(x[0].n==2);}' \
     'void f(){static constexpr int a[1];}' \
     'void f(){static constexpr int a[1]={a[0]};}' \
     'void f(){static int a[2]={42};static_assert(a[0]==42);}' \
@@ -2311,6 +2329,8 @@ for code in 'int main(){throw 42;}' 'int main(){throw;}' \
     'struct P{P(){throw 42;}};struct X{P p;X() noexcept=default;};int main(){try{X x;}catch(...){return 9;}}' \
     'struct P{P(){} P(const P&){throw 42;}};struct X{P p;X()=default;X(const X&) noexcept=default;};int main(){try{X x;X y(x);}catch(...){return 9;}}' \
     'struct X{~X(){throw 1;}};int main(){try{X x;}catch(...){return 9;}}' \
+    'struct X{~X() noexcept(false){throw 42;}};int main(){static X x;return 0;}' \
+    'struct X{~X() noexcept(false){throw 42;}};int main(){static X x[2];return 0;}' \
     'struct P{~P() noexcept(false){throw 2;}};struct X{P p;~X() noexcept{}};int main(){try{X x;}catch(...){return 9;}}' \
     'struct X{~X() try {throw 1;}catch(int){}}; int main(){try{X x;}catch(...){return 9;}}' \
     'struct Part{~Part() noexcept(false){throw 2;}};struct X{Part p;~X() noexcept(false) try {throw 1;}catch(...){return;}};int main(){X x;}' \

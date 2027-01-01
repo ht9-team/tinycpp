@@ -1488,7 +1488,8 @@ struct Parser {
     Node *init_value(Type *type, int slot, Symbol *global, int offset, Node *n, Field *variant = nullptr, bool base = false);
     bool direct_initializer(Generic *head = nullptr);
     bool direct_global(Type *type);
-    bool lifetime_function(Symbol *global, Node *action, bool finish);
+    bool lifetime_function(Symbol *global, Node *action, bool finish, Symbol **callback = nullptr);
+    Node *register_static(Symbol *storage, Node *actions);
     Node *dynamic_initializer(Symbol *global, Node *value);
     bool top_level();
     bool declarator(Type *type, Token name, Type *owner, bool in_class,
@@ -15732,12 +15733,18 @@ Node *Parser::subobject_initializer(Node *dest) {
     if (initializer_list_type(type)) return bad("unsupported initializer_list data member backing storage");
     if (type->kind == RECORD && (special(type, true) || constructor_template(type)))
         return construct(special(type, true), dest, copy);
-    Node *slot = hidden(type);
-    if (!slot) return nullptr;
-    Node *action = initializer(type, slot->value, nullptr, 0, 0);
+    // Real frame slots are positive. A named static already has storage,
+    // so use a disjoint range for its offsets instead of growing the frame.
+    int slot = -1;
+    if (dest->kind != VAR || !dest->symbol) {
+        Node *scratch = hidden(type);
+        if (!scratch) return nullptr;
+        slot = scratch->value;
+    }
+    Node *action = initializer(type, slot, nullptr, 0, 0);
     if (!action) return nullptr;
     Node *init = node(INITIALIZE_INTO, action, dest);
-    if (init) init->result_slot = slot->value;
+    if (init) init->result_slot = slot;
     return init;
 }
 
@@ -19444,8 +19451,8 @@ bool Parser::write_record(Symbol *storage, ConstantObject *object) {
     return true;
 }
 
-// A guard only controls construction. A type with a nontrivial destructor
-// also needs registration in the dynamic order of completed initializers.
+// Arrays and implicit destructors inherit the cleanup requirements of
+// their elements, bases and non-reference members.
 bool Parser::static_destructor(Type *type, int depth) {
     if (depth > 64) return true;
     if (type->kind == ARRAY) return static_destructor(type->base, depth + 1);
@@ -19453,7 +19460,7 @@ bool Parser::static_destructor(Type *type, int depth) {
     Symbol *dtor = special(type, false);
     if (dtor && (!dtor->defaulted || dtor->deleted || dtor->defaulted_late || dtor->virtual_slot)) return true;
     for (Field *f = type->fields; f; f = f->next)
-        if (static_destructor(f->type, depth + 1)) return true;
+        if (!f->reference && static_destructor(f->type, depth + 1)) return true;
     return false;
 }
 
@@ -19469,7 +19476,9 @@ Node *Parser::guarded_static(Node *action) {
 Node *Parser::static_record(Symbol *storage, Node *value) {
     Type *type = storage->type;
     if (abstract_object(type)) return bad("cannot instantiate an abstract class");
-    if (static_destructor(type, 0)) return bad("unsupported static local destructor");
+    Type *element = type->kind == ARRAY ? record_element(type) : type;
+    Symbol *dtor = element ? special(element, false) : nullptr;
+    if (dtor && !accessible(element, dtor->access, element)) return nullptr;
     Node *object = node(VAR);
     if (!object) return nullptr;
     object->type = type;
@@ -19482,32 +19491,44 @@ Node *Parser::static_record(Symbol *storage, Node *value) {
         action = copy_part(object, value, false, false, 0);
     } else if (ctor || constructor_template(type)) {
         action = construct(ctor, object, take("="));
-    } else if (take("=") || is("{")) {
-        // A trivial aggregate can be assembled in a frame slot. A direct
-        // constructor above must instead observe the final value of this.
-        if (nontrivial(type, 0) || reference_fields(type)) return bad("unsupported static aggregate initializer");
-        Node *scratch = hidden(type);
-        if (!scratch) return nullptr;
-        Node *init = initializer(type, scratch->value, nullptr, 0, 0);
-        Node *store = node(ASSIGN, object, scratch);
-        if (!init || !store) return nullptr;
-        store->type = type;
-        init->next = node(EXPR, store);
-        if (!init->next) return nullptr;
-        action = node(BLOCK, init);
+    } else if (is("=") || is("{")) {
+        if (reference_fields(type)) return bad("unsupported static reference member initializer");
+        // Bind aggregate stores and partial-construction rollback to the
+        // final address, including every element of a class array.
+        action = subobject_initializer(object);
     } else {
         if (is("(") || (type->read_only && !has_defaults(type)))
             return bad("expected static class initializer");
-        if (!needs_constructor(type, 0) && !has_defaults(type) && !reference_fields(type))
-            return node(BLOCK);
-        action = fill_defaults(type, object, node(BLOCK));
+        if (!needs_constructor(type, 0) && !has_defaults(type) && !reference_fields(type)) {
+            if (!static_destructor(type, 0)) return node(BLOCK);
+            action = node(BLOCK);
+        } else action = fill_defaults(type, object, node(BLOCK));
     }
-    return guarded_static(leave_scope(action, stop));
+    if (!action) return nullptr;
+    action = leave_scope(action, stop);
+    if (!action) return nullptr;
+    if (static_destructor(type, 0)) {
+        // Build an independent exit callback. No automatic cleanups from
+        // this function may be captured by its exception paths.
+        cleanups = nullptr;
+        bool ok = schedule(object, 0);
+        Node *actions = cleanups;
+        cleanups = stop;
+        if (!ok) return nullptr;
+        if (actions && !discarded) {
+            action->next = register_static(storage, actions);
+            if (!action->next) return nullptr;
+            action = node(BLOCK, action);
+        }
+    }
+    return guarded_static(action);
 }
 
 Node *Parser::static_local(Token name, Type *type, Node *value, bool required, int alignment) {
-    if (!type || !type->size || (type->kind == ARRAY && !scalar_array(type)) || type->kind == FUNCTION_TYPE)
-        return bad("expected static scalar, pointer, scalar array, initializer list or class");
+    Type *class_element = type ? record_element(type) : nullptr;
+    bool class_array = class_element != nullptr;
+    if (!type || !type->size || (type->kind == ARRAY && !scalar_array(type) && !class_array) || type->kind == FUNCTION_TYPE)
+        return bad("expected static scalar, pointer, array, initializer list or class");
     bool record = type->kind == RECORD && !initializer_list_type(type);
     for (Local *l = locals; l && l->scope == scope; l = l->next)
         if (same(l->name, name)) return bad("duplicate local declaration");
@@ -19518,7 +19539,7 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required, i
     storage->is_constexpr = required;
     *entry = {name, type, 0, scope, locals, false, false, false, false, false, false, storage, nullptr, nullptr, nullptr, nullptr};
     locals = entry;
-    if (type->kind == ARRAY) {
+    if (type->kind == ARRAY && !class_array) {
         if (value) return bad("expected static array initializer");
         bool init = is("=") || is("{");
         if (!init && (type->read_only || required)) return bad("static constant array requires an initializer");
@@ -19536,7 +19557,7 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required, i
         range->constructing = false;
         return node(BLOCK);
     }
-    if (record) {
+    if (record || class_array) {
         if (!required) {
             Node *init = static_record(storage, value);
             if (!init) return nullptr;
@@ -19544,12 +19565,15 @@ Node *Parser::static_local(Token name, Type *type, Node *value, bool required, i
             if (!range) return bad("out of memory");
             range->array_symbol = storage;
             range->array_type = type;
-            range->count = 1;
+            range->count = class_array ? type->extent : 1;
             range->address_only = true;
             storage->constant_object = range;
             return init;
         }
-        if (!literal_record(type)) return bad("expected literal class for static constexpr");
+        if (!literal_record(class_array ? class_element : type))
+            return bad("expected literal class for static constexpr");
+        if (class_array && !is("=") && !is("{") && !special(class_element, true))
+            return bad("expected constant array initializer");
         if (!constant_definition(storage, value, nullptr)) return nullptr;
         entry->constant_object = storage->constant_object;
         return node(BLOCK);
@@ -22268,11 +22292,12 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             initializing_record = nullptr;
             return ok;
         }
+        Node *startup = nullptr;
         if (parsed || ctor || constructor_template(type)) {
             global_expression = true;
-            Node *init = parsed ? init_class(object, parsed) : construct(ctor, object, take("="));
+            startup = parsed ? init_class(object, parsed) : construct(ctor, object, take("="));
             global_expression = false;
-            if (!init || !lifetime_function(sym, init, false)) return false;
+            if (!startup) return false;
         } else if (sym->constant_value) {
             if (is("=") || is("{")) return fail("repeated static member initializer");
             for (int i = 0; i < type->size; ++i)
@@ -22300,12 +22325,12 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             if (!init) return false;
             if (compile_time && type->kind == ARRAY) sym->constant_object->constructing = false;
             initializing_record = nullptr;
-            if (lifetime && needs_constructor(type, 0) && !lifetime_function(sym, init, false)) return false;
+            if (lifetime && needs_constructor(type, 0)) startup = init;
             if (!compile_time && (floating(type) || type->kind == MEMBER_POINTER)) sym->constant_value = nullptr;
         } else if (has_defaults(type) || needs_constructor(type, 0)) {
             Node *init = fill_defaults(type, nullptr, node(BLOCK), 0, sym);
-            if (!init || (lifetime && needs_constructor(type, 0) && !lifetime_function(sym, init, false)))
-                return false;
+            if (!init) return false;
+            if (lifetime && needs_constructor(type, 0)) startup = init;
         } else if (type->read_only || reference_fields(type)) {
             return fail("object requires an initializer");
         }
@@ -22325,10 +22350,23 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         if (lifetime) {
             Node *previous = cleanups;
             if (!schedule(object, 0)) return false;
-            if (cleanups != previous && !lifetime_function(sym, cleanup(previous), true)) return false;
+            if (cleanups != previous) {
+                // Preserve the global's ELF termination slot. Its marker
+                // separates locals constructed before and after completion.
+                Node *mark = register_static(sym, nullptr);
+                Node *finish = node(FINISH_STATIC, cleanup(previous));
+                if (!mark || !finish || !finish->left) return false;
+                finish->symbol = mark->symbol;
+                if (!lifetime_function(sym, finish, true)) return false;
+                if (startup) {
+                    startup->next = mark;
+                    startup = node(BLOCK, startup);
+                    if (!startup) return false;
+                } else startup = mark;
+            }
             cleanups = previous;
         }
-        return true;
+        return !startup || lifetime_function(sym, startup, false);
     }
     if (!in_class && defer_definition && !sym->body_requested && !sym->virtual_slot) {
         sym->deferred_body = save_context(lexer, tok, 0);
@@ -25237,11 +25275,13 @@ static bool needs_execution(Node *n) {
            needs_execution(n->third) || needs_execution(n->fourth);
 }
 
-bool Parser::lifetime_function(Symbol *global, Node *action, bool finish) {
+bool Parser::lifetime_function(Symbol *global, Node *action, bool finish, Symbol **callback) {
     if (!action) return false;
     Symbol *entry = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
     if (!entry) return fail("out of memory");
-    Token prefix = {TK_WORD, global->name.at, finish ? "$fini" : "$init", 5};
+    bool drain = action->kind == DRAIN_STATICS;
+    const char *tag = callback ? "$drop" : drain ? "$exit" : finish ? "$fini" : "$init";
+    Token prefix = {TK_WORD, global->name.at, tag, 5};
     Token object_name = global->name;
     if (global->owner && !combine(&object_name, *global->owner->name, global->name)) return false;
     if (!combine(&entry->name, prefix, object_name)) return false;
@@ -25249,18 +25289,68 @@ bool Parser::lifetime_function(Symbol *global, Node *action, bool finish) {
     if (!entry->link_name) return fail("cannot name global lifetime function");
     entry->internal = entry->defined = true;
     entry->type = &void_type;
-    if (finish) entry->fini_order = ++unit->finalizer_count;
+    if (callback) {
+        entry->nonthrowing = true;
+        *callback = entry;
+    } else if (finish) entry->fini_order = ++unit->finalizer_count;
     else entry->init_order = ++unit->initializer_count;
+    if (drain) unit->exit_drain = entry;
     entry->next = unit->symbols;
     unit->symbols = entry;
     Function fn_init = {};
     fn_init.symbol = entry;
-    fn_init.frame = fn.frame;
-    fn_init.stack_alignment = fn.stack_alignment;
+    if (!drain && !callback) {
+        fn_init.frame = fn.frame;
+        fn_init.stack_alignment = fn.stack_alignment;
+    }
     fn_init.body = node(BLOCK, action);
     if (!fn_init.body || !emit_function(&fn_init))
         return fail("cannot emit global lifetime function");
     return true;
+}
+
+// A record belongs to the translation unit that won the initialization
+// guard. Only the head is shared. No heap, fixed callback limit or host
+// termination runtime is needed. A null callback marks a global object.
+Node *Parser::register_static(Symbol *storage, Node *actions) {
+    if (!unit->exit_top) {
+        Symbol *head = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+        if (!head) return bad("out of memory");
+        head->name = {TK_WORD, tok.at, "$exits", 6};
+        head->link_name = "__tinycpp_exit_top_v1";
+        head->type = &ulong_type;
+        head->defined = head->is_inline = true;
+        head->arity = -1;
+        head->offset = data_offset(unit, &ulong_type, 8);
+        head->size = 8;
+        if (!unit->data.resize(head->offset + 8)) return bad("data section too large");
+        head->next = unit->symbols;
+        unit->symbols = unit->exit_top = head;
+        // The first fini slot runs last, even when this unit contains
+        // only function-local statics or the first global called one.
+        if (!lifetime_function(storage, node(DRAIN_STATICS), true)) return nullptr;
+    }
+    Symbol *record = (Symbol *)unit->persistent.alloc(sizeof(Symbol));
+    if (!record) return bad("out of memory");
+    Token prefix = {TK_WORD, tok.at, "$exit_node", 10};
+    if (!combine(&record->name, prefix, storage->name)) return nullptr;
+    record->link_name = record->name.text;
+    record->type = &ulong_type;
+    record->defined = record->internal = true;
+    record->arity = -1;
+    record->offset = data_offset(unit, &ulong_type, 8);
+    record->size = 16; // previous, then void (*)() or zero
+    if (!unit->data.resize(record->offset + record->size)) return bad("data section too large");
+    record->next = unit->symbols;
+    unit->symbols = record;
+    if (actions) {
+        Symbol *callback = nullptr;
+        if (!lifetime_function(storage, node(BLOCK, actions), true, &callback) ||
+            !data_address(record, 8, callback, 0)) return nullptr;
+    }
+    Node *push = node(REGISTER_STATIC);
+    if (push) push->symbol = record;
+    return push;
 }
 
 Node *Parser::dynamic_initializer(Symbol *global, Node *value) {

@@ -996,6 +996,22 @@ int main() {
                       {array_prefix_error, sizeof(array_prefix_error)-1}, 315);
     if (status) { printf("array prefix cleanup failure %d\n", status); return 1; }
     puts("1000 array prefix cleanup failure/recovery cycles, identical ELF objects OK");
+    const char static_exit_ok[] =
+        "struct T{T();~T();};T g;T& f(){static T t;return t;}";
+    const char static_exit_error[] =
+        "struct T{T();~T();};T g;T& f(){static T t;return t;}void h(){bad();}";
+    status = recovery(plain, enabled, a, b, {static_exit_ok, sizeof(static_exit_ok)-1},
+                      {static_exit_error, sizeof(static_exit_error)-1}, 318);
+    if (status) { printf("static exit failure %d\n", status); return 1; }
+    puts("1000 static exit failure/recovery cycles, identical ELF objects OK");
+    const char static_array_ok[] =
+        "struct T{T(int);~T();};void f(){static T a[2]={{1},{2}};}";
+    const char static_array_error[] =
+        "struct T{T(int);~T();};void f(){static T a[2]={{1},{2}};static T b[2]={{1}};}";
+    status = recovery(plain, enabled, a, b, {static_array_ok, sizeof(static_array_ok)-1},
+                      {static_array_error, sizeof(static_array_error)-1}, 321);
+    if (status) { printf("static array failure %d\n", status); return 1; }
+    puts("1000 static array failure/recovery cycles, identical ELF objects OK");
     const char valid[] = "static_assert(__LINE__==1);\nint main(){return __LINE__;}";
     const char mapped[] = "#line 38 \"sensor.schema\"\n#define VALUE 42\nint f(){return VALUE\n  }\n";
     const char directive[] = "#line 25 \"table.schema\"\n#line 2147483648\n";

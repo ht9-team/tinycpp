@@ -35,6 +35,18 @@ struct CalibrationResult {
     ~CalibrationResult() noexcept(false);
 };
 
+// The library counts successful checks. The client commits the final
+// message only after every sensor has been released.
+struct CalibrationReport {
+    int passed = 0;
+    const char *message = nullptr;
+    ~CalibrationReport();
+};
+inline CalibrationReport &calibration_report() {
+    static CalibrationReport report;
+    return report;
+}
+
 // Validate one snapshot when its scope ends. Only one object owns the check.
 class CalibrationCheck {
     CalibrationResult result;

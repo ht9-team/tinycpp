@@ -1,4 +1,5 @@
 #include "sensor.h"
+#include <stdio.h>
 
 class alignas(64) Sensor final : public Reading, public Calibration {
     int sample;
@@ -31,5 +32,10 @@ Setting::Setting(const Setting &source) : value(source.value) {
 
 CalibrationResult::~CalibrationResult() noexcept(false) {
     if (sample != factory_setting().target()) throw CalibrationCode::off_target;
+    ++calibration_report().passed;
 }
 CalibrationCheck::~CalibrationCheck() = default;
+
+CalibrationReport::~CalibrationReport() {
+    if (message) puts(message);
+}

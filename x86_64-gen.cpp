@@ -406,6 +406,18 @@ struct Generator {
     void transfer(Node *n, int condition);
     void guarded_init(Node *init, Node *release);
     void emit_landings(Symbol *symbol);
+    void load_exit_top() {
+        pair(0x48, 0x8b);
+        emit(0x05); // mov rax,[rip+top]
+        relocate(unit->exit_top, 2);
+    }
+    void replace_exit_top(Label *retry) {
+        pair(0xf0, 0x48);
+        pair(0x0f, 0xb1);
+        emit(0x0d); // lock cmpxchg [rip+top],rcx
+        relocate(unit->exit_top, 2);
+        jump(retry, 0x85);
+    }
     void exception_word(bool store) {
         Symbol *state = exception_storage(unit);
         if (!state) {
@@ -567,11 +579,6 @@ void Generator::emit_landings(Symbol *symbol) {
         pair(0x45, 0x31);
         emit(0xdb); // xor r11d, r11d
         exception_word(true);
-        if (p->guard) {
-            address(p->guard);
-            pair(0xc7, 0x00);
-            word(0); // release a failed local static for another attempt
-        }
         statement(p->parameters);
         if (p->suffix.position) {
             jump(&p->suffix);
@@ -589,7 +596,7 @@ void Generator::emit_landings(Symbol *symbol) {
             // Emit their shared tail once, after saving each exception.
             Landing *q = p->next;
             for (Node *s = r->release->left; s; s = s->next) {
-                if (q && q->handler == p->handler && q->cleanups == p->cleanups &&
+                if (q && q->handler == p->handler && q->guard == p->guard && q->cleanups == p->cleanups &&
                     q->completed == p->completed && q->rollback && !q->suffix.position &&
                     q->rollback->previous == r->previous && q->rollback->placement == placement &&
                     q->rollback->release->kind == BLOCK && !q->rollback->release->right &&
@@ -601,6 +608,13 @@ void Generator::emit_landings(Symbol *symbol) {
             }
         }
         placement = nullptr;
+        // A retry must not reuse the static storage while its previous
+        // attempt is still destroying partially constructed subobjects.
+        if (p->guard) {
+            address(p->guard);
+            pair(0xc7, 0x00);
+            word(0);
+        }
         Node *stop = p->handler ? p->handler->unwind : nullptr;
         for (Node *c = p->cleanups; c && c != stop; c = c->next) statement(c);
         for (Node *c = p->completed; c; c = c->next) statement(c);
@@ -1504,6 +1518,71 @@ void Generator::statement(Node *n) {
     case EXPR:
         expr(n->left);
         break;
+    case REGISTER_STATIC: {
+        // The initializer owns the record exclusively until publication.
+        // A concurrent push can only change its predecessor.
+        pair(0x48, 0x8d);
+        emit(0x0d); // lea rcx,[rip+record]
+        relocate(n->symbol, 2);
+        load_exit_top();
+        Label retry = {};
+        bind(&retry);
+        pair(0x48, 0x89);
+        emit(0x01); // mov [rcx],rax
+        replace_exit_top(&retry);
+        break;
+    }
+    case DRAIN_STATICS: {
+        // Stop at the next global. Pop before the call so a destructor
+        // can itself initialize another function-local static.
+        Label retry = {}, done = {};
+        bind(&retry);
+        load_exit_top();
+        pair(0x48, 0x85);
+        emit(0xc0);
+        jump(&done, 0x84);
+        pair(0x48, 0x8b);
+        pair(0x50, 8); // mov rdx,[rax+8]
+        pair(0x48, 0x85);
+        emit(0xd2);
+        jump(&done, 0x84);
+        pair(0x48, 0x8b);
+        emit(0x08); // mov rcx,[rax]
+        replace_exit_top(&retry);
+        pair(0xff, 0xd2); // call rdx (nonthrowing complete-object cleanup)
+        jump(&retry);
+        bind(&done);
+        break;
+    }
+    case FINISH_STATIC: {
+        // This fini slot owns exactly one boundary. If another callback
+        // was published, drain it before removing the boundary.
+        Label retry = {}, mismatch = {}, done = {};
+        bind(&retry);
+        emit(0xe8);
+        relocate(unit->exit_drain, 4);
+        pair(0x48, 0x8d);
+        emit(0x05); // lea rax,[rip+marker]
+        relocate(n->symbol, 2);
+        pair(0x48, 0x8b);
+        emit(0x08); // mov rcx,[rax]
+        replace_exit_top(&mismatch);
+        statement(n->left);
+        jump(&done);
+        bind(&mismatch);
+        // Hosted exit during startup can visit fini slots whose objects
+        // were never constructed. Neither an empty stack nor an earlier
+        // global marker belongs to this object.
+        pair(0x48, 0x85);
+        emit(0xc0);
+        jump(&done, 0x84);
+        pair(0x48, 0x83);
+        pair(0x78, 8);
+        emit(0); // cmp qword [rax+8],0
+        jump(&retry, 0x85);
+        bind(&done);
+        break;
+    }
     case STATIC_INIT: {
         // x86 TSO gives the aligned ready load/store acquire/release
         // ordering. Only the thread changing 0 to 2 runs the initializer.

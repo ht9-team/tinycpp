@@ -62,7 +62,7 @@ jobs:
               echo "$sample $compiler status $?"
             done
           done
-          for sample in cleanup-scope transfer-unwind aggregate-unwind omitted-argument allocation-aligned allocation-direct; do
+          for sample in static-array cleanup-scope transfer-unwind aggregate-unwind omitted-argument allocation-aligned allocation-direct; do
             for compiler in build/plain/tcpp g++ clang++; do
               args=(-std=c++17)
               if test "$compiler" = build/plain/tcpp; then args+=(-I include -I libcxx/include); fi
@@ -70,6 +70,10 @@ jobs:
               echo "$sample $compiler status $?"
             done
           done
+          timeout 15 build/plain/tcpp -std=c++17 tests/link/static-exit-lib.cpp -run tests/link/static-exit-main.cpp X
+          echo "Static exit order status $? (expected 42)"
+          timeout 40 sh tests/link/check.sh
+          echo "Static link suite status $?"
           timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include tests/cxx17/delete-aligned-lib.cpp -run tests/cxx17/delete-aligned-main.cpp
           echo "Dynamic aligned delete status $?"
           probe_storage() {
@@ -145,11 +149,11 @@ jobs:
           # Collect independent pinned probes in the same run even when
           # an earlier local fixture stopped the full comparison job.
           revision=04696df09633baf97cdbbdd6e9929b9d472161d3
-          for sample in cpp0x/noexcept{17,21,23,24} cpp0x/defaulted{16,25,36,43} eh/{ctor-fntry1,dtor1,dtor4,synth1,synth2,aggregate1,aggregate2,partial1,array1,defarg1} cpp1y/{sized-dealloc1,sized-dealloc2,feat-sized-dealloc} cpp1z/aligned-new{1,2,5,6,7}; do
+          for sample in abi/guard3 init/cleanup3 warn/private1 other/static4 cpp1y/lambda-generic-static{1,2} cpp0x/noexcept{17,21,23,24} cpp0x/defaulted{16,25,36,43} eh/{ctor-fntry1,dtor1,dtor4,synth1,synth2,aggregate1,aggregate2,partial1,array1,defarg1} cpp1y/{sized-dealloc1,sized-dealloc2,feat-sized-dealloc} cpp1z/aligned-new{1,2,5,6,7}; do
             url="https://raw.githubusercontent.com/gcc-mirror/gcc/$revision/gcc/testsuite/g++.dg/$sample.C"
             if curl -fsSL --max-time 12 "$url" -o build/probe.cpp; then
               mode=-run
-              case "$sample" in cpp0x/noexcept*|cpp0x/defaulted*|eh/dtor4|eh/array1|cpp1y/sized-dealloc2|cpp1y/feat-sized-dealloc) mode=-fsyntax-only ;; esac
+              case "$sample" in abi/guard3|init/cleanup3|warn/private1|other/static4|cpp0x/noexcept*|cpp0x/defaulted*|eh/dtor4|eh/array1|cpp1y/sized-dealloc2|cpp1y/feat-sized-dealloc) mode=-fsyntax-only ;; esac
               timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include "$mode" build/probe.cpp
               echo "$sample $mode status $?"
             fi
@@ -320,6 +324,9 @@ jobs:
           cp tests/cxx17/delete-aligned* dist/tests/cxx17/
           cp tests/cxx17/destructor-try* tests/cxx17/destructor-spec* tests/cxx17/cleanup-scope.cpp dist/tests/cxx17/
           cp tests/cxx17/constructor-spec* tests/cxx17/{transfer,aggregate}-unwind.cpp tests/cxx17/omitted-argument.cpp dist/tests/cxx17/
+          cp tests/cxx17/static-array.cpp dist/tests/cxx17/
+          mkdir -p dist/tests/link
+          cp tests/link/static-exit-{lib,main}.cpp tests/link/static-exit.{h,expected} dist/tests/link/
           cp tests/cxx17/{exception-aligned,sized-release,new-handler}-{main,lib}.cpp tests/cxx17/{exception-aligned,sized-release}.h tests/cxx17/implicit-storage.cpp dist/tests/cxx17/
           cp tests/libcxx/{main,map,map-order,selection,predicates,string,initializer-list,static-list,placement,traits,sfinae}.cpp dist/tests/libcxx/
           cp tests/embed.c dist/tests/
@@ -406,6 +413,14 @@ jobs:
           timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/transfer-unwind.cpp
           timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/aggregate-unwind.cpp
           echo "Packaged special member specifications and construction rollback OK"
+          timeout 10 ./tcpp-standalone -std=c++17 -run tests/cxx17/static-array.cpp >array-result
+          test "$(cat array-result)" = "static cleanup complete"
+          status=0
+          timeout 10 ./tcpp-standalone -std=c++17 tests/link/static-exit-lib.cpp -run tests/link/static-exit-main.cpp X >exit-result || status=$?
+          test "$status" = 42
+          diff -u tests/link/static-exit.expected exit-result
+          rm array-result exit-result
+          echo "Packaged static destruction, array retry and preserved status OK"
           timeout 10 ./tcpp-standalone -std=c++17 -I include -I libcxx/include tests/cxx17/sized-release-lib.cpp -run tests/cxx17/sized-release-main.cpp
           for mode in '' -DTCPP_TRACK_EXCEPTION_STORAGE; do
             timeout 10 ./tcpp-standalone -std=c++17 -DTCPP_CHECK_EXCEPTION_ALIGNMENT $mode tests/cxx17/exception-aligned-lib.cpp -run tests/cxx17/exception-aligned-main.cpp

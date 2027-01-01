@@ -1,5 +1,4 @@
 #include "sensor.h"
-#include <stdio.h>
 
 static bool check_reading(const Reading &meter, int expected, CalibrationCode status) {
     int sample = meter.value();
@@ -34,6 +33,8 @@ int main() {
     bool aligned = top && reinterpret_cast<unsigned long>(top) % 64 == 0;
     ::delete spare;
     if (!aligned) return 4;
-    puts("calibrated to 42");
+    CalibrationReport &report = calibration_report();
+    if (report.passed != 1) return 7;
+    report.message = "calibrated to 42";
     return 0;
 }

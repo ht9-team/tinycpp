@@ -573,3 +573,8 @@ cpp0x/decltype51.C
 cpp0x/defaulted16.C
 cpp0x/defaulted36.C
 cpp0x/defaulted43.C
+abi/guard3.C
+init/cleanup3.C
+warn/private1.C
+cpp1y/lambda-generic-static1.C
+cpp1y/lambda-generic-static2.C

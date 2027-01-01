@@ -179,6 +179,11 @@ def survey(suite, cases, report, includes=()):
              "constructor-noexcept.json": "cpp0x defaulted constructors and argument construction",
              "implicit-constructors.json": "eh implicit constructor exception propagation",
              "partial-construction.json": "eh aggregate and array construction rollback",
+             "local-guard.json": "abi local static object identity",
+             "local-cleanup.json": "init local and global static destruction",
+             "local-private.json": "warn private local static construction and retry",
+             "local-lambda.json": "cpp1y generic lambdas reading local statics",
+             "local-invalid.json": "other invalid block-scope static declaration",
              "sized-deallocation.json": "cpp1y sized deallocation",
              "aligned-new.json": "cpp1z aligned allocation",
              "constructor-paths.json": "cpp1z inherited constructor paths",
@@ -654,6 +659,52 @@ special_drivers = {
                 if (live || caught != (stop == 11 ? 0 : stop)) return stop;
             }
         }""",
+    # Observe C++ object lifetimes independently of the upstream assembler
+    # scans. Neither the guard API nor an atexit implementation is called here.
+    "guard3": """
+        A *first;
+        int destroyed;
+        A::~A() { if (this != first || ++destroyed != 1) __builtin_abort(); }
+        struct Verify { ~Verify() { if (destroyed != 1) __builtin_abort(); } };
+        Verify verify;
+        int main() {
+            first = f();
+            return !first || f() != first || f() != first || destroyed;
+        }""",
+    "cleanup3": """
+        int destroyed;
+        S *low;
+        S *high;
+        T *objects() { static T items[2]; return items; }
+        S::~S() {
+            ++destroyed;
+            if (this == &s) { if (destroyed != 5) __builtin_abort(); }
+            else if (this == &t.s) { if (destroyed != 4) __builtin_abort(); }
+            else if (this == high) { if (destroyed != 1) __builtin_abort(); }
+            else if (this == low) { if (destroyed != 2) __builtin_abort(); }
+            else if (destroyed != 3) __builtin_abort();
+        }
+        int main() {
+            f();
+            T *p = objects();
+            low = &p[0].s;
+            high = &p[1].s;
+            f();
+            return objects() != p || destroyed;
+        }""",
+    "private1": """
+        int attempts, destroyed;
+        A *saved;
+        A::A() { if (++attempts == 1) throw 42; }
+        A::~A() { if (this != saved || ++destroyed != 1) __builtin_abort(); }
+        struct Verify { ~Verify() { if (destroyed != 1) __builtin_abort(); } };
+        Verify verify;
+        int main() {
+            try { A::get_A(); return 1; }
+            catch (int n) { if (n != 42 || attempts != 1 || destroyed) return 2; }
+            saved = A::get_A();
+            return !saved || A::get_A() != saved || attempts != 2 || destroyed;
+        }""",
 }
 special_errors = []
 for suite, names, report in [
@@ -662,9 +713,19 @@ for suite, names, report in [
         ("cpp0x", ["noexcept23", "noexcept24", "defaulted16", "defaulted25", "defaulted36", "defaulted43"],
          "constructor-noexcept.json"),
         ("eh", ["synth1", "synth2"], "implicit-constructors.json"),
-        ("eh", ["partial1", "aggregate1", "aggregate2", "array1", "defarg1"], "partial-construction.json")]:
+        ("eh", ["partial1", "aggregate1", "aggregate2", "array1", "defarg1"], "partial-construction.json"),
+        ("abi", ["guard3"], "local-guard.json"),
+        ("init", ["cleanup3"], "local-cleanup.json"),
+        ("warn", ["private1"], "local-private.json"),
+        ("cpp1y", ["lambda-generic-static1", "lambda-generic-static2"], "local-lambda.json"),
+        ("other", ["static4"], "local-invalid.json")]:
     for row in survey(suite, names, report):
         name = row["name"]
+        if name == "static4.C":
+            if row["status"] != "all-rejected" or not all(
+                    "static4.C:5:" in msg for msg in row["diagnostics"][2:]):
+                special_errors.append(row)
+            continue
         if name == "dtor4.C":
             if row["status"] != "all-rejected" or not all(
                     "dtor4.C:14:" in msg and "member is private" in msg for msg in row["diagnostics"][2:]):
@@ -1961,13 +2022,13 @@ for suite, cases, drivers in [
             exercise(i, name, checkout / f"execute-{name}-{i}", source)
         print("GCC function address runtime OK", name, flush=True)
 
-if len(syntax) != 845 or not runtime.keys() <= syntax.keys():
+if len(syntax) != 851 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 575 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 580 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -2022,7 +2083,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 407 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 412 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

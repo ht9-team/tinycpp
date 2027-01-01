@@ -251,7 +251,9 @@ tcpp -std=c++17 -run tests/cxx17/methods-address.cpp
 
 [静态对象地址](tests/cxx17/constexpr-array.cpp) 支持 `constexpr const Item *q = &item;` 与 `constexpr const int *p = &q->value;`。普通静态对象可以取地址，读取字段值仍要求目标可用于常量表达式。指向同类型非联合类对象的指针可沿常量指针成员访问下一对象。支持 `ok ? (void)0 : handle_error()` 这种两支均为 void 的条件表达式。
 
-[局部静态变量](tests/cxx17/static-local.cpp) 支持标量、指针、左值引用和部分可平凡析构的类，例如 `static Tracker value(n);`。动态初值只在控制流首次到达时执行，其他线程等待初始化完成。Lambda 可直接访问这些变量。支持直接构造、平凡聚合的列表初始化和默认构造时设置虚表。支持零初始化或常量初值的局部静态标量数组，包括多维数组、字符串和 `static constexpr`。暂不支持动态初始化的局部静态数组、非平凡析构和异常重试。
+[局部静态变量](tests/cxx17/static-local.cpp) 支持标量、指针、左值引用、类和定长类数组。动态初值只在控制流首次到达时执行，其他线程等待初始化完成。0.281.0 起，带析构的局部静态对象在初始化成功后登记，正常退出时按构造完成的逆序销毁。构造抛出时，已经完成的数组元素和成员先逆序析构，下次进入可以重试。见[类数组验收](tests/cxx17/static-array.cpp)与[跨文件示例](tests/link/static-exit-main.cpp)。普通标量数组仍要求零初始化或常量初值。暂不支持 thread_local、静态引用成员的通用列表初始化和多线程并发抛出。
+
+[静态库客户端](examples/dispatch)和库函数通过同一个 inline 函数访问局部静态校准报告，结束时输出一行。涉及全局与局部静态对象混合销毁顺序时，请用同版 TinyCPP 重编全部源文件。详见[退出顺序和宿主限制](docs/architecture.md#局部静态对象与退出顺序)。
 
 [初始化列表示例](tests/libcxx/initializer-list.cpp) 使用精简 `<initializer_list>`，支持函数内的 `std::initializer_list<int> a{20,22};`、`auto b = {20,22};`、`for (int x : {20,22})` 和按值传参。副本共享只读元素数组，不能将局部数组的地址带出其生命周期。[静态列表示例](tests/libcxx/static-list.cpp) 支持全局和函数内 static 列表，元素限常量标量及可重定位地址。对 `constexpr auto xs = {20, 22};` 可在编译期读取 `xs.size()`、`xs.begin()[0]` 和 `xs.end()[-1]`。函数内的空列表可声明为 `constexpr`。常量函数可以声明局部列表、复制描述符并遍历列表参数或临时列表。可以立即读取临时列表实参返回的迭代器，不能保留到下一条语句。可用 `*--p` 反向读取。执行 `tcpp -std=c++17 -I libcxx/include -run tests/libcxx/initializer-list.cpp` 验证。函数模板定义时会诊断直接以固定类型标量形参初始化外层 constexpr 标量或数组的常见写法。暂不支持静态列表的动态初值、通用 constexpr 迭代器、非平凡元素和列表构造函数的重载优先级。
 
@@ -293,6 +295,7 @@ chmod +x tcpp-standalone
 ./tcpp-standalone -std=c++17 -run tests/cxx17/omitted-argument.cpp
 ./tcpp-standalone -std=c++17 -run tests/cxx17/transfer-unwind.cpp
 ./tcpp-standalone -std=c++17 -run tests/cxx17/aggregate-unwind.cpp
+./tcpp-standalone -std=c++17 -run tests/cxx17/static-array.cpp
 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_TRACK_NEW_HANDLER tests/cxx17/new-handler-lib.cpp -run tests/cxx17/new-handler-main.cpp
 ./tcpp-standalone -std=c++17 -DTCPP_CHECK_EXCEPTION_ALIGNMENT tests/cxx17/exception-aligned-lib.cpp -run tests/cxx17/exception-aligned-main.cpp
 ./tcpp-standalone -std=c++17 -run tests/cxx17/alignment-pack.cpp
@@ -571,10 +574,11 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 ## 外部测试
 
-从 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml) 下载 `tinycpp-comparison`。GCC 专项调查选择了 845 份源码，涵盖正例、反例和编译器扩展。以下数字不能换算为 C++17 标准覆盖率。
+从 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml) 下载 `tinycpp-comparison`。GCC 专项调查选择了 851 份源码，涵盖正例、反例和编译器扩展。以下数字不能换算为 C++17 标准覆盖率。
 
 | 报告 | 用途 |
 |---|---|
+| `local-guard.json`、`local-cleanup.json`、`local-private.json`、`local-lambda.json` 和 `local-invalid.json` | 局部静态对象身份、私有构造、重试、退出顺序、Lambda 与非法声明 |
 | `constructor-noexcept.json`、`implicit-constructors.json` 和 `partial-construction.json` | 核对默认化、按值实参、隐式构造和部分构造的异常清理 |
 | `destructor-noexcept.json` 和 `function-try.json` | 调查 GCC 的两份析构异常说明、两份函数 try 块和一份私有析构诊断 |
 | `sized-deallocation.json` 和 `aligned-new.json` | 比较带大小释放、定位分配冲突、特性宏和对齐分配的八份原例 |
@@ -587,11 +591,11 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。0.280.0 的两代 TinyCPP 各运行通过 407 份，其中 402 份四方均通过。部分用例需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 575 份必须由普通版和自举独立版同时接受的上游源码。[0.280.0](https://github.com/ht9-team/tinycpp/actions/runs/53082592120/job/164375580393) 两版全部通过。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 580 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
-845 份源码中的首组 125 个 GCC cpp1z 原始文件用于 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 26 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C、decomp29.C、decomp31.C 与 decomp34.C 另补入口或缺失函数，decomp57.C 直接链接运行，decomp17.C 仅做语法检查。这 33 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
+851 份源码中的首组 125 个 GCC cpp1z 原始文件用于 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 26 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C、decomp29.C、decomp31.C 与 decomp34.C 另补入口或缺失函数，decomp57.C 直接链接运行，decomp17.C 仅做语法检查。这 33 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
 
 返回值专项见 `move-return.json`。move-return1.C 和 elision_conv.C 附加调用入口，move-return3.C 使用原有 main，G++ 和两代 TinyCPP 必须直接链接原例。Clang++ 的驱动给原例缺失的 X(const T &) 增加一个返回退出码 93 的定义，若选中则单列为 `reference-const-copy`，不计入成功。move-return5.C 检查被删除的移动构造不能回退到复制。ref-qual19.C 与 ref-qual20.C 使用原有 main，在两代 TinyCPP 上包含自研 `<utility>`，比较隐式移动和 std::move 的结果。
 

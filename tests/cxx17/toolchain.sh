@@ -68,13 +68,18 @@ for generator in Ninja 'Unix Makefiles'; do
     nm -u "$dispatch/CMakeFiles/monitor.dir/main.cpp.o" | grep -E ' U _ZN16CalibrationCheckD1Ev$'
     nm -g --defined-only "$dispatch/libsensors.a" | grep -E ' T _ZN7SettingC1ERK(7Setting|S_)$'
     nm -u "$dispatch/CMakeFiles/monitor.dir/main.cpp.o" | grep -E ' U _ZN7SettingC1ERK(7Setting|S_)$'
+    nm -g --defined-only "$dispatch/libsensors.a" | grep -E ' T _ZN17CalibrationReportD1Ev$'
+    nm -u "$dispatch/CMakeFiles/monitor.dir/main.cpp.o" | grep -E ' U _ZN17CalibrationReportD1Ev$'
     ctest --test-dir "$dispatch" --output-on-failure
-    test "$("$dispatch/monitor")" = "calibrated to 42"
+    printf 'calibrated to 42\n' >expected-report
+    "$dispatch/monitor" >actual-report
+    diff -u expected-report actual-report
     readelf -lWd "$dispatch/monitor" >headers
     if grep -Eq 'INTERP|NEEDED' headers; then exit 1; fi
     echo "Cross-archive dynamic_cast, covariant return and sized aligned delete with $generator OK"
     echo "Out-of-line calibration destructor exception with $generator OK"
     echo "Defaulted configuration construction and failed copy with $generator OK"
+    echo "Shared calibration report finalized once with $generator OK"
     build="$tmp/build $generator"
     cp "$pkg/examples/records/defaults.h" "$tmp/defaults.h"
     cmake -G "$generator" -S "$pkg/examples/records" -B "$build" \

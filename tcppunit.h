@@ -142,6 +142,7 @@ struct Unit {
     bool uses_new_handler;
     Token *alignment_name; // std::align_val_t identity shared by built-in fragments
     Symbol *exceptions; // shared pending and currently caught object pointers
+    Symbol *exit_top, *exit_drain; // weak process-wide head and this object's local drain
     Symbol *symbols, *bindings; // decomposition names have no separate ELF storage
     Type *records;
     Type *va_list_type;

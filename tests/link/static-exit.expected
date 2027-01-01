@@ -1,0 +1,24 @@
+first+
+startup begin
+early+
+startup ready
+last+
+main+
+attempt begin
+nested+
+retry caught
+attempt begin
+abandoned
+shared+
+attempt begin
+attempt ready
+return
+tail-
+attempt-
+shared-
+nested-
+main-
+last-
+startup-
+early-
+first-

@@ -102,10 +102,11 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **范围**　引入 Writing a C Compiler 前九章与 GCC 14.2 的六个 C++ 回归用例。记录正例、反例、参考编译器差异和不支持的输入。
 - **验收**　tests/external/run.py 对照 GCC、Clang，比较普通版与独立版对象，运行并核对结果。上游源码仅供 CI 测试。[第一轮修复后的 Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/52485617863/job/162370727894) 对照通过 270 个正例与 186 个反例。后续增加 6 个 C++ 专属反例、64 个模板组合及布局版复验。
-- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 845 份源码，其中 407 份要求运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
+- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 851 份源码，其中 412 份要求运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
 
 ### F13 自研 C++17 语法与构建 · in progress
 
+- **局部静态析构与类数组（0.281.0，待远端验证）**　登记完成构造的局部对象，在 ELF 终止表中与全局对象按序清理。[跨文件回归](tests/link/check.sh) 对照两套链接器、静态库、宿主提前退出、16 线程共享和独立登记。[数组用例](tests/cxx17/static-array.cpp) 检查异常重试、析构中的首次初始化、最终地址和常量读取。[静态库示例](examples/dispatch) 验证校准报告只输出一次。新增六份 GCC 14.2 源码和两组千轮错误恢复。混合宿主退出接口、静态引用成员和 thread_local 仍有限制。
 - **默认化构造、赋值和部分构造清理（0.280.0，已验证子集）**　[构造和赋值](tests/cxx17/constructor-spec-main.cpp) 对照默认实参、默认成员初值、类外默认化、继承构造和复制移动选择。[嵌套默认实参](tests/cxx17/omitted-argument.cpp) 单独记录宿主分歧，要求 TinyCPP 捕获异常并检查求值次数。[跨库客户端](examples/dispatch) 从库中调用可能抛出的复制构造函数。[复制移动](tests/cxx17/transfer-unwind.cpp)和[数组聚合](tests/cxx17/aggregate-unwind.cpp) 检查抛出位置、对象地址、存活数及销毁和释放顺序。新增 13 份固定版本的 GCC 原例和两组失败恢复。[Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/53082592120/job/164375580393) 中，128 元素数组共生成 255 处析构重定位。跨文件运行、ASan、Ninja、Unix Makefiles 和打包后回归均通过。
 - **析构异常说明与嵌套清理（0.279.0，已验证子集）**　[声明与定义](tests/cxx17/destructor-spec.h) 覆盖后声明成员、数组、模板、显式实例化和共享虚基。检查显式与隐式虚覆盖的异常约束、类外定义、终止和两组失败恢复。[作用域回归](tests/cxx17/cleanup-scope.cpp) 追踪提前返回、跳出循环和跳转时的处理器与析构顺序。[类型特征](tests/external/traits.py) 添加三类析构查询，[上游对照](tests/external/cpp17.py) 增加五份 GCC 原例。[CMake 示例](examples/dispatch) 验证静态库向客户代码传播析构异常。[Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/53078513895/job/164362441750) 已通过三方执行、ASan、两套 CMake 生成器和打包后回归。复杂友元的析构访问检查仍待完善。
 - **析构函数 try 块（0.278.0，已验证子集）**　[跨单元用例](tests/cxx17/destructor-try-main.cpp) 区分体内抛出、成员与基类清理、处理器重抛和显式返回。另测处理器次序、异常展开期间再次抛出和失败恢复。[三方执行、静态库与 ASan](https://github.com/ht9-team/tinycpp/actions/runs/53074931361/job/164350916551) 均通过。

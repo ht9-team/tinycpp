@@ -768,7 +768,7 @@ libc/linux.cpp 的 vfprintf 使用同一组内建函数读取实参。tests/abi/
 
 ### GCC C++17 专项语法调查
 
-[专项脚本](../tests/external/cpp17.py) 按固定提交下载 GCC 14.2 的 845 份原始文件，以子目录和文件名构造唯一键。首组 125 份 cpp1z 原例覆盖结构化绑定、常量条件、选择初始化和求值顺序，详见 cpp17.json。其余组按主题写入各自的 JSON。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -w -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。调查比较整份文件的接受情况，未处理 DejaGNU 的预期警告、平台限制或特殊选项。共同拒绝不能证明诊断正确。下载失败、异常退出、超时、双方参考均拒绝而 TinyCPP 接受、两代 TinyCPP 不一致都会导致作业失败。
+[专项脚本](../tests/external/cpp17.py) 按固定提交下载 GCC 14.2 的 851 份原始文件，以子目录和文件名构造唯一键。首组 125 份 cpp1z 原例覆盖结构化绑定、常量条件、选择初始化和求值顺序，详见 cpp17.json。其余组按主题写入各自的 JSON。G++ 与 Clang++ 使用 -std=c++17 -pedantic-errors -w -fsyntax-only，TinyCPP 普通版和独立版使用 -std=c++17 -fsyntax-only。调查比较整份文件的接受情况，未处理 DejaGNU 的预期警告、平台限制或特殊选项。共同拒绝不能证明诊断正确。下载失败、异常退出、超时、双方参考均拒绝而 TinyCPP 接受、两代 TinyCPP 不一致都会导致作业失败。
 
 新增的八份分配用例在 G++、Clang++ 下显式传入 -fsized-deallocation，TinyCPP 使用随包头文件和默认 C++17 模式。sized-dealloc2.C 要求拒绝并检查 TinyCPP 的首条错误，feat-sized-dealloc.C 核对宏值，其余六份使用原始入口运行。aligned-new1、2、5 原例没有释放全部存储，仅在独立进程中检查语义。泄漏判定另用 [storage.sh](../tests/cxx17/storage.sh)、[分配跟踪](../tests/cxx17/new-handler.sh) 和 memory 作业。
 
@@ -1344,9 +1344,19 @@ portable-core 的 Windows 分支复用 windows-2025 预装的 MinGW-w64，通过
 
 局部静态标量数组通过 static_storage 获取独立存储，复用 declared_value 写入常量元素。仅 constexpr 数组允许编译期读取，普通数组只记录静态地址。static-thread.cpp 检查两个独立翻译单元对同一个 inline 函数内的数组取址及写回。
 
-常量初值和静态地址复用 init_value。动态初值生成 STATIC_INIT，x86-64 对齐的 32 位标志从 0 经 lock cmpxchg 变为 2，完成整个初始化语句块后写 1。其他线程以 pause 等待 1，后续调用只读标志。顺序依赖 x86 的内存模型。当前没有异常展开或非平凡静态对象析构，标志与符号命名是 TinyCPP 内部约定。tests/cxx17/static-thread.cpp 用宿主线程驱动两个独立目标文件，检查所有线程读取同一地址、完整初值和访问计数。tests/cxx17/static-local.cpp 检查作用域、重复调用、指针、泛型 Lambda 和模板特化。
+常量初值和静态地址复用 init_value。动态初值生成 STATIC_INIT，x86-64 对齐的 32 位标志从 0 经 lock cmpxchg 变为 2，完成整个初始化语句块后写 1。其他线程以 pause 等待 1，后续调用只读标志。顺序依赖 x86 的内存模型。初始化失败时，先销毁已构造的子对象，再将标志复位为 0。共用异常清理代码时，必须匹配相同的初始化标志。tests/cxx17/static-thread.cpp 用宿主线程驱动两个独立目标文件，检查所有线程读取同一地址、完整初值和访问计数。tests/cxx17/static-local.cpp 检查作用域、重复调用、指针、泛型 Lambda 和模板特化。
 
-static_record 在最终地址直接调用构造函数或填充默认字段及虚表。无引用字段的平凡聚合可在临时槽中完成列表初始化后写回。guarded_static 统一包围标量赋值或完整构造语句，只有赢得初始化权的线程执行。带非平凡析构的类型暂时拒绝，避免把局部静态对象排入自动对象的清理链。16 线程测试还检查两个翻译单元共享同一个类对象、构造只发生一次且所有字段已写完，GCC eval-order9.C 验证带静态对象的虚赋值运算顺序。
+## 局部静态对象与退出顺序
+
+按 [C++17 初始化规则](https://timsong-cpp.github.io/cppwp/n4659/stmt.dcl) 和[终止规则](https://timsong-cpp.github.io/cppwp/n4659/basic.start.term)，只有完成初始化的局部静态对象参加退出清理。若全局构造函数先调用一个含局部静态对象的函数，则全局对象先销毁。若首次调用发生在 main 中，顺序就相反。单凭源文件顺序无法判断这两种情况。
+
+static_record 在最终地址直接构造，列表初始化用 INITIALIZE_INTO 把负槽位映射到静态存储。局部变量和实参临时量仍占用正槽位。这样类数组在失败时可用原地址逆序回退，也无需在栈上复制整个数组。static constexpr 类数组走 constant_definition。常量求值、显式列表、默认构造、对齐、析构中的首次调用和异常重试见[静态数组](../tests/cxx17/static-array.cpp)。
+
+register_static 按需生成一个弱链接栈顶 `__tinycpp_exit_top_v1`。每个登记点在目标数据节中预留两个机器字，分别保存前驱和无参清理函数。局部对象的清理函数由独立的 schedule 链生成，不能引用调用者的自动对象。REGISTER_STATIC 在构造完成之后、发布初始化标志之前用 lock cmpxchg 压栈。跨翻译单元的 inline 函数共享对象和标志，只有取得初始化权的定义发布记录。各线程同时登记不同对象时无需分配内存。
+
+每个需要退出析构的全局对象在初始化末尾压入空回调标记，保留原来的 ELF 终止槽。FINISH_STATIC 先调用 DRAIN_STATICS 逐个取下并调用标记之后的局部回调，然后移除本对象的标记并执行原析构。弹出先于回调，因此析构期间首次完成的新对象会在下一轮被处理。每个相关翻译单元的第一个终止槽负责排空剩余的局部回调，覆盖没有全局析构以及首个全局在构造中初始化局部对象的情况。清理函数以 noexcept 边界处理向外传播的异常。
+
+运行 `tcpp -std=c++17 tests/link/static-exit-lib.cpp -run tests/link/static-exit-main.cpp X`，应得到[逐行输出](../tests/link/static-exit.expected)和退出码 42。[链接测试](../tests/link/check.sh)覆盖静态库、两种链接器、并发登记与宿主启动中途退出。上述顺序保证适用于同版 TinyCPP 生成的对象。其他编译器调用 __cxa_atexit 的顺序无法由本栈统一，跨编译器的异常传播、线程局部对象和内置 std::exit 仍未覆盖。
 
 ## 静态初始化列表与常量访问
 
@@ -1408,7 +1418,7 @@ tests/link/init-lib.cpp 与 init-main.cpp 固定链接顺序，分别由 TinyCPP
 
 普通全局类对象的初始化与清理复用 call、schedule 和已有构造析构逻辑。圆括号声明先判断是否为形参列表，空圆括号仍表示函数声明。每个对象的清理由独立内部函数封装，ELF 写入器将地址按声明顺序登记到 SHT_FINI_ARRAY。没有构造函数但需要清理的对象也会产生终止表。内置链接器逆向填入退出调用序列，使文件间和文件内的顺序均与初始化相反。main 返回后先保存返回值并保持栈对齐，全部清理完成后恢复退出码。
 
-tests/link/lifetime-lib.cpp 和 lifetime-main.cpp 用两种编译器、两种链接器检查构造顺序、带初始化捕获的构造实参、跨对象逆序清理、参数和非零退出码。G++ 互操作使用 -fno-use-cxa-atexit -fno-exceptions -fno-pie。另验只有终止表的程序。GCC lambda-init10.C 以附加 main 驱动。当前不提供 __cxa_atexit、异常展开或提前终止时的清理。
+tests/link/lifetime-lib.cpp 和 lifetime-main.cpp 用两种编译器、两种链接器检查构造顺序、带初始化捕获的构造实参、跨对象逆序清理、参数和非零退出码。G++ 互操作使用 -fno-use-cxa-atexit -fno-exceptions -fno-pie。另验只有析构动作的对象。GCC lambda-init10.C 以附加 main 驱动。内置启动代码只在 main 正常返回时遍历终止表。
 
 ## 固定数组和嵌套成员的生命周期
 
@@ -1612,7 +1622,7 @@ tests/cxx17/global-bindings.cpp 检查嵌套字段偏移、数组副本、初始
 
 ### GCC 语法调查汇总
 
-tests/external/cpp17.py 按上游目录与文件名去重，将 845 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。members.json 保留 nsdmi1 至 17、nsdmi-defer1 至 6 和五份专项输入。对递归初值要求四方拒绝。nsdmi10.C 要求两代编译器明确诊断外层类尚未完成。只有实际需要缺省字段的构造才触发该检查。base_type 在解析限定类型后合并前后 const，重复限定报错，指针自身的 const 仍由 stars 处理。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
+tests/external/cpp17.py 按上游目录与文件名去重，将 851 份语法调查的分类汇总到 gcc-summary.json，检查每份运行用例都有对应的语法记录。members.json 保留 nsdmi1 至 17、nsdmi-defer1 至 6 和五份专项输入。对递归初值要求四方拒绝。nsdmi10.C 要求两代编译器明确诊断外层类尚未完成。只有实际需要缺省字段的构造才触发该检查。base_type 在解析限定类型后合并前后 const，重复限定报错，指针自身的 const 仍由 stars 处理。typeid.json 调查 12 份类型查询原例，包含缺失头文件、函数地址比较与数组下标求值次数。dynamic.json 保留 rtti/dyncast1 至 7 和 no-rtti-voidptr 的原始结果，后者没有释放分配，限于语法检查。cpp0x/constexpr-virtual5.C 单列参考差异并核对两代诊断。alignment.json 覆盖 GCC cpp0x 的 alignas1 至 20 和八份 alignof 原例。alignas10.C 要求两代 TinyCPP 报告包长度不一致。alignof2.C 和 alignof3.C 在关闭警告时会出现参考编译器扩展行为，报告保留实际分类，TinyCPP 均须拒绝。先获取并检查 alignof7.C，再并发处理包含它的 alignof8.C 及其余原例。namespaces.json 覆盖 nested-namespace-def1 至 3、using1 至 9 和六份 using-variadic 文件。统一以 C++17 运行，不检查原测试中仅针对 C++11 的警告。using2.C 保留原入口，另补基类方法以检查调用顺序和实参。using4.C 的驱动构造显式实例化的类，调用成员，并把经 using 引入的类型与 int 指针配对。tests/cxx17/using-list.cpp 交叉验证函数、类型、变量和结构化绑定的导入及作用域。
 
 ## 未求值操作数与函数原型
 
