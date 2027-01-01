@@ -21358,11 +21358,12 @@ bool Parser::direct_initializer(Generic *head) {
     return direct;
 }
 
-// Calls are always emitted out of line. Accept only the supported GNU
-// spelling, either before the declaration specifiers or the function name.
+// Calls are always out of line. There is no interprocedural optimizer,
+// function cloning or identical-code folding to disable for noipa.
 bool Parser::noinline_attribute() {
     return (take("__attribute__") && take("(") && take("(") && (take("noinline") ||
-            take("__noinline__")) && close() && close()) || fail("expected noinline function attribute");
+            take("__noinline__") || take("noipa") || take("__noipa__")) && close() && close()) ||
+            fail("expected noinline or noipa function attribute");
 }
 
 bool Parser::top_level() {
@@ -21650,7 +21651,7 @@ bool Parser::top_level() {
             if (!operator_name(&name)) return false;
         }
     }
-    if (no_inline && !is("(")) return fail("noinline requires a function");
+    if (no_inline && !is("(")) return fail("noinline or noipa requires a function");
     // A redundant C++17 constexpr declaration does not allocate a second
     // object. An omitted outer bound inherits the in-class definition.
     if (owner && required && !is("(") && !reference && !internal && !external && !shared && !c_linkage) {

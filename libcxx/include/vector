@@ -158,6 +158,8 @@ public:
     T *end() { return size_ ? data_ + size_ : data_; }
     const T *begin() const { return data_; }
     const T *end() const { return size_ ? data_ + size_ : data_; }
+    const_iterator cbegin() const noexcept { return begin(); }
+    const_iterator cend() const noexcept { return end(); }
     const T &operator[](size_t i) const { return data_[i]; }
     T &operator[](size_t i) { return data_[i]; }
     T &front() { return data_[0]; }
@@ -175,6 +177,24 @@ public:
     void clear() noexcept {
         destroy(data_, size_);
         size_ = 0;
+    }
+    iterator erase(const_iterator first, const_iterator last) {
+        if (!size_) return data_;
+        size_t index = first - cbegin();
+        if (first == last) return data_ + index;
+        size_t removed = last - first;
+        size_t kept = size_ - removed;
+        // If assignment throws, every original slot is still live. Its
+        // value may have changed, but the vector can still destroy it.
+        for (size_t i = index; i < kept; ++i)
+            data_[i] = std::move(data_[i + removed]);
+        destroy(data_ + kept, removed);
+        size_ = kept;
+        return data_ + index;
+    }
+    iterator erase(const_iterator pos) {
+        if (!size_) return data_;
+        return erase(pos, pos + 1);
     }
     void resize(size_t count) { resize_to(count); }
     void resize(size_t count, const T &value) { resize_to(count, value); }

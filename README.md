@@ -27,7 +27,7 @@ ctest --test-dir out-words --output-on-failure
 
 [任务队列](examples/queue) 用 `std::vector<std::unique_ptr<Job>>` 保存不能复制的任务。主程序把所有权交给静态库，再逐个取回。[0.283.0 验收](https://github.com/ht9-team/tinycpp/actions/runs/53096343301/job/164419078636) 在 Ninja 和 Unix Makefiles 下通过。运行结果为 `6 jobs, 42 units`。
 
-[下载 Linux x86-64 开发包](https://github.com/ht9-team/tinycpp/actions/runs/53096343301/artifacts/18385271222)。其中普通静态编译器约 1.46 MiB，独立版约 2.16 MiB，均未压缩。
+[下载 Linux x86-64 开发包](https://github.com/ht9-team/tinycpp/actions/runs/53100531806/artifacts/18386567392)。其中普通静态编译器约 1.46 MiB，独立版约 2.16 MiB，均未压缩。
 
 ```sh
 cmake -G Ninja -S examples/queue -B out-queue -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/TinyCPP.cmake"
@@ -35,7 +35,7 @@ cmake --build out-queue
 ctest --test-dir out-queue --output-on-failure
 ```
 
-[投票排名](examples/ranking) 把候选人姓名写成 `std::vector<std::string> labels{"Pine", "Elm", "Ash", "Oak", "Fir"};`。主程序用 `std::vector<int> votes(labels.size(), 0);` 计票。静态库调整索引数组长度，用捕获票数和姓名的 lambda 排序。得票最多的 Oak 和 Pine 同为 3 票，按名字排出先后。可以用下面的命令构建，再用 CTest 核对[完整结果](examples/ranking/expected.txt)。
+[投票排名](examples/ranking) 把候选人姓名写成 `std::vector<std::string> labels{"Pine", "Elm", "Ash", "Oak", "Fir"};`。主程序用 `std::vector<int> votes(labels.size(), 0);` 计票。静态库调整索引数组长度，用捕获票数和姓名的 lambda 排序。得票最多的 Oak 和 Pine 同为 3 票，按名字排出先后。[0.284.0 验收](https://github.com/ht9-team/tinycpp/actions/runs/53100531806/job/164432314929) 已在 Ninja 与 Unix Makefiles 下通过。可以用下面的命令构建，再用 CTest 核对[完整结果](examples/ranking/expected.txt)。
 
 ```sh
 cmake -G Ninja -S examples/ranking -B out-ranking -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/TinyCPP.cmake"
@@ -621,9 +621,15 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 ./tcpp-standalone -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/main.cpp
 ```
 
+[按条件删除](tests/libcxx/erase-remove.cpp) 支持 `v.erase(std::remove_if(v.begin(), v.end(), pred), v.end())`。单独调用 remove 或 remove_if 只移动元素，保持保留项的相对顺序。需要调用 erase 才会减小容器长度。
+
+[格式化输入](tests/abi/scan-input.cpp) 通过完整 Linux 运行时支持 `std::scanf` 和 `std::sscanf`。可以用 d、i、u、o、x、X 读取整数，支持 hh、h、l、ll、z、字段宽度和跳过赋值。读取字符用 %c，读取单词应限制宽度，例如给 8 字节数组使用 %7s。未实现浮点、宽字符和字符集合。构建时加上 `-DTCPP_FREESTANDING libc/linux.cpp`。
+
 ## 外部测试
 
-从 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml) 下载 `tinycpp-comparison`。GCC 专项调查选择了 851 份源码，涵盖正例、反例和编译器扩展。以下数字不能换算为 C++17 标准覆盖率。
+[AtCoder Library 并查集](https://github.com/atcoder/ac-library/tree/864245a00b00dd008d1abfdc239618fdb7d139da) 用作独立项目样本。[验证脚本](tests/external/dsu.sh) 直接编译原版头文件和 dsu_practice.cpp，用 16 次操作核对 9 条查询结果。另用[分组程序](tests/external/dsu-groups.cpp) 检查嵌套 vector 的复制、移动和删除。此项与 GCC 语法调查分开计数。上游源码只供 CI 验证，未加入开发包。
+
+从 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml) 下载 `tinycpp-comparison`。GCC 专项调查选择了 852 份源码，涵盖正例、反例和编译器扩展。以下数字不能换算为 C++17 标准覆盖率。
 
 | 报告 | 用途 |
 |---|---|
@@ -640,11 +646,11 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。0.283.0 的两代 TinyCPP 各运行通过 412 份，其中 407 份四方均通过。部分用例需要附加驱动。
 
-[语法回归清单](tests/external/gcc-required.txt) 列出 580 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
+[语法回归清单](tests/external/gcc-required.txt) 列出 581 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
 GitHub Actions 固定使用 [Writing a C Compiler](https://github.com/nlsandler/writing-a-c-compiler-tests/tree/ae12014d2dec14488f3f80d14df4b6d8e4634d7d/tests) 前九章和 [GCC 14.2 C++ 回归集](https://github.com/gcc-mirror/gcc/tree/04696df09633baf97cdbbdd6e9929b9d472161d3/gcc/testsuite/g++.dg) 中六个程序。每次运行可下载 tinycpp-comparison 查看逐例判断。以 C++17 模式核对运行结果和诊断，语言差异单列。其中 6 个 C 正例改按 C++ 反例检查，另外 13 组不参与结果比较。另有 64 组自研 C++ 组合，对照普通版、独立版及布局扩展版。详细规则见 [架构](docs/architecture.md)。
 
-851 份源码中的首组 125 个 GCC cpp1z 原始文件用于 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 26 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C、decomp29.C、decomp31.C 与 decomp34.C 另补入口或缺失函数，decomp57.C 直接链接运行，decomp17.C 仅做语法检查。这 33 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
+852 份源码中的首组 125 个 GCC cpp1z 原始文件用于 C++17 专项语法调查，结果在同一制品的 cpp17.json。分别列出两套参考编译器和两代 TinyCPP 的接受情况。共同拒绝不计为通过，语法接受也不代表运行结果正确。运行子集里 26 份直接使用原始入口，constexpr-if25.C 和 constexpr-if33.C 分别通过驱动调用 foo() 和 d<int>()。auto1.C 另附后备函数定义。decomp23.C、decomp29.C、decomp31.C 与 decomp34.C 另补入口或缺失函数，decomp57.C 直接链接运行，decomp17.C 仅做语法检查。这 33 份运行用例均逐一编译和运行，覆盖选择初始化、表达式求值次序、结构化绑定与泛型 Lambda 的数组引用。
 
 返回值专项见 `move-return.json`。move-return1.C 和 elision_conv.C 附加调用入口，move-return3.C 使用原有 main，G++ 和两代 TinyCPP 必须直接链接原例。Clang++ 的驱动给原例缺失的 X(const T &) 增加一个返回退出码 93 的定义，若选中则单列为 `reference-const-copy`，不计入成功。move-return5.C 检查被删除的移动构造不能回退到复制。ref-qual19.C 与 ref-qual20.C 使用原有 main，在两代 TinyCPP 上包含自研 `<utility>`，比较隐式移动和 std::move 的结果。
 

@@ -98,6 +98,7 @@ cpp0x/inh-ctor21.C
 cpp0x/inh-ctor23.C
 cpp0x/inh-ctor4.C
 cpp0x/inh-ctor6.C
+cpp0x/initlist-eh1.C
 cpp0x/initlist-pmf1.C
 cpp0x/initlist-pmf2.C
 cpp0x/lambda/lambda-conv.C

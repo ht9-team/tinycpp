@@ -44,11 +44,11 @@ jobs:
         run: |
           test -x build/plain/tcpp || exit 0
           set +e
-          for sample in tests/libcxx/{ownership,ownership-array,vector-objects,vector-values,vector-allocation,vector-resize,list-lifetime,list-strings,main,ranges}.cpp examples/queue/{jobs,main}.cpp examples/ranking/{votes,main}.cpp tests/cxx17/class-patterns.cpp; do
+          for sample in tests/libcxx/{ownership,ownership-array,vector-objects,vector-values,vector-allocation,vector-resize,list-lifetime,list-strings,erase-remove,main,ranges}.cpp examples/queue/{jobs,main}.cpp examples/ranking/{votes,main}.cpp tests/cxx17/class-patterns.cpp; do
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -c "$sample" -o build/ownership.o
             echo "Ownership compile $sample status $?"
           done
-          for sample in ownership ownership-array vector-objects vector-values vector-allocation vector-resize list-lifetime list-strings; do
+          for sample in ownership ownership-array vector-objects vector-values vector-allocation vector-resize list-lifetime list-strings erase-remove; do
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -run "tests/libcxx/$sample.cpp"
             echo "Ownership execution $sample status $?"
           done
@@ -56,6 +56,10 @@ jobs:
           echo "Queue direct status $?"
           timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include examples/ranking/votes.cpp -run examples/ranking/main.cpp
           echo "Vote ranking direct status $?"
+          printf 'job=+42%%;alpha rest\n17X\000\377!\n? -0x2a' | timeout 20 build/plain/tcpp -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/abi/scan-input.cpp
+          echo "Formatted input status $?"
+          sh tests/external/dsu.sh build/plain/tcpp
+          echo "DSU diagnostic status $?"
           for code in 'std::unique_ptr<int> p(new int(42)); return *p-42;' \
             'auto p=std::make_unique<int>(42); return *p-42;' \
             'auto p=std::make_unique<int[]>(3); return p[0];' \
@@ -338,7 +342,7 @@ jobs:
           cp build/standalone/tcpp2 dist/tcpp-standalone
           cp -R libc libcxx examples cmake dist/
           mkdir -p dist/tests/{abi,libcxx,cxx17,pp}
-          cp tests/libcxx/{ownership,ownership-array,vector-objects,vector-values,vector-allocation,vector-resize,list-lifetime,list-strings}.cpp dist/tests/libcxx/
+          cp tests/libcxx/{ownership,ownership-array,vector-objects,vector-values,vector-allocation,vector-resize,list-lifetime,list-strings,erase-remove}.cpp dist/tests/libcxx/
           cp -R tests/pp/locations dist/tests/pp/
           cp tests/cxx17/extern-class* dist/tests/cxx17/
           cp tests/cxx17/{callback-prefix,callback-selection,align-query,trailing-results,trailing-overloads,global-prvalues,global-effects,decltype-base,decltype-values,decltype-lookup,inherited-diamond,inherited-shared,inherited-copy,inherited-omission,inherited-ctors,inherited-templates,inherited-lifetime,using-templates,mixed-templates,using-template-ops,visitor-generic,lambda-patterns,lambda-targets,using-mixed,using-address,value-prefix,value-patterns,value-functions,callback-fields,callback-overloads,visitor-packs,outside-lifetime,outside-operators,outside-return,function-types,template-models,template-deduction,template-members,nested-methods,nested-packs,template-friends,constant-dispatch,constant-layout,lambda-scope,constant-table,constant-receivers,member-instantiation,list-elements,direct-variables,constant-links,method-values,method-specializations,mixed-packs,paired-types,ellipsis,lambda-folds,fold-parameters,parameter-substitution,value-expressions,forwarding,nested-types,zip-types,tuple-pack,binding-cv,decltype-forward,null-extensions,qualified-types,pointer-query,deduction-values,deduction-pairs,deduction-models,replace-lib,replace-main,using-operators,array-packs,allocation-overloads,allocation-late,allocation,protected,special-members,constant-constructors,range-lifetime,iterators,value-abi-main,value-abi-lib}.cpp tests/cxx17/value-abi.h dist/tests/cxx17/
@@ -351,7 +355,7 @@ jobs:
           cp tests/cxx17/lambda-members* tests/cxx17/lambda-pointer*.cpp tests/cxx17/constexpr-lambda.cpp tests/cxx17/constexpr-array.cpp tests/cxx17/utf8.cpp dist/tests/cxx17/
           cp tests/cxx17/{tuple,tuple-custom,tuple-global,indexed-specialization}.cpp dist/tests/cxx17/
           cp tests/cxx17/unions* tests/cxx17/bitfields* tests/cxx17/runtime-members.cpp tests/cxx17/typeid* tests/cxx17/dynamic* tests/cxx17/virtual* tests/cxx17/result-abi* tests/cxx17/alignment*.cpp tests/cxx17/alignment.h tests/cxx17/range.cpp dist/tests/cxx17/
-          cp tests/abi/{aligned-alloc,line-input,buffer-format,storage,library,va-arg,va-arg-main}.cpp tests/abi/va-records.h dist/tests/abi/
+          cp tests/abi/{aligned-alloc,line-input,scan-input,buffer-format,storage,library,va-arg,va-arg-main}.cpp tests/abi/va-records.h dist/tests/abi/
           cp tests/cxx17/allocation-{aligned,direct}.cpp dist/tests/cxx17/
           cp tests/cxx17/delete-aligned* dist/tests/cxx17/
           cp tests/cxx17/destructor-try* tests/cxx17/destructor-spec* tests/cxx17/cleanup-scope.cpp dist/tests/cxx17/
@@ -407,7 +411,7 @@ jobs:
           cmp examples/ranking/expected.txt ranking.log
           rm ranking.log
           echo "Packaged vote ranking direct run OK"
-          for sample in ownership ownership-array vector-objects vector-values vector-allocation vector-resize list-lifetime list-strings; do
+          for sample in ownership ownership-array vector-objects vector-values vector-allocation vector-resize list-lifetime list-strings erase-remove; do
             timeout 15 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -run "tests/libcxx/$sample.cpp"
           done
           echo "Packaged job queue, unique ownership and vector lifetimes OK"
@@ -501,6 +505,8 @@ jobs:
           done
           printf 'while\n' | timeout 15 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/libcxx/selection.cpp
           printf 'abcdef\n\n\377\000tail' | timeout 15 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/abi/line-input.cpp
+          printf 'job=+42%%;alpha rest\n17X\000\377!\n? -0x2a' | timeout 20 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp -run tests/abi/scan-input.cpp
+          echo 'Packaged scanf and sscanf with mixed binary input OK'
           echo 'Packaged AVL map, predicate ranges and standard input OK'
           rm totals.log vector.log
           sha256sum {plain,passes}/tcpp tcpp-stage3 tcpp-standalone > SHA256SUMS
@@ -520,6 +526,9 @@ jobs:
           ref: ae12014d2dec14488f3f80d14df4b6d8e4634d7d
           path: build/writing-tests
           persist-credentials: false
+      - name: Compile unmodified AtCoder DSU example and exercise nested vector groups
+        if: ${{ !cancelled() && steps.standalone.outcome == 'success' }}
+        run: sh tests/external/dsu.sh build/plain/tcpp build/standalone/tcpp2
       - name: Compare original fixtures with GCC and Clang in C++17 mode
         run: |
           g++ --version
@@ -565,7 +574,7 @@ jobs:
           g++ -std=c++17 -nostdinc++ -I libcxx/include -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -no-pie examples/adapters/{adapter,main}.cpp -o build/adapters-sanitized
           timeout 15 build/adapters-sanitized
           echo "Bundled utility forwarding ASan, LSan and UBSan OK"
-          for sample in string map map-order ownership ownership-array vector-objects vector-values vector-allocation vector-resize list-lifetime list-strings; do
+          for sample in string map map-order ownership ownership-array vector-objects vector-values vector-allocation vector-resize list-lifetime list-strings erase-remove; do
             g++ -std=c++17 -nostdinc++ -I libcxx/include -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -no-pie "tests/libcxx/$sample.cpp" -o build/container-sanitized
             timeout 15 build/container-sanitized
             echo "Bundled $sample ASan, LSan and UBSan OK"

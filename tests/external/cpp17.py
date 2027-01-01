@@ -44,7 +44,7 @@ def compiler_flags(index, name):
     if index >= 2 and name in {"inh-ctor6.C", "eval-order2.C", "udlit-raw-op.C", "nullptr20.C", "virtual8.C"}:
         flags += ["-I", root / "include", "-I", root / "libcxx/include", "-DTCPP_FREESTANDING"]
     if index >= 2 and (name.startswith(("udlit-", "constexpr-initlist", "typeid", "nsdmi12")) or
-                       name in {"ref-qual19.C", "ref-qual20.C", "utf8.C", "alignof7.C", "alignof8.C", "fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
+                       name in {"initlist-eh1.C", "ref-qual19.C", "ref-qual20.C", "utf8.C", "alignof7.C", "alignof8.C", "fold1.C", "lambda-init5.C", "lambda-init8.C", "class-deduction15.C",
                                 "class-deduction16.C", "class-deduction17.C", "decomp12.C", "decomp17.C", "decomp23.C", "decomp29.C"}):
         flags += ["-I", root / "libcxx/include"]
     if index >= 2 and name in {"thunk1.C", "thunk7.C", "udlit-addr.C", "udlit-args2.C", "alignof7.C", "alignof8.C", "typeid9.C"}:
@@ -1169,6 +1169,7 @@ receiver_drivers = {
 lambda_suite("cpp1z", receiver_cases, "lambda-this.json", receiver_drivers, set())
 
 list_cases = ["constexpr-initlist"] + [f"constexpr-initlist{i}" for i in range(2, 12)] + ["constexpr-initlist11a"]
+list_cases.append("initlist-eh1")
 list_rows = survey("cpp0x", list_cases, "initlists.json")
 for row in list_rows:
     if row["name"] in {"constexpr-initlist.C", "constexpr-initlist2.C", "constexpr-initlist3.C", "constexpr-initlist4.C", "constexpr-initlist5.C", "constexpr-initlist6.C", "constexpr-initlist8.C", "constexpr-initlist9.C", "constexpr-initlist10.C", "constexpr-initlist11.C"} and row["status"] != "accepted":
@@ -1179,6 +1180,9 @@ for row in list_rows:
     if row["name"] == "constexpr-initlist11a.C" and row["accepted"][2:] != [False, False]:
         raise SystemExit(f"accepted an invalid local constexpr backing array: {row}")
 driver = sources / "cpp0x" / "check-list.cpp"
+for i in range(len(compilers)):
+    exercise(i, "initlist-eh1.C", driver.with_name(f"list-unwind-{i}"), driver.with_name("initlist-eh1.C"))
+print("GCC cpp0x runtime OK initlist-eh1.C")
 for i in range(len(compilers)):
     exercise(i, "constexpr-initlist.C", driver.with_name(f"custom-list-{i}"), driver.with_name("constexpr-initlist.C"))
 print("GCC cpp0x runtime OK constexpr-initlist.C")
@@ -2022,13 +2026,13 @@ for suite, cases, drivers in [
             exercise(i, name, checkout / f"execute-{name}-{i}", source)
         print("GCC function address runtime OK", name, flush=True)
 
-if len(syntax) != 851 or not runtime.keys() <= syntax.keys():
+if len(syntax) != 852 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 580 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 581 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -2083,7 +2087,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 412 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 413 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

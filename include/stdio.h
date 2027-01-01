@@ -28,6 +28,8 @@ extern "C" int fgetc(FILE *);
 extern "C" int getchar();
 extern "C" char *fgets(char *, int, FILE *);
 extern "C" int fputc(int, FILE *);
+extern "C" int scanf(const char *, ...);
+extern "C" int sscanf(const char *, const char *, ...);
 extern "C" int printf(const char *, ...);
 extern "C" int fprintf(FILE *, const char *, ...);
 extern "C" int sprintf(char *, const char *, ...);

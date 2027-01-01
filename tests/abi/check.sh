@@ -211,6 +211,31 @@ for main in narrow-main.o host-narrow-main.o; do
     done
 done
 export LC_ALL=C
+src="$root/tests/abi/scan-input.cpp"
+printf 'job=+42%%;alpha rest\n17X\000\377!\n? -0x2a' >scan.in
+for compiler in g++ clang++ hosted freestanding; do
+    case "$compiler" in
+        hosted)
+            "$tcpp" -std=c++17 -I "$root/include" -I "$root/libcxx/include" -c "$src" -o scan.o
+            c++ scan.o -o scan ;;
+        freestanding)
+            "$tcpp" -std=c++17 -I "$root/include" -I "$root/libcxx/include" \
+                -DTCPP_FREESTANDING "$root/libc/linux.cpp" "$src" -o scan
+            readelf -lWd scan >scan.elf
+            if grep -Eq 'INTERP|NEEDED|RWE' scan.elf; then exit 1; fi ;;
+        *) "$compiler" -std=c++17 -pedantic-errors "$src" -o scan ;;
+    esac
+    for mode in file pipe; do
+        status=0
+        if test "$mode" = file; then
+            timeout 10 ./scan <scan.in >scan.out || status=$?
+        else
+            cat scan.in | timeout 10 ./scan >scan.out || status=$?
+        fi
+        echo "Formatted input [$compiler] $mode exit $status"
+        test "$status" = 0 && test ! -s scan.out || exit 1
+    done
+done
 for name in buffer-format float-format float-varargs; do
     src="$root/tests/abi/$name.cpp"
     "$tcpp" -I "$root/include" -I "$root/libcxx/include" -c "$src" -o float-va.o

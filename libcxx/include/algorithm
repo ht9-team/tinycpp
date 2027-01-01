@@ -43,6 +43,20 @@ template<class It, class T> It find(It first, It last, const T &value) {
     while (first != last && !(*first == value)) ++first;
     return first;
 }
+// Keep the retained prefix in order. Until the first hole, each element
+// is already in place and a move assignment could be a self-move.
+template<class It, class Pred> It remove_if(It first, It last, Pred pred) {
+    It out = first;
+    for (; first != last; ++first) {
+        if (pred(*first)) continue;
+        if (out != first) *out = std::move(*first);
+        ++out;
+    }
+    return out;
+}
+template<class It, class T> It remove(It first, It last, const T &value) {
+    return std::remove_if(first, last, [&value](auto &&item) { return item == value; });
+}
 template<class It, class T> void fill(It first, It last, const T &value) {
     while (first != last) *first++ = value;
 }

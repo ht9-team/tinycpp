@@ -3,6 +3,7 @@
 namespace std {
     using ::FILE, ::fopen, ::fclose, ::fseek, ::ftell, ::fread, ::fwrite, ::fflush;
     using ::fgetc, ::getchar, ::fgets;
+    using ::scanf, ::sscanf;
     using ::printf, ::fprintf, ::vfprintf, ::puts, ::fputc;
     using ::sprintf, ::snprintf, ::vsprintf, ::vsnprintf;
 }

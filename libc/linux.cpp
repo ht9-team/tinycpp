@@ -163,9 +163,22 @@ static ssize_t io_call(int operation, int fd, long data, size_t size) {
     do { n = os(operation, fd, data, size); } while (n < 0 && errno == EINTR);
     return n;
 }
-ssize_t read(int fd, void *p, size_t n) { return io_call(0, fd, (long)p, n); }
+// scanf may inspect one byte past a field on a pipe. Keep byte + 1 so
+// a pending NUL differs from an empty slot. A short read is permitted.
+static int pending_input;
+ssize_t read(int fd, void *p, size_t n) {
+    if (!fd && n && pending_input) {
+        *(unsigned char *)p = (unsigned char)(pending_input - 1);
+        pending_input = 0;
+        return 1;
+    }
+    return io_call(0, fd, (long)p, n);
+}
 ssize_t write(int fd, const void *p, size_t n) { return io_call(1, fd, (long)p, n); }
-int close(int fd) { return os(3, fd); }
+int close(int fd) {
+    if (!fd) pending_input = 0;
+    return os(3, fd);
+}
 int isatty(int fd) {
     char settings[64];
     return os(16, fd, 0x5401, (long)settings) == 0;
@@ -204,16 +217,26 @@ FILE *fopen(const char *path, const char *mode) {
 }
 int fclose(FILE *f) { return close(descriptor(f)); }
 int fseek(FILE *f, long offset, int origin) {
-    return os(8, descriptor(f), offset, origin) < 0 ? -1 : 0;
+    if (f == stdin && pending_input && origin == 1) {
+        if (offset == INT64_MIN) return -1;
+        --offset;
+    }
+    if (os(8, descriptor(f), offset, origin) < 0) return -1;
+    if (f == stdin) pending_input = 0;
+    return 0;
 }
-long ftell(FILE *f) { return os(8, descriptor(f), 0, 1); }
+long ftell(FILE *f) {
+    long pos = os(8, descriptor(f), 0, 1);
+    return pos > 0 && f == stdin && pending_input ? pos - 1 : pos;
+}
 int fflush(FILE *f) { return 0; }
 static size_t transfer(int operation, long data, size_t size, size_t count, FILE *f) {
     if (!size || count > SIZE_MAX / size) return 0;
     size_t total = size * count;
     size_t pos = 0;
     while (pos < total) {
-        long n = io_call(operation, descriptor(f), data + pos, total - pos);
+        long n = operation ? io_call(operation, descriptor(f), data + pos, total - pos) :
+                             read(descriptor(f), (void *)(data + pos), total - pos);
         if (n <= 0) break;
         pos += (size_t)n;
     }
@@ -257,6 +280,167 @@ int puts(const char *s) {
     size_t n = strlen(s);
     if (fwrite(s, 1, n, stdout) != n) return -1;
     return fputc(10, stdout);
+}
+
+// A null text cursor denotes stdin. Never read the next byte after a
+// fixed-width conversion has consumed its last character.
+struct ScanInput {
+    const char *text;
+    int peek() {
+        if (text) return *text ? (unsigned char)*text : EOF;
+        if (!pending_input) pending_input = getchar() + 1;
+        return pending_input - 1;
+    }
+    void advance() {
+        if (text) ++text;
+        else pending_input = 0;
+    }
+};
+
+static bool scan_space(int c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
+static int scan_digit(int c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return 16;
+}
+
+static bool scan_integer(ScanInput *in, int spec, int width, unsigned long *value) {
+    int c = in->peek();
+    bool negative = c == '-';
+    if (negative || c == '+') {
+        in->advance();
+        if (!--width) return false;
+        c = in->peek();
+    }
+    int base = spec == 'o' ? 8 : spec == 'x' || spec == 'X' ? 16 : 10;
+    unsigned long n = 0;
+    bool digits = false;
+    if (c == '0' && (spec == 'i' || base == 16)) {
+        in->advance();
+        --width;
+        digits = true;
+        if (spec == 'i') base = 8;
+        if (width && (in->peek() == 'x' || in->peek() == 'X')) {
+            in->advance();
+            --width;
+            digits = false;
+            base = 16;
+        }
+    }
+    while (width > 0) {
+        int d = scan_digit(in->peek());
+        if (d >= base) break;
+        n = n * base + d;
+        digits = true;
+        in->advance();
+        --width;
+    }
+    *value = negative ? 0UL - n : n;
+    return digits;
+}
+
+static int scan_input(const char *text, const char *fmt, va_list ap) {
+    ScanInput in = {text};
+    int count = 0;
+    while (*fmt) {
+        if (scan_space(*fmt)) {
+            do { ++fmt; } while (scan_space(*fmt));
+            while (scan_space(in.peek())) in.advance();
+            continue;
+        }
+        if (*fmt != '%') {
+            int c = in.peek();
+            if (c == EOF) return count ? count : EOF;
+            if (c != (unsigned char)*fmt++) return count;
+            in.advance();
+            continue;
+        }
+        ++fmt;
+        bool skip = *fmt == '*';
+        if (skip) ++fmt;
+        int width = 0;
+        while (*fmt >= '0' && *fmt <= '9') {
+            int digit = *fmt++ - '0';
+            if (width > (INT32_MAX - digit) / 10) return count;
+            width = width * 10 + digit;
+        }
+        int length = 0;
+        if (*fmt == 'h' || *fmt == 'l') {
+            int letter = *fmt++;
+            length = letter == 'h' ? -1 : 1;
+            if (*fmt == letter) {
+                ++fmt;
+                length *= 2;
+            }
+        } else if (*fmt == 'z') {
+            ++fmt;
+            length = 1; // Linux x86-64 size_t is unsigned long
+        }
+        int spec = *fmt++;
+        bool number = spec == 'd' || spec == 'i' || spec == 'u' ||
+                      spec == 'x' || spec == 'X' || spec == 'o';
+        if (!number && (length || (spec != 'c' && spec != 's' && spec != '%'))) return count;
+        if (!width) width = spec == 'c' ? 1 : INT32_MAX;
+        if (spec != 'c') {
+            while (scan_space(in.peek())) in.advance();
+        }
+        int c = in.peek();
+        if (c == EOF) return count ? count : EOF;
+        if (spec == '%') {
+            if (c != '%') return count;
+            in.advance();
+            continue;
+        }
+        if (number) {
+            unsigned long n;
+            if (!scan_integer(&in, spec, width, &n)) return count;
+            if (skip) continue;
+            if (spec == 'd' || spec == 'i') {
+                if (length == -2) *va_arg(ap, signed char *) = (signed char)n;
+                else if (length == -1) *va_arg(ap, short *) = (short)n;
+                else if (length == 1) *va_arg(ap, long *) = (long)n;
+                else if (length == 2) *va_arg(ap, long long *) = (long long)n;
+                else *va_arg(ap, int *) = (int)n;
+            } else {
+                if (length == -2) *va_arg(ap, unsigned char *) = (unsigned char)n;
+                else if (length == -1) *va_arg(ap, unsigned short *) = (unsigned short)n;
+                else if (length == 1) *va_arg(ap, unsigned long *) = n;
+                else if (length == 2) *va_arg(ap, unsigned long long *) = n;
+                else *va_arg(ap, unsigned *) = (unsigned)n;
+            }
+        } else {
+            char *out = skip ? nullptr : va_arg(ap, char *);
+            int used = 0;
+            while (used < width) {
+                c = in.peek();
+                if (c == EOF || (spec == 's' && scan_space(c))) break;
+                if (!skip) out[used] = (char)c;
+                ++used;
+                in.advance();
+            }
+            if (spec == 'c' && used != width) return count ? count : EOF;
+            if (skip) continue;
+            if (spec == 's') out[used] = 0;
+        }
+        ++count;
+    }
+    return count;
+}
+
+int scanf(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = scan_input(nullptr, fmt, ap);
+    va_end(ap);
+    return n;
+}
+int sscanf(const char *text, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = scan_input(text, fmt, ap);
+    va_end(ap);
+    return n;
 }
 
 // Exact decimal digits of a nonnegative finite binary64, least significant
