@@ -27,7 +27,7 @@ ctest --test-dir out-words --output-on-failure
 
 [任务队列](examples/queue) 用 `std::vector<std::unique_ptr<Job>>` 保存不能复制的任务。主程序把所有权交给静态库，再逐个取回。[0.283.0 验收](https://github.com/ht9-team/tinycpp/actions/runs/53096343301/job/164419078636) 在 Ninja 和 Unix Makefiles 下通过。运行结果为 `6 jobs, 42 units`。
 
-[下载 Linux x86-64 开发包](https://github.com/ht9-team/tinycpp/actions/runs/53100531806/artifacts/18386567392)。其中普通静态编译器约 1.46 MiB，独立版约 2.16 MiB，均未压缩。
+[下载 Linux x86-64 开发包](https://github.com/ht9-team/tinycpp/actions/runs/53103429413/artifacts/18387334643)。其中普通静态编译器约 1.46 MiB，独立版约 2.17 MiB，均未压缩。
 
 ```sh
 cmake -G Ninja -S examples/queue -B out-queue -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/TinyCPP.cmake"
@@ -623,11 +623,11 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 [按条件删除](tests/libcxx/erase-remove.cpp) 支持 `v.erase(std::remove_if(v.begin(), v.end(), pred), v.end())`。单独调用 remove 或 remove_if 只移动元素，保持保留项的相对顺序。需要调用 erase 才会减小容器长度。
 
-[格式化输入](tests/abi/scan-input.cpp) 通过完整 Linux 运行时支持 `std::scanf` 和 `std::sscanf`。可以用 d、i、u、o、x、X 读取整数，支持 hh、h、l、ll、z、字段宽度和跳过赋值。[条件表达式](tests/abi/narrow-main.cpp) 在字节值和 EOF 之间选择时会保留完整的 int 结果。[窄位域用例](tests/abi/conditional-field.cpp) 分别核对值与类型。读取字符用 %c，读取单词应限制宽度，例如给 8 字节数组使用 %7s。未实现浮点、宽字符和字符集合。构建时加上 `-DTCPP_FREESTANDING libc/linux.cpp`。
+[格式化输入](tests/abi/scan-input.cpp) 通过完整 Linux 运行时支持 `std::scanf` 和 `std::sscanf`。可以用 d、i、u、o、x、X 读取整数，支持 hh、h、l、ll、z、字段宽度和跳过赋值。[条件表达式](tests/abi/narrow-main.cpp) 在字节值和 EOF 之间选择时会保留完整的 int 结果。[窄位域用例](tests/abi/conditional-field.cpp) 分别核对值与类型。在本轮 Linux 环境中，5 位无符号位域和 -1 组成条件表达式时，TinyCPP 与 Clang++ 得到 int 的 -1，G++ 得到 unsigned int 的 4294967295。读取字符用 %c，读取单词应限制宽度，例如给 8 字节数组使用 %7s。未实现浮点、宽字符和字符集合。构建时加上 `-DTCPP_FREESTANDING libc/linux.cpp`。
 
 ## 外部测试
 
-[AtCoder Library 并查集](https://github.com/atcoder/ac-library/tree/864245a00b00dd008d1abfdc239618fdb7d139da) 用作独立项目样本。[验证脚本](tests/external/dsu.sh) 直接编译原版头文件和 dsu_practice.cpp，用 16 次操作核对 9 条查询结果。另用[分组程序](tests/external/dsu-groups.cpp) 检查嵌套 vector 的复制、移动和删除。此项与 GCC 语法调查分开计数。上游源码只供 CI 验证，未加入开发包。
+[AtCoder Library 并查集](https://github.com/atcoder/ac-library/tree/864245a00b00dd008d1abfdc239618fdb7d139da) 用作独立项目样本。[验证脚本](tests/external/dsu.sh) 直接编译原版头文件和 dsu_practice.cpp，用 16 次操作核对 9 条查询结果。另用[分组程序](tests/external/dsu-groups.cpp) 检查嵌套 vector 的复制、移动和删除。[0.285.0 的验证](https://github.com/ht9-team/tinycpp/actions/runs/53103429413/job/164441248158) 中，G++、Clang++、普通版和独立版的两个程序都输出了预期结果。此项与 GCC 语法调查分开计数。上游源码只供 CI 验证，未加入开发包。
 
 从 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/workflows/ci.yml) 下载 `tinycpp-comparison`。GCC 专项调查选择了 852 份源码，涵盖正例、反例和编译器扩展。以下数字不能换算为 C++17 标准覆盖率。
 
@@ -642,9 +642,9 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-[0.283.0 的对照报告](https://github.com/ht9-team/tinycpp/actions/runs/53096343301/artifacts/18384856603) 中，四方共同接受 578 份、共同拒绝 225 份，两套参考编译器对 39 份有分歧。另有 9 份源码两套参考均接受而 TinyCPP 拒绝。移除 `-w` 后，两套参考共同拒绝其中 7 份，只有 G++ 接受 nullptr22.C，两套均接受含扩展汇编的 noexcept-type14.C。另取 4 个去掉扩展的可移植对照，四方编译和运行均通过，原调查计数不变。
+[0.285.0 的对照报告](https://github.com/ht9-team/tinycpp/actions/runs/53103429413/artifacts/18387748470) 中，四方共同接受 579 份、共同拒绝 225 份，两套参考编译器对 39 份有分歧。另有 9 份源码两套参考均接受而 TinyCPP 拒绝。移除 `-w` 后，两套参考共同拒绝其中 7 份，只有 G++ 接受 nullptr22.C，两套均接受含扩展汇编的 noexcept-type14.C。另取 4 个去掉扩展的可移植对照，四方编译和运行均通过，原调查计数不变。
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。0.283.0 的两代 TinyCPP 各运行通过 412 份，其中 407 份四方均通过。部分用例需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。0.285.0 的两代 TinyCPP 各运行通过 413 份，其中 408 份四方均通过。部分用例需要附加驱动。
 
 [语法回归清单](tests/external/gcc-required.txt) 列出 581 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
