@@ -1022,9 +1022,9 @@ int main() {
     if (status) { printf("static function template failure %d\n", status); return 1; }
     puts("1000 static function template failure/recovery cycles, identical ELF objects OK");
     const char open_array_ok[] =
-        "template<class>struct A;template<class T>struct A<T[]>{T value;};A<int[]> a;";
+        "template<class>struct A;template<class T>struct A<T[]>{T value;};A<int[]> a;int f(){return a.value;}";
     const char open_array_error[] =
-        "template<class>struct A;template<class T>struct A<T[]>{T value;};A<int[3]> a;";
+        "template<class>struct A;template<class T>struct A<T[]>{T value;};A<int[3]> a;int f(){return a.value;}";
     status = recovery(plain, enabled, a, b, {open_array_ok, sizeof(open_array_ok)-1},
                       {open_array_error, sizeof(open_array_error)-1}, 327);
     if (status) { printf("unknown-bound specialization failure %d\n", status); return 1; }

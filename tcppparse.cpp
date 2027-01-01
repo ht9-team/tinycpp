@@ -1489,7 +1489,7 @@ struct Parser {
     bool method_data(Symbol *global, int offset, Symbol *target, int64_t adjustment);
     Node *init_value(Type *type, int slot, Symbol *global, int offset, Node *n, Field *variant = nullptr, bool base = false);
     bool direct_initializer(Generic *head = nullptr);
-    bool direct_global(Type *type);
+    bool direct_global(Type *type, Token name);
     bool lifetime_function(Symbol *global, Node *action, bool finish, Symbol **callback = nullptr);
     Node *register_static(Symbol *storage, Node *actions);
     Node *dynamic_initializer(Symbol *global, Node *value);
@@ -5994,8 +5994,8 @@ bool Parser::bind_pack(Generic *g, PackItem *items, int count) {
     for (PackItem *item = items; item; item = item->next) {
         char digits[16];
         integer_key(index++, digits);
-        Token suffix = {TK_WORD, tok.at, digits, 4};
-        Token hidden = {TK_WORD, tok.at, "$arg", 4};
+        Token suffix = {TK_WORD, g->pack.at, digits, 4};
+        Token hidden = {TK_WORD, suffix.at, "$arg", 4};
         if (!combine(&item->type_name, g->pack, suffix) ||
             !combine(&item->argument, hidden, suffix)) return false;
         if (g->model_pack) continue;
@@ -18045,6 +18045,20 @@ bool Parser::transfer_trait(Type *type, bool move, bool safe, int level, bool ba
         for (Symbol *s = head; s; s = s->overload)
             if (s != best && transfer_parameter(s) && viable(s, &object, &arg, true) &&
                 !better(best, s, &object, &arg, nullptr)) return false;
+        // A noexcept constructor can still require a throwing default
+        // argument. Inspect the omitted expressions without emitting a call.
+        if (safe) {
+            for (Parameter *p = best->params->next->next; p; p = p->next) {
+                if (!p->default_expression) continue;
+                Parser probe = {};
+                probe.unit = unit;
+                probe.state = state;
+                probe.template_depth = template_depth;
+                probe.unevaluated = true;
+                Node *value = probe.default_expression(p->default_expression);
+                if (!value || can_throw(value)) return false;
+            }
+        }
         if (!best->defaulted || best->defaulted_late) return !safe || best->nonthrowing;
         move = best->params->next->rvalue;
     } else if (special(type, false)) move = false;
@@ -21280,7 +21294,11 @@ bool Parser::enumeration() {
 
 // A parenthesized expression after a global class object can call its
 // constructor. Keep empty lists and parameter declarations as functions.
-bool Parser::direct_global(Type *type) {
+bool Parser::direct_global(Type *type, Token name) {
+    // The template head has already classified this declaration. The first
+    // parameter can be a pack name, which is not an ordinary type alias.
+    if (instantiating && instantiating->function && same(name, instance_name))
+        return instantiating->variable;
     return is("(") && (special(type, true) || constructor_template(type)) && direct_initializer();
 }
 
@@ -21414,7 +21432,8 @@ bool Parser::top_level() {
                 Lexer saved = lexer;
                 Token open = tok;
                 next();
-                function = is(")") || is("...") || (starts_type() && !type_expression());
+                function = (instantiating && instantiating->function && same(var, instance_name)) ||
+                           is(")") || is("...") || (starts_type() && !type_expression());
                 lexer = saved;
                 tok = open;
             }
@@ -21658,7 +21677,7 @@ bool Parser::top_level() {
         }
         return ok;
     }
-    if (reference && !(is("(") && !direct_global(type))) {
+    if (reference && !(is("(") && !direct_global(type, name))) {
         if (external && !c_linkage && !required && !shared && !rvalue && is(";")) {
             Symbol *prior = lookup(name);
             if (prior) {
@@ -21678,7 +21697,7 @@ bool Parser::top_level() {
     }
     bool in_list = false;
     for (;;) {
-        if (is("(") && !direct_global(type)) {
+        if (is("(") && !direct_global(type, name)) {
             if (specified) return fail("alignment on function declaration");
             if (!declarator(type, name, nullptr, false, 0, internal, external, c_linkage, false,
                             required, shared || required, false, reference, false, false, false,
@@ -21966,7 +21985,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
             *tail = dest;
             tail = &dest->next;
         }
-    } else if ((owner || local_decl || !direct_global(type)) && take("(")) {
+    } else if ((owner || local_decl || !direct_global(type, name)) && take("(")) {
         if (type->kind == ARRAY || type->kind == FUNCTION_TYPE)
             return fail("invalid function result type");
         arity = 0;

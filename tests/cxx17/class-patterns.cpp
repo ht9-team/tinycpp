@@ -41,6 +41,17 @@ static_assert(ArrayCase<Incomplete[]>::id == 1 && ArrayCase<Incomplete[3]>::id =
 static_assert(Equal<ArrayCase<const volatile int[]>::element_type, const volatile int>::width == sizeof(int));
 static_assert(Equal<ArrayCase<const int[][3]>::element_type, const int[3]>::width == 3 * sizeof(int));
 
+// Replaying a function returning a constructed class must not treat the
+// first pack name as the expression initializing a global object.
+template<class T> struct Result {
+    T value;
+    explicit Result(T n) : value(n) {}
+};
+template<class T, class... A> Result<T> result(A &&...args) {
+    return Result<T>(T(args...));
+}
+template<class... A> auto &first_ref(A &...args) { return (args, ...); }
+
 template<class... T> struct List { static constexpr int id = 0; };
 template<class T> struct List<T *> { static constexpr int id = 1; };
 static_assert(List<int *>::id == 1 && List<int *, char>::id == 0);
@@ -88,6 +99,8 @@ template<class> int local_shadow() {
     return 4;
 }
 int main() {
+    int x = 42;
+    if (result<int>().value || result<int>(x).value != 42 || &first_ref(x) != &x) return 31;
     if (param_shadow<true>() != 1 || local_shadow<int>() != 4) return 3;
     if (&number<int, 40+2> != &number<int, 42>) return 4;
     if (&number<int, 1> == &number<int, 2>) return 5;

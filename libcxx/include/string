@@ -33,7 +33,9 @@ public:
         if (s) assign(s);
     }
     string(const char *s, size_t n) : data_(nullptr), size_(0), capacity_(0) { splice(0, 0, s, n); }
-    string(const string &other) : data_(nullptr), size_(0), capacity_(0) { copy_from(other); }
+    string(const string &other) : data_(nullptr), size_(0), capacity_(0) {
+        if (!copy_from(other)) throw std::bad_alloc();
+    }
     string(string &&other) noexcept : data_(nullptr), size_(0), capacity_(0) { move_from(other); }
     string &operator=(const string &other) { copy_from(other); return *this; }
     string &operator=(string &&other) noexcept { move_from(other); return *this; }

@@ -4,9 +4,10 @@ set -eu
 bin=$1
 root=$2
 failed=0
-for sample in ownership ownership-array vector-objects vector-values; do
+for sample in ownership ownership-array vector-objects vector-values vector-allocation; do
     src="$root/tests/libcxx/$sample.cpp"
     for mode in g++ clang++ minimal full; do
+        if test "$sample" = vector-allocation && test "$mode" != minimal && test "$mode" != full; then continue; fi
         set -- -std=c++17
         if test "$mode" = minimal || test "$mode" = full; then
             compiler=$bin

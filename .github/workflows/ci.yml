@@ -44,9 +44,13 @@ jobs:
         run: |
           test -x build/plain/tcpp || exit 0
           set +e
-          for sample in tests/libcxx/{ownership,ownership-array,vector-objects,vector-values,main,ranges}.cpp examples/queue/{jobs,main}.cpp tests/cxx17/class-patterns.cpp; do
+          for sample in tests/libcxx/{ownership,ownership-array,vector-objects,vector-values,vector-allocation,main,ranges}.cpp examples/queue/{jobs,main}.cpp tests/cxx17/class-patterns.cpp; do
             timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -c "$sample" -o build/ownership.o
             echo "Ownership compile $sample status $?"
+          done
+          for sample in ownership ownership-array vector-objects vector-values vector-allocation; do
+            timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include -run "tests/libcxx/$sample.cpp"
+            echo "Ownership execution $sample status $?"
           done
           timeout 15 build/plain/tcpp -std=c++17 -I include -I libcxx/include examples/queue/jobs.cpp -run examples/queue/main.cpp
           echo "Queue direct status $?"
@@ -332,7 +336,7 @@ jobs:
           cp build/standalone/tcpp2 dist/tcpp-standalone
           cp -R libc libcxx examples cmake dist/
           mkdir -p dist/tests/{abi,libcxx,cxx17,pp}
-          cp tests/libcxx/{ownership,ownership-array,vector-objects,vector-values}.cpp dist/tests/libcxx/
+          cp tests/libcxx/{ownership,ownership-array,vector-objects,vector-values,vector-allocation}.cpp dist/tests/libcxx/
           cp -R tests/pp/locations dist/tests/pp/
           cp tests/cxx17/extern-class* dist/tests/cxx17/
           cp tests/cxx17/{callback-prefix,callback-selection,align-query,trailing-results,trailing-overloads,global-prvalues,global-effects,decltype-base,decltype-values,decltype-lookup,inherited-diamond,inherited-shared,inherited-copy,inherited-omission,inherited-ctors,inherited-templates,inherited-lifetime,using-templates,mixed-templates,using-template-ops,visitor-generic,lambda-patterns,lambda-targets,using-mixed,using-address,value-prefix,value-patterns,value-functions,callback-fields,callback-overloads,visitor-packs,outside-lifetime,outside-operators,outside-return,function-types,template-models,template-deduction,template-members,nested-methods,nested-packs,template-friends,constant-dispatch,constant-layout,lambda-scope,constant-table,constant-receivers,member-instantiation,list-elements,direct-variables,constant-links,method-values,method-specializations,mixed-packs,paired-types,ellipsis,lambda-folds,fold-parameters,parameter-substitution,value-expressions,forwarding,nested-types,zip-types,tuple-pack,binding-cv,decltype-forward,null-extensions,qualified-types,pointer-query,deduction-values,deduction-pairs,deduction-models,replace-lib,replace-main,using-operators,array-packs,allocation-overloads,allocation-late,allocation,protected,special-members,constant-constructors,range-lifetime,iterators,value-abi-main,value-abi-lib}.cpp tests/cxx17/value-abi.h dist/tests/cxx17/
@@ -397,7 +401,7 @@ jobs:
           timeout 15 ./tcpp-standalone -std=c++17 -I include -I libcxx/include examples/queue/jobs.cpp -run examples/queue/main.cpp >queue.log
           printf '6 jobs, 42 units\n' | cmp - queue.log
           rm queue.log
-          for sample in ownership ownership-array vector-objects vector-values; do
+          for sample in ownership ownership-array vector-objects vector-values vector-allocation; do
             timeout 15 ./tcpp-standalone -std=c++17 -I include -I libcxx/include -run "tests/libcxx/$sample.cpp"
           done
           echo "Packaged job queue, unique ownership and vector lifetimes OK"
@@ -555,7 +559,7 @@ jobs:
           g++ -std=c++17 -nostdinc++ -I libcxx/include -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -no-pie examples/adapters/{adapter,main}.cpp -o build/adapters-sanitized
           timeout 15 build/adapters-sanitized
           echo "Bundled utility forwarding ASan, LSan and UBSan OK"
-          for sample in string map map-order ownership ownership-array vector-objects vector-values; do
+          for sample in string map map-order ownership ownership-array vector-objects vector-values vector-allocation; do
             g++ -std=c++17 -nostdinc++ -I libcxx/include -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -no-pie "tests/libcxx/$sample.cpp" -o build/container-sanitized
             timeout 15 build/container-sanitized
             echo "Bundled $sample ASan, LSan and UBSan OK"
