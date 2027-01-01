@@ -176,6 +176,9 @@ def survey(suite, cases, report, includes=()):
     label = {"decltype.json": "cpp0x decltype",
              "destructor-noexcept.json": "cpp0x implicit destructor exception specifications",
              "function-try.json": "eh function try blocks and exception destruction",
+             "constructor-noexcept.json": "cpp0x defaulted constructors and argument construction",
+             "implicit-constructors.json": "eh implicit constructor exception propagation",
+             "partial-construction.json": "eh aggregate and array construction rollback",
              "sized-deallocation.json": "cpp1y sized deallocation",
              "aligned-new.json": "cpp1z aligned allocation",
              "constructor-paths.json": "cpp1z inherited constructor paths",
@@ -597,7 +600,7 @@ for number in (2, 5, 8, 12, 13, 15, 16, 17, 18, 22, 24, 25, 26, 27):
 # Keep the upstream static assertions, then exercise destruction on scope
 # exit. True3 deliberately throws from a non-throwing destructor, so it
 # belongs only in the original unevaluated operands.
-destructor_drivers = {
+special_drivers = {
     "noexcept17": """
         int destroyed;
         True2::~True2() { ++destroyed; }
@@ -619,34 +622,83 @@ destructor_drivers = {
             ExplicitE e; ExplicitF f; ExplicitG g; ExplicitH h;
             return caught != 4;
         }""",
+    # The original prvalues initialize the parameter directly in C++17.
+    # An lvalue still needs the potentially throwing copy constructor.
+    "noexcept23": "int main() { f(); A x; static_assert(!noexcept(a(x))); a(x); }",
+    "noexcept24": "int main() { g(); A<int> x; static_assert(!noexcept(a(x))); a(x); }",
+    "defaulted16": "int main() { static_assert(!noexcept(A())); A x; }",
+    "defaulted43": """int main() {
+            static_assert(noexcept(A()) && !noexcept(B()) && noexcept(C()));
+            A x; B y; C z;
+        }""",
+    # get() itself can throw. Use its return type to isolate the copy
+    # selected for the const member, even when the wrapper is moved.
+    "defaulted36": """
+        using Wrapped = decltype(get());
+        void check(Wrapped &x) {
+            static_assert(noexcept(Wrapped()));
+            static_assert(!noexcept(Wrapped(x)));
+            static_assert(!noexcept(Wrapped(static_cast<Wrapped &&>(x))));
+        }""",
+    "synth1": "void check(const A &x) { static_assert(!noexcept(A(x))); }",
+    "synth2": "static_assert(!noexcept(bar()));",
+    "array1": """
+        int attempts, live, stop;
+        A::A() { if (++attempts == stop) throw stop; ++live; }
+        A::~A() noexcept { --live; }
+        int main() {
+            for (stop = 1; stop <= 11; ++stop) {
+                int caught = 0;
+                attempts = 0;
+                try { f(); } catch (int n) { caught = n; }
+                if (live || caught != (stop == 11 ? 0 : stop)) return stop;
+            }
+        }""",
 }
-destructor_errors = []
+special_errors = []
 for suite, names, report in [
-        ("cpp0x", list(destructor_drivers), "destructor-noexcept.json"),
-        ("eh", ["ctor-fntry1", "dtor1", "dtor4"], "function-try.json")]:
+        ("cpp0x", ["noexcept17", "noexcept21"], "destructor-noexcept.json"),
+        ("eh", ["ctor-fntry1", "dtor1", "dtor4"], "function-try.json"),
+        ("cpp0x", ["noexcept23", "noexcept24", "defaulted16", "defaulted25", "defaulted36", "defaulted43"],
+         "constructor-noexcept.json"),
+        ("eh", ["synth1", "synth2"], "implicit-constructors.json"),
+        ("eh", ["partial1", "aggregate1", "aggregate2", "array1", "defarg1"], "partial-construction.json")]:
     for row in survey(suite, names, report):
         name = row["name"]
         if name == "dtor4.C":
             if row["status"] != "all-rejected" or not all(
                     "dtor4.C:14:" in msg and "member is private" in msg for msg in row["diagnostics"][2:]):
-                destructor_errors.append(row)
+                special_errors.append(row)
+            continue
+        if name == "defaulted25.C":
+            # A declared copy constructor suppresses the implicit default constructor.
+            if row["status"] != "all-rejected" or not all(
+                    "defaulted25.C:10:" in msg for msg in row["diagnostics"][2:]):
+                special_errors.append(row)
             continue
         if row["status"] != "accepted":
-            destructor_errors.append(row)
+            special_errors.append(row)
             continue
         source = sources / suite / name
-        body = destructor_drivers.get(source.stem)
+        body = special_drivers.get(source.stem)
         if body:
             source = source.with_name(f"driver-{name}")
             source.write_text(f'#include "{name}"\n{body}\n')
-        for i in range(len(compilers)):
+        for i, compiler in enumerate(compilers):
             try:
-                exercise(i, name, source.with_name(f"run-{name}-{i}"), source)
+                if name == "defaulted36.C":
+                    # The original main is empty. Count this as syntax only.
+                    flags = ["-pedantic-errors"] if i < 2 else []
+                    subprocess.run([compiler, *compiler_flags(i, name), *flags, "-fsyntax-only", source],
+                                   check=True, timeout=10)
+                else:
+                    exercise(i, name, source.with_name(f"run-{name}-{i}"), source)
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
-                destructor_errors.append(f"{name} {labels[i]}: {exc}")
-        print("GCC destruction runtime", name, [r["status"] for r in runtime[f"{suite}/{name}"].values()], flush=True)
-if destructor_errors:
-    raise SystemExit(f"unexpected destructor exception results: {destructor_errors}")
+                special_errors.append(f"{name} {labels[i]}: {exc}")
+        if name != "defaulted36.C":
+            print("GCC special member runtime", name, [r["status"] for r in runtime[f"{suite}/{name}"].values()], flush=True)
+if special_errors:
+    raise SystemExit(f"unexpected special member exception results: {special_errors}")
 
 deduction = survey("cpp1z", [f"class-deduction{i}" for i in range(1, 31)], "deduction.json")
 for i, row in enumerate(deduction, 1):
@@ -1909,13 +1961,13 @@ for suite, cases, drivers in [
             exercise(i, name, checkout / f"execute-{name}-{i}", source)
         print("GCC function address runtime OK", name, flush=True)
 
-if len(syntax) != 832 or not runtime.keys() <= syntax.keys():
+if len(syntax) != 845 or not runtime.keys() <= syntax.keys():
     raise SystemExit("incomplete GCC syntax matrix or untracked runtime file")
 # A new success cannot compensate for losing an unrelated file. Check
 # both TinyCPP builds even if the two reference compilers start disagreeing.
 baseline = Path(__file__).with_name("gcc-required.txt").read_text().splitlines()
 required = set(baseline)
-if len(required) < 563 or len(required) != len(baseline) or not required <= syntax.keys():
+if len(required) < 575 or len(required) != len(baseline) or not required <= syntax.keys():
     raise SystemExit(f"invalid GCC acceptance baseline, missing inputs {sorted(required - syntax.keys())}")
 lost = sorted(required - tiny_accepted)
 gained = sorted(name for name, category in syntax.items() if category == "accepted" and name not in required)
@@ -1970,7 +2022,7 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
 execution_report = dict(revision=revision, commit=os.environ.get("GITHUB_SHA"), files=len(runtime),
                         all_four=all_four, totals=dict(totals), compilers=by_compiler, differences=differences)
 runtime_path.with_name("gcc-execution-summary.json").write_text(json.dumps(execution_report, indent=2) + "\n")
-if len(runtime) < 396 or any(set(row) != set(labels) for row in runtime.values()):
+if len(runtime) < 407 or any(set(row) != set(labels) for row in runtime.values()):
     raise SystemExit("incomplete GCC runtime matrix")
 for label in labels[2:]:
     if by_compiler[label] != {"passed": len(runtime)}:

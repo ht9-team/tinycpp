@@ -979,6 +979,23 @@ int main() {
                       {override_error, sizeof(override_error)-1}, 309);
     if (status) { printf("destructor override failure %d\n", status); return 1; }
     puts("1000 destructor override failure/recovery cycles, identical ELF objects OK");
+    const char ctor_spec_ok[] =
+        "struct M{M() noexcept;};struct X{X()=default;M m;};"
+        "static_assert(noexcept(X()));void f(){X x;}";
+    const char ctor_spec_error[] =
+        "struct M{M();};struct X{X()=default;M m;};static_assert(noexcept(X()));";
+    status = recovery(plain, enabled, a, b, {ctor_spec_ok, sizeof(ctor_spec_ok)-1},
+                      {ctor_spec_error, sizeof(ctor_spec_error)-1}, 312);
+    if (status) { printf("constructor specification failure %d\n", status); return 1; }
+    puts("1000 constructor specification failure/recovery cycles, identical ELF objects OK");
+    const char prefix_ok[] =
+        "struct M{M();~M();};void f(){try{M a[4];}catch(...){}}";
+    const char prefix_error[] =
+        "struct M{M();~M();};void f(){try{M a[4];}catch(...){}}void g(){M b[2];bad();}";
+    status = recovery(plain, enabled, a, b, {prefix_ok, sizeof(prefix_ok)-1},
+                      {prefix_error, sizeof(prefix_error)-1}, 315);
+    if (status) { printf("array prefix cleanup failure %d\n", status); return 1; }
+    puts("1000 array prefix cleanup failure/recovery cycles, identical ELF objects OK");
     const char valid[] = "static_assert(__LINE__==1);\nint main(){return __LINE__;}";
     const char mapped[] = "#line 38 \"sensor.schema\"\n#define VALUE 42\nint f(){return VALUE\n  }\n";
     const char directive[] = "#line 25 \"table.schema\"\n#line 2147483648\n";

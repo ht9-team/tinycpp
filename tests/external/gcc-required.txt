@@ -117,6 +117,8 @@ cpp0x/move-return3.C
 cpp0x/move-return4.C
 cpp0x/noexcept17.C
 cpp0x/noexcept21.C
+cpp0x/noexcept23.C
+cpp0x/noexcept24.C
 cpp0x/nsdmi-aggr1.C
 cpp0x/nsdmi-array1.C
 cpp0x/nsdmi-array2.C
@@ -454,6 +456,13 @@ cpp1z/utf8-2.C
 cpp1z/utf8.C
 eh/ctor-fntry1.C
 eh/dtor1.C
+eh/aggregate1.C
+eh/aggregate2.C
+eh/array1.C
+eh/defarg1.C
+eh/partial1.C
+eh/synth1.C
+eh/synth2.C
 inherit/access1.C
 inherit/access3.C
 inherit/access4.C
@@ -561,3 +570,6 @@ cpp0x/decltype30.C
 cpp0x/decltype46.C
 cpp0x/decltype49.C
 cpp0x/decltype51.C
+cpp0x/defaulted16.C
+cpp0x/defaulted36.C
+cpp0x/defaulted43.C

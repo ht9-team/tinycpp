@@ -19,6 +19,17 @@ struct SetPoint {
 const SetPoint &factory_setting();
 
 enum class CalibrationCode { ok, off_target = 17 };
+struct Setting {
+    int value;
+    Setting() noexcept;
+    Setting(const Setting &source);
+};
+struct SensorConfig {
+    Setting target;
+    SensorConfig() = default;
+    SensorConfig(const SensorConfig &) = default;
+};
+
 struct CalibrationResult {
     int sample;
     ~CalibrationResult() noexcept(false);

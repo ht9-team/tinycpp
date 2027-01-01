@@ -24,6 +24,11 @@ constexpr Preset factory(42);
 static_assert(factory.limit == 42);
 const SetPoint &factory_setting() { return factory; }
 
+Setting::Setting() noexcept : value(factory_setting().target()) {}
+Setting::Setting(const Setting &source) : value(source.value) {
+    if (value < 0) throw CalibrationCode::off_target;
+}
+
 CalibrationResult::~CalibrationResult() noexcept(false) {
     if (sample != factory_setting().target()) throw CalibrationCode::off_target;
 }

@@ -14,8 +14,14 @@ static bool check_reading(const Reading &meter, int expected, CalibrationCode st
 }
 
 int main() {
-    if (factory_setting().target() != 42) return 3;
-    Calibration *control = make_sensor(40);
+    SensorConfig config;
+    static_assert(noexcept(SensorConfig()) && !noexcept(SensorConfig(config)));
+    SensorConfig saved(config);
+    if (factory_setting().target() != 42 || saved.target.value != 42) return 3;
+    config.target.value = -1;
+    try { SensorConfig invalid(config); return 5; }
+    catch (CalibrationCode code) { if (code != CalibrationCode::off_target) return 6; }
+    Calibration *control = make_sensor(saved.target.value - 2);
     if (!control) return 1;
     Reading *meter = dynamic_cast<Reading *>(control);
     bool ok = meter && check_reading(*meter, 40, CalibrationCode::off_target) &&

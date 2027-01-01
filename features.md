@@ -92,10 +92,11 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 - **范围**　引入 Writing a C Compiler 前九章与 GCC 14.2 的六个 C++ 回归用例。记录正例、反例、参考编译器差异和不支持的输入。
 - **验收**　tests/external/run.py 对照 GCC、Clang，比较普通版与独立版对象，运行并核对结果。上游源码仅供 CI 测试。[第一轮修复后的 Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/52485617863/job/162370727894) 对照通过 270 个正例与 186 个反例。后续增加 6 个 C++ 专属反例、64 个模板组合及布局版复验。
-- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 832 份源码，其中 396 份要求运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
+- **专项验证**　[固定版本 GCC 调查](tests/external/cpp17.py) 按文件检查 845 份源码，其中 407 份要求运行验证。两代 TinyCPP 必须分别通过全部运行样例，参考编译器的分歧单列。
 
 ### F13 自研 C++17 语法与构建 · in progress
 
+- **默认化构造、赋值和部分构造清理（0.280.0，待远端验证）**　[构造和赋值](tests/cxx17/constructor-spec-main.cpp) 对照默认实参、默认成员初值、类外默认化、继承构造和复制移动选择。[跨库客户端](examples/dispatch) 从库中调用可能抛出的复制构造函数。[复制移动](tests/cxx17/transfer-unwind.cpp)和[数组聚合](tests/cxx17/aggregate-unwind.cpp) 检查抛出位置、对象地址、存活数及销毁和释放顺序。增加 13 份固定版本的 GCC 原例、两组失败恢复和 128 元素数组的重定位数量检查。
 - **析构异常说明与嵌套清理（0.279.0，已验证子集）**　[声明与定义](tests/cxx17/destructor-spec.h) 覆盖后声明成员、数组、模板、显式实例化和共享虚基。检查显式与隐式虚覆盖的异常约束、类外定义、终止和两组失败恢复。[作用域回归](tests/cxx17/cleanup-scope.cpp) 追踪提前返回、跳出循环和跳转时的处理器与析构顺序。[类型特征](tests/external/traits.py) 添加三类析构查询，[上游对照](tests/external/cpp17.py) 增加五份 GCC 原例。[CMake 示例](examples/dispatch) 验证静态库向客户代码传播析构异常。[Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/53078513895/job/164362441750) 已通过三方执行、ASan、两套 CMake 生成器和打包后回归。默认构造与赋值的隐式异常说明、复杂友元的析构访问检查仍待完善。
 - **析构函数 try 块（0.278.0，已验证子集）**　[跨单元用例](tests/cxx17/destructor-try-main.cpp) 区分体内抛出、成员与基类清理、处理器重抛和显式返回。另测处理器次序、异常展开期间再次抛出和失败恢复。[三方执行、静态库与 ASan](https://github.com/ht9-team/tinycpp/actions/runs/53074931361/job/164350916551) 均通过。
 - **分配、异常与变参（0.278.0，已验证子集）**　[全局带大小释放](tests/cxx17/storage.sh) 核对替换、回退、最派生类型布局和静态库链接。[分配失败](tests/cxx17/new-handler.sh) 核对跨单元处理函数、原子替换、重试和异常。扩展[异常对象](tests/cxx17/exception-aligned-main.cpp)与[平凡聚合变参](tests/abi/va-arg-main.cpp)至 4096 字节对齐。接入八份 GCC 原例、两组错误恢复和 [CMake 客户端](examples/dispatch)。[首轮](https://github.com/ht9-team/tinycpp/actions/runs/53073687387) 的普通版通过分配、异常、变参与六份新增上游运行原例，发现全局运算符取址误要求形参列表，Android 启动器弹窗后编译按钮首次点击未生效。修复后通过限定与非限定取址、九种调用组合、并发读写和 [Android 35 模拟器](https://github.com/ht9-team/tinycpp/actions/runs/53074931361/job/164350916616) 验证。异常传播仍限单线程。

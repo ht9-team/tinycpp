@@ -29,10 +29,11 @@ struct Placement {
 struct Rollback {
     Node *release;
     Rollback *previous;
+    Placement *placement;
 };
 
 struct Landing {
-    Label label;
+    Label label, suffix;
     Node *cleanups, *handler, *parameters, *guard, *completed;
     Rollback *rollback;
     Landing *next;
@@ -534,6 +535,7 @@ void Generator::guarded_init(Node *init, Node *release) {
     }
     r->release = release;
     r->previous = rollback;
+    r->placement = placement;
     rollback = r;
     statement(init);
     rollback = r->previous;
@@ -571,7 +573,34 @@ void Generator::emit_landings(Symbol *symbol) {
             word(0); // release a failed local static for another attempt
         }
         statement(p->parameters);
-        for (Rollback *r = p->rollback; r; r = r->previous) statement(r->release);
+        if (p->suffix.position) {
+            jump(&p->suffix);
+            continue;
+        }
+        for (Rollback *r = p->rollback; r; r = r->previous) {
+            // A redirected prvalue already lives in the final destination.
+            // The outer allocation and its inner members can use different slots.
+            placement = r->placement;
+            if (r->release->kind != BLOCK || r->release->right) {
+                statement(r->release);
+                continue;
+            }
+            // Consecutive array elements usually differ by one destructor.
+            // Emit their shared tail once, after saving each exception.
+            Landing *q = p->next;
+            for (Node *s = r->release->left; s; s = s->next) {
+                if (q && q->handler == p->handler && q->cleanups == p->cleanups &&
+                    q->completed == p->completed && q->rollback && !q->suffix.position &&
+                    q->rollback->previous == r->previous && q->rollback->placement == placement &&
+                    q->rollback->release->kind == BLOCK && !q->rollback->release->right &&
+                    q->rollback->release->left == s) {
+                    bind(&q->suffix);
+                    q = q->next;
+                }
+                statement(s);
+            }
+        }
+        placement = nullptr;
         Node *stop = p->handler ? p->handler->unwind : nullptr;
         for (Node *c = p->cleanups; c && c != stop; c = c->next) statement(c);
         for (Node *c = p->completed; c; c = c->next) statement(c);
@@ -1384,10 +1413,17 @@ void Generator::statement(Node *n) {
         break;
     }
     case INITIALIZE_INTO: {
-        Placement target = {n->right, n->result_slot, placement};
-        placement = &target;
+        // A deferred landing can still need this binding after the local
+        // initialization subtree has finished emitting instructions.
+        Placement *target = (Placement *)unit->persistent.alloc(sizeof(Placement));
+        if (!target) {
+            failed = true;
+            return;
+        }
+        *target = {n->right, n->result_slot, placement};
+        placement = target;
         statement(n->left);
-        placement = target.previous;
+        placement = target->previous;
         break;
     }
     case BLOCK: {
@@ -1399,7 +1435,8 @@ void Generator::statement(Node *n) {
             while (protection && s == protection->region->unwind)
                 protection = protection->outer;
             statement(s);
-            if (s->unwind && (s->kind == EXPR || s->kind == BLOCK || s->kind == IF))
+            if (s->unwind && (s->kind == EXPR || s->kind == BLOCK || s->kind == IF ||
+                              s->kind == INITIALIZE_INTO || s->kind == ROLLBACK_SCOPE))
                 completed = s->unwind;
         }
         protection = saved;

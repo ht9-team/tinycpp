@@ -66,12 +66,15 @@ for generator in Ninja 'Unix Makefiles'; do
     nm -g --defined-only "$dispatch/CMakeFiles/monitor.dir/main.cpp.o" | grep -E ' W _ZdlPvmSt11align_val_t$'
     nm -g --defined-only "$dispatch/libsensors.a" | grep -E ' T _ZN16CalibrationCheckD1Ev$'
     nm -u "$dispatch/CMakeFiles/monitor.dir/main.cpp.o" | grep -E ' U _ZN16CalibrationCheckD1Ev$'
+    nm -g --defined-only "$dispatch/libsensors.a" | grep -E ' T _ZN7SettingC1ERK(7Setting|S_)$'
+    nm -u "$dispatch/CMakeFiles/monitor.dir/main.cpp.o" | grep -E ' U _ZN7SettingC1ERK(7Setting|S_)$'
     ctest --test-dir "$dispatch" --output-on-failure
     test "$("$dispatch/monitor")" = "calibrated to 42"
     readelf -lWd "$dispatch/monitor" >headers
     if grep -Eq 'INTERP|NEEDED' headers; then exit 1; fi
     echo "Cross-archive dynamic_cast, covariant return and sized aligned delete with $generator OK"
     echo "Out-of-line calibration destructor exception with $generator OK"
+    echo "Defaulted configuration construction and failed copy with $generator OK"
     build="$tmp/build $generator"
     cp "$pkg/examples/records/defaults.h" "$tmp/defaults.h"
     cmake -G "$generator" -S "$pkg/examples/records" -B "$build" \

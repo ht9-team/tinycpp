@@ -28,7 +28,7 @@ struct Field {
     int offset;
     Field *next;
     int access;
-    bool reference, rvalue, mutable_field, has_default;
+    bool reference, rvalue, mutable_field, has_default, throwing_default;
     int64_t initial;
     Field *referent;
     DefaultExpression *initializer;
@@ -104,7 +104,7 @@ struct Symbol {
     bool tuple_binding, tuple_reference, tuple_rvalue; // declared element type, independent of its address slot
     int virtual_slot; // one-based, zero for nonvirtual members
     bool pure, sealed;
-    bool infer_destructor_spec, requires_nothrow; // deferred until all subobjects are known
+    bool infer_exception_spec, requires_nothrow; // deferred until all subobjects are known
     int context_slot; // saved construction table for a virtual-base constructor or destructor
 };
 

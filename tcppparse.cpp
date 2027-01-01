@@ -1518,7 +1518,7 @@ struct Parser {
     Node *object_expression(Node *object, Node *setup, Node *result);
     bool definition(Symbol *sym);
     bool finish_pending();
-    bool local_methods(PendingBody *before);
+    bool class_bodies(PendingBody *before, Type *infer = nullptr);
     bool permitted(Type *owner, int access, Type *object);
     bool accessible(Type *owner, int access, Type *object = nullptr);
     bool base_path(Type *derived, Type *base, Type *object);
@@ -1573,9 +1573,10 @@ struct Parser {
     Symbol *select_address(Symbol *list, Type *expected, bool *ambiguous);
     bool request_member(Symbol *method);
     bool member_default(Field *field);
+    Node *guard_subobject(Node *action, Node **prefix, Node *part, bool base, Node *complete = nullptr);
     Node *fill_defaults(Type *type, Node *object, Node *group, int slot = 0, Symbol *global = nullptr,
                    int offset = 0, int skip = 0, int level = 0, bool list = false, bool constexpr_ctor = false,
-                   bool base_only = false);
+                   bool base_only = false, bool constructor_body = false, Node *prefix = nullptr);
     Node *direct_base(Node *object, Field *field);
     int base_bytes(Type *type);
     bool nontrivial(Type *type, int level, bool trait = false);
@@ -10190,7 +10191,7 @@ bool Parser::add_base(Type *type, int access, bool shared, int *size, int *exten
     if (offset > 16777216 - base->size) return fail("base class layout too large");
     Field *part = (Field *)unit->persistent.alloc(sizeof(Field));
     if (!part) return fail("out of memory");
-    *part = {{}, base, offset, type->fields, access, false, false, false, false, 0, nullptr, nullptr, 0, 0, 0, 0};
+    *part = {{}, base, offset, type->fields, access, false, false, false, false, false, 0, nullptr, nullptr, 0, 0, 0, 0};
     part->sharing = shared ? -1 : 0;
     type->fields = part;
     if (base->align > type->align) type->align = base->align;
@@ -10688,7 +10689,7 @@ bool Parser::bit_field(Type *owner, Type *type, Token name, int access, bool wri
     if (unnamed) return true;
     Field *f = (Field *)unit->persistent.alloc(sizeof(Field));
     if (!f) return fail("out of memory");
-    *f = {name, type, start / 8, owner->fields, access, false, false, writable_field, false, 0,
+    *f = {name, type, start / 8, owner->fields, access, false, false, writable_field, false, false, 0,
           nullptr, nullptr, 0, 0, start % 8, type->kind == BOOL_TYPE ? 1 : width > unit_bits ? unit_bits : width};
     owner->fields = f;
     if (alignment > owner->align) owner->align = alignment;
@@ -11360,7 +11361,7 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                     fail("class layout too large");
                     return nullptr;
                 }
-                *f = {name, field, offset, t->fields, access, reference, rvalue, mutable_field, false, 0, nullptr, nullptr, 0, 0, 0, 0};
+                *f = {name, field, offset, t->fields, access, reference, rvalue, mutable_field, false, false, 0, nullptr, nullptr, 0, 0, 0, 0};
                 if (is("=") || is("{")) {
                     if (overlap && defaults) {
                         fail("multiple default union initializers");
@@ -11414,9 +11415,9 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
         // A destructor may precede every member that determines its spec.
         // Resolve pure virtual overrides before testing abstractness.
         Symbol *dtor = special(t, false);
-        if (dtor && dtor->infer_destructor_spec) {
+        if (dtor && dtor->infer_exception_spec) {
             dtor->nonthrowing = nothrow_subobjects(t);
-            dtor->infer_destructor_spec = false;
+            dtor->infer_exception_spec = false;
             if (dtor->requires_nothrow && !dtor->nonthrowing) {
                 fail("looser virtual exception specification");
                 return nullptr;
@@ -11480,7 +11481,10 @@ Type *Parser::unqualified_name(bool *reference, bool *rvalue, Type *parent, int 
                 *link = body->next;
             }
         }
-        if (local_tag && !local_methods(outer_bodies)) return nullptr;
+        // Infer from the generated initialization before an inline member
+        // can query the signature, regardless of declaration order.
+        if (!class_bodies(outer_bodies, t)) return nullptr;
+        if (local_tag && !class_bodies(outer_bodies)) return nullptr;
     }
     if (unnamed && is(";")) {
         if (!overlap) {
@@ -13055,6 +13059,7 @@ Symbol *Parser::constructor_view(Type *owner, Symbol *target) {
     view->constructor = view->internal = true;
     view->type = &void_type;
     view->pending_abi = true;
+    view->infer_exception_spec = true;
     if (!target) {
         view->defaulted = view->implicit_default = true;
         return view;
@@ -13066,12 +13071,9 @@ Symbol *Parser::constructor_view(Type *owner, Symbol *target) {
     view->variadic = target->variadic;
     view->template_constructor = target->template_constructor;
     if (target->template_constructor) view->name = target->name;
-    view->nonthrowing = target->nonthrowing;
     view->is_constexpr = target->is_constexpr && !(owner->info && owner->info->virtuals);
     for (Field *f = owner->fields; f; f = f->next) {
         if (!f->name.length && f->type->name == target->owner->name) continue;
-        if (f->initializer || f->type->kind == RECORD || f->type->kind == ARRAY)
-            view->nonthrowing = false;
         if (!f->has_default && !constant_default(f->type)) view->is_constexpr = false;
     }
     Parameter *last = self;
@@ -13638,8 +13640,12 @@ void Parser::restore_context(DefaultExpression *saved) {
 // Even an unevaluated call can require the definition to deduce a
 // placeholder return type. Other members only need their declarations.
 bool Parser::request_member(Symbol *method) {
-    if (discarded || (unevaluated && (!method->infer_return || method->return_known))) return true;
-    if (method->implicit_default || method->inherited) return define_constructor(method);
+    if (discarded) return true;
+    if (method->implicit_default || method->inherited) {
+        if (unevaluated && !method->infer_exception_spec) return true;
+        return define_constructor(method);
+    }
+    if (unevaluated && (!method->infer_return || method->return_known)) return true;
     if (!unevaluated) method->body_requested = true;
     return !method->deferred_body || instantiate_member(method, unevaluated);
 }
@@ -13688,6 +13694,7 @@ Node *Parser::default_expression(DefaultExpression *saved, Node *object, Node *d
     child.restore_context(saved);
     child.class_scope = saved->owner;
     child.member_receiver = object;
+    child.unevaluated = unevaluated;
     child.template_depth = template_depth + 1;
     child.global_expression = true;
     child.fn.frame = fn.frame;
@@ -14975,7 +14982,7 @@ bool Parser::capture(Closure *closure, Token name, bool reference, bool automati
     if (type->size > 16777216 - offset) return fail("excessive closure size");
     Field *f = (Field *)unit->persistent.alloc(sizeof(Field));
     if (!f) return fail("out of memory");
-    *f = {name, type, offset, owner->fields, true, reference, false, false, false, 0, nullptr, nullptr, 0, 0, 0, 0};
+    *f = {name, type, offset, owner->fields, true, reference, false, false, false, false, 0, nullptr, nullptr, 0, 0, 0, 0};
     owner->fields = f;
     owner->size = offset + type->size;
     if (owner->align < type->align) owner->align = type->align;
@@ -15524,6 +15531,10 @@ static bool can_throw(Node *n, Node *stop = nullptr) {
         if (n->implicit_throw || n->kind == RAISE || (n->kind == CALL && !n->symbol->nonthrowing)) return true;
         // A cleanup block's right edge is the enclosing live list, not
         // an evaluated operand of the current full-expression.
+        if (n->kind == ROLLBACK_SCOPE) {
+            if (can_throw(n->left)) return true;
+            continue;
+        }
         if (n->kind == BLOCK) {
             if (can_throw(n->left, n->right)) return true;
             continue;
@@ -15772,6 +15783,8 @@ bool Parser::member_default(Field *field) {
         if (!value || (!aggregate && !accepts(type, value)) ||
             (braces && type->kind < VOID_TYPE && !list_integer(type, value)))
             return fail("invalid default member initializer");
+        // Constant folding need not preserve a potentially throwing call.
+        field->throwing_default = can_throw(value);
         // A direct field can still use a static relocation. More general
         // glvalues are evaluated once at construction, like scalar calls.
         if (field->reference && value->left->kind == MEMBER && value->left->left == self) {
@@ -17852,7 +17865,11 @@ Node *Parser::direct_base(Node *object, Field *field) {
 // Build a local base-only entry with just the receiver. The inherited
 // parameter expressions have no evaluation or cleanup on this path.
 Symbol *Parser::base_constructor(Symbol *sym) {
-    if (sym->inherited->base_only) return sym->inherited->base_only;
+    if (sym->inherited->base_only) {
+        Symbol *body = sym->inherited->base_only;
+        if (!unevaluated && !define_constructor(body)) return nullptr;
+        return body;
+    }
     Symbol *body = constructor_view(sym->owner, nullptr);
     if (!body) return nullptr;
     body->implicit_default = body->defaulted = false;
@@ -17912,6 +17929,33 @@ bool Parser::trivial_assignment(Type *type, int level) {
     return true;
 }
 
+// One shared reverse list per aggregate. A failing initialization owns
+// only the preceding subobjects, never the element that is still running.
+// Inner rollback runs before an enclosing new or throw frees its storage.
+Node *Parser::guard_subobject(Node *action, Node **prefix, Node *part, bool base, Node *complete) {
+    if (!action || unevaluated) return action;
+    if (*prefix && can_throw(action)) {
+        Node *release = node(BLOCK, *prefix);
+        if (!release) return nullptr;
+        action = node(ROLLBACK_SCOPE, action, release);
+        if (!action) return nullptr;
+    }
+    if (!part || !static_destructor(part->type, 0)) return action;
+    Node *outer = cleanups;
+    cleanups = *prefix;
+    bool ok = schedule(part, 0, base);
+    Node *head = cleanups;
+    cleanups = outer;
+    if (!ok) return nullptr;
+    if (complete && head != *prefix) {
+        head = complete_action(complete, node(BLOCK, head, *prefix));
+        if (!head) return nullptr;
+        head->next = *prefix;
+    }
+    *prefix = head;
+    return action;
+}
+
 // Copy subobjects in declaration order. Reference fields are stored as
 // pointers and retain the original referent. Default initializers never run.
 Node *Parser::copy_fields(Node *dest, Node *source, bool assign, int level) {
@@ -17924,6 +17968,7 @@ Node *Parser::copy_fields(Node *dest, Node *source, bool assign, int level) {
     int count = array ? type->size / type->base->size : 0;
     if (count > 1024) return bad("too many array elements in member copy");
     Field *field = lifetime_fields(type);
+    Node *prefix = nullptr;
     bool install = !assign && has_vptr(type);
     for (int i = 0; array ? i < count : field || install; ++i) {
         if (install && (!field || field->name.length)) {
@@ -17939,7 +17984,7 @@ Node *Parser::copy_fields(Node *dest, Node *source, bool assign, int level) {
             item.offset = i * type->base->size;
             field = &item;
         }
-        if (field->sharing < 0 || (field->sharing > 0 && dest->base_subobject)) {
+        if (field->sharing < 0 || (field->sharing > 0 && (dest->base_subobject || (!assign && abstract_object(type))))) {
             field = field->next;
             continue;
         }
@@ -17955,8 +18000,13 @@ Node *Parser::copy_fields(Node *dest, Node *source, bool assign, int level) {
             if (!from->type) return nullptr;
         }
         from->xvalue = source->xvalue;
-        *tail = copy_part(to, from, assign, !array && !field->name.length, level + 1);
+        bool base = !array && !field->name.length;
+        *tail = copy_part(to, from, assign, base, level + 1);
         if (!assign && field->sharing > 0) *tail = complete_action(dest, *tail);
+        if (!assign) {
+            bool more = array ? i + 1 < count : field->next != nullptr;
+            *tail = guard_subobject(*tail, &prefix, more ? to : nullptr, base, field->sharing > 0 ? dest : nullptr);
+        }
         if (!*tail) return nullptr;
         tail = &(*tail)->next;
         field = field->next;
@@ -18109,7 +18159,8 @@ Node *Parser::return_object(Node *value) {
 // missing suffix of an aggregate. A slot/global names an actual object in
 // storage. A receiver denotes a subobject reached through this or new.
 Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Symbol *global,
-                       int offset, int skip, int level, bool list, bool constexpr_ctor, bool base_only) {
+                       int offset, int skip, int level, bool list, bool constexpr_ctor, bool base_only,
+                       bool constructor_body, Node *prefix) {
     if (!group || level > 64) return bad("excessive member initializer depth");
     if (union_type(type) && (skip || (object && group->left))) return group;
     if (union_type(type) && !list && !special(type, true)) {
@@ -18199,7 +18250,8 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
                 if (m->nested_class && m->owner == class_scope && m->info.type->name == type->name)
                     return bad("default member initializer required before end of enclosing class");
         }
-        if (!preset && !has_defaults(part) && !needs_constructor(part, level + 1)) {
+        if (!preset && !has_defaults(part) && !needs_constructor(part, level + 1) &&
+            (constructor_body || !static_destructor(part, 0))) {
             if ((f && f->reference) || reference_fields(part)) return bad("missing reference member initializer");
             continue;
         }
@@ -18286,6 +18338,18 @@ Node *Parser::fill_defaults(Type *type, Node *object, Node *group, int slot, Sym
         } else init = fill_defaults(part, dest, node(BLOCK), slot, global, offset + pos, 0, level + 1, list);
         if (f && f->sharing > 0) init = complete_action(object, init);
         if (!init) return nullptr;
+        if (preset && f->throwing_default) init->implicit_throw = true;
+        // A real constructor handles its top-level prefix through
+        // constructor_unwind, including exceptions in the function body.
+        if (!constructor_body) {
+            bool more = array ? i + 1 < count : field != nullptr;
+            if (more && !dest && static_destructor(part, 0)) {
+                dest = stored_part(part, slot, global, offset + pos);
+                if (!dest) return nullptr;
+            }
+            init = guard_subobject(init, &prefix, more ? dest : nullptr, base, f && f->sharing > 0 ? object : nullptr);
+            if (!init) return nullptr;
+        }
         init->value = i + 1;
         init->next = *link;
         *link = init;
@@ -21588,7 +21652,7 @@ bool Parser::implicit_overrides(Type *type) {
         method->type = base->type;
         method->returns_reference = base->returns_reference;
         method->destructor = base->destructor;
-        method->infer_destructor_spec = method->destructor;
+        method->infer_exception_spec = true;
         method->nonthrowing = true;
         method->defined = true;
         method->is_inline = true;
@@ -21658,8 +21722,8 @@ bool Parser::virtual_member(Symbol *method, bool declared_virtual, bool override
             bool deleted = !method->defaulted && is("=") &&
                 next_token(&look, &marker, &state->error) && matches(marker, "delete");
             if (prior->deleted != deleted) return fail("inconsistent deleted virtual override");
-            if (prior->nonthrowing && method->infer_destructor_spec) method->requires_nothrow = true;
-            if (prior->nonthrowing && !method->nonthrowing) return fail("looser virtual exception specification");
+            if (prior->nonthrowing && method->infer_exception_spec) method->requires_nothrow = true;
+            else if (prior->nonthrowing && !method->nonthrowing) return fail("looser virtual exception specification");
             int delta = 0;
             if (!virtual_result(prior, method, &delta)) return fail("incompatible virtual return type");
             Type *result = method->type->kind == POINTER ? method->type->base : nullptr;
@@ -21846,7 +21910,7 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
                             fn.frame = frame;
                             if (!default_arg || conversion_rank(*tail, default_arg) < 0)
                                 return fail("invalid default argument");
-                            save = reference || pt->kind == RECORD ||
+                            save = reference || pt->kind == RECORD || can_throw(default_arg) ||
                                    !evaluate(convert(pt, default_arg), &(*tail)->default_value);
                             if (!save && pt->kind == POINTER && (*tail)->default_value)
                                 return fail("invalid pointer default");
@@ -21895,7 +21959,8 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         next();
         if (is("&") || is("&&")) return fail("multiple ref-qualifiers");
     }
-    bool implicit_dtor = destructor && !is("noexcept") && !is("throw");
+    bool omitted_spec = !is("noexcept") && !is("throw");
+    bool implicit_dtor = destructor && omitted_spec;
     bool nonthrowing = prototype_type ? prototype_type->nonthrowing : destructor || deallocation_name(name);
     if (implicit_dtor && !in_class) nonthrowing = nothrow_subobjects(owner);
     if (arity >= 0 && (is("noexcept") || is("throw") || is("->"))) {
@@ -22043,7 +22108,13 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
         sym->infer_reference = infer && returns_reference;
         sym->infer_forwarding = sym->infer_reference && returns_rvalue;
         sym->infer_const = sym->infer_reference && type->base->read_only;
-        sym->infer_destructor_spec = in_class && implicit_dtor;
+        sym->infer_exception_spec = in_class && implicit_dtor;
+        if (in_class && omitted_spec && (constructor || matches(name, "@aS")) && is("=")) {
+            Lexer look = lexer;
+            Token marker;
+            if (!next_token(&look, &marker, &state->error)) return false;
+            sym->infer_exception_spec = matches(marker, "default");
+        }
         sym->exact_return = exact_return;
         sym->returns_reference = returns_reference;
         sym->returns_rvalue = returns_rvalue;
@@ -22292,8 +22363,22 @@ bool Parser::declarator(Type *type, Token name, Type *owner, bool in_class,
 
 // Compile only the bodies collected by this class. The outer function
 // keeps its own stack slots, control flow, temporaries and cleanup list.
-bool Parser::local_methods(PendingBody *before) {
-    if (pending == before) return true;
+bool Parser::class_bodies(PendingBody *before, Type *infer) {
+    PendingBody *selected = nullptr;
+    PendingBody **tail = &selected;
+    PendingBody **link = &pending;
+    while (*link != before) {
+        PendingBody *body = *link;
+        if (infer && (body->symbol->owner != infer || !body->symbol->infer_exception_spec)) {
+            link = &body->next;
+            continue;
+        }
+        *link = body->next;
+        *tail = body;
+        tail = &body->next;
+    }
+    *tail = nullptr;
+    if (!selected) return true;
     if (template_depth >= 64) return fail("excessive local class nesting");
     Parser child = {};
     child.unit = unit;
@@ -22307,11 +22392,7 @@ bool Parser::local_methods(PendingBody *before) {
     child.generics = generics;
     child.enclosing_locals = locals;
     child.template_depth = template_depth + 1;
-    child.pending = pending;
-    PendingBody *last = pending;
-    while (last->next != before) last = last->next;
-    last->next = nullptr;
-    pending = before;
+    child.pending = selected;
     return child.finish_pending();
 }
 
@@ -22577,12 +22658,20 @@ bool Parser::constructor_unwind(Node *initial) {
 bool Parser::define_constructor(Symbol *sym) {
     if (sym->defined) return true;
     if (template_depth >= 64) return fail("excessive inherited constructor depth");
-    sym->link_name = linkage_name(&unit->persistent, sym, true);
-    if (!sym->link_name) return fail("out of memory");
-    sym->defined = true;
-    sym->next = unit->symbols;
-    unit->symbols = sym;
+    // A noexcept query needs the selected base and member initializers,
+    // but must not introduce a definition or an undefined ELF reference.
+    if (!unevaluated) {
+        sym->link_name = linkage_name(&unit->persistent, sym, true);
+        if (!sym->link_name) return fail("out of memory");
+        sym->defined = true;
+        sym->next = unit->symbols;
+        unit->symbols = sym;
+    }
     Parser child = {};
+    if (unevaluated) {
+        child.unevaluated = true;
+        child.check_only_member = sym;
+    }
     child.unit = unit;
     child.state = state;
     child.tok = tok;
@@ -22715,7 +22804,7 @@ bool Parser::definition(Symbol *sym) {
             Node *self = receiver();
             // Keep *this as the access root even when the caller owns virtual base initialization.
             if (!self || !fill_defaults(sym->owner, self, initial, 0, nullptr, 0, 0, 0, false,
-                                        sym->is_constexpr, base_only_constructor(sym))) return false;
+                                        sym->is_constexpr, base_only_constructor(sym), true)) return false;
         }
         int index = 0;
         if (union_type(sym->owner) && sym->is_constexpr && sym->owner->fields && !initial->left)
@@ -22731,6 +22820,15 @@ bool Parser::definition(Symbol *sym) {
             while (entry && entry->value != index) entry = entry->next;
             if (!entry) return fail(required ? "uninitialized constexpr member" : "uninitialized reference member");
         }
+    }
+    // The selected calls include default arguments and actual conversions.
+    // Rollback-only destructors cannot escape a successful initialization.
+    if (sym->infer_exception_spec) {
+        sym->nonthrowing = !can_throw(initial);
+        sym->infer_exception_spec = false;
+        if (sym->base_variant) sym->base_variant->nonthrowing = sym->nonthrowing;
+        if (sym->requires_nothrow && !sym->nonthrowing)
+            return fail("looser virtual exception specification");
     }
     if (sym->constructor && !transfer && !constructor_unwind(initial)) return false;
     if (!handlers && !generated && !expect("{", "expected '{' or ';'"))
@@ -25500,6 +25598,7 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
     }
 
     Field *field = type->fields;
+    Node *prefix = nullptr;
     int index = 0;
     while (parsed ? parsed->args != nullptr : elided ? !is("}") : !take("}")) {
         if (index && union_type(type)) return bad("too many union initializers");
@@ -25644,6 +25743,12 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
                 (*tail)->result_slot = pos;
             }
         }
+        if (aggregate && !variant) {
+            bool more = type->kind == ARRAY ? index + 1 < type->size / element->size : field != nullptr;
+            Node *part = more && static_destructor(element, 0) ? stored_part(element, slot, global, pos) : nullptr;
+            *tail = guard_subobject(*tail, &prefix, part, base);
+            if (!*tail) return nullptr;
+        }
         tail = &(*tail)->next;
         ++index;
         if (parsed) continue;
@@ -25656,6 +25761,6 @@ Node *Parser::initializer(Type *type, int slot, Symbol *global, int offset, int 
         }
     }
     if (aggregate && (field || type->kind == ARRAY || has_vptr(type)))
-        return fill_defaults(type, nullptr, group, slot, global, offset, index, level, true);
+        return fill_defaults(type, nullptr, group, slot, global, offset, index, level, true, false, false, false, prefix);
     return group;
 }

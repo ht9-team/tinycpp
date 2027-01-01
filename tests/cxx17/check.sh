@@ -2232,16 +2232,25 @@ do
 done
 echo 'Captureless lambda callback conversion and nine cross-compiler combinations OK'
 
-cp "$root/tests/cxx17/cleanup-scope.cpp" .
-for compiler in "$tcpp" g++ clang++; do
-    "$compiler" -std=c++17 cleanup-scope.cpp -o cleanup-scope
-    timeout 5 ./cleanup-scope || { echo "$compiler cleanup-scope exited $?"; exit 1; }
+for sample in cleanup-scope transfer-unwind aggregate-unwind; do
+    cp "$root/tests/cxx17/$sample.cpp" .
+    for compiler in "$tcpp" g++ clang++; do
+        "$compiler" -std=c++17 "$sample.cpp" -o scope
+        timeout 5 ./scope || { echo "$compiler $sample exited $?"; exit 1; }
+    done
+    "$tcpp" -std=c++17 -c "$sample.cpp" -o scope.o
+    g++ -no-pie -fsanitize=address scope.o -o scope-asan
+    ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 timeout 10 ./scope-asan
+    echo "$sample execution and ASan OK"
 done
-"$tcpp" -std=c++17 -c cleanup-scope.cpp -o cleanup-scope.o
-g++ -no-pie -fsanitize=address cleanup-scope.o -o cleanup-scope-asan
-ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 timeout 10 ./cleanup-scope-asan
-echo 'Nested protected scopes and cleanup exceptions OK'
-for sample in exception exception-objects exception-rtti exception-allocation destructor-try destructor-spec; do
+# A separate copy of every rollback prefix would grow quadratically.
+echo 'struct Ticket{Ticket();~Ticket();};void book(){Ticket tickets[128];}' >prefix.cpp
+"$tcpp" -std=c++17 -c prefix.cpp -o prefix.o
+readelf -rW prefix.o >prefix.relocs
+calls=$(grep -c '_ZN6TicketD1Ev' prefix.relocs)
+echo "128-element array destructor relocations: $calls"
+test "$calls" -ge 128 && test "$calls" -le 256 || exit 1
+for sample in exception exception-objects exception-rtti exception-allocation destructor-try destructor-spec constructor-spec; do
     cp "$root/tests/cxx17/$sample-main.cpp" "$root/tests/cxx17/$sample-lib.cpp" "$root/tests/cxx17/$sample.h" .
     for compiler in "$tcpp" g++ clang++; do
         set -- -std=c++17
@@ -2274,6 +2283,9 @@ for code in 'void f(){try{}}' 'void f(){try{}catch(...){}catch(int){}}' \
     'struct P{~P() noexcept(false);};struct B{virtual ~B() noexcept{}};struct D:B{~D()=default; P p[2];};void f(){D d;}' \
     'struct P{~P() noexcept(false);};struct X{~X(); P p;};X::~X() noexcept{}' \
     'struct X{~X();};X::~X() noexcept(false){}' \
+    'struct X{X() noexcept;};X::X() noexcept(false)=default;' \
+    'struct X{X(const X&);};X::X(const X&) noexcept=default;' \
+    'struct X{X& operator=(X&&) noexcept;};X& X::operator=(X&&) noexcept(false)=default;' \
     'void f();struct X{~X() try {} catch(...){return f();}};' \
     'void f();struct X{X(){return f();}};' \
     'struct X{X(const X&)=delete;}; void f(const X &x){throw x;}' \
@@ -2284,6 +2296,8 @@ for code in 'void f(){try{}}' 'void f(){try{}catch(...){}catch(int){}}' \
     reject_source "$code"
 done
 for code in 'int main(){throw 42;}' 'int main(){throw;}' \
+    'struct P{P(){throw 42;}};struct X{P p;X() noexcept=default;};int main(){try{X x;}catch(...){return 9;}}' \
+    'struct P{P(){} P(const P&){throw 42;}};struct X{P p;X()=default;X(const X&) noexcept=default;};int main(){try{X x;X y(x);}catch(...){return 9;}}' \
     'struct X{~X(){throw 1;}};int main(){try{X x;}catch(...){return 9;}}' \
     'struct P{~P() noexcept(false){throw 2;}};struct X{P p;~X() noexcept{}};int main(){try{X x;}catch(...){return 9;}}' \
     'struct X{~X() try {throw 1;}catch(int){}}; int main(){try{X x;}catch(...){return 9;}}' \
