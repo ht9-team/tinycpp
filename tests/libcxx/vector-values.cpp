@@ -18,6 +18,10 @@ struct alignas(64) Cell {
         if (++copies == fail_copy) throw 17;
         ++live;
     }
+    Cell &operator=(const Cell &c) {
+        value = c.value;
+        return *this;
+    }
     Cell(Cell &&c) : value(c.value) { ++moves; throw 18; }
     ~Cell() { --live; }
 };
