@@ -4,11 +4,11 @@ TinyCPP 是一个参考 TCC 设计的小型 C++ 编译器。可以从源码重�
 
 [下载与选择](#下载与选择) · [Linux CLI](#使用-linux-cli) · [语言范围](#语言范围) · [外部测试](#外部测试) · [当前能力与限制](features.md#当前能力) · [架构](docs/architecture.md) · [依赖评审](docs/dependencies.md)
 
-**兼容性**　首个完整目标是 C++17，当前实现仍是子集。异常处理、虚继承、成员函数指针、long double、模板和标准库仍有缺口。0.243.0 在函数模板实例的内部符号中加入返回类型模式，升级时请重新编译引用或定义这些实例的目标文件与静态库。
+**兼容性**　当前面向常见 C++17 工程，语言和自带库均为子集。异常处理、虚继承、成员函数指针、long double、模板和标准库仍有缺口。0.243.0 在函数模板实例的内部符号中加入返回类型模式，升级时请重新编译引用或定义这些实例的目标文件与静态库。
 
 ## 从一个小项目开始
 
-优先支持常见 C++17 项目的编译、链接与运行。自带库按项目实际用到的接口扩展。Linux 开发包里有一个[词频工具](examples/wordcount)，主程序从标准输入读取单词，静态库负责按键输出计数。源文件使用标准头和标准写法，可以交给 G++ 或 Clang++ 编译。
+优先支持常见 C++17 项目的编译、链接与运行。自带库按项目实际用到的接口扩展。Linux 开发包里有一个[词频工具](examples/wordcount)，主程序从标准输入读取单词，静态库负责按键输出计数。[0.282.0 验收](https://github.com/ht9-team/tinycpp/actions/runs/53090943638/job/164402088562) 中，TinyCPP、G++ 和 Clang++ 编译同一份源码，结果逐字节一致。
 
 在解压目录中直接运行，输入 `pear apple pear` 会依次输出 `apple 1` 和 `pear 2`。
 
@@ -614,9 +614,9 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-[0.281.0 的对照报告](https://github.com/ht9-team/tinycpp/actions/runs/53089070317/artifacts/18381987552) 中，四方共同接受 578 份、共同拒绝 225 份，两套参考编译器对 39 份有分歧。另有 9 份源码两套参考均接受而 TinyCPP 拒绝。移除 `-w` 后，两套参考共同拒绝其中 7 份，只有 G++ 接受 nullptr22.C，两套均接受含扩展汇编的 noexcept-type14.C。另取 4 个去掉扩展的可移植对照，四方编译和运行均通过，原调查计数不变。
+[0.282.0 的对照报告](https://github.com/ht9-team/tinycpp/actions/runs/53090943638/artifacts/18383115558) 中，四方共同接受 578 份、共同拒绝 225 份，两套参考编译器对 39 份有分歧。另有 9 份源码两套参考均接受而 TinyCPP 拒绝。移除 `-w` 后，两套参考共同拒绝其中 7 份，只有 G++ 接受 nullptr22.C，两套均接受含扩展汇编的 noexcept-type14.C。另取 4 个去掉扩展的可移植对照，四方编译和运行均通过，原调查计数不变。
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。0.281.0 的两代 TinyCPP 各运行通过 412 份，其中 407 份四方均通过。部分用例需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。0.282.0 的两代 TinyCPP 各运行通过 412 份，其中 407 份四方均通过。部分用例需要附加驱动。
 
 [语法回归清单](tests/external/gcc-required.txt) 列出 580 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 
