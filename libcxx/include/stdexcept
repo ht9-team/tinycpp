@@ -1,0 +1,47 @@
+#ifndef TCPP_STDEXCEPT
+#define TCPP_STDEXCEPT
+#include <new>
+#include <string.h>
+#if !__STDC_HOSTED__
+#include <exception>
+#endif
+namespace std {
+// Share an immutable message so exception copies cannot allocate. Like the
+// bundled runtime, this small reference count assumes a single thread.
+class __tc_logic_error : public exception {
+    size_t *refs_;
+    void release() noexcept {
+        if (!--*refs_) ::operator delete(refs_);
+    }
+public:
+    explicit __tc_logic_error(const char *text) {
+        size_t n = strlen(text) + 1;
+        refs_ = (size_t *)::operator new(sizeof(size_t) + n);
+        ::new ((void *)refs_) size_t(1);
+        memcpy(refs_ + 1, text, n);
+    }
+    __tc_logic_error(const __tc_logic_error &e) noexcept : refs_(e.refs_) { ++*refs_; }
+    __tc_logic_error &operator=(const __tc_logic_error &e) noexcept {
+        if (this != &e) {
+            ++*e.refs_;
+            release();
+            refs_ = e.refs_;
+        }
+        return *this;
+    }
+    ~__tc_logic_error() noexcept override { release(); }
+    const char *what() const noexcept override { return (const char *)(refs_ + 1); }
+};
+class __tc_out_of_range : public __tc_logic_error {
+public:
+    explicit __tc_out_of_range(const char *text) : __tc_logic_error(text) {}
+};
+class __tc_length_error : public __tc_logic_error {
+public:
+    explicit __tc_length_error(const char *text) : __tc_logic_error(text) {}
+};
+using logic_error = __tc_logic_error;
+using out_of_range = __tc_out_of_range;
+using length_error = __tc_length_error;
+}
+#endif

@@ -106,6 +106,8 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
+- **字符串区间与后缀数组（0.288.0，待验收）**　[字符串操作](tests/libcxx/string-operations.cpp) 增加子串、查找、比较、调整长度和拼接，[独立后缀回归](tests/external/sa-groups.cpp) 只验证 ACL 的字符串重载。异常消息限窄字符，引用计数限单线程。
+
 - **队列和数值边界（0.287.0，已验证子集）**　[队列及堆算法](tests/libcxx/queues.cpp) 与[数值范围](tests/libcxx/numeric-limits.cpp) 按常用接口实现。双端队列以单元素分配换取简单的稳定引用，完整迭代器和分配器暂缓。
 
 - **列表实参与图算法（0.286.0，已验证子集）**　[嵌套花括号和引用重载](tests/libcxx/braced-overloads.cpp) 涵盖聚合、构造函数、标量返回及临时生命周期。[原版图算法](tests/external/scc.sh) 覆盖强连通分量和 2-SAT。不同类目标间的完整列表重载排序待补。
@@ -247,6 +249,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　优先处理能阻止普通控制台工具、静态库或多文件项目构建的缺口。以同份源码在参考编译器和 TinyCPP 的编译、链接、运行结果为依据，同时保留自举、体积和内存回归。低频库接口与大型依赖按实际项目需要评估。
 
 ## 变更记录
+
+- 2027-01-02　0.288.0 · in progress　补充字符串操作和区间错误处理。加入原版 sa_practice.cpp、sa_usage.cpp 以及覆盖朴素、倍增和 SA-IS 三种路径的独立对照。
 
 - 2027-01-02　0.287.0 · implemented　[提交 0d2c716 七项通过](https://github.com/ht9-team/tinycpp/actions/runs/53278289298)。增加轻量 deque、queue、priority_queue、四种堆算法和 numeric_limits。将原版最大流程序和[最小割枚举](tests/external/maxflow-groups.cpp)纳入两代编译器与两套参考编译器的对照。[首轮](https://github.com/ht9-team/tinycpp/actions/runs/53277525093/job/164992399044) 网格结果正确，64 位回归在输出 `%lld` 时只写出前缀。补充[整数格式](tests/abi/integer-format.cpp)的宽度、精度、进制、边界和缓冲区截断对照。
 

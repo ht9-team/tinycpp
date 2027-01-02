@@ -1,6 +1,6 @@
 #ifndef TCPP_STRING
 #define TCPP_STRING
-#include <new>
+#include <stdexcept>
 #include <cstdio>
 #include <stdint.h>
 #include <stdlib.h>
@@ -10,6 +10,10 @@ class string {
     char *data_;
     size_t size_;
     size_t capacity_;
+    size_t span(size_t pos, size_t count) const {
+        if (pos > size_) throw out_of_range("string position");
+        return count < size_ - pos ? count : size_ - pos;
+    }
     // Keep the old buffer alive while reading a substring of ourselves.
     bool splice(size_t pos, size_t count, const char *text, size_t n) {
         if (!text || pos > size_) return false;
@@ -28,11 +32,16 @@ class string {
         return true;
     }
 public:
+    using size_type = size_t;
+    using value_type = char;
     static constexpr size_t npos = SIZE_MAX;
     string(const char *s = nullptr) : data_(nullptr), size_(0), capacity_(0) {
         if (s) assign(s);
     }
-    string(const char *s, size_t n) : data_(nullptr), size_(0), capacity_(0) { splice(0, 0, s, n); }
+    string(const char *s, size_t n) : data_(nullptr), size_(0), capacity_(0) {
+        if (n && !splice(0, 0, s, n)) throw bad_alloc();
+    }
+    string(size_t n, char ch) : data_(nullptr), size_(0), capacity_(0) { resize(n, ch); }
     string(const string &other) : data_(nullptr), size_(0), capacity_(0) {
         if (!copy_from(other)) throw std::bad_alloc();
     }
@@ -78,26 +87,83 @@ public:
         return data_;
     }
     char &operator[](size_t i) { return data_[i]; }
-    size_t find(const char *text, size_t pos = 0) const {
-        if (!text || pos > size_) return npos;
-        size_t n = strlen(text);
-        if (!n) return pos;
-        if (n > size_ - pos) return npos;
-        for (size_t i = pos; i <= size_ - n; ++i) {
-            if (data_[i] == text[0] && memcmp(data_ + i, text, n) == 0) return i;
+    char &front() { return data_[0]; }
+    const char &front() const { return data_[0]; }
+    char &back() { return data_[size_ - 1]; }
+    const char &back() const { return data_[size_ - 1]; }
+    void pop_back() { data_[--size_] = 0; }
+    void resize(size_t n, char ch = 0) {
+        if (n == npos) throw length_error("string size");
+        if (n > capacity_) {
+            reserve(n);
+            if (capacity_ < n) throw bad_alloc();
         }
+        while (size_ < n) data_[size_++] = ch;
+        size_ = n;
+        if (data_) data_[n] = 0;
+    }
+    string substr(size_t pos = 0, size_t count = npos) const {
+        size_t n = span(pos, count);
+        return string(c_str() + pos, n);
+    }
+    string &erase(size_t pos = 0, size_t count = npos) {
+        size_t n = span(pos, count);
+        if (n) {
+            size_ -= n;
+            for (size_t i = pos; i <= size_; ++i) data_[i] = data_[i + n];
+        }
+        return *this;
+    }
+    size_t find(const char *text, size_t pos, size_t n) const {
+        if (pos > size_ || n > size_ - pos) return npos;
+        if (!n) return pos;
+        for (size_t i = pos; i <= size_ - n; ++i)
+            if (data_[i] == text[0] && !memcmp(data_ + i, text, n)) return i;
         return npos;
     }
+    size_t find(const char *text, size_t pos = 0) const {
+        return text ? find(text, pos, strlen(text)) : npos;
+    }
+    size_t find(const string &s, size_t pos = 0) const { return find(s.c_str(), pos, s.size_); }
+    size_t find(char ch, size_t pos = 0) const { return find(&ch, pos, 1); }
+    size_t rfind(const char *text, size_t pos, size_t n) const {
+        if (n > size_) return npos;
+        size_t i = pos < size_ - n ? pos : size_ - n;
+        if (!n) return i;
+        for (;;) {
+            if (data_[i] == text[0] && !memcmp(data_ + i, text, n)) return i;
+            if (!i) return npos;
+            --i;
+        }
+    }
+    size_t rfind(const char *text, size_t pos = npos) const {
+        return text ? rfind(text, pos, strlen(text)) : npos;
+    }
+    size_t rfind(const string &s, size_t pos = npos) const { return rfind(s.c_str(), pos, s.size_); }
+    size_t rfind(char ch, size_t pos = npos) const { return rfind(&ch, pos, 1); }
     string &replace(size_t pos, size_t count, const char *text) {
         if (text) splice(pos, count, text, strlen(text));
         return *this;
     }
-    int compare(const string &other) const {
-        size_t n = size_ < other.size_ ? size_ : other.size_;
-        int diff = n ? memcmp(data_, other.data_, n) : 0;
+    int compare(size_t pos, size_t count, const char *text, size_t length) const {
+        size_t n = span(pos, count);
+        size_t common = n < length ? n : length;
+        int diff = common ? memcmp(data_ + pos, text, common) : 0;
         if (diff) return diff;
-        return size_ < other.size_ ? -1 : size_ != other.size_;
+        return n < length ? -1 : n != length;
     }
+    int compare(size_t pos, size_t count, const string &other, size_t start, size_t length = npos) const {
+        size_t n = other.span(start, length);
+        return compare(pos, count, other.c_str() + start, n);
+    }
+    int compare(size_t pos, size_t count, const string &other) const {
+        return compare(pos, count, other.c_str(), other.size_);
+    }
+    int compare(size_t pos, size_t count, const char *text) const {
+        return compare(pos, count, text, strlen(text));
+    }
+    int compare(const string &other) const { return compare(0, size_, other); }
+    int compare(const char *text) const { return compare(0, size_, text); }
     bool operator<(const string &other) const { return compare(other) < 0; }
     bool operator>(const string &other) const { return compare(other) > 0; }
     bool operator<=(const string &other) const { return compare(other) <= 0; }
@@ -131,5 +197,25 @@ public:
         source.size_ = source.capacity_ = 0;
     }
 };
+// Build the result in one allocation. Both operands remain live until all
+// bytes have been copied, including embedded zeros and overlapping slices.
+inline string __tc_concat(const char *a, size_t n, const char *b, size_t m) {
+    if (m >= SIZE_MAX - n) throw length_error("string concatenation");
+    string result(n + m, '\0');
+    if (n) memcpy(result.begin(), a, n);
+    if (m) memcpy(result.begin() + n, b, m);
+    return result;
+}
+inline string operator+(const string &a, const string &b) {
+    return __tc_concat(a.c_str(), a.size(), b.c_str(), b.size());
+}
+inline string operator+(const char *a, const string &b) {
+    return __tc_concat(a, strlen(a), b.c_str(), b.size());
+}
+inline string operator+(const string &a, const char *b) {
+    return __tc_concat(a.c_str(), a.size(), b, strlen(b));
+}
+inline string operator+(char a, const string &b) { return __tc_concat(&a, 1, b.c_str(), b.size()); }
+inline string operator+(const string &a, char b) { return __tc_concat(a.c_str(), a.size(), &b, 1); }
 }
 #endif

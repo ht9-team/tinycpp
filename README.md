@@ -49,6 +49,8 @@ ctest --test-dir out-ranking --output-on-failure
 
 [双端队列与优先队列](tests/libcxx/queues.cpp) 支持两端原地构造、按先进先出取值和自定义优先级。`std::priority_queue<int>` 默认先取最大值。用 `std::priority_queue<int, std::vector<int>, std::greater<int>>` 可先取最小值。[数值范围](tests/libcxx/numeric-limits.cpp) 提供 `std::numeric_limits<T>::max()` 等常用接口。双端队列当前没有迭代器和中间插入，详情见[架构说明](docs/architecture.md)。
 
+[字符串示例](tests/libcxx/string-operations.cpp) 覆盖 `substr`、`find`、`rfind`、`compare`、`erase`、`resize` 和双向拼接。`std::string bytes("a\0b", 3);` 保留中间的零字节，`bytes.substr(1, 2)` 的长度为 2。按位置截取、删除或比较时允许位置等于长度，更大的位置抛出 `std::out_of_range`。
+
 ## 语言特性示例
 
 [花括号实参](tests/libcxx/braced-overloads.cpp) 演示 `edges.push_back({from, {to}})`。当两个重载分别接收 `const Edge&` 和 `Edge&&` 时，嵌套列表构造一个临时对象，`{e}` 中已有的同类左值则保留原地址。标量函数可以写 `return {};` 或 `return {n + 1};`。暂不处理需要分别尝试多个不同类目标的列表重载。
@@ -630,6 +632,8 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 [格式化输入](tests/abi/scan-input.cpp) 通过完整 Linux 运行时支持 `std::scanf` 和 `std::sscanf`。可以用 d、i、u、o、x、X 读取整数，支持 hh、h、l、ll、z、字段宽度和跳过赋值。[条件表达式](tests/abi/narrow-main.cpp) 在字节值和 EOF 之间选择时会保留完整的 int 结果。[窄位域用例](tests/abi/conditional-field.cpp) 分别核对值与类型。在本轮 Linux 环境中，5 位无符号位域和 -1 组成条件表达式时，TinyCPP 与 Clang++ 得到 int 的 -1，G++ 得到 unsigned int 的 4294967295。读取字符用 %c，读取单词应限制宽度，例如给 8 字节数组使用 %7s。未实现浮点、宽字符和字符集合。构建时加上 `-DTCPP_FREESTANDING libc/linux.cpp`。
 
 ## 外部测试
+
+[字符串算法回归](tests/external/sa-groups.cpp) 对照固定版本 AtCoder 的两个原版后缀数组程序。用 `banana` 验证 15 种不同的非空子串，另按字节直接计算 36 组输入的后缀排名、相邻最长公共前缀和 Z 数组。空串只验证允许空输入的接口。
 
 [最大流回归](tests/external/maxflow-groups.cpp) 与原版 AtCoder 网格匹配程序共用固定版本的头文件。前者遍历六顶点图的 16 个合法割，逐边验证容量、流量守恒以及分批增广后的最小割。后者通过标准流读取网格，逐字符核对匹配方向。[0.287.0 验收](https://github.com/ht9-team/tinycpp/actions/runs/53278289298/job/164994850661) 中，两代 TinyCPP 与 G++、Clang++ 均得到最大流 6,000,000,008 和预期的网格匹配。
 

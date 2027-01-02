@@ -2,6 +2,12 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## 字符串子区间和查找
+
+[string](../libcxx/include/string) 的 span 先检查位置，再以剩余长度截断 count，避免 pos 加 npos 回绕。带长度的查找、比较和拼接都保留零字节，C 字符串重载先取 strlen。rfind 先将起点限制在最后一个完整匹配位置，索引为零时结束。erase 在原缓冲区内向前移动后缀和终止符，resize 扩展时先保留容量，再填充新增字符。拼接在独立缓冲区中一次分配，允许输入来自同一字符串。当前查找采用顺序匹配，最坏时间随文本长度与模式长度的乘积增长。
+
+[stdexcept](../libcxx/include/stdexcept) 提供 logic_error、out_of_range、length_error 的窄字符消息构造、复制和 what。单线程运行时以引用计数共享消息，不支持并发跨线程复制。调用 `tcpp -std=c++17 -I include -I libcxx/include -run tests/libcxx/string-operations.cpp` 验证有效区间、越界异常、消息所有权和拼接。上游头的字符串重载由[后缀数组回归](../tests/external/sa-groups.cpp)覆盖，未验证任意元素类型的向量重载。
+
 ## 队列、堆与数值范围
 
 [deque](../libcxx/include/deque) 用长度为二次幂的指针数组保存环形索引。两端插入先保证空位，再独立构造元素，成功后才更新队首与长度。扩容只搬指针，保留已有元素的引用。复制失败清理已经构造的元素。代价是每个元素有一次独立分配，暂不提供连续存储、迭代器和中间插入。[queue](../libcxx/include/queue) 默认使用 deque，priority_queue 默认使用 vector 和 less。优先队列通过 emplace_back 让分配失败向外传播，随后沿父节点上浮。弹出时交换首尾，再对剩余范围下沉。make_heap、pop_heap、sort_heap 与 sort 共用下沉算法。只支持现有随机访问迭代器和比较器子集。

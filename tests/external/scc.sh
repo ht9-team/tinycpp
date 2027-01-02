@@ -12,7 +12,8 @@ for file in atcoder/scc atcoder/scc.hpp atcoder/internal_scc atcoder/internal_sc
             atcoder/internal_csr atcoder/internal_csr.hpp test/example/scc_practice.cpp \
             atcoder/twosat atcoder/twosat.hpp test/example/twosat_practice.cpp \
             atcoder/maxflow atcoder/maxflow.hpp test/example/maxflow_practice.cpp \
-            atcoder/internal_queue atcoder/internal_queue.hpp; do
+            atcoder/internal_queue atcoder/internal_queue.hpp atcoder/string atcoder/string.hpp \
+            test/example/sa_practice.cpp test/example/sa_usage.cpp; do
     curl -fsSL --retry 3 --retry-all-errors --connect-timeout 10 --max-time 30 \
         "https://raw.githubusercontent.com/atcoder/ac-library/$revision/$file" -o "$acl/$file"
     test -s "$acl/$file"
@@ -51,6 +52,12 @@ printf '4 7\n..#.##.\n###.##.\n#######\n..#####\n' >"$tmp/maxflow.in"
 printf '4\n><#v##v\n###^##^\n#######\n><#####\n' >"$tmp/maxflow.out"
 : >"$tmp/maxflow-groups.in"
 printf 'maximum flow 6000000008\n' >"$tmp/maxflow-groups.out"
+printf 'banana\n' >"$tmp/sa.in"
+printf '15\n' >"$tmp/sa.out"
+: >"$tmp/sa_usage.in"
+: >"$tmp/sa_usage.out"
+: >"$tmp/sa-groups.in"
+printf '36 suffix and prefix checks\n' >"$tmp/sa-groups.out"
 
 failed=0
 for compiler in g++ clang++ "$@"; do
@@ -59,9 +66,10 @@ for compiler in g++ clang++ "$@"; do
         g++|clang++) static=0; set -- "$@" -pedantic-errors ;;
         *) static=1; set -- "$@" -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp ;;
     esac
-    for sample in scc scc-groups twosat twosat-groups maxflow maxflow-groups; do
+    for sample in scc scc-groups twosat twosat-groups maxflow maxflow-groups sa sa_usage sa-groups; do
         case "$sample" in
             *-groups) src="tests/external/$sample.cpp" ;;
+            sa_usage) src="$acl/test/example/sa_usage.cpp" ;;
             *) src="$acl/test/example/${sample}_practice.cpp" ;;
         esac
         echo "AtCoder Library v1.6 [$sample] $compiler"
