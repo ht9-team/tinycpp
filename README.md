@@ -27,7 +27,7 @@ ctest --test-dir out-words --output-on-failure
 
 [任务队列](examples/queue) 用 `std::vector<std::unique_ptr<Job>>` 保存不能复制的任务。主程序把所有权交给静态库，再逐个取回。[0.283.0 验收](https://github.com/ht9-team/tinycpp/actions/runs/53096343301/job/164419078636) 在 Ninja 和 Unix Makefiles 下通过。运行结果为 `6 jobs, 42 units`。
 
-[下载 Linux x86-64 开发包](https://github.com/ht9-team/tinycpp/actions/runs/53278289298/artifacts/18457859664)。其中普通静态编译器约 1.47 MiB，独立版约 2.18 MiB，均未压缩。
+[下载 Linux x86-64 开发包](https://github.com/ht9-team/tinycpp/actions/runs/53284521513/artifacts/18460123423)。其中普通静态编译器约 1.47 MiB，独立版约 2.18 MiB，均未压缩。
 
 ```sh
 cmake -G Ninja -S examples/queue -B out-queue -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/TinyCPP.cmake"
@@ -633,7 +633,7 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 
 ## 外部测试
 
-[字符串算法回归](tests/external/sa-groups.cpp) 对照固定版本 AtCoder 的两个原版后缀数组程序。用 `banana` 验证 15 种不同的非空子串，另按字节直接计算 36 组输入的后缀排名、相邻最长公共前缀和 Z 数组。空串只验证允许空输入的接口。
+[字符串算法回归](tests/external/sa-groups.cpp) 对照固定版本 AtCoder 的两个原版后缀数组程序。用 `banana` 验证 15 种不同的非空子串，另按字节直接计算 36 组输入的后缀排名、相邻最长公共前缀和 Z 数组。空串只验证允许空输入的接口。[0.288.0 验收](https://github.com/ht9-team/tinycpp/actions/runs/53284521513/job/165014682421) 中，普通版、独立版、G++ 和 Clang++ 均通过两个原版示例和独立对照。
 
 [最大流回归](tests/external/maxflow-groups.cpp) 与原版 AtCoder 网格匹配程序共用固定版本的头文件。前者遍历六顶点图的 16 个合法割，逐边验证容量、流量守恒以及分批增广后的最小割。后者通过标准流读取网格，逐字符核对匹配方向。[0.287.0 验收](https://github.com/ht9-team/tinycpp/actions/runs/53278289298/job/164994850661) 中，两代 TinyCPP 与 G++、Clang++ 均得到最大流 6,000,000,008 和预期的网格匹配。
 
@@ -654,9 +654,9 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 | `gcc-execution-summary.json` | 比较 G++、Clang++ 和两代 TinyCPP 各自成功运行的数量，定位分歧文件与退出码 |
 | `gcc-runtime.json` | 逐项查看原始入口或额外驱动、编译状态与实际退出码 |
 
-[0.287.0 的对照报告](https://github.com/ht9-team/tinycpp/actions/runs/53278289298/artifacts/18459100254) 中，四方共同接受 579 份、共同拒绝 225 份，两套参考编译器对 39 份有分歧。另有 9 份源码两套参考均接受而 TinyCPP 拒绝。移除 `-w` 后，两套参考共同拒绝其中 7 份，只有 G++ 接受 nullptr22.C，两套均接受含扩展汇编的 noexcept-type14.C。另取 4 个去掉扩展的可移植对照，四方编译和运行均通过，原调查计数不变。
+[0.288.0 的对照报告](https://github.com/ht9-team/tinycpp/actions/runs/53284521513/artifacts/18460792256) 中，四方共同接受 579 份、共同拒绝 225 份，两套参考编译器对 39 份有分歧。另有 9 份源码两套参考均接受而 TinyCPP 拒绝。移除 `-w` 后，两套参考共同拒绝其中 7 份，只有 G++ 接受 nullptr22.C，两套均接受含扩展汇编的 noexcept-type14.C。另取 4 个去掉扩展的可移植对照，四方编译和运行均通过，原调查计数不变。
 
-运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。0.287.0 的两代 TinyCPP 各运行通过 413 份，其中 408 份四方均通过。部分用例需要附加驱动。
+运行报告按上游目录、文件名和编译器区分，记录提交、输入文件、编译结果和程序退出码。参考编译器在语法阶段已拒绝的例子单列为 `reference-rejected`，不计入成功运行次数。Clang++ 若在 GCC elide2.C 的析构顺序断言中终止，单列为 `reference-aborted`。两代 TinyCPP 始终要求正常退出。0.288.0 的两代 TinyCPP 各运行通过 413 份，其中 408 份四方均通过。部分用例需要附加驱动。
 
 [语法回归清单](tests/external/gcc-required.txt) 列出 581 份必须由普通版和自举独立版同时接受的上游源码。CI 用目录和文件名逐项比对。`gcc-summary.json` 的 `lost` 列出丢失的用例，非空会导致验证失败。`gained` 列出清单以外四方共同接受的用例。
 

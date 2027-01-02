@@ -106,7 +106,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
-- **字符串区间与后缀数组（0.288.0，待验收）**　[字符串操作](tests/libcxx/string-operations.cpp) 增加子串、查找、比较、调整长度和拼接，[独立后缀回归](tests/external/sa-groups.cpp) 只验证 ACL 的字符串重载。异常消息限窄字符，引用计数限单线程。
+- **字符串区间与后缀数组（0.288.0，已验证子集）**　[字符串操作](tests/libcxx/string-operations.cpp) 增加子串、查找、比较、调整长度和拼接，[独立后缀回归](tests/external/sa-groups.cpp) 只验证 ACL 的字符串重载。异常消息限窄字符，引用计数限单线程。
 
 - **队列和数值边界（0.287.0，已验证子集）**　[队列及堆算法](tests/libcxx/queues.cpp) 与[数值范围](tests/libcxx/numeric-limits.cpp) 按常用接口实现。双端队列以单元素分配换取简单的稳定引用，完整迭代器和分配器暂缓。
 
@@ -121,7 +121,7 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 - **析构异常说明与嵌套清理（0.279.0，已验证子集）**　[声明与定义](tests/cxx17/destructor-spec.h) 覆盖后声明成员、数组、模板、显式实例化和共享虚基。检查显式与隐式虚覆盖的异常约束、类外定义、终止和两组失败恢复。[作用域回归](tests/cxx17/cleanup-scope.cpp) 追踪提前返回、跳出循环和跳转时的处理器与析构顺序。[类型特征](tests/external/traits.py) 添加三类析构查询，[上游对照](tests/external/cpp17.py) 增加五份 GCC 原例。[CMake 示例](examples/dispatch) 验证静态库向客户代码传播析构异常。[Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/53078513895/job/164362441750) 已通过三方执行、ASan、两套 CMake 生成器和打包后回归。复杂友元的析构访问检查仍待完善。
 - **析构函数 try 块（0.278.0，已验证子集）**　[跨单元用例](tests/cxx17/destructor-try-main.cpp) 区分体内抛出、成员与基类清理、处理器重抛和显式返回。另测处理器次序、异常展开期间再次抛出和失败恢复。[三方执行、静态库与 ASan](https://github.com/ht9-team/tinycpp/actions/runs/53074931361/job/164350916551) 均通过。
 - **分配、异常与变参（0.278.0，已验证子集）**　[全局带大小释放](tests/cxx17/storage.sh) 核对替换、回退、最派生类型布局和静态库链接。[分配失败](tests/cxx17/new-handler.sh) 核对跨单元处理函数、原子替换、重试和异常。扩展[异常对象](tests/cxx17/exception-aligned-main.cpp)与[平凡聚合变参](tests/abi/va-arg-main.cpp)至 4096 字节对齐。接入八份 GCC 原例、两组错误恢复和 [CMake 客户端](examples/dispatch)。[首轮](https://github.com/ht9-team/tinycpp/actions/runs/53073687387) 的普通版通过分配、异常、变参与六份新增上游运行原例，发现全局运算符取址误要求形参列表，Android 启动器弹窗后编译按钮首次点击未生效。修复后通过限定与非限定取址、九种调用组合、并发读写和 [Android 35 模拟器](https://github.com/ht9-team/tinycpp/actions/runs/53074931361/job/164350916616) 验证。异常传播仍限单线程。
-- **验收进度**　[0.287.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/53278289298/artifacts/18459100254) 中，852 份 GCC 源码有 579 份共同接受、225 份共同拒绝、39 份参考分歧、9 份两套参考接受但 TinyCPP 拒绝。去掉 -w 后复查这 9 份，7 份被两套参考共同拒绝，nullptr22.C 仅 G++ 接受，含扩展汇编的 noexcept-type14.C 两套均接受。两代 TinyCPP 均接受全部 581 份必过项，分别通过 413 份运行样例。408 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
+- **验收进度**　[0.288.0 四方对照](https://github.com/ht9-team/tinycpp/actions/runs/53284521513/artifacts/18460792256) 中，852 份 GCC 源码有 579 份共同接受、225 份共同拒绝、39 份参考分歧、9 份两套参考接受但 TinyCPP 拒绝。去掉 -w 后复查这 9 份，7 份被两套参考共同拒绝，nullptr22.C 仅 G++ 接受，含扩展汇编的 noexcept-type14.C 两套均接受。两代 TinyCPP 均接受全部 581 份必过项，分别通过 413 份运行样例。408 份四方均通过。详见 [报告说明](README.md#外部测试)，这些数量不能换算成标准覆盖率。
 - **类和字段的扩展对齐（已验证子集）**　[首轮](https://github.com/ht9-team/tinycpp/actions/runs/52994740017) 的回调通过三方执行，align-query.cpp 暴露类布局的 16 字节限制。现将上限扩至 4096 字节，补充[混合调用](tests/cxx17/alignment-main.cpp)、[分配重载](tests/cxx17/allocation-aligned.cpp)、[独立运行时与页回收](tests/abi/aligned-alloc.cpp)及异常恢复。0.278.0 将该上限扩展到省略号中的平凡聚合和异常对象。
 - **带固定形参的回调、对齐和变参（已验证子集）**　[推导](tests/cxx17/callback-prefix.cpp) 和[候选选择](tests/cxx17/callback-selection.cpp) 覆盖普通及成员回调，安装工程核对静态库的显式实例化。另有[对齐特征](tests/cxx17/align-query.cpp)、nullptr_t 省略号传参、14 份反例、两组失败恢复和 [GCC 扩展对照](tests/external/strict.py)。实现与边界见[架构](docs/architecture.md#回调参数包前的固定形参)。
 - **预处理与源码定位（已验证子集）**　[多文件示例](tests/pp/locations/main.cpp) 覆盖行控制、文件名、时间宏和环境宏。[位置回归](tests/pp/locations.sh) 核对虚拟文件、真实依赖、词法和语法诊断。另有嵌入接口、两类错误恢复、GCC 原例首错行和安装后增量构建验证。实现与限制见[架构](docs/architecture.md#预处理与源码定位)。
@@ -250,7 +250,9 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 
 ## 变更记录
 
-- 2027-01-02　0.288.0 · in progress　补充字符串操作和区间错误处理。加入原版 sa_practice.cpp、sa_usage.cpp 以及覆盖朴素、倍增和 SA-IS 三种路径的独立对照。
+- 2027-01-02　0.288.0 · implemented　[提交 b0aab5b 七项通过](https://github.com/ht9-team/tinycpp/actions/runs/53284521513)。补充字符串操作和区间错误处理。加入原版 sa_practice.cpp、sa_usage.cpp 以及覆盖朴素、倍增和 SA-IS 三种路径的独立对照。
+
+  [Linux 验收](https://github.com/ht9-team/tinycpp/actions/runs/53284521513/job/165014682421) 四方通过两份原版示例和 36 组输入。stage2 与 stage3 逐字节相同，隔离自举的 seed、tcpp1 和 tcpp2 也相同。[开发包](https://github.com/ht9-team/tinycpp/actions/runs/53284521513/artifacts/18460123423) 普通静态版 1,536,200 字节，独立版 2,285,568 字节。[内存检查](https://github.com/ht9-team/tinycpp/actions/runs/53284521513/job/165014682357) 通过字符串分配追踪、30 万次同进程编译和 117 类各千轮失败恢复。
 
 - 2027-01-02　0.287.0 · implemented　[提交 0d2c716 七项通过](https://github.com/ht9-team/tinycpp/actions/runs/53278289298)。增加轻量 deque、queue、priority_queue、四种堆算法和 numeric_limits。将原版最大流程序和[最小割枚举](tests/external/maxflow-groups.cpp)纳入两代编译器与两套参考编译器的对照。[首轮](https://github.com/ht9-team/tinycpp/actions/runs/53277525093/job/164992399044) 网格结果正确，64 位回归在输出 `%lld` 时只写出前缀。补充[整数格式](tests/abi/integer-format.cpp)的宽度、精度、进制、边界和缓冲区截断对照。
 
