@@ -2,6 +2,12 @@
 
 本设计以单仓库、共享 C/C++ 内核为基础。当前已通过 M4 容器验收，后续设计用“规划”标出。用户可见功能和验收次序见 [features.md](../features.md)。
 
+## 队列、堆与数值范围
+
+[deque](../libcxx/include/deque) 用长度为二次幂的指针数组保存环形索引。两端插入先保证空位，再独立构造元素，成功后才更新队首与长度。扩容只搬指针，保留已有元素的引用。复制失败清理已经构造的元素。代价是每个元素有一次独立分配，暂不提供连续存储、迭代器和中间插入。[queue](../libcxx/include/queue) 默认使用 deque，priority_queue 默认使用 vector 和 less。优先队列通过 emplace_back 让分配失败向外传播，随后沿父节点上浮。弹出时交换首尾，再对剩余范围下沉。make_heap、pop_heap、sort_heap 与 sort 共用下沉算法。只支持现有随机访问迭代器和比较器子集。
+
+[limits](../libcxx/include/limits) 针对目标 LP64 模型实现常用整数、float、double 及 cv 限定类型。浮点 min 是最小正正规值，lowest 是最小有限值。未提供 long double 和完整浮点环境。用 `tcpp -std=c++17 -I include -I libcxx/include -run tests/libcxx/queues.cpp` 检查队列生命周期和堆顺序。最大流程序实际使用上游 simple_queue，标准队列由独立用例验收。
+
 ## 花括号实参与返回值
 
 解析 `edges.push_back({from, {to}})` 时，arguments 按实参在参数包展开后的位置查找形参，跳过非静态成员的隐式对象。braced_argument 去掉引用和顶层 cv，重载共享同一类目标时只调用一次 temporary_record。聚合和构造函数路径都能将列表中单个同类或派生类表达式交回引用绑定，避免复制已有左值。其余列表按复制列表初始化处理，选中 explicit 构造函数会报错。临时对象复用调用后的清理链。

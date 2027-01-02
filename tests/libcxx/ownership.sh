@@ -4,7 +4,7 @@ set -eu
 bin=$1
 root=$2
 failed=0
-for sample in ownership ownership-array vector-objects vector-values vector-allocation vector-resize list-lifetime list-strings erase-remove braced-overloads; do
+for sample in ownership ownership-array vector-objects vector-values vector-allocation vector-resize list-lifetime list-strings erase-remove braced-overloads numeric-limits queues; do
     src="$root/tests/libcxx/$sample.cpp"
     for mode in g++ clang++ minimal full; do
         if test "$sample" = vector-allocation && test "$mode" != minimal && test "$mode" != full; then continue; fi
@@ -69,7 +69,7 @@ do
         fi
     done
 done
-for sample in list-strings list-lifetime vector-resize erase-remove braced-overloads; do
+for sample in list-strings list-lifetime vector-resize erase-remove braced-overloads numeric-limits queues; do
     if "$bin" -std=c++17 -I "$root/include" -I "$root/libcxx/include" -c "$root/tests/libcxx/$sample.cpp" -o tracked.o &&
        cc -no-pie -fsanitize=address tracked.o -o tracked &&
        ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 timeout 10 ./tracked; then

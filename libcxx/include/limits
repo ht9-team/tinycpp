@@ -1,0 +1,108 @@
+#ifndef TCPP_LIMITS
+#define TCPP_LIMITS
+
+namespace std {
+template<class T> struct numeric_limits {
+    static constexpr bool is_specialized = false;
+    static constexpr bool is_signed = false;
+    static constexpr bool is_integer = false;
+    static constexpr bool is_exact = false;
+    static constexpr bool is_bounded = false;
+    static constexpr bool is_modulo = false;
+    static constexpr bool is_iec559 = false;
+    static constexpr int radix = 0;
+    static constexpr int digits = 0;
+    static constexpr int digits10 = 0;
+    static constexpr int max_digits10 = 0;
+    static constexpr T min() noexcept { return T(); }
+    static constexpr T max() noexcept { return T(); }
+    static constexpr T lowest() noexcept { return T(); }
+    static constexpr T epsilon() noexcept { return T(); }
+    static constexpr T denorm_min() noexcept { return T(); }
+};
+
+// TinyCPP targets LP64 with signed char and 32-bit signed wchar_t.
+// Spell signed minima as two operations so each literal fits its type.
+#define TCPP_INTEGER_LIMITS(T, Bits, Signed, Low, High) \
+template<> struct numeric_limits<T> { \
+    static constexpr bool is_specialized = true; \
+    static constexpr bool is_signed = Signed; \
+    static constexpr bool is_integer = true; \
+    static constexpr bool is_exact = true; \
+    static constexpr bool is_bounded = true; \
+    static constexpr bool is_modulo = !Signed && Bits != 1; \
+    static constexpr bool is_iec559 = false; \
+    static constexpr int radix = 2; \
+    static constexpr int digits = Bits; \
+    static constexpr int digits10 = Bits * 301 / 1000; \
+    static constexpr int max_digits10 = 0; \
+    static constexpr T min() noexcept { return Low; } \
+    static constexpr T max() noexcept { return High; } \
+    static constexpr T lowest() noexcept { return Low; } \
+    static constexpr T epsilon() noexcept { return 0; } \
+    static constexpr T denorm_min() noexcept { return 0; } \
+};
+TCPP_INTEGER_LIMITS(bool, 1, false, false, true)
+TCPP_INTEGER_LIMITS(char, 7, true, -128, 127)
+TCPP_INTEGER_LIMITS(signed char, 7, true, -128, 127)
+TCPP_INTEGER_LIMITS(unsigned char, 8, false, 0, 255)
+TCPP_INTEGER_LIMITS(short, 15, true, -32768, 32767)
+TCPP_INTEGER_LIMITS(unsigned short, 16, false, 0, 65535)
+TCPP_INTEGER_LIMITS(int, 31, true, -2147483647 - 1, 2147483647)
+TCPP_INTEGER_LIMITS(unsigned int, 32, false, 0U, 4294967295U)
+TCPP_INTEGER_LIMITS(long, 63, true, -9223372036854775807L - 1L, 9223372036854775807L)
+TCPP_INTEGER_LIMITS(unsigned long, 64, false, 0UL, 18446744073709551615UL)
+TCPP_INTEGER_LIMITS(long long, 63, true, -9223372036854775807LL - 1LL, 9223372036854775807LL)
+TCPP_INTEGER_LIMITS(unsigned long long, 64, false, 0ULL, 18446744073709551615ULL)
+TCPP_INTEGER_LIMITS(wchar_t, 31, true, -2147483647 - 1, 2147483647)
+TCPP_INTEGER_LIMITS(char16_t, 16, false, 0, 65535)
+TCPP_INTEGER_LIMITS(char32_t, 32, false, 0U, 4294967295U)
+#undef TCPP_INTEGER_LIMITS
+
+struct __tc_float_limits {
+    static constexpr bool is_specialized = true;
+    static constexpr bool is_signed = true;
+    static constexpr bool is_integer = false;
+    static constexpr bool is_exact = false;
+    static constexpr bool is_bounded = true;
+    static constexpr bool is_modulo = false;
+    static constexpr bool is_iec559 = true;
+    static constexpr int radix = 2;
+};
+
+// min() is the smallest positive normal value, lowest() the most negative.
+template<> struct numeric_limits<float> : __tc_float_limits {
+    static constexpr int digits = 24;
+    static constexpr int digits10 = 6;
+    static constexpr int max_digits10 = 9;
+    static constexpr int min_exponent = -125;
+    static constexpr int max_exponent = 128;
+    static constexpr int min_exponent10 = -37;
+    static constexpr int max_exponent10 = 38;
+    static constexpr float min() noexcept { return 0x1p-126f; }
+    static constexpr float max() noexcept { return 0x1.fffffep127f; }
+    static constexpr float lowest() noexcept { return -0x1.fffffep127f; }
+    static constexpr float epsilon() noexcept { return 0x1p-23f; }
+    static constexpr float denorm_min() noexcept { return 0x1p-149f; }
+};
+
+template<> struct numeric_limits<double> : __tc_float_limits {
+    static constexpr int digits = 53;
+    static constexpr int digits10 = 15;
+    static constexpr int max_digits10 = 17;
+    static constexpr int min_exponent = -1021;
+    static constexpr int max_exponent = 1024;
+    static constexpr int min_exponent10 = -307;
+    static constexpr int max_exponent10 = 308;
+    static constexpr double min() noexcept { return 0x1p-1022; }
+    static constexpr double max() noexcept { return 0x1.fffffffffffffp1023; }
+    static constexpr double lowest() noexcept { return -0x1.fffffffffffffp1023; }
+    static constexpr double epsilon() noexcept { return 0x1p-52; }
+    static constexpr double denorm_min() noexcept { return 0x1p-1074; }
+};
+
+template<class T> struct numeric_limits<const T> : numeric_limits<T> {};
+template<class T> struct numeric_limits<volatile T> : numeric_limits<T> {};
+template<class T> struct numeric_limits<const volatile T> : numeric_limits<T> {};
+}
+#endif

@@ -10,7 +10,9 @@ revision=864245a00b00dd008d1abfdc239618fdb7d139da
 mkdir -p "$acl/atcoder" "$acl/test/example"
 for file in atcoder/scc atcoder/scc.hpp atcoder/internal_scc atcoder/internal_scc.hpp \
             atcoder/internal_csr atcoder/internal_csr.hpp test/example/scc_practice.cpp \
-            atcoder/twosat atcoder/twosat.hpp test/example/twosat_practice.cpp; do
+            atcoder/twosat atcoder/twosat.hpp test/example/twosat_practice.cpp \
+            atcoder/maxflow atcoder/maxflow.hpp test/example/maxflow_practice.cpp \
+            atcoder/internal_queue atcoder/internal_queue.hpp; do
     curl -fsSL --retry 3 --retry-all-errors --connect-timeout 10 --max-time 30 \
         "https://raw.githubusercontent.com/atcoder/ac-library/$revision/$file" -o "$acl/$file"
     test -s "$acl/$file"
@@ -43,6 +45,12 @@ printf '2 10\n0 1\n2 3\n' >"$tmp/twosat-no.in"
 printf 'No\n' >"$tmp/twosat-no.out"
 : >"$tmp/twosat-groups.in"
 printf '95 satisfiable, 161 unsatisfiable\n' >"$tmp/twosat-groups.out"
+# Each open cell has exactly one neighbour. Both orientations of each
+# horizontal and vertical match occur, independent of the augmenting path.
+printf '4 7\n..#.##.\n###.##.\n#######\n..#####\n' >"$tmp/maxflow.in"
+printf '4\n><#v##v\n###^##^\n#######\n><#####\n' >"$tmp/maxflow.out"
+: >"$tmp/maxflow-groups.in"
+printf 'maximum flow 6000000008\n' >"$tmp/maxflow-groups.out"
 
 failed=0
 for compiler in g++ clang++ "$@"; do
@@ -51,7 +59,7 @@ for compiler in g++ clang++ "$@"; do
         g++|clang++) static=0; set -- "$@" -pedantic-errors ;;
         *) static=1; set -- "$@" -I include -I libcxx/include -DTCPP_FREESTANDING libc/linux.cpp ;;
     esac
-    for sample in scc scc-groups twosat twosat-groups; do
+    for sample in scc scc-groups twosat twosat-groups maxflow maxflow-groups; do
         case "$sample" in
             *-groups) src="tests/external/$sample.cpp" ;;
             *) src="$acl/test/example/${sample}_practice.cpp" ;;

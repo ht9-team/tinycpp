@@ -47,6 +47,8 @@ ctest --test-dir out-ranking --output-on-failure
 
 [容器测试](tests/libcxx/vector-resize.cpp) 演示 `vector(n)`、`vector(n, value)` 和两种 `resize`。圆括号指定数量，花括号优先表示元素。例如 `vector<int>(3, 5)` 有三个 5，`vector<int>{3, 5}` 有两个不同元素。[字符串排序](tests/libcxx/list-strings.cpp) 演示默认顺序和自定义比较器。
 
+[双端队列与优先队列](tests/libcxx/queues.cpp) 支持两端原地构造、按先进先出取值和自定义优先级。`std::priority_queue<int>` 默认先取最大值。用 `std::priority_queue<int, std::vector<int>, std::greater<int>>` 可先取最小值。[数值范围](tests/libcxx/numeric-limits.cpp) 提供 `std::numeric_limits<T>::max()` 等常用接口。双端队列当前没有迭代器和中间插入，详情见[架构说明](docs/architecture.md)。
+
 ## 语言特性示例
 
 [花括号实参](tests/libcxx/braced-overloads.cpp) 演示 `edges.push_back({from, {to}})`。当两个重载分别接收 `const Edge&` 和 `Edge&&` 时，嵌套列表构造一个临时对象，`{e}` 中已有的同类左值则保留原地址。标量函数可以写 `return {};` 或 `return {n + 1};`。暂不处理需要分别尝试多个不同类目标的列表重载。
@@ -628,6 +630,8 @@ tcpp -std=c++17 -I include -I libcxx/include -run tests/cxx17/virtual-destroy.cp
 [格式化输入](tests/abi/scan-input.cpp) 通过完整 Linux 运行时支持 `std::scanf` 和 `std::sscanf`。可以用 d、i、u、o、x、X 读取整数，支持 hh、h、l、ll、z、字段宽度和跳过赋值。[条件表达式](tests/abi/narrow-main.cpp) 在字节值和 EOF 之间选择时会保留完整的 int 结果。[窄位域用例](tests/abi/conditional-field.cpp) 分别核对值与类型。在本轮 Linux 环境中，5 位无符号位域和 -1 组成条件表达式时，TinyCPP 与 Clang++ 得到 int 的 -1，G++ 得到 unsigned int 的 4294967295。读取字符用 %c，读取单词应限制宽度，例如给 8 字节数组使用 %7s。未实现浮点、宽字符和字符集合。构建时加上 `-DTCPP_FREESTANDING libc/linux.cpp`。
 
 ## 外部测试
+
+[最大流回归](tests/external/maxflow-groups.cpp) 与原版 AtCoder 网格匹配程序共用固定版本的头文件。前者遍历六顶点图的 16 个合法割，逐边验证容量、流量守恒以及分批增广后的最小割。后者通过标准流读取网格，逐字符核对匹配方向。
 
 [AtCoder Library 并查集](https://github.com/atcoder/ac-library/tree/864245a00b00dd008d1abfdc239618fdb7d139da) 用作独立项目样本。[验证脚本](tests/external/dsu.sh) 直接编译原版头文件和 dsu_practice.cpp，用 16 次操作核对 9 条查询结果。另用[分组程序](tests/external/dsu-groups.cpp) 检查嵌套 vector 的复制、移动和删除。[0.285.0 的验证](https://github.com/ht9-team/tinycpp/actions/runs/53103429413/job/164441248158) 中，G++、Clang++、普通版和独立版的两个程序都输出了预期结果。此项与 GCC 语法调查分开计数。上游源码只供 CI 验证，未加入开发包。
 

@@ -106,6 +106,8 @@ M0 已通过 [GitHub Actions](https://github.com/ht9-team/tinycpp/actions/runs/5
 
 ### F13 自研 C++17 语法与构建 · in progress
 
+- **队列和数值边界（0.287.0，待验收）**　[队列及堆算法](tests/libcxx/queues.cpp) 与[数值范围](tests/libcxx/numeric-limits.cpp) 按常用接口实现。双端队列以单元素分配换取简单的稳定引用，完整迭代器和分配器暂缓。
+
 - **列表实参与图算法（0.286.0，已验证子集）**　[嵌套花括号和引用重载](tests/libcxx/braced-overloads.cpp) 涵盖聚合、构造函数、标量返回及临时生命周期。[原版图算法](tests/external/scc.sh) 覆盖强连通分量和 2-SAT。不同类目标间的完整列表重载排序待补。
 
 - **原版外部项目与输入（0.285.0，已验证子集）**　[并查集用例](tests/external/dsu.sh) 直接使用 AtCoder Library v1.6 的原始头和示例。验证 remove_if、remove、vector 的两种 erase、按值返回嵌套容器和完整运行时的整数及字符输入。此项仅覆盖并查集。
@@ -245,6 +247,8 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 **后续方向**　优先处理能阻止普通控制台工具、静态库或多文件项目构建的缺口。以同份源码在参考编译器和 TinyCPP 的编译、链接、运行结果为依据，同时保留自举、体积和内存回归。低频库接口与大型依赖按实际项目需要评估。
 
 ## 变更记录
+
+- 2027-01-02　0.287.0 · in progress　增加轻量 deque、queue、priority_queue、四种堆算法和 numeric_limits。将原版最大流程序和[最小割枚举](tests/external/maxflow-groups.cpp)纳入两代编译器与两套参考编译器的对照。
 
 - 2027-01-01　0.286.0 · implemented　[提交 d78cf32 七项通过](https://github.com/ht9-team/tinycpp/actions/runs/53108025368)。增加花括号实参、标量列表返回、整数 abs 和两组各千轮失败恢复。[图算法验收](https://github.com/ht9-team/tinycpp/actions/runs/53108025368/job/164455479187) 用传递闭包核对分组，枚举 256 个公式得到 95 个有解、161 个无解，四方结果一致。stage2 与 stage3 逐字节相同，隔离环境的 seed、tcpp1 和 tcpp2 也相同。[开发包](https://github.com/ht9-team/tinycpp/actions/runs/53108025368/artifacts/18388888444) 普通静态版 1,536,200 字节，独立版 2,281,472 字节，均未压缩。[内存检查](https://github.com/ht9-team/tinycpp/actions/runs/53108025368/job/164455479385) 完成 30 万次同进程编译及 117 类各千轮失败恢复。
 

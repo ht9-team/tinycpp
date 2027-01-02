@@ -1,0 +1,62 @@
+#ifndef TCPP_QUEUE
+#define TCPP_QUEUE
+#include <deque>
+#include <algorithm>
+namespace std {
+template<class T, class Container = deque<T>> class queue {
+    Container c;
+public:
+    using value_type = T;
+    using container_type = Container;
+    using size_type = size_t;
+    using reference = T &;
+    using const_reference = const T &;
+    queue() : c() {}
+    explicit queue(const Container &source) : c(source) {}
+    explicit queue(Container &&source) : c(std::move(source)) {}
+    bool empty() const { return c.empty(); }
+    size_t size() const { return c.size(); }
+    T &front() { return c.front(); }
+    const T &front() const { return c.front(); }
+    T &back() { return c.back(); }
+    const T &back() const { return c.back(); }
+    void push(const T &v) { c.push_back(v); }
+    void push(T &&v) { c.push_back(std::move(v)); }
+    template<class... Args> T &emplace(Args &&...args) {
+        return c.emplace_back(std::forward<Args>(args)...);
+    }
+    void pop() { c.pop_front(); }
+};
+
+template<class T, class Container = vector<T>, class Compare = less<T>> class priority_queue {
+    Container c;
+    Compare comp;
+public:
+    using value_type = T;
+    using container_type = Container;
+    using value_compare = Compare;
+    using size_type = size_t;
+    priority_queue() : c(), comp() {}
+    explicit priority_queue(const Compare &before) : c(), comp(before) {}
+    priority_queue(const Compare &before, const Container &source) : c(source), comp(before) {
+        std::make_heap(c.begin(), c.end(), comp);
+    }
+    priority_queue(const Compare &before, Container &&source) : c(std::move(source)), comp(before) {
+        std::make_heap(c.begin(), c.end(), comp);
+    }
+    bool empty() const { return c.empty(); }
+    size_t size() const { return c.size(); }
+    const T &top() const { return c.front(); }
+    template<class... Args> void emplace(Args &&...args) {
+        c.emplace_back(std::forward<Args>(args)...);
+        std::push_heap(c.begin(), c.end(), comp);
+    }
+    void push(const T &v) { emplace(v); }
+    void push(T &&v) { emplace(std::move(v)); }
+    void pop() {
+        std::pop_heap(c.begin(), c.end(), comp);
+        c.pop_back();
+    }
+};
+}
+#endif

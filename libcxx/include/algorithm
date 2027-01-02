@@ -81,16 +81,56 @@ template<class It, class Compare> void __tiny_sift(It first, long root, long siz
         root = child;
     }
 }
-template<class It, class Compare> void sort(It first, It last, Compare before) {
+template<class It, class Compare> void make_heap(It first, It last, Compare before) {
     if (first == last) return;
     long size = last - first;
     for (long root = size / 2; root > 0; --root)
         __tiny_sift(first, root - 1, size, before);
+}
+template<class It, class Compare> void push_heap(It first, It last, Compare before) {
+    if (first == last) return;
+    long child = last - first - 1;
+    while (child) {
+        long parent = (child - 1) / 2;
+        if (!before(first[parent], first[child])) return;
+        std::swap(first[parent], first[child]);
+        child = parent;
+    }
+}
+template<class It, class Compare> void pop_heap(It first, It last, Compare before) {
+    if (first == last || last - first == 1) return;
+    --last;
+    std::swap(*first, *last);
+    __tiny_sift(first, 0, last - first, before);
+}
+template<class It, class Compare> void sort_heap(It first, It last, Compare before) {
+    if (first == last) return;
+    long size = last - first;
     while (size > 1) {
         --size;
         std::swap(first[0], first[size]);
         __tiny_sift(first, 0, size, before);
     }
+}
+template<class It, class Compare> void sort(It first, It last, Compare before) {
+    std::make_heap(first, last, before);
+    std::sort_heap(first, last, before);
+}
+template<class It> void make_heap(It first, It last) {
+    using Value = remove_reference_t<decltype(*first)>;
+    std::make_heap(first, last, less<Value>{});
+}
+template<class It> void push_heap(It first, It last) {
+    using Value = remove_reference_t<decltype(*first)>;
+    std::push_heap(first, last, less<Value>{});
+}
+template<class It> void pop_heap(It first, It last) {
+    using Value = remove_reference_t<decltype(*first)>;
+    std::pop_heap(first, last, less<Value>{});
+}
+template<class It> void sort_heap(It first, It last) {
+    using Value = remove_reference_t<decltype(*first)>;
+    std::sort_heap(first, last, less<Value>{});
 }
 template<class It> void sort(It first, It last) {
     using Value = remove_reference_t<decltype(*first)>;

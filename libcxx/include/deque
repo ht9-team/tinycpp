@@ -1,0 +1,89 @@
+#ifndef TCPP_DEQUE
+#define TCPP_DEQUE
+#include <vector>
+namespace std {
+// Only the pointer ring grows. End insertion never relocates a live T.
+template<class T> class deque {
+    vector<T *> slots_;
+    size_t head_, count_;
+    size_t index(size_t i) const { return (head_ + i) & (slots_.size() - 1); }
+    void ensure_slot() {
+        if (count_ < slots_.size()) return;
+        if (count_ > SIZE_MAX / 2 / sizeof(T *)) throw __tc_vector_length_error{};
+        vector<T *> next(count_ ? count_ * 2 : 4);
+        for (size_t i = 0; i < count_; ++i) next[i] = slots_[index(i)];
+        slots_ = std::move(next);
+        head_ = 0;
+    }
+public:
+    using value_type = T;
+    using size_type = size_t;
+    using reference = T &;
+    using const_reference = const T &;
+    deque() noexcept : head_(0), count_(0) {}
+    deque(const deque &other) : head_(0), count_(0) {
+        try {
+            for (size_t i = 0; i < other.size(); ++i) emplace_back(other[i]);
+        } catch (...) { clear(); throw; }
+    }
+    deque(deque &&other) noexcept : slots_(std::move(other.slots_)), head_(other.head_), count_(other.count_) {
+        other.head_ = other.count_ = 0;
+    }
+    deque &operator=(deque &&other) noexcept {
+        if (this != &other) {
+            clear();
+            slots_ = std::move(other.slots_);
+            head_ = other.head_;
+            count_ = other.count_;
+            other.head_ = other.count_ = 0;
+        }
+        return *this;
+    }
+    deque &operator=(const deque &other) {
+        if (this != &other) {
+            deque copy(other);
+            *this = std::move(copy);
+        }
+        return *this;
+    }
+    ~deque() { clear(); }
+    size_t size() const noexcept { return count_; }
+    bool empty() const noexcept { return !count_; }
+    T &operator[](size_t i) { return *slots_[index(i)]; }
+    const T &operator[](size_t i) const { return *slots_[index(i)]; }
+    T &front() { return *slots_[head_]; }
+    const T &front() const { return *slots_[head_]; }
+    T &back() { return *slots_[index(count_ - 1)]; }
+    const T &back() const { return *slots_[index(count_ - 1)]; }
+    template<class... Args> T &emplace_back(Args &&...args) {
+        ensure_slot();
+        T *value = new T(std::forward<Args>(args)...);
+        slots_[index(count_)] = value;
+        ++count_;
+        return *value;
+    }
+    template<class... Args> T &emplace_front(Args &&...args) {
+        ensure_slot();
+        T *value = new T(std::forward<Args>(args)...);
+        head_ = (head_ - 1) & (slots_.size() - 1);
+        slots_[head_] = value;
+        ++count_;
+        return *value;
+    }
+    void push_back(const T &v) { emplace_back(v); }
+    void push_back(T &&v) { emplace_back(std::move(v)); }
+    void push_front(const T &v) { emplace_front(v); }
+    void push_front(T &&v) { emplace_front(std::move(v)); }
+    void pop_front() {
+        delete slots_[head_];
+        head_ = index(1);
+        --count_;
+    }
+    void pop_back() {
+        --count_;
+        delete slots_[index(count_)];
+    }
+    void clear() noexcept { while (count_) pop_back(); }
+};
+}
+#endif

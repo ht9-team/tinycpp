@@ -26,6 +26,8 @@ Android 界面只使用系统 SDK 控件、系统文件选择器和 HTTPS API。
 
 0.286.0 按相同提交核对 [scc.hpp](https://github.com/atcoder/ac-library/blob/864245a00b00dd008d1abfdc239618fdb7d139da/atcoder/scc.hpp)、[twosat.hpp](https://github.com/atcoder/ac-library/blob/864245a00b00dd008d1abfdc239618fdb7d139da/atcoder/twosat.hpp)、internal_scc.hpp、internal_csr.hpp 及两个官方练习程序。[测试](../tests/external/scc.sh) 只下载以上源码和对应转发头。直接及传递包含 algorithm、cassert、utility、vector、cstdio 和 iostream，不引入新的第三方依赖。与并查集相同，上游文件只用作 Actions 临时输入。
 
+0.287.0 复核同一提交的 [maxflow.hpp](https://github.com/atcoder/ac-library/blob/864245a00b00dd008d1abfdc239618fdb7d139da/atcoder/maxflow.hpp)、internal_queue.hpp、对应转发头和 maxflow_practice.cpp。直接包含 algorithm、cassert、limits、queue、vector 和 iostream，广度优先搜索使用上游内部队列。沿用同一许可和测试隔离方式，未新增链接依赖。
+
 GCC 的 cpp0x/initlist-eh1.C 使用原始入口验证含转换构造的临时列表在调用抛出后完全析构。保留 noipa 函数属性。TinyCPP 始终生成独立调用，无跨函数优化或函数合并。
 
 不执行上游安装脚本。原始程序与其目标文件留在 Actions 临时目录，不进入 TinyCPP 可执行文件、静态库或发布包。报告只包含路径、结果及简短诊断。
