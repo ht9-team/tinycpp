@@ -340,6 +340,25 @@ static bool scan_integer(ScanInput *in, int spec, int width, unsigned long *valu
     return digits;
 }
 
+// Negative lengths use integer promotions, positive lengths select the LP64 slot.
+static int integer_length(const char **cursor) {
+    const char *fmt = *cursor;
+    int length = 0;
+    if (*fmt == 'h' || *fmt == 'l') {
+        int letter = *fmt++;
+        length = letter == 'h' ? -1 : 1;
+        if (*fmt == letter) {
+            ++fmt;
+            length *= 2;
+        }
+    } else if (*fmt == 'z') {
+        ++fmt;
+        length = 1; // Linux x86-64 size_t is unsigned long
+    }
+    *cursor = fmt;
+    return length;
+}
+
 static int scan_input(const char *text, const char *fmt, va_list ap) {
     ScanInput in = {text};
     int count = 0;
@@ -365,18 +384,7 @@ static int scan_input(const char *text, const char *fmt, va_list ap) {
             if (width > (INT32_MAX - digit) / 10) return count;
             width = width * 10 + digit;
         }
-        int length = 0;
-        if (*fmt == 'h' || *fmt == 'l') {
-            int letter = *fmt++;
-            length = letter == 'h' ? -1 : 1;
-            if (*fmt == letter) {
-                ++fmt;
-                length *= 2;
-            }
-        } else if (*fmt == 'z') {
-            ++fmt;
-            length = 1; // Linux x86-64 size_t is unsigned long
-        }
+        int length = integer_length(&fmt);
         int spec = *fmt++;
         bool number = spec == 'd' || spec == 'i' || spec == 'u' ||
                       spec == 'x' || spec == 'X' || spec == 'o';
@@ -573,6 +581,64 @@ static bool format_byte(FormatOutput *out, char byte) {
     return format_bytes(out, &byte, 1);
 }
 
+static bool format_pad(FormatOutput *out, char c, int count) {
+    if (count <= 0) return true;
+    char block[64];
+    memset(block, c, sizeof(block));
+    while (count > 0) {
+        int n = count < 64 ? count : 64;
+        if (!format_bytes(out, block, n)) return false;
+        count -= n;
+    }
+    return true;
+}
+
+static bool format_integer(FormatOutput *out, va_list ap, int length, char spec, int width,
+                           int precision, char sign, bool alternate, bool left, bool zero) {
+    unsigned long value;
+    if (spec == 'd' || spec == 'i') {
+        long n;
+        if (length == 2) n = (long)va_arg(ap, long long);
+        else if (length == 1) n = va_arg(ap, long);
+        else {
+            n = va_arg(ap, int);
+            if (length == -1) n = (short)n;
+            if (length == -2) n = (signed char)n;
+        }
+        // Unsigned subtraction also represents the magnitude of LONG_MIN.
+        value = (unsigned long)n;
+        if (n < 0) { sign = '-'; value = 0UL - value; }
+    } else {
+        sign = 0;
+        if (length == 2) value = (unsigned long)va_arg(ap, unsigned long long);
+        else if (length == 1) value = va_arg(ap, unsigned long);
+        else if (length == -1) value = (unsigned short)va_arg(ap, int);
+        else if (length == -2) value = (unsigned char)va_arg(ap, int);
+        else value = va_arg(ap, unsigned);
+    }
+    unsigned long base = spec == 'o' ? 8 : spec == 'x' || spec == 'X' ? 16 : 10;
+    bool prefix = alternate && base == 16 && value;
+    const char *digits = spec == 'X' ? "0123456789ABCDEF" : "0123456789abcdef";
+    char buffer[24];
+    int pos = 24;
+    if (value || precision != 0) {
+        do {
+            buffer[--pos] = digits[value % base];
+            value /= base;
+        } while (value);
+    }
+    int count = 24 - pos;
+    int zeros = precision > count ? precision - count : 0;
+    if (alternate && base == 8 && !zeros && (!count || buffer[pos] != '0')) ++zeros;
+    int pad = width - count - zeros - (sign != 0) - (prefix ? 2 : 0);
+    if (zero && !left && precision < 0 && pad > 0) { zeros += pad; pad = 0; }
+    if (!left && !format_pad(out, ' ', pad)) return false;
+    if (sign && !format_byte(out, sign)) return false;
+    if (prefix && !format_bytes(out, spec == 'X' ? "0X" : "0x", 2)) return false;
+    if (!format_pad(out, '0', zeros) || !format_bytes(out, buffer + pos, count)) return false;
+    return !left || format_pad(out, ' ', pad);
+}
+
 static int format_output(FormatOutput *out, const char *fmt, va_list ap) {
     while (*fmt) {
         const char *start = fmt;
@@ -602,11 +668,16 @@ static int format_output(FormatOutput *out, const char *fmt, va_list ap) {
             precision = format_number(&fmt, ap);
             if (precision > 1024) return -1;
         }
-        bool wide = *fmt == 'z' || *fmt == 'l';
-        if (wide) ++fmt;
+        bool floating_length = *fmt == 'l';
+        int length_code = integer_length(&fmt);
         if (!*fmt) return -1;
         char spec = *fmt++;
+        if (spec == 'd' || spec == 'i' || spec == 'u' || spec == 'o' || spec == 'x' || spec == 'X') {
+            if (!format_integer(out, ap, length_code, spec, width, precision, sign, alternate, left, zero)) return -1;
+            continue;
+        }
         if (spec == 'f' || spec == 'F' || spec == 'e' || spec == 'E' || spec == 'g' || spec == 'G') {
+            if (length_code && (!floating_length || length_code != 1)) return -1;
             double value = va_arg(ap, double);
             uint64_t bits;
             memcpy(&bits, &value, 8);
@@ -626,12 +697,12 @@ static int format_output(FormatOutput *out, const char *fmt, va_list ap) {
                 for (int i = 0; i < pad; ++i) if (!format_byte(out, ' ')) return -1;
             continue;
         }
-        if (width || precision >= 0 || alternate || sign || left || zero) return -1;
+        if (length_code || width || precision >= 0 || alternate || sign || left || zero) return -1;
         if (spec == '%') {
             if (!format_byte(out, '%')) return -1;
             continue;
         }
-        if (spec == 'p' && !wide) {
+        if (spec == 'p') {
             uintptr_t address = (uintptr_t)va_arg(ap, void *);
             if (!address) {
                 if (!format_bytes(out, "(nil)", 5)) return -1;
@@ -651,22 +722,6 @@ static int format_output(FormatOutput *out, const char *fmt, va_list ap) {
             if (!format_bytes(out, s, length)) return -1;
         } else if (spec == 'c') {
             if (!format_byte(out, (char)va_arg(ap, int))) return -1;
-        } else if (spec == 'u' || spec == 'd' || spec == 'i') {
-            bool sign = spec != 'u';
-            unsigned long x;
-            if (sign) x = wide ? (unsigned long)va_arg(ap, long) : (unsigned long)(long)va_arg(ap, int);
-            else x = wide ? va_arg(ap, unsigned long) : va_arg(ap, unsigned);
-            bool negative = sign && (long)x < 0;
-            if (negative) x = (unsigned long)0 - x;
-            char buffer[24];
-            int pos = 24;
-            do {
-                buffer[--pos] = (char)('0' + x % 10);
-                x /= 10;
-            } while (x);
-            if (negative) buffer[--pos] = '-';
-            size_t length = 24 - pos;
-            if (!format_bytes(out, buffer + pos, length)) return -1;
         } else return -1;
     }
     return out->written;

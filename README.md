@@ -184,7 +184,7 @@ tcpp -std=c++17 -run tests/cxx17/methods-constant.cpp
 tcpp -std=c++17 -run tests/cxx17/methods-address.cpp
 ```
 
-[全局 using 声明](tests/cxx17/using-list.cpp) 支持在命名空间中用 `using ::name;` 导入全局函数、类型和变量。模板中非依赖的类型别名按定义时的可见范围查找，稍后重开命名空间声明同名别名不会改变已定义模板的字段类型。精简的 `<cstdio>` 和 `<cstring>` 通过这些声明公开已有 C 符号。独立运行时可用 `std::snprintf(buf, sizeof(buf), "%s/%d", "row", 42)`，返回未截断的字符数。容量为零时可传入空指针。另提供 sprintf、vsprintf 和 vsnprintf，格式范围沿用精简 printf，增加 %p。sprintf 和 vsprintf 由调用方保证容量足够。参见[缓冲区对照](tests/abi/buffer-format.cpp)。
+[全局 using 声明](tests/cxx17/using-list.cpp) 支持在命名空间中用 `using ::name;` 导入全局函数、类型和变量。模板中非依赖的类型别名按定义时的可见范围查找，稍后重开命名空间声明同名别名不会改变已定义模板的字段类型。精简的 `<cstdio>` 和 `<cstring>` 通过这些声明公开已有 C 符号。独立运行时可用 `std::snprintf(buf, sizeof(buf), "%s/%d", "row", 42)`，返回未截断的字符数。容量为零时可传入空指针。另提供 sprintf、vsprintf 和 vsnprintf，支持 %p 和[整数格式](tests/abi/integer-format.cpp) `%lld`、`%llu`、`%#llx` 等，含 hh、h、l、ll、z、动态宽度和精度。sprintf 和 vsprintf 由调用方保证容量足够。参见[缓冲区对照](tests/abi/buffer-format.cpp)。
 
 [空指针类型与重载](tests/cxx17/nullptr-main.cpp) 支持 `std::nullptr_t`、`decltype(nullptr)`、`auto n = nullptr;` 和 `template<auto V>`。调用 `select_null(nullptr)` 时优先匹配 nullptr_t 形参，调用 `select_null(0)` 时优先匹配 int。提供 is_null_pointer、is_scalar、is_fundamental、is_compound 及其 _v 形式。运行 `tcpp -std=c++17 -I include -I libcxx/include tests/cxx17/nullptr-lib.cpp -run tests/cxx17/nullptr-main.cpp`。
 

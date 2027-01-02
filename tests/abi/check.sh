@@ -252,7 +252,7 @@ for compiler in g++ clang++ hosted freestanding; do
         test "$status" = 0 && test ! -s scan.out || exit 1
     done
 done
-for name in buffer-format float-format float-varargs; do
+for name in buffer-format integer-format float-format float-varargs; do
     src="$root/tests/abi/$name.cpp"
     "$tcpp" -I "$root/include" -I "$root/libcxx/include" -c "$src" -o float-va.o
     c++ float-va.o -o float-va

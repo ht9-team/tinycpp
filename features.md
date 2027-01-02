@@ -248,7 +248,7 @@ F07 的统计功能与 F09 的嵌入入口随 M0 提前验证。F08 暂缓，F10
 
 ## 变更记录
 
-- 2027-01-02　0.287.0 · in progress　增加轻量 deque、queue、priority_queue、四种堆算法和 numeric_limits。将原版最大流程序和[最小割枚举](tests/external/maxflow-groups.cpp)纳入两代编译器与两套参考编译器的对照。
+- 2027-01-02　0.287.0 · in progress　增加轻量 deque、queue、priority_queue、四种堆算法和 numeric_limits。将原版最大流程序和[最小割枚举](tests/external/maxflow-groups.cpp)纳入两代编译器与两套参考编译器的对照。[首轮](https://github.com/ht9-team/tinycpp/actions/runs/53277525093/job/164992399044) 网格结果正确，64 位回归在输出 `%lld` 时只写出前缀。补充[整数格式](tests/abi/integer-format.cpp)的宽度、精度、进制、边界和缓冲区截断对照。
 
 - 2027-01-01　0.286.0 · implemented　[提交 d78cf32 七项通过](https://github.com/ht9-team/tinycpp/actions/runs/53108025368)。增加花括号实参、标量列表返回、整数 abs 和两组各千轮失败恢复。[图算法验收](https://github.com/ht9-team/tinycpp/actions/runs/53108025368/job/164455479187) 用传递闭包核对分组，枚举 256 个公式得到 95 个有解、161 个无解，四方结果一致。stage2 与 stage3 逐字节相同，隔离环境的 seed、tcpp1 和 tcpp2 也相同。[开发包](https://github.com/ht9-team/tinycpp/actions/runs/53108025368/artifacts/18388888444) 普通静态版 1,536,200 字节，独立版 2,281,472 字节，均未压缩。[内存检查](https://github.com/ht9-team/tinycpp/actions/runs/53108025368/job/164455479385) 完成 30 万次同进程编译及 117 类各千轮失败恢复。
 
